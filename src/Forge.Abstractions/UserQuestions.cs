@@ -16,7 +16,7 @@ public sealed record UserQuestionOptionNote(string Label, string Text);
 /// Two to six <paramref name="Options"/>; <paramref name="AllowFreeText"/> adds an "other" text box.
 /// For a <paramref name="MultiSelect"/> question <paramref name="MinSelect"/>/<paramref name="MaxSelect"/> bound how many
 /// options may be picked (null: at least one, at most all); free text counts as one pick. A single-select question ignores
-/// both. Every question may be skipped by the user (see <see cref="UserQuestionAnswer.Skipped"/>).
+/// both.
 /// </summary>
 public sealed record UserQuestion(
     string Id,
@@ -61,22 +61,20 @@ public sealed record UserQuestionDiscussion(UserQuestionDiscussReason? Reason = 
 /// <summary>
 /// The answer to one question: the labels picked (in option order), the free text and the per-option notes, if any.
 /// <paramref name="Notes"/> holds one entry per picked option the user added text to (null or empty when none did).
-/// <paramref name="Skipped"/> means the user chose not to answer this question while answering others; Selected is then empty
-/// and FreeText null. <paramref name="Discussion"/> means the user wants to discuss the question first; Selected is then empty
+/// <paramref name="Discussion"/> means the user wants to discuss the question first; Selected is then empty
 /// and FreeText null.
 /// </summary>
 public sealed record UserQuestionAnswer(
     string QuestionId,
     IReadOnlyList<string> Selected,
     string? FreeText = null,
-    bool Skipped = false,
     UserQuestionDiscussion? Discussion = null,
     IReadOnlyList<UserQuestionOptionNote>? Notes = null);
 
 public enum UserQuestionOutcome
 {
     /// <summary>
-    /// The user responded; <see cref="UserQuestionResponse.Answers"/> has one entry per question, each answered, skipped or
+    /// The user responded; <see cref="UserQuestionResponse.Answers"/> has one entry per question, each answered or
     /// (<see cref="UserQuestionAnswer.Discussion"/>) marked for discussion.
     /// </summary>
     Answered,

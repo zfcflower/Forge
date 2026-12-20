@@ -43,6 +43,28 @@ public sealed class SkillSourcesTests : IDisposable
     }
 
     [Fact]
+    public void Two_folders_that_display_the_same_name_are_two_skills()
+    {
+        var workspace = Path.Combine(root, "ws");
+        foreach (var folder in new[] { "alpha", "beta" })
+        {
+            var path = Path.Combine(workspace, ".forge", "skills", folder);
+            Directory.CreateDirectory(path);
+            File.WriteAllText(
+                Path.Combine(path, "SKILL.md"),
+                "---\nname: Triage\ndescription: Triage does a thing\n---\nbody\n");
+        }
+
+        var discovery = SkillCatalog.Discover(SkillSources.Resolve(workspace, null, null, null));
+
+        // A skill is its folder: a reworded display name never makes one skill disappear under another, and the folder
+        // name is the id both the index and the skill tool address it by.
+        Assert.Equal(["Triage", "Triage"], discovery.Skills.Select(entry => entry.Name).ToArray());
+        Assert.Equal(["alpha", "beta"], discovery.Skills.Select(entry => entry.Id).ToArray());
+        Assert.Empty(discovery.Shadowed);
+    }
+
+    [Fact]
     public void A_relative_import_follows_the_workspace()
     {
         var workspace = Path.Combine(root, "ws-a");

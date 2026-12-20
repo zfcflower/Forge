@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Verification;
 

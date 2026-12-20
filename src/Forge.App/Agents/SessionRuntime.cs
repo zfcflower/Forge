@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.App.Approval;
 using Forge.App.Git;
 using Forge.Core.Agents;
@@ -106,6 +106,9 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public IProviderSessionStore? ProviderSessions { get; set; }
 
+    /// <summary>Resolves an ACP environment secret reference (<c>acp-env:&lt;providerId&gt;:&lt;VAR&gt;</c>) to plaintext.</summary>
+    public Func<string, string?>? AcpSecretResolver { get; set; }
+
     /// <summary>
     /// Commits a TODO step when the agent marks it done (handed to <c>AgentHostOptions.StepCommitter</c>). Null when the
     /// runtime was assembled without the composition root, : marking an item done then commits nothing.
@@ -149,8 +152,8 @@ internal sealed record AgentRuntimeServices(
     public Func<bool>? PlanApprovalRequired { get; set; }
 
     /// <summary>
-    /// Resolves the hidden compaction agent's model from its explicit <c>agents.compaction</c> entry; null keeps the
-    /// session's own model.
+    /// Resolves the summary model used by session titles and compaction from the explicit <c>agents.compaction</c> entry;
+    /// null keeps the session's own model, exactly like compaction.
     /// </summary>
     public Func<ModelSettings, ModelSettings?>? SummaryModel { get; set; }
 
@@ -390,6 +393,12 @@ internal sealed record AgentRuntimeServices(
     /// <summary>Host hook consulted before a compaction request is sent (OpenCode's <c>session.compaction</c>); null when none.</summary>
     public Func<CompactionHookRequest, CompactionHookResult?>? CompactionHook { get; set; }
 
+    /// <summary>Host hook consulted before a title request is sent (OpenCode's <c>session.title</c>); null when none.</summary>
+    public Func<TitleHookRequest, TitleHookResult?>? TitleHook { get; set; }
+
+    /// <summary>Creates one ACP channel for this runtime's provider (tests inject a scripted peer here).</summary>
+    internal Func<AcpSessionOptions, AcpChannel>? AcpChannelFactory { get; set; }
+
     /// <summary>Host override for compaction retry decisions (OpenCode's <c>session.retry</c>); null uses the built-in ModelRetry policy.</summary>
     public Func<CompactionRetryRequest, CompactionRetryDecision?>? CompactionRetry { get; set; }
 
@@ -583,31 +592,57 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private readonly List<(object Owner, Func<string, string?> Text)> dynamicContexts = [];
 
     /// <summary>
-    /// Who named this session's title, as the store last accepted it: null until the first write, then the derived
-    /// placeholder or the model's own name. Kept here because a write lands mid-turn and the <see cref="Session"/> snapshot
-    /// the runtime was built from does not change with it.
+    /// Who named this session's title, as the store last accepted it: null until the generated title or a person's rename
+    /// lands. Kept here because a write lands mid-turn and the <see cref="Session"/> snapshot the runtime was built from does
+    /// not change with it.
     /// </summary>
     private string? titleSource;
 
-    /// <summary>
-    /// The session ids whose turn may still name them: only the main root session's first turn can be named, and only
-    /// that interactive session gets the naming cue. Agent-session tabs and model-spawned children derive their names
-    /// from their task instead of spending a model turn on <c>set_title</c>.
-    /// </summary>
-    private readonly HashSet<string> namingWindows = new(StringComparer.Ordinal);
+    /// <summary>The title text matching <see cref="titleSource"/>; a stale title callback is recognised by it.</summary>
+    private string currentTitle;
+
+    /// <summary>Bumped by a manual rename so an in-flight regeneration notices it even when the text stayed the same.</summary>
+    private int titleRenames;
+
+    /// <summary>The title generation request, if one is still running; null once it settles.</summary>
+    private Task<bool>? titleTask;
+
+    /// <summary>The cancellation source of <see cref="titleTask"/>; cancelled when the runtime is disposed.</summary>
+    private CancellationTokenSource? titleCancellation;
 
     /// <summary>
-    /// The name a session is now called, which session it was, and who wrote it (<c>derived</c> placeholder or <c>agent</c>),
-    /// raised after the store accepted it. The shell relabels its tab and tree row from this; a write the store refused raises
-    /// nothing.
+    /// The name a session is now called, which session it was, and who wrote it (<c>agent</c>), raised after the store
+    /// accepted it. The shell relabels its tab and tree row from this; a write the store refused raises nothing.
     /// </summary>
     public event Action<string, string, string>? TitleNamed;
+
+    /// <summary>Tokens one hidden title model call reported, raised after the usage row was recorded.</summary>
+    public event Action<string, TokenUsage>? TitleUsageRecorded;
+
+    /// <summary>The title generation request that has not settled yet, if any; null when none is running.</summary>
+    internal Task? PendingTitleTask
+    {
+        get
+        {
+            lock (gate)
+            {
+                return titleTask;
+            }
+        }
+    }
+
+    /// <summary>Who currently owns the title, matching the runtime's cached view of the store value.</summary>
+    internal string? CurrentTitleSource => Volatile.Read(ref titleSource);
+
+    /// <summary>The title text the runtime last wrote or was told about.</summary>
+    internal string CurrentTitle => Volatile.Read(ref currentTitle);
 
     public SessionRuntime(AgentRuntimeServices services, SessionInfo session)
     {
         this.services = services;
         this.session = session;
         titleSource = session.TitleSource;
+        currentTitle = session.Title;
         currentAgentKind = session.AgentKind;
         selectedRootModel = session.Model ?? services.AgentDefaults?.Invoke(AgentIds.Main) ?? services.Model;
     }
@@ -653,59 +688,17 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         RunTurnAsync(userText, [], sink, ct);
 
     /// <summary>
-    /// Writes the placeholder title a turn's first user message describes, unless someone named the session first - the store
-    /// decides that, so a rename landing mid-turn wins. Nothing usable in the text (an attachment-only send, a pasted stack
-    /// trace) writes nothing and the creation default stays.
+    /// Records a title written elsewhere with both its source and text: a manual rename also invalidates an in-flight
+    /// regeneration (even one that would produce the same text), while a generated title only syncs the cached pair.
     /// </summary>
-    public async Task DeriveTitleAsync(string firstUserText, CancellationToken ct)
+    public void NoteNamed(string source, string title)
     {
-        if (Volatile.Read(ref titleSource) is not null || SessionTitles.Derive(firstUserText) is not { } title)
+        ArgumentNullException.ThrowIfNull(title);
+        Volatile.Write(ref titleSource, source);
+        Volatile.Write(ref currentTitle, title);
+        if (string.Equals(source, SessionTitleSource.User, StringComparison.Ordinal))
         {
-            return;
-        }
-
-        await TryWriteTitleAsync(SessionId, title, SessionTitleSource.Derived, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// A title someone else wrote - a person through the rename dialog - so a later turn does not try the placeholder again.
-    /// The runtime keeps its own copy because the <see cref="Session"/> snapshot it was built from never changes with a write.
-    /// </summary>
-    public void NoteNamed(string source) => Volatile.Write(ref titleSource, source);
-
-    /// <summary>True while the turn now running may still write the model's name for this runtime's own session.</summary>
-    internal bool CanName => CanNameSession(SessionId);
-
-    /// <summary>True while a turn of <paramref name="sessionId"/> may still write the model's name (its window is open).</summary>
-    internal bool CanNameSession(string sessionId)
-    {
-        lock (gate)
-        {
-            return namingWindows.Contains(sessionId);
-        }
-    }
-
-    /// <summary>
-    /// Opens one session's naming window for the turn about to run: only that session's first turn may call it (the caller
-    /// has already read the store), and the window closes with the turn whatever became of it.
-    /// </summary>
-    internal void OpenNamingWindow(string sessionId)
-    {
-        lock (gate)
-        {
-            if (!disposed)
-            {
-                namingWindows.Add(sessionId);
-            }
-        }
-    }
-
-    /// <summary>Closes one session's naming window: the turn it belonged to has ended.</summary>
-    internal void CloseNamingWindow(string sessionId)
-    {
-        lock (gate)
-        {
-            namingWindows.Remove(sessionId);
+            Interlocked.Increment(ref titleRenames);
         }
     }
 
@@ -732,11 +725,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
-    /// <summary>
-    /// The trailing text one request carries: only the lines the registered views add (the root's naming cue while its
-    /// first turn is open, the shared-worktree notice, or an agent-session tab's own line). Verification routing lives
-    /// in the stable prompt prefix of agents that can use it, never in this per-request tail.
-    /// </summary>
+    /// <summary>Text one request carries: only the lines the registered views add (the shared-worktree notice, or an agent-session tab's own line).</summary>
     internal string? DynamicContext(string agentId)
     {
         (object Owner, Func<string, string?> Text)[] snapshot;
@@ -765,7 +754,30 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// </summary>
     internal string? StableContext(AgentInstance instance)
     {
-        var directory = instance.WorkingDirectory;
+        ArgumentNullException.ThrowIfNull(instance);
+        return StableContext(instance.WorkingDirectory, instance.Definition, BuiltHostProfile(instance.Definition, instance.Depth));
+    }
+
+    /// <summary>The profile of one agent as its selected tool surface decides it: the live host's selection when built, else the definition's policy.</summary>
+    private PromptProfile BuiltHostProfile(AgentDefinition? definition, int depth)
+    {
+        AgentHost? current;
+        lock (gate)
+        {
+            current = disposed ? null : builtHost;
+        }
+
+        if (current is null)
+        {
+            return PromptProfiles.Of(definition);
+        }
+
+        var selected = current.SelectTools(definition, depth);
+        return PromptProfiles.Of(selected.Tools, selected.Scripted);
+    }
+
+    private string? StableContext(string directory, AgentDefinition? definition, PromptProfile profile)
+    {
         if (string.IsNullOrWhiteSpace(directory)
             || services.Verification is not { } verification
             || services.VerificationPolicy is not { } policySource
@@ -774,8 +786,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             return null;
         }
 
-        var reviewer = string.Equals(instance.Definition.Name, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase);
-        if (!reviewer && !PromptProfiles.CanMutateWorkspace(instance.Definition))
+        var reviewer = string.Equals(definition?.Name, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase);
+        if (!reviewer && profile != PromptProfile.Coding)
         {
             return null;
         }
@@ -787,28 +799,482 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             : VerificationPrompt.Routing(policy, phase);
     }
 
+    /// <summary>True while the title is still replaceable (the creation default or a legacy placeholder).</summary>
+    private bool IsReplaceableTitle => Volatile.Read(ref titleSource) is null;
+
     /// <summary>
-    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label and written only for the main root
-    /// session whose first turn is still open - and only while nobody else named it (the store decides that). Null when
-    /// nothing was written.
+    /// Explicitly regenerates the title from bounded conversation context: the original request (head 2000 characters)
+    /// plus recent user and assistant text, with the whole prompt capped at 8000 characters, asking for a different title
+    /// from the current one. It may replace a generated or hand-typed title, while a rename that lands meanwhile wins.
+    /// Returns true when the store accepted a new title.
     /// </summary>
-    private async ValueTask<string?> NameSessionAsync(string sessionId, string title, CancellationToken ct)
+    public async Task<bool> RegenerateTitleAsync(CancellationToken ct = default)
     {
-        if (!string.Equals(sessionId, SessionId, StringComparison.Ordinal)
-            || !CanNameSession(sessionId)
-            || SessionTitles.Name(title) is not { } name)
+        ct.ThrowIfCancellationRequested();
+        while (true)
+        {
+            Task<bool>? running;
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                running = titleTask;
+            }
+
+            if (running is not null)
+            {
+                await running.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            Task<bool>? started = null;
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            lock (gate)
+            {
+                if (disposed)
+                {
+                    cancellation.Dispose();
+                    throw new ObjectDisposedException(nameof(SessionRuntime));
+                }
+
+                if (titleTask is null)
+                {
+                    titleCancellation = cancellation;
+                    started = Task.Run(() => GenerateTitleAsync(cancellation, regenerate: true));
+                    titleTask = started;
+                }
+            }
+
+            if (started is null)
+            {
+                cancellation.Dispose();
+                continue;
+            }
+
+            return await started.ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Starts the background title request after a root session's user message was persisted. The request uses the summary
+    /// model (falling back to the session model), runs at most one at a time per runtime, and leaves a manually renamed
+    /// title alone; a failed request clears the task so a later turn can retry. A runtime with no summary resolver keeps
+    /// automatic naming off.
+    /// </summary>
+    private void StartTitleGeneration()
+    {
+        if (services.SummaryModel is null || !IsReplaceableTitle)
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            if (disposed || titleTask is not null)
+            {
+                return;
+            }
+
+            var cancellation = new CancellationTokenSource();
+            titleCancellation = cancellation;
+            titleTask = Task.Run(() => GenerateTitleAsync(cancellation, regenerate: false));
+        }
+    }
+
+    private async Task<bool> GenerateTitleAsync(CancellationTokenSource cancellation, bool regenerate)
+    {
+        try
+        {
+            var ct = cancellation.Token;
+            var current = await services.Store.GetSessionAsync(SessionId, ct).ConfigureAwait(false);
+            if (current is null)
+            {
+                return false;
+            }
+
+            if (!regenerate && current.TitleSource is not null)
+            {
+                Volatile.Write(ref titleSource, current.TitleSource);
+                Volatile.Write(ref currentTitle, current.Title);
+                return false;
+            }
+
+            var expectedTitle = current.Title;
+            var expectedSource = current.TitleSource;
+            var renameVersion = Volatile.Read(ref titleRenames);
+            var first = await FirstUserAsync(ct).ConfigureAwait(false);
+            if (first is null)
+            {
+                return false;
+            }
+
+            var existingTitle = regenerate && expectedSource is not null ? expectedTitle : null;
+            var title = await AttemptTitleChainAsync(first.Value, existingTitle, regenerate, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                return false;
+            }
+
+            lock (gate)
+            {
+                if (disposed)
+                {
+                    return false;
+                }
+            }
+
+            if (regenerate)
+            {
+                if (string.Equals(title, expectedTitle, StringComparison.Ordinal)
+                    || Volatile.Read(ref titleRenames) != renameVersion)
+                {
+                    return false;
+                }
+
+                return await TryRegenerateTitleAsync(title, expectedTitle, expectedSource, cancellation.Token).ConfigureAwait(false);
+            }
+
+            return await TryWriteTitleAsync(SessionId, title, SessionTitleSource.Agent, cancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // Runtime disposal or the caller cancelled the request; keep the session under its current title.
+            return false;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogWarning($"{SessionId}: title generation failed: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            var owned = false;
+            lock (gate)
+            {
+                if (ReferenceEquals(titleCancellation, cancellation))
+                {
+                    titleCancellation = null;
+                    titleTask = null;
+                    owned = true;
+                }
+            }
+
+            if (owned)
+            {
+                cancellation.Dispose();
+            }
+        }
+    }
+
+    private async Task<string?> AttemptTitleChainAsync(
+        (long Seq, string Text) firstUser,
+        string? currentTitle,
+        bool regenerate,
+        CancellationToken ct)
+    {
+        var sessionModel = Volatile.Read(ref selectedRootModel);
+        var primary = UsableTitleModel(sessionModel);
+        var summary = ResolveSummaryModel(sessionModel);
+        var preferred = summary is { } candidate && IsUsableTitleModel(candidate) ? candidate : primary;
+        if (summary is { } rejected && !IsUsableTitleModel(rejected))
+        {
+            AppLogs.Session.ZLogWarning($"{SessionId}: summary model '{rejected.Model}' cannot generate titles; using the fallback model");
+        }
+
+        if (preferred is null)
+        {
+            AppLogs.Session.ZLogWarning($"{SessionId}: no model is available to generate a session title");
+            return null;
+        }
+
+        if (primary is null || preferred == primary)
+        {
+            return await AttemptTitleAsync(preferred, firstUser, currentTitle, regenerate, ct).ConfigureAwait(false);
+        }
+
+        string? preferredTitle = null;
+        try
+        {
+            preferredTitle = await AttemptTitleAsync(preferred, firstUser, currentTitle, regenerate, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogWarning($"{SessionId}: title model failed; retrying with the session model: {exception.Message}");
+        }
+
+        return preferredTitle ?? await AttemptTitleAsync(primary, firstUser, currentTitle, regenerate, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?> AttemptTitleAsync(
+        ModelSettings model,
+        (long Seq, string Text) firstUser,
+        string? currentTitle,
+        bool regenerate,
+        CancellationToken ct)
+    {
+        string prompt;
+        if (currentTitle is null)
+        {
+            prompt = SessionTitleGenerator.FirstMessagePrompt(firstUser.Text);
+        }
+        else
+        {
+            string? recent = null;
+            try
+            {
+                recent = await RecentConversationAsync(firstUser.Seq, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.Session.ZLogWarning($"{SessionId}: recent conversation could not be read for the title: {exception.Message}");
+            }
+
+            prompt = SessionTitleGenerator.BuildConversationPrompt(firstUser.Text, currentTitle, recent);
+        }
+
+        var request = SessionTitleGenerator.BuildRequest(model, prompt, SessionId);
+        if (services.TitleHook is { } hook)
+        {
+            var hookRequest = new TitleHookRequest(
+                SessionId,
+                regenerate,
+                request.Model,
+                request.SystemPrompt,
+                request.Messages);
+            var result = hook(hookRequest);
+            var systemPrompt = hookRequest.SystemPrompt
+                ?? throw new InvalidOperationException("Title hook returned a null system prompt.");
+            var messages = hookRequest.Messages
+                ?? throw new InvalidOperationException("Title hook returned a null message list.");
+            var hookModel = hookRequest.Model
+                ?? throw new InvalidOperationException("Title hook returned a null model.");
+            request = request with { SystemPrompt = systemPrompt, Messages = messages, Model = hookModel };
+            if (result is not null)
+            {
+                return result.Title is null ? null : SessionTitleGenerator.Truncate(result.Title);
+            }
+        }
+
+        var generation = await RequestTitleAsync(request, ct).ConfigureAwait(false);
+        if (generation.Usage is { } usage && HasUsage(usage))
+        {
+            await RecordTitleUsageAsync(request.Model, usage).ConfigureAwait(false);
+        }
+
+        return generation.Title;
+    }
+
+    private async Task<TitleGenerationResult> RequestTitleAsync(ChatRequest request, CancellationToken ct)
+    {
+        var catalog = services.Providers?.Invoke();
+        var connected = catalog?.Find(request.Model.ProviderId) ?? catalog?.Default;
+        if (connected is { Protocol: ProviderProtocol.Acp } && connected.Definition.Acp is { } acp)
+        {
+            AcpChannel? existing;
+            string? existingProvider;
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                existing = acpChannel;
+                existingProvider = acpProviderId;
+            }
+
+            if (existing is not null && string.Equals(existingProvider, connected.Id, StringComparison.Ordinal))
+            {
+                return await SessionTitleGenerator
+                    .GenerateAsync(new AcpCompletionProvider(connected.Id, existing), request, ct)
+                    .ConfigureAwait(false);
+            }
+
+            // No established conversation channel for this provider (the session's own model is not this ACP provider, or
+            // another one already owns the channel): a title call never takes over or lingers on the conversation's channel.
+            await using var ephemeral = NewAcpChannel(connected, acp);
+            return await SessionTitleGenerator
+                .GenerateAsync(new AcpCompletionProvider(connected.Id, ephemeral), request, ct)
+                .ConfigureAwait(false);
+        }
+
+        var provider = services.ProviderFactory(request.Model);
+        return await SessionTitleGenerator.GenerateAsync(provider, request, ct).ConfigureAwait(false);
+    }
+
+    private async Task RecordTitleUsageAsync(ModelSettings model, TokenUsage usage)
+    {
+        if (services.Store is ISessionUsageStore store)
+        {
+            try
+            {
+                await store.RecordAsync(
+                        new SessionUsageRecord(
+                            SessionId,
+                            SessionUsageSource.Title,
+                            usage,
+                            model.ProviderId,
+                            model.Model,
+                            DateTimeOffset.UtcNow),
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.Session.ZLogWarning($"{SessionId}: title usage could not be recorded: {exception.Message}");
+            }
+        }
+
+        TitleUsageRecorded?.Invoke(SessionId, usage);
+    }
+
+    private static bool HasUsage(TokenUsage usage) =>
+        usage.InputTokens != 0
+        || usage.OutputTokens != 0
+        || usage.CacheReadTokens != 0
+        || usage.CacheWriteTokens != 0
+        || usage.CacheWrite1hTokens != 0;
+
+    private ModelSettings? ResolveSummaryModel(ModelSettings sessionModel)
+    {
+        try
+        {
+            return services.SummaryModel?.Invoke(sessionModel);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Session.ZLogWarning($"{SessionId}: summary model resolver failed; title uses the session model: {exception.Message}");
+            return null;
+        }
+    }
+
+    private static ModelSettings? UsableTitleModel(ModelSettings model) =>
+        string.IsNullOrWhiteSpace(model.Model) ? null : model;
+
+    private static bool IsUsableTitleModel(ModelSettings model) =>
+        !string.IsNullOrWhiteSpace(model.Model);
+
+    private async Task<(long Seq, string Text)?> FirstUserAsync(CancellationToken ct)
+    {
+        await foreach (var stored in services.Store.ReadAsync(SessionId, 1, null, ct).ConfigureAwait(false))
+        {
+            var message = stored.Message;
+            if (message.Role != MessageRole.User || message.Kind is MessageKind.Synthetic or MessageKind.Shell or MessageKind.LocationSwitched)
+            {
+                continue;
+            }
+
+            var text = UserMessageText(message);
+            return string.IsNullOrWhiteSpace(text) ? null : (stored.Seq, text);
+        }
+
+        return null;
+    }
+
+    private const int RecentTitlePageSize = 64;
+    private const int RecentTitlePages = 4;
+    private const int RecentTitleCharCap = 16_000;
+
+    private async Task<string?> RecentConversationAsync(long firstUserSeq, CancellationToken ct)
+    {
+        var lines = new List<string>();
+        var chars = 0;
+        long beforeSeq = long.MaxValue;
+        for (var page = 0; page < RecentTitlePages && chars < RecentTitleCharCap; page++)
+        {
+            var tail = await services.Store.ReadTailAsync(SessionId, beforeSeq, RecentTitlePageSize, ct).ConfigureAwait(false);
+            if (tail.Messages.Count == 0)
+            {
+                break;
+            }
+
+            var reachedFirst = false;
+            for (var index = tail.Messages.Count - 1; index >= 0; index--)
+            {
+                var stored = tail.Messages[index];
+                if (stored.Seq <= firstUserSeq)
+                {
+                    reachedFirst = true;
+                    break;
+                }
+
+                var message = stored.Message;
+                string? line = null;
+                if (message.Role == MessageRole.User
+                    && message.Kind is not (MessageKind.Synthetic or MessageKind.Shell or MessageKind.LocationSwitched))
+                {
+                    var text = UserMessageText(message).Trim();
+                    if (text.Length > 0)
+                    {
+                        line = "User: " + text;
+                    }
+                }
+                else if (message.Role == MessageRole.Assistant)
+                {
+                    var text = string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text)).Trim();
+                    if (text.Length > 0)
+                    {
+                        line = "Assistant: " + text;
+                    }
+                }
+
+                if (line is not null)
+                {
+                    lines.Add(line);
+                    chars += line.Length + 2;
+                    if (chars >= RecentTitleCharCap)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (reachedFirst || !tail.HasMore)
+            {
+                break;
+            }
+
+            beforeSeq = tail.Messages[0].Seq;
+        }
+
+        if (lines.Count == 0)
         {
             return null;
         }
 
-        return await TryWriteTitleAsync(sessionId, name, SessionTitleSource.Agent, ct).ConfigureAwait(false) ? name : null;
+        lines.Reverse();
+        return string.Join("\n\n", lines);
     }
 
-    /// <summary>The kind the root runs now: the active kind definition's name, else null for the default main agent.</summary>
-    public string? CurrentAgentKind => Volatile.Read(ref currentAgentKind);
+    private static string UserMessageText(ChatMessage message)
+    {
+        var text = message.Kind == MessageKind.Skill
+            ? SkillTitleText(message)
+            : string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text));
+        return OrchestrationDirective.Strip(text);
+    }
 
-    /// <summary>True while the title is still the creation default or the placeholder derived from the first message.</summary>
-    private bool IsReplaceableTitle => Volatile.Read(ref titleSource) is null or SessionTitleSource.Derived;
+    private static string SkillTitleText(ChatMessage message)
+    {
+        var display = message.Description?.Trim() ?? string.Empty;
+        if (display.Length > 0 && message.SkillName is { Length: > 0 } name)
+        {
+            var command = "/" + name;
+            if (display.StartsWith(command, StringComparison.OrdinalIgnoreCase))
+            {
+                var arguments = display[command.Length..].Trim();
+                if (arguments.Length > 0)
+                {
+                    return arguments;
+                }
+            }
+        }
+
+        return display.Length > 0 ? display : message.SkillName ?? string.Empty;
+    }
 
     /// <summary>Asks the session user to approve a contract lock/unlock; unattended sessions are denied by the handler.</summary>
     private async ValueTask<bool> ApproveVerificationAsync(string toolName, string argumentsJson, CancellationToken ct)
@@ -839,12 +1305,29 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             if (string.Equals(sessionId, SessionId, StringComparison.Ordinal))
             {
                 Volatile.Write(ref titleSource, source);
+                Volatile.Write(ref currentTitle, title);
             }
 
-            // A name that landed settles the window: the remaining requests of the same turn are not asked again (the store
-            // would refuse them anyway, but the nudge would still ride every request up to the cap).
-            CloseNamingWindow(sessionId);
             TitleNamed?.Invoke(sessionId, title, source);
+        }
+
+        return applied;
+    }
+
+    private async ValueTask<bool> TryRegenerateTitleAsync(
+        string title,
+        string expectedTitle,
+        string? expectedSource,
+        CancellationToken ct)
+    {
+        var applied = await services.Catalog
+            .TryRegenerateTitleAsync(SessionId, title, expectedTitle, expectedSource, ct)
+            .ConfigureAwait(false);
+        if (applied)
+        {
+            Volatile.Write(ref titleSource, SessionTitleSource.Agent);
+            Volatile.Write(ref currentTitle, title);
+            TitleNamed?.Invoke(SessionId, title, SessionTitleSource.Agent);
         }
 
         return applied;
@@ -902,8 +1385,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// Runs one user turn whose message is <paramref name="userText"/> followed by <paramref name="attachments"/> (images,
     /// files, inlined text files). The text may be empty only when at least one attachment is present.
     /// </summary>
-    /// <param name="deriveTitle">Whether this turn's text may write the placeholder title. A user's message may; an automation
-    /// turn may not - its session carries the automation's own name and was not created by a person typing a request.</param>
+    /// <param name="generateTitle">Whether this turn may trigger the background session title request. A user's message
+    /// may; an automation or receipt turn may not - an automation's session carries its own name.</param>
     /// <param name="turnNote">
     /// One instruction for this turn only - the mention directive of a message that pointed at another session. It rides the
     /// turn's requests as the last user message (out of the provider's cached prefix) and is never stored; the loop clears it
@@ -914,7 +1397,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         IReadOnlyList<ContentBlock> attachments,
         Action<AgentEvent> sink,
         CancellationToken ct,
-        bool deriveTitle = true,
+        bool generateTitle = true,
         string? turnNote = null,
         bool receiptTurn = false,
         string? syntheticSource = null,
@@ -930,10 +1413,10 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         ArgumentNullException.ThrowIfNull(sink);
 
-        // The fallback baseline, in place before this turn's first await and before it resolves its own instance: naming the
-        // session, reading its window or resolving the root can still fail or be cancelled, and measuring against what the
-        // runtime already held is what stops such a zero-write turn from naming a message it never wrote - an idle delivery
-        // may have appended to that instance since the previous turn. A resolved turn overwrites it below.
+        // The fallback baseline, in place before this turn's first await and before it resolves its own instance: reading
+        // its window or resolving the root can still fail or be cancelled, and measuring against what the runtime already
+        // held is what stops such a zero-write turn from recording a message it never wrote - an idle delivery may have
+        // appended to that instance since the previous turn. A resolved turn overwrites it below.
         var held = ReadRootCounters();
         lock (gate)
         {
@@ -948,41 +1431,16 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             message = message with { Kind = MessageKind.Synthetic, Source = source, Description = syntheticDescription };
         }
 
-        var titleText = skill is { Arguments.Length: > 0 } ? skill.Arguments : userText;
-        var focusText = skill is not null ? titleText : userText;
+        var focusText = skill is { Arguments.Length: > 0 } ? skill.Arguments : userText;
 
         // This tab's funnel, registered by the session id its events are owned under: a background child outlives this turn, and
         // its events must find the tab after the turn's own channel is gone.
         SetSessionSink(sink);
 
-        // The first user message of an unnamed session is what its placeholder title describes: written here, before the host
-        // is resolved, so the tab and the tree row already read as the task while the model streams its first token. A session
-        // someone already named is left alone, and a message with nothing usable in it keeps the creation default.
-        if (deriveTitle)
-        {
-            // The orchestration directive travels at the head of the message; the label describes what the person asked for,
-            // not the instruction the composer wrapped around it.
-            await DeriveTitleAsync(OrchestrationDirective.Strip(titleText), ct).ConfigureAwait(false);
-        }
-
         // Opened here, after the first await, so the caller's own flow does not inherit it (see ForgeLog.Scope): from this
         // point everything this turn logs — on the UI thread, across awaits, from the Core loop and every tool it runs —
         // carries the session it belongs to as a column of its own.
         using var turnScope = ForgeLog.Scope(SessionId);
-
-        // set_title has one window: the first turn of the default main root session. A model-spawned child names
-        // itself from its task/kind, and an agent-session tab has a kind-specific role that should not spend a model
-        // turn on naming. The store says whether that first turn ever wrote a message, asked again every turn so a
-        // first turn that never wrote a message (cancelled, or failed before the user turn landed) leaves the window
-        // open - and a session reopened after it already holds a message is neither named nor nudged again. An
-        // automation turn never opens the window: the automation named the session.
-        if (deriveTitle
-            && Volatile.Read(ref currentAgentKind) is null
-            && IsReplaceableTitle
-            && await services.Store.LastSeqAsync(SessionId, ct).ConfigureAwait(false) == 0)
-        {
-            OpenNamingWindow(SessionId);
-        }
 
         // What this request is about decides which MCP tools are offered (see RefreshMcpTools); it is read when the tool
         // surface is refreshed at the start of the turn and never stored. A receipt keeps the previous focus: the other session's
@@ -1040,6 +1498,14 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     {
                         await foreach (var value in agentHost.RunAsync(agent, message, ct).ConfigureAwait(false))
                         {
+                            if (value is AgentUserMessagePersisted { AgentId: "root" } persisted
+                                && persisted.Seq > 0
+                                && generateTitle
+                                && Session.ParentSessionId is null)
+                            {
+                                StartTitleGeneration();
+                            }
+
                             TrackSubAgent(value);
                             sink(value);
                         }
@@ -1050,8 +1516,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         finally
         {
             WorktreeActivity.Leave(worktreeKey, SessionId);
-            // The window belongs to the turn that is ending, whatever became of it: the next turn asks the store again.
-            CloseNamingWindow(SessionId);
             // Interject and this hand-back share the lock, so a message is either delivered by the loop or handed back.
             TaskCompletionSource? released = null;
             lock (gate)
@@ -1288,6 +1752,18 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         return built?.StopBackgroundChildren(parentSessionId, reason) ?? 0;
+    }
+
+    /// <summary>Cancels one running background job owned by this host tree (remote API #30).</summary>
+    internal BackgroundJobCancelOutcome CancelBackgroundJob(string rootSessionId, string jobId)
+    {
+        AgentHost? built;
+        lock (gate)
+        {
+            built = host;
+        }
+
+        return built?.CancelBackgroundJob(rootSessionId, jobId) ?? BackgroundJobCancelOutcome.Missing;
     }
 
     /// <summary>
@@ -1891,7 +2367,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     internal void TrackSubAgent(AgentEvent value)
     {
         // The router is optional (a composition without the worker runtime has none) and only the tool aliasing needs it: the
-        // child's session id and its naming window are this runtime's own bookkeeping and must work either way.
+        // child's session id is this runtime's own bookkeeping and must work either way.
         var router = services.ToolRouter;
         switch (value)
         {
@@ -2667,8 +3143,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 StableContext = StableContext,
                 ToolGuard = services.ToolGuard,
                 CompletionGate = services.CompletionGate,
-                // set_title: the tool exists in every host this runtime builds, so the tool segment stays byte-stable.
-                RenameSession = NameSessionAsync,
                 Options = new AgentOptions
                 {
                     DefaultModel = mainModel,
@@ -2974,14 +3448,24 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             ? snapshot.Decorate(original, out kindIndex)
             : scope.Definition;
         var selected = current.SelectTools(definition, scope.Depth);
+        var profile = PromptProfiles.Of(selected.Tools, selected.Scripted);
         var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted, toolCalls);
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
         var own = kindIndex.Text.Length == 0 ? definition : original;
-        var role = own is { Prompt.Length: > 0 } roleDefinition
+        var rolePrompt = own?.Prompt ?? string.Empty;
+        var contract = StableContext(WorkingDirectory, definition, profile);
+        if (contract is { Length: > 0 })
+        {
+            rolePrompt = rolePrompt.Length == 0 ? contract : rolePrompt + "\n\n" + contract;
+        }
+
+        var role = rolePrompt.Length > 0
             ? new PromptUsageRow(
                 PromptUsageKind.Role,
-                UsageSize.Of(roleDefinition.Prompt),
-                Label: ResourceInspectorStrings.PromptRoleLabel(roleDefinition.Name))
+                UsageSize.Of(rolePrompt),
+                Label: own is { Prompt.Length: > 0 } roleDefinition
+                    ? ResourceInspectorStrings.PromptRoleLabel(roleDefinition.Name)
+                    : ResourceInspectorStrings.PromptSource(PromptUsageKind.Role))
             : null;
         var root = scope.Depth == 0;
         // The routing/skill block is skipped for a root whose kind cannot call the skill tool, exactly as WithOrchestration skips
@@ -2989,17 +3473,22 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         var skillRows = root
             ? OrchestrationPrompt.CanLoadSkills(definition) ? Volatile.Read(ref orchestrationBreakdown) : null
             : kindIndex;
-        // The chat-rendering block now belongs to the root's role; report it with the system row so the resource table
-        // still accounts for its bytes.
+        // The chat-rendering block belongs to the root's role; report it with the system row so the resource table still
+        // accounts for its bytes. The system row also reflects the profile's system text (read-only uses its compact prompt).
         var layers = Volatile.Read(ref builtLayers);
-        if (scope.Depth == 0 && chatRendering.Length > 0)
+        if (layers is not null)
         {
-            layers = layers is null
-                ? new PromptLayers(chatRendering, null, null)
-                : layers with
-                {
-                    System = string.IsNullOrWhiteSpace(layers.System) ? chatRendering : layers.System + "\n\n" + chatRendering,
-                };
+            var system = PromptComposer.EffectiveSystem(layers.System, profile);
+            if (scope.Depth == 0 && chatRendering.Length > 0)
+            {
+                system = system.Length == 0 ? chatRendering : system + "\n\n" + chatRendering;
+            }
+
+            layers = layers with { System = system };
+        }
+        else if (scope.Depth == 0 && chatRendering.Length > 0)
+        {
+            layers = new PromptLayers(chatRendering, null, null);
         }
 
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
@@ -3384,32 +3873,47 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// the first turn that names it. Switching to another ACP provider replaces the channel; the runtime releases it, so its
     /// occupancy claim and its child go with it.
     /// </summary>
-    private AcpProvider AcpProviderFor(ConnectedProvider provider, AcpProviderConfig acp)
+    private AcpProvider AcpProviderFor(ConnectedProvider provider, AcpProviderConfig acp) =>
+        new(provider.Id, EnsureAcpChannel(provider, acp));
+
+    private AcpChannel EnsureAcpChannel(ConnectedProvider provider, AcpProviderConfig acp)
     {
-        if (acpChannel is null || !string.Equals(acpProviderId, provider.Id, StringComparison.Ordinal))
+        lock (gate)
         {
-            acpChannel?.Shutdown();
-            acpChannel = new AcpChannel(
-                new AcpSessionOptions
-                {
-                    Command = acp.Command,
-                    Arguments = acp.Arguments,
-                    Environment = acp.Environment,
-                    DataDirectory = acp.DataDirectory,
-                    AgentId = acp.AgentId,
-                    AgentVersion = acp.AgentVersion,
-                    ClientVersion = services.ClientVersion,
-                    SessionId = SessionId,
-                    ProviderId = provider.Id,
-                    WorkingDirectory = WorkingDirectory,
-                    Branch = Session.Branch,
-                },
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (acpChannel is null || !string.Equals(acpProviderId, provider.Id, StringComparison.Ordinal))
+            {
+                acpChannel?.Shutdown();
+                acpChannel = NewAcpChannel(provider, acp);
+                acpProviderId = provider.Id;
+            }
+
+            return acpChannel;
+        }
+    }
+
+    private AcpChannel NewAcpChannel(ConnectedProvider provider, AcpProviderConfig acp)
+    {
+        var options = new AcpSessionOptions
+        {
+            Command = acp.Command,
+            Arguments = acp.Arguments,
+            Environment = AcpEnvironment.Resolve(acp.Environment, provider.Id, services.AcpSecretResolver),
+            DataDirectory = acp.DataDirectory,
+            AgentId = acp.AgentId,
+            AgentVersion = acp.AgentVersion,
+            ClientVersion = services.ClientVersion,
+            SessionId = SessionId,
+            ProviderId = provider.Id,
+            WorkingDirectory = WorkingDirectory,
+            Branch = Session.Branch,
+        };
+        return services.AcpChannelFactory is { } factory
+            ? factory(options)
+            : new AcpChannel(
+                options,
                 services.ProviderSessions ?? services.Store as IProviderSessionStore,
                 AcpTranscriptSummaryAsync);
-            acpProviderId = provider.Id;
-        }
-
-        return new AcpProvider(provider.Id, acpChannel);
     }
 
     private const int AcpSummaryMessages = 24;
@@ -3563,6 +4067,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         AcpChannel? acpToRelease;
         TaskCompletionSource? released;
         CompactionOperation[] compactions;
+        CancellationTokenSource? titleCancel;
+        Task? titleWait;
         // A spawned child outlives the turn that started it, so dropping the host is not enough to end it: it is asked to
         // stop here, before the store and the tool router this runtime shares are released under it.
         if (CloseBackgroundChildren("the session is closing") > 0)
@@ -3596,6 +4102,32 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             acpToRelease = acpChannel;
             acpChannel = null;
             acpProviderId = null;
+            titleCancel = titleCancellation;
+            titleWait = titleTask;
+            titleCancellation = null;
+            titleTask = null;
+        }
+
+        if (titleCancel is not null)
+        {
+            titleCancel.Cancel();
+            if (titleWait is not null)
+            {
+                _ = titleWait.ContinueWith(
+                    static (task, state) =>
+                    {
+                        _ = task.Exception;
+                        ((CancellationTokenSource)state!).Dispose();
+                    },
+                    titleCancel,
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            else
+            {
+                titleCancel.Dispose();
+            }
         }
 
         released?.TrySetResult();
@@ -3717,10 +4249,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         {
             [TodoTool.Name] = ApprovalMode.Allow,
             [AskUserTool.Name] = ApprovalMode.Allow,
-
-            // Naming the session is the app's own tab label, not workspace state: it writes no file, moves no branch, and
-            // the model is asked to do it once, so a card here would be an interruption with nothing to decide.
-            [SetTitleTool.Name] = ApprovalMode.Allow,
 
             // Delivering a session message is what the user's own @ mention authorized: the approval card belongs to the
             // target's tools, which go through this session's policy like every other call of that turn (forge-core

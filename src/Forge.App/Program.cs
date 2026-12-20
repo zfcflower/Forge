@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Native;
 using Avalonia.X11;
 using Avalonia.Logging;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.App.Composition;
 using Forge.App.Logging;
 using Forge.App.Services;

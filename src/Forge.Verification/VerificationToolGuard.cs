@@ -20,7 +20,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
     {
         VerificationToolNames.VerifySpecs,
         VerificationToolNames.RequestContractChange,
-        "spawn_agent", "subagent", "todo", "ask_user", "skill", "set_title", "message_session",
+        "spawn_agent", "subagent", "todo", "ask_user", "skill", "message_session",
         "wait", "cancel", "models",
     };
 

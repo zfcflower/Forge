@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Core.Providers;
 

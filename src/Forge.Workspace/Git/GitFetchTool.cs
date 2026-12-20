@@ -18,7 +18,6 @@ internal sealed class GitFetchTool(GitCli git, GitToolSettings settings) : GitTo
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "remote");
 
         var remote = GitToolJson.String(arguments, "remote");
         var result = await Git.FetchAsync(

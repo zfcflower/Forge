@@ -65,6 +65,52 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
             Reasoning = other.Reasoning ?? Reasoning,
         };
     }
+
+    public bool Equals(ModelCapabilities? other) =>
+        other is not null
+        && Inputs == other.Inputs
+        && Reasoning == other.Reasoning
+        && StepsEqual(ReasoningSteps, other.ReasoningSteps);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Inputs);
+        hash.Add(Reasoning);
+        if (ReasoningSteps is not null)
+        {
+            hash.Add(ReasoningSteps.Count);
+            for (var index = 0; index < ReasoningSteps.Count; index++)
+            {
+                hash.Add(ReasoningSteps[index]);
+            }
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private static bool StepsEqual(IReadOnlyList<ThinkingEffort>? left, IReadOnlyList<ThinkingEffort>? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null || left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Count; index++)
+        {
+            if (left[index] != right[index])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 /// <summary>

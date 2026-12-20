@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Verification;
 

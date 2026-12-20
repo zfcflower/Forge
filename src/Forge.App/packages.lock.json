@@ -421,16 +421,13 @@
         "contentHash": "VIo1LtpoFvp5LlCDkTiQsKrjX+GMA7N37OEJoqHMhCOdIeNoi8uFocnwi8h3TklSySB3U4Y1+gThB00fJTnfGA=="
       },
       "forge.abstractions": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.Extensions.Logging": "[11.*, )",
-          "ZLogger": "[2.6.2, )"
-        }
+        "type": "Project"
       },
       "forge.acp": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )"
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )"
         }
       },
       "forge.approval": {
@@ -443,6 +440,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
@@ -456,13 +454,22 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "System.IO.Hashing": "[11.0.1, )"
+        }
+      },
+      "forge.logging": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Logging": "[11.*, )",
+          "ZLogger": "[2.6.2, )"
         }
       },
       "forge.mcp": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )"
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )"
         }
       },
       "forge.pluginruntime": {
@@ -470,6 +477,7 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "Forge.Approval": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Forge.Worker.Contracts": "[0.0.3, )",
           "Forge.WorkerHost": "[0.0.3, )"
         }
@@ -478,6 +486,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Forge.Script.Contracts": "[0.0.3, )",
           "Forge.Worker.Contracts": "[0.0.3, )",
           "Forge.WorkerHost": "[0.0.3, )"
@@ -489,7 +498,8 @@
       "forge.terminalhost": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )"
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )"
         }
       },
       "forge.verification": {
@@ -497,6 +507,7 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "Forge.IO": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Forge.Workspace": "[0.0.3, )"
         }
       },
@@ -507,6 +518,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Forge.Worker.Contracts": "[0.0.3, )"
         }
       },
@@ -515,6 +527,7 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "Forge.IO": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }

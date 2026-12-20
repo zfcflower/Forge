@@ -20,7 +20,6 @@ internal sealed class GitBranchTool(GitCli git) : GitToolBase(
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "operation", "name", "startPoint", "upstream", "force");
 
         var operation = GitToolJson.RequiredString(arguments, "operation");
         var directory = context.WorkingDirectory;

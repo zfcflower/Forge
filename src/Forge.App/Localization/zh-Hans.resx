@@ -1103,7 +1103,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo、set_title、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search）、会话/harness 工具和 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search）、会话/harness 工具和 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -1193,10 +1193,10 @@
     <value>无法写入 settings.json：{0}</value>
   </data>
   <data name="compaction.settings.summaryModel" feature="compaction" xml:space="preserve">
-    <value>压缩摘要模型</value>
+    <value>摘要模型</value>
   </data>
   <data name="compaction.settings.summaryModelHint" feature="compaction" xml:space="preserve">
-    <value>用于生成压缩摘要的模型。不设置则使用会话自身的模型。</value>
+    <value>用于生成压缩摘要和会话标题的模型。不设置则使用会话自身的模型。</value>
   </data>
   <data name="compaction.settings.summaryModelInherit" feature="compaction" xml:space="preserve">
     <value>使用会话模型</value>
@@ -3626,7 +3626,7 @@
     <value>审批库不可读，无法列出记录</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
-    <value>技能来自工作区的 .forge/skills、你添加的技能目录、~/.forge/skills 与 FORGE 自带的内置技能（只读）；同名时排在前面的来源生效。改动在下次重载提示词或新开会话时生效。</value>
+    <value>技能来自工作区的 .forge/skills、你添加的技能目录、~/.forge/skills 与 FORGE 自带的内置技能（只读）；同文件夹名时排在前面的来源生效。改动在下次重载提示词或新开会话时生效。</value>
   </data>
   <data name="settings.skills.empty" feature="instruments" xml:space="preserve">
     <value>没有发现技能</value>
@@ -4755,6 +4755,9 @@
   <data name="palette.source.sessions" feature="palette" xml:space="preserve">
     <value>会话</value>
   </data>
+  <data name="palette.source.history" feature="palette" xml:space="preserve">
+    <value>历史</value>
+  </data>
   <data name="palette.source.commands" feature="palette" xml:space="preserve">
     <value>命令</value>
   </data>
@@ -4769,6 +4772,9 @@
   </data>
   <data name="palette.placeholder.sessions" feature="palette" xml:space="preserve">
     <value>按标题、项目或分支搜索会话</value>
+  </data>
+  <data name="palette.placeholder.history" feature="palette" xml:space="preserve">
+    <value>搜索所有会话消息</value>
   </data>
   <data name="palette.placeholder.commands" feature="palette" xml:space="preserve">
     <value>输入命令名</value>
@@ -4787,6 +4793,12 @@
   </data>
   <data name="palette.empty.sessions" feature="palette" xml:space="preserve">
     <value>没有匹配的会话</value>
+  </data>
+  <data name="palette.empty.history" feature="palette" xml:space="preserve">
+    <value>没有匹配的消息</value>
+  </data>
+  <data name="palette.empty.historyQuery" feature="palette" xml:space="preserve">
+    <value>输入要搜索的文本</value>
   </data>
   <data name="palette.empty.commands" feature="palette" xml:space="preserve">
     <value>没有匹配的命令</value>
@@ -4811,6 +4823,9 @@
   </data>
   <data name="palette.notice.sessionsFailed" feature="palette" xml:space="preserve">
     <value>读取会话失败：{0}</value>
+  </data>
+  <data name="palette.notice.historyFailed" feature="palette" xml:space="preserve">
+    <value>搜索会话失败：{0}</value>
   </data>
   <data name="palette.status.searching" feature="palette" xml:space="preserve">
     <value>搜索中…</value>
@@ -5389,6 +5404,9 @@
   </data>
   <data name="project.archive" feature="project" xml:space="preserve">
     <value>归档</value>
+  </data>
+  <data name="project.forkSession" feature="project" xml:space="preserve">
+    <value>分叉对话</value>
   </data>
   <data name="project.reveal" feature="project" xml:space="preserve">
     <value>在资源管理器中打开</value>
@@ -6055,7 +6073,106 @@
     <value>{0}：{1}</value>
   </data>
   <data name="providers.acp.loginHint" feature="provider" xml:space="preserve">
-    <value>请先在 agent 自己那边登录（claude-acp：在终端运行 `claude` 登录），然后重新测试。FORGE 不读取也不保存它的凭据。</value>
+    <value>请使用 agent 提供的登录方式完成登录，然后重新测试。FORGE 会把环境变量凭据保存在加密的凭据存储中。</value>
+  </data>
+  <data name="providers.acp.signIn" feature="provider" xml:space="preserve">
+    <value>登录</value>
+  </data>
+  <data name="providers.acp.signingIn" feature="provider" xml:space="preserve">
+    <value>正在登录 {0}…</value>
+  </data>
+  <data name="providers.acp.runInTerminal" feature="provider" xml:space="preserve">
+    <value>在终端运行</value>
+  </data>
+  <data name="providers.acp.terminalStarted" feature="provider" xml:space="preserve">
+    <value>已为 {0} 打开登录终端；结束后会自动重新探测。</value>
+  </data>
+  <data name="providers.acp.terminalCommand" feature="provider" xml:space="preserve">
+    <value>请在终端中运行此登录命令：{0}</value>
+  </data>
+  <data name="providers.acp.terminalEnvironment" feature="provider" xml:space="preserve">
+    <value>请为登录命令设置这些环境变量：{0}</value>
+  </data>
+  <data name="providers.acp.saveCredentials" feature="provider" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="providers.acp.savingCredentials" feature="provider" xml:space="preserve">
+    <value>正在保存 {0} 的凭据…</value>
+  </data>
+  <data name="providers.acp.authValueRequired" feature="provider" xml:space="preserve">
+    <value>请输入 {0} 的值。</value>
+  </data>
+  <data name="providers.acp.confirmUnverified" feature="provider" xml:space="preserve">
+    <value>确认安装未校验版本（无 SHA-256）</value>
+  </data>
+  <data name="providers.acp.confirmUnverifiedHint" feature="provider" xml:space="preserve">
+    <value>{0} 没有 SHA-256 校验值；再次点击按钮以安装未校验版本。</value>
+  </data>
+  <data name="providers.acp.searchPlaceholder" feature="provider" xml:space="preserve">
+    <value>搜索 agent</value>
+  </data>
+  <data name="providers.acp.noMatches" feature="provider" xml:space="preserve">
+    <value>没有匹配搜索的 agent。</value>
+  </data>
+  <data name="providers.acp.distBinary" feature="provider" xml:space="preserve">
+    <value>二进制</value>
+  </data>
+  <data name="providers.acp.distNpx" feature="provider" xml:space="preserve">
+    <value>npx</value>
+  </data>
+  <data name="providers.acp.distUvx" feature="provider" xml:space="preserve">
+    <value>uvx</value>
+  </data>
+  <data name="providers.acp.distNoSha" feature="provider" xml:space="preserve">
+    <value>无 SHA-256（需要确认）</value>
+  </data>
+  <data name="providers.acp.distRunnerMissing" feature="provider" xml:space="preserve">
+    <value>PATH 中找不到 {0}</value>
+  </data>
+  <data name="providers.acp.distUnsupported" feature="provider" xml:space="preserve">
+    <value>不支持的归档格式</value>
+  </data>
+  <data name="providers.acp.distNoTarget" feature="provider" xml:space="preserve">
+    <value>当前平台没有可用目标</value>
+  </data>
+  <data name="providers.acp.distNone" feature="provider" xml:space="preserve">
+    <value>不可用</value>
+  </data>
+  <data name="providers.acp.versionUnknown" feature="provider" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="providers.acp.addAnother" feature="provider" xml:space="preserve">
+    <value>添加另一个</value>
+  </data>
+  <data name="providers.acp.addingAnother" feature="provider" xml:space="preserve">
+    <value>正在添加另一个 {0}…</value>
+  </data>
+  <data name="providers.acp.addedAnotherProbing" feature="provider" xml:space="preserve">
+    <value>已添加另一个 {0} {1}；正在探测模型…</value>
+  </data>
+  <data name="providers.acp.updateAll" feature="provider" xml:space="preserve">
+    <value>全部更新</value>
+  </data>
+  <data name="providers.acp.updating" feature="provider" xml:space="preserve">
+    <value>正在将 {0} 更新到 {1}…</value>
+  </data>
+  <data name="providers.acp.updateAllDone" feature="provider" xml:space="preserve">
+    <value>已更新 {0} 个 agent。</value>
+  </data>
+  <data name="providers.acp.updateAllSkipped" feature="provider" xml:space="preserve">
+    <value>已更新 {0} 个 agent；已跳过需要确认的未校验条目：{1}。</value>
+  </data>
+  <data name="providers.acp.updateAllFailed" feature="provider" xml:space="preserve">
+    <value>全部更新失败：{0}</value>
+  </data>
+  <data name="providers.acp.detected" feature="provider" xml:space="preserve">
+    <value>已检测到：{0}</value>
+  </data>
+  <data name="providers.acp.useLocal" feature="provider" xml:space="preserve">
+    <value>使用本地命令</value>
+  </data>
+  <data name="providers.acp.usingLocal" feature="provider" xml:space="preserve">
+    <value>正在使用本地 {0}…</value>
   </data>
   <data name="providers.acp.addByCommand" feature="provider" xml:space="preserve">
     <value>手动添加命令</value>
@@ -8582,7 +8699,7 @@
     <value>已加入</value>
   </data>
   <data name="skills.add.taken" feature="skills" xml:space="preserve">
-    <value>与 {0} 同名（不会加入）</value>
+    <value>与 {0} 同文件夹名（不会加入）</value>
   </data>
   <data name="skills.add.cancel" feature="skills" xml:space="preserve">
     <value>取消</value>

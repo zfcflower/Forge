@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.IO;
 using Forge.Workspace;
 

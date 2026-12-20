@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -24,13 +25,34 @@ public enum PlanApprovalState
 /// </summary>
 public static class PlanApproval
 {
-    private const char FieldSeparator = '\u001F';
+    private const string FieldSeparator = "\u001F";
+    private static readonly byte[] NewlineByte = [(byte)'\n'];
 
     /// <summary>The SHA-256 of the plan summary text (UTF-8), upper-case hex.</summary>
     public static string TextHash(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        var byteCount = Encoding.UTF8.GetByteCount(text);
+        if (byteCount <= 512)
+        {
+            Span<byte> buffer = stackalloc byte[byteCount];
+            Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
+            SHA256.TryHashData(buffer, hash, out _);
+            return Convert.ToHexString(hash);
+        }
+
+        var rented = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            var written = Encoding.UTF8.GetBytes(text.AsSpan(), rented);
+            SHA256.TryHashData(rented.AsSpan(0, written), hash, out _);
+            return Convert.ToHexString(hash);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     /// <summary>
@@ -47,12 +69,49 @@ public static class PlanApproval
         {
             if (item.GroupId is not null)
             {
-                keys.Add(string.Concat(item.GroupId, FieldSeparator.ToString(), item.Id, FieldSeparator.ToString(), item.Title));
+                keys.Add(string.Concat(item.GroupId, FieldSeparator, item.Id, FieldSeparator, item.Title));
             }
         }
 
         keys.Sort(StringComparer.Ordinal);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', keys))));
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[]? rented = null;
+        try
+        {
+            for (var index = 0; index < keys.Count; index++)
+            {
+                if (index > 0)
+                {
+                    hasher.AppendData(NewlineByte);
+                }
+
+                var key = keys[index];
+                var byteCount = Encoding.UTF8.GetByteCount(key);
+                if (rented is null || rented.Length < byteCount)
+                {
+                    if (rented is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                    }
+
+                    rented = ArrayPool<byte>.Shared.Rent(byteCount);
+                }
+
+                var written = Encoding.UTF8.GetBytes(key.AsSpan(), rented);
+                hasher.AppendData(rented.AsSpan(0, written));
+            }
+
+            hasher.TryGetHashAndReset(hash, out _);
+            return Convert.ToHexString(hash);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
     }
 
     /// <summary>

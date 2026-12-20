@@ -16,7 +16,7 @@ public static class ToolExposure
         StringComparer.Ordinal,
         [
             // The harness loop writes calls to these pointers and handles directly; they must never be hidden behind a script.
-            "run_code", "session_read", "session_search", "wait", "cancel", "set_title",
+            "run_code", "session_read", "session_search", "wait", "cancel",
             // Root/user conversation and delegation tools (OpenCode: codemode: false).
             "todo", "ask_user", "skill", "spawn_agent", "subagent", "message_session",
             // Forge-specific direct contracts.
@@ -141,8 +141,7 @@ public static class ToolExposure
     /// Session-layer permission rules appended after the agent's own rules (OpenCode's permission layering: agent
     /// permissions first, session permissions last). Harness pointers stay reachable whatever a policy says; the
     /// root keeps its conversation and delegation tools; children lose root-only tools; a caller that cannot delegate
-    /// loses the subagent action (hiding both spawn_agent and subagent). Naming is not forced onto every agent: only
-    /// a root session that already holds <c>set_title</c> through its policy (the default main agent) may call it.
+    /// loses the subagent action (hiding both spawn_agent and subagent).
     /// </summary>
     public static ToolPermissionRule[] SessionRules(bool canSpawn, bool isRoot)
     {
@@ -173,7 +172,6 @@ public static class ToolExposure
             rules.Add(Deny("message_session"));
             rules.Add(Deny("ask_user"));
             rules.Add(Deny("git_commit"));
-            rules.Add(Deny("set_title"));
         }
 
         if (canSpawn)

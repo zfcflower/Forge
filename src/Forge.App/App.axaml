@@ -288,23 +288,40 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <!-- The bubble caps its height at the thinking block's 240 and scrolls inside instead: a pasted stack of logs is one
-             message, and letting it grow without limit pushes the round it opened a screen or more away from its reply. The
-             scroll belongs to this bubble alone - the card ignores a press on a scroll bar and the follower ignores a wheel
-             inside a nested viewer, so neither the selection nor "follow the reply" is disturbed. -->
-        <views:SelectableCard Classes="user-bubble"
-                              views:SelectableCard.FillsWrappedWidth="True"
-                              IsVisible="{Binding HasText}">
-          <ScrollViewer MaxHeight="240"
-                        HorizontalScrollBarVisibility="Disabled"
-                        VerticalScrollBarVisibility="Auto">
-            <views:SelectableBlock Text="{Binding Text}"
-                                   TextWrapping="Wrap"
-                                   Foreground="{DynamicResource TextPrimaryBrush}" />
-          </ScrollViewer>
-        </views:SelectableCard>
-        <!-- Hover actions under the bubble, matching OpenCode's prompt footer: Copy, Fork from here and Undo / Revert to here. -->
-        <views:UserMessageActions Classes="user-actions" IsVisible="{Binding HasActions}" />
+        <!-- The bubble and its hover footer share one hover surface: the transparent wrapper hit-tests the gap and the
+             action strip, so moving from the bubble onto a button keeps the footer open until the pointer leaves the
+             whole block. -->
+        <Grid Classes="user-message-body"
+              HorizontalAlignment="Left"
+              Background="Transparent"
+              RowDefinitions="Auto,Auto">
+          <!-- The bubble caps its height at the thinking block's 240 and scrolls inside instead: a pasted stack of logs is one
+               message, and letting it grow without limit pushes the round it opened a screen or more away from its reply. The
+               scroll belongs to this bubble alone - the card ignores a press on a scroll bar and the follower ignores a wheel
+               inside a nested viewer, so neither the selection nor "follow the reply" is disturbed. -->
+          <views:SelectableCard Grid.Row="0"
+                                Classes="user-bubble"
+                                HorizontalAlignment="Stretch"
+                                views:SelectableCard.FillsWrappedWidth="True"
+                                IsVisible="{Binding HasText}">
+            <ScrollViewer MaxHeight="240"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+              <views:SelectableBlock Text="{Binding Text}"
+                                     TextWrapping="Wrap"
+                                     Foreground="{DynamicResource TextPrimaryBrush}" />
+            </ScrollViewer>
+          </views:SelectableCard>
+          <!-- Hover actions under the bubble, matching OpenCode's prompt footer: Copy, Fork from here and Undo / Revert to here.
+               They sit at the bubble's trailing edge, clear of the guide line running down the left column, and the footer's
+               own rail segment keeps that line continuous from the bubble's bottom edge to the process block below. -->
+          <Grid Grid.Row="1" IsVisible="{Binding HasActions}">
+            <Border Classes="rail" />
+            <views:UserMessageActions Classes="user-actions"
+                                      HorizontalAlignment="Right"
+                                      Margin="17,2,0,0" />
+          </Grid>
+        </Grid>
         <!-- The row itself is hidden when there is no mark: a visible-but-empty child would still claim the stack's 2px
              spacing, and that gap is exactly what would break the rail between the bubble and the process block. -->
         <StackPanel Orientation="Horizontal"

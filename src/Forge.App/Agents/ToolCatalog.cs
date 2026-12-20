@@ -34,7 +34,6 @@ internal static class ToolCatalog
         (SessionReadTool.Name, ToolGroups.Retrieval),
         (TodoTool.Name, ToolGroups.Session),
         (AskUser, ToolGroups.Session),
-        (SetTitleTool.Name, ToolGroups.Session),
         (SpawnAgentTool.Name, ToolGroups.Agents),
         (SubAgentControlTool.Name, ToolGroups.Agents),
         (Forge.Abstractions.SessionReplies.ToolName, ToolGroups.Session),

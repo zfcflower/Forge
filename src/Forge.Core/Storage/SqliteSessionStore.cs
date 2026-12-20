@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Microsoft.Data.Sqlite;
 
 namespace Forge.Core.Storage;
@@ -16,7 +16,7 @@ namespace Forge.Core.Storage;
 /// The same file is the session catalog: project/worktree bindings, parent links, archive state and
 /// activity are columns of the <c>sessions</c> row, so there is no second place to keep in sync.
 /// </summary>
-public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog, ISessionLifecycleStore, ISessionHistoryStore, ISessionSearchStore, ISubAgentStateStore, IProviderSessionStore, IBackgroundJobStore, ISessionUsageStore, ISessionInboxStore, ISessionRevertStore, IRemoteDeviceStore, IMediaBlobStore, INotificationFeedStore, ITypedFormStore, IAsyncDisposable, IDisposable
 {
     private const int WriterBatchLimit = 128;
     private const int WriterQueueCapacity = 4096;
@@ -27,13 +27,15 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         "id, workspace_path, title, created_at, project_id, worktree_path, branch, parent_session_id, agent_kind, task, status, " +
         "last_active_at, deleted_at, fork_of_branch, fork_base_sha, " +
         "COALESCE(lineage_root_id, id), origin_kind, prefix_fingerprint, automation_id, automation_run_id, " +
-        "title_source, model, model_provider, model_effort, working_directory";
+        "title_source, model, model_provider, model_effort, working_directory, " +
+        "unread, archived_at, fork_session_id, fork_boundary_seq";
 
     /// <summary>Columns a new session row is written with; <c>occupancy_key</c> is still recorded for directory matching.</summary>
     private const string InsertColumns =
         "id, workspace_path, title, created_at, project_id, worktree_path, branch, parent_session_id, agent_kind, task, status, " +
         "last_active_at, last_active_ticks, occupancy_key, fork_of_branch, fork_base_sha, " +
-        "lineage_root_id, origin_kind, automation_id, automation_run_id, child_driver, model, model_provider, model_effort, working_directory";
+        "lineage_root_id, origin_kind, automation_id, automation_run_id, child_driver, model, model_provider, model_effort, working_directory, " +
+        "fork_session_id, fork_boundary_seq";
 
     /// <summary>Name of the savepoint each occupancy-changing / lifecycle write runs under inside a writer batch.</summary>
     private const string OperationSavepoint = "forge_op";
@@ -213,16 +215,36 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentNullException.ThrowIfNull(title);
         // The reader refuses a source it does not know, so a wrong value written here would make the session unreadable for
-        // good. Only the two replaceable sources are accepted; a person's name goes through RenameAsync, which stamps "user".
-        if (source is not (SessionTitleSource.Derived or SessionTitleSource.Agent))
+        // good. Only the generated-time source is accepted; a person's name goes through RenameAsync, which stamps "user".
+        if (source != SessionTitleSource.Agent)
         {
             throw new ArgumentException(
-                $"'{source}' is not a title source this write may set: pass '{SessionTitleSource.Derived}' or '{SessionTitleSource.Agent}', "
+                $"'{source}' is not a title source this write may set: pass '{SessionTitleSource.Agent}', "
                 + "or use RenameAsync for a name a person typed.",
                 nameof(source));
         }
 
         return EnqueueAsync(new TryTitleOp(title, source, sessionId, ct), ct);
+    }
+
+    public Task<bool> TryRegenerateTitleAsync(
+        string sessionId,
+        string title,
+        string expectedTitle,
+        string? expectedSource,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentNullException.ThrowIfNull(title);
+        ArgumentNullException.ThrowIfNull(expectedTitle);
+        if (expectedSource is not null and not SessionTitleSource.User and not SessionTitleSource.Agent)
+        {
+            throw new ArgumentException($"'{expectedSource}' is not a title source this store writes.", nameof(expectedSource));
+        }
+
+        return EnqueueAsync(
+            new TryRegenerateTitleOp(title, sessionId, expectedTitle, expectedSource, ct),
+            ct);
     }
 
     public Task TouchAsync(string sessionId, DateTimeOffset at, CancellationToken ct)
@@ -292,7 +314,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
         await using var command = StorageDb.Command(
             connection,
-            "SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM messages WHERE session_id = $id AND seq >= $from AND seq <= $to ORDER BY seq");
+            "SELECT seq, content_json, usage_json, at, model_key, injected_tokens, message_id FROM messages WHERE session_id = $id AND seq >= $from AND seq <= $to ORDER BY seq");
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$from", fromSeq);
         command.Parameters.AddWithValue("$to", toSeq ?? long.MaxValue);
@@ -329,8 +351,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         await using (var command = StorageDb.Command(
                          connection,
                          """
-                         SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM (
-                             SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM messages
+                         SELECT seq, content_json, usage_json, at, model_key, injected_tokens, message_id FROM (
+                             SELECT seq, content_json, usage_json, at, model_key, injected_tokens, message_id FROM messages
                              WHERE session_id = $id AND seq < $before ORDER BY seq DESC LIMIT $limit)
                          ORDER BY seq
                          """))
@@ -390,7 +412,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         await using (var command = StorageDb.Command(
                          connection,
                          """
-                         SELECT seq, content_json, usage_json, at, model_key, injected_tokens FROM messages
+                         SELECT seq, content_json, usage_json, at, model_key, injected_tokens, message_id FROM messages
                          WHERE session_id = $id AND seq < $boundary AND seq >= COALESCE((
                              SELECT MAX(seq) FROM messages
                              WHERE session_id = $id AND seq < $boundary
@@ -466,7 +488,8 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             row);
         var modelKey = reader.IsDBNull(4) ? null : reader.GetString(4);
         var injectedTokens = reader.IsDBNull(5) ? 0 : reader.GetInt32(5);
-        return new StoredMessage(seq, message, usage, at, modelKey, injectedTokens);
+        var messageId = reader.IsDBNull(6) ? SessionMessageIds.ForMessage(seq) : reader.GetString(6);
+        return new StoredMessage(seq, message, usage, at, modelKey, injectedTokens) { MessageId = messageId };
     }
 
     public async Task<long> LastSeqAsync(string sessionId, CancellationToken ct)
@@ -762,7 +785,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
 
     private static string? ParseTitleSource(string? value, string databasePath, string row) => value switch
     {
-        null or SessionTitleSource.Derived or SessionTitleSource.Agent or SessionTitleSource.User => value,
+        null or SessionTitleSource.Agent or SessionTitleSource.User => value,
         _ => throw StorageDb.Malformed(databasePath, "title_source", row, $"'{value}' is not a title source this build writes", null),
     };
 
@@ -854,6 +877,12 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
                 row),
             Model = ReadModel(reader, _databasePath, row),
             WorkingDirectory = StorageDb.ReadOptionalText(reader, 24, "working_directory", _databasePath, row),
+            Unread = !reader.IsDBNull(25) && reader.GetInt64(25) != 0,
+            ArchivedAt = StorageDb.ReadOptionalText(reader, 26, "archived_at", _databasePath, row) is { } archivedAt
+                ? StorageDb.ParseCanonicalTimestamp(archivedAt, "archived_at", _databasePath, row)
+                : null,
+            ForkSessionId = StorageDb.ReadOptionalText(reader, 27, "fork_session_id", _databasePath, row),
+            ForkBoundarySeq = reader.IsDBNull(28) ? null : reader.GetInt64(28),
         };
     }
 
@@ -1057,11 +1086,12 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at)
-            VALUES ($id, $seq, $role, $content, $usage, $model, $injected, $at)
+            INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at, message_id)
+            VALUES ($id, $seq, $role, $content, $usage, $model, $injected, $at, $messageId)
             """;
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$seq", seq);
+        command.Parameters.AddWithValue("$messageId", "msg_" + Guid.NewGuid().ToString("N"));
         command.Parameters.AddWithValue("$role", MessageJson.RoleName(message.Role));
         command.Parameters.AddWithValue("$content", MessageJson.Serialize(message));
         command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(usage) ?? DBNull.Value);

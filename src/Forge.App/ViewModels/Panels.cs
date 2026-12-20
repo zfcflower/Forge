@@ -2654,7 +2654,9 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
         {
             var id = sessionId;
             var items = await BackgroundRead.RunAsync(token => store.ListAsync(id, token), ct).ConfigureAwait(true);
-            var groups = await BackgroundRead.RunAsync(token => store.ListGroupsAsync(id, token), ct).ConfigureAwait(true);
+            IReadOnlyList<TodoGroup> groups = store is ITodoGroupStore groupStore
+                ? await BackgroundRead.RunAsync(token => groupStore.ListGroupsAsync(id, token), ct).ConfigureAwait(true)
+                : [];
             if (disposed)
             {
                 return;
@@ -4153,9 +4155,9 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 plan = await BackgroundRead
                     .RunAsync(token => seam.Todos.ListAsync(sessionId, token), ct)
                     .ConfigureAwait(true);
-                groups = await BackgroundRead
-                    .RunAsync(token => seam.Todos.ListGroupsAsync(sessionId, token), ct)
-                    .ConfigureAwait(true);
+                groups = seam.Todos is ITodoGroupStore groupStore
+                    ? await BackgroundRead.RunAsync(token => groupStore.ListGroupsAsync(sessionId, token), ct).ConfigureAwait(true)
+                    : [];
                 verdicts = await BackgroundRead
                     .RunAsync(token => store.GetStepVerdictsAsync(sessionId, token), ct)
                     .ConfigureAwait(true);

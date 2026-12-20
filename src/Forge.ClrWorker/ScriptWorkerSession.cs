@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Plugin.Sdk;
 using Forge.Scripting;
 using Forge.ScriptRuntime;

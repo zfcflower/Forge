@@ -1,4 +1,4 @@
-﻿namespace Forge.Abstractions;
+namespace Forge.Abstractions;
 
 // Automations: scheduled and event-driven runs. Semantics live in the forge-core / forge-app SPECs; these are the
 // contracts between Core (engine, stores, quota) and App (runners, UI).

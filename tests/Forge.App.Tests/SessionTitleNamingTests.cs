@@ -1,9 +1,13 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
+using Forge.Acp;
+using Forge.Acp.Protocol;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
+using Forge.Core.Agents;
+using Forge.Core.Providers;
 using Forge.Core.Storage;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -11,16 +15,15 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The session's name, end to end: a real store, a real runtime and one scripted model. The first message writes the
-/// placeholder title before the model is asked anything, <c>set_title</c> replaces it with the model's own words, and the
-/// name is settled with the turn that starts from that message: a person's name, the model's own, and a later turn of a
-/// session reopened from history all come back "kept", which is what stops the model from trying again.
+/// The session's generated name, end to end: a real store, a real runtime and scripted main/summary providers. The first
+/// persisted user message starts a background title request on the configured summary model; the title is written only
+/// while the session is still unnamed, and a person's rename always wins.
 /// </summary>
 public sealed class SessionTitleNamingTests : IDisposable
 {
     private const string FirstMessage = "修复登录跳转：src/Auth/Login.cs 里的重定向写错了";
-    private const string DerivedTitle = "修复登录跳转 里的重定向写错了";
-    private const string AgentTitle = "修复登录跳转";
+    private const string SessionModelId = "test-model";
+    private const string SummaryModelId = "summary-model";
     private const string CreationDefault = "会话 11-21 14:00";
 
     private readonly string directory = TempDirectories.Create("forge-title-");
@@ -32,407 +35,740 @@ public sealed class SessionTitleNamingTests : IDisposable
     }
 
     [Fact]
-    public async Task First_message_names_the_session_and_the_model_replaces_the_placeholder()
+    public async Task First_message_generates_a_title_with_the_summary_model()
     {
         Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script("set_title", """{"title":"修复登录跳转"}"""), new Script());
-        var named = new List<string>();
-        runtime.TitleNamed += (sessionId, title, source) => named.Add(sessionId + ":" + source + ":" + title);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("修复登录跳转");
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
 
-        await RunTurnAsync(runtime);
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
 
-        // Two writes, in this order: the placeholder the host derived, then the model's name over it.
-        Assert.Equal([$"{runtime.SessionId}:derived:{DerivedTitle}", $"{runtime.SessionId}:agent:{AgentTitle}"], named);
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "修复登录跳转", SessionTitleSource.Agent), result);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
         Assert.NotNull(row);
-        Assert.Equal(AgentTitle, row.Title);
+        Assert.Equal("修复登录跳转", row.Title);
         Assert.Equal(SessionTitleSource.Agent, row.TitleSource);
+
+        var mainRequest = Assert.Single(main.Requests);
+        Assert.Equal(new ModelSettings(SessionModelId), mainRequest.Model);
+        Assert.DoesNotContain(mainRequest.Tools, static tool => tool.Name == "set_title");
+
+        var titleRequest = Assert.Single(title.Requests);
+        Assert.Equal(new ModelSettings(SummaryModelId), titleRequest.Model);
+        Assert.Empty(titleRequest.Tools);
+        Assert.Contains("You name conversations", titleRequest.SystemPrompt, StringComparison.Ordinal);
+        var message = Assert.Single(titleRequest.Messages);
+        Assert.Equal(MessageRole.User, message.Role);
+        var text = Assert.IsType<TextBlock>(Assert.Single(message.Content)).Text;
+        Assert.Contains($"<message>\n{FirstMessage}\n</message>", text, StringComparison.Ordinal);
+        Assert.Contains("Reply with only the title.", text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_name_a_person_typed_is_kept_and_the_model_is_told_so()
+    public async Task Title_generation_does_not_hold_the_turn()
     {
         Directory.CreateDirectory(directory);
-        var (store, runtime, provider) = await Session(new Script("set_title", """{"title":"修复登录跳转"}"""), new Script());
-        var renamed = await ((ISessionCatalog)store).RenameAsync(runtime.SessionId, "我的叫法", CancellationToken.None);
-        Assert.True(renamed);
+        var ct = TestContext.Current.CancellationToken;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var main = new TextProvider("done");
+        var title = new TextProvider("后台标题", release: release.Task);
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await title.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.False(named.Task.IsCompleted);
+        var before = await store.GetSessionAsync(runtime.SessionId, ct);
+        Assert.NotNull(before);
+        Assert.Equal(CreationDefault, before.Title);
+        Assert.Null(before.TitleSource);
+
+        release.SetResult();
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "后台标题", SessionTitleSource.Agent), result);
+        var after = await store.GetSessionAsync(runtime.SessionId, ct);
+        Assert.NotNull(after);
+        Assert.Equal("后台标题", after.Title);
+    }
+
+    [Fact]
+    public async Task A_manual_rename_is_kept_and_an_in_flight_title_cannot_replace_it()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var main = new TextProvider("done");
+        var title = new TextProvider("修复登录跳转", release: release.Task);
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
         var named = new List<string>();
-        runtime.TitleNamed += (sessionId, title, source) => named.Add(sessionId + ":" + source + ":" + title);
+        runtime.TitleNamed += (sessionId, value, source) => named.Add(sessionId + ":" + source + ":" + value);
+        var catalog = (ISessionCatalog)store;
 
-        var events = await RunTurnAsync(runtime);
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+        await title.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.True(await catalog.RenameAsync(runtime.SessionId, "我的叫法", ct));
+        release.SetResult();
+        await WaitForTitleAttemptAsync(runtime, ct);
 
-        // Nothing was named: no placeholder over a person's title, and the model's own attempt was refused.
         Assert.Empty(named);
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
         Assert.NotNull(row);
         Assert.Equal("我的叫法", row.Title);
         Assert.Equal(SessionTitleSource.User, row.TitleSource);
-
-        // The refusal reached the model as this turn's tool result, which is what keeps it from asking again.
-        var results = events.OfType<AgentToolFinished>().Select(finished => finished.Result.Text).ToList();
-        Assert.Contains("Chat title kept: this chat's name is already settled.", results);
-        Assert.Equal(2, provider.Requests);
-    }
-
-    [Fact]
-    public async Task A_session_gets_one_naming_turn_and_a_refusal_after_it()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, provider) = await Session(
-            new Script(),
-            new Script("set_title", """{"title":"修复登录跳转"}"""),
-            new Script());
-        using var http = new HttpClient();
-        _ = Tab(store, runtime, http);
-
-        // The first turn carries the line that asks for a name, and this model lets that one go by.
-        await RunTurnAsync(runtime);
-        Assert.Contains("Session title: this chat is still unnamed", Suffix(provider.Captured[0]), StringComparison.Ordinal);
-        var afterFirst = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(afterFirst);
-        Assert.Equal(DerivedTitle, afterFirst.Title);
-
-        // The second turn brings neither the line nor a writable title: the model's own name is refused and the placeholder stays.
-        var events = await RunTurnAsync(runtime, "再帮我看看这个重定向");
-        Assert.DoesNotContain("Session title", Suffix(provider.Captured[1]), StringComparison.Ordinal);
-        var afterSecond = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(afterSecond);
-        Assert.Equal(DerivedTitle, afterSecond.Title);
-        Assert.Equal(SessionTitleSource.Derived, afterSecond.TitleSource);
-        Assert.Contains(
-            "Chat title kept: this chat's name is already settled.",
-            events.OfType<AgentToolFinished>().Select(finished => finished.Result.Text));
-    }
-
-    [Fact]
-    public async Task A_reopened_session_keeps_the_name_it_settled_on()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script());
-        using var http = new HttpClient();
-        _ = Tab(store, runtime, http);
-        await RunTurnAsync(runtime);
-
-        // The window is a fact of the store, not of the view that opened it: a session reopened from history already holds a
-        // message, so the turn it comes back on brings no reminder and cannot rename it either.
-        var stored = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(stored);
-        var provider = new ScriptedProvider(new Script("set_title", """{"title":"重开后的新名字"}"""), new Script());
-        var reopened = Runtime(store, stored, provider);
-        using var reopenedHttp = new HttpClient();
-        _ = Tab(store, reopened, reopenedHttp);
-
-        var events = await RunTurnAsync(reopened, "关掉又打开的会话");
-
-        Assert.DoesNotContain("Session title", Suffix(provider.Captured[0]), StringComparison.Ordinal);
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
+        Assert.False(await catalog.TryTitleAsync(runtime.SessionId, "生成的名字", SessionTitleSource.Agent, ct));
+        row = await store.GetSessionAsync(runtime.SessionId, ct);
         Assert.NotNull(row);
-        Assert.Equal(DerivedTitle, row.Title);
-        Assert.Equal(SessionTitleSource.Derived, row.TitleSource);
-        Assert.Contains(
-            "Chat title kept: this chat's name is already settled.",
-            events.OfType<AgentToolFinished>().Select(finished => finished.Result.Text));
+        Assert.Equal("我的叫法", row.Title);
+        Assert.Equal(SessionTitleSource.User, row.TitleSource);
     }
 
     [Fact]
-    public async Task A_first_turn_that_wrote_nothing_leaves_the_naming_window_open()
+    public async Task A_failed_title_request_leaves_the_title_alone_and_the_next_turn_retries_from_the_first_message()
     {
         Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script("set_title", """{"title":"修复登录跳转"}"""), new Script());
+        var ct = TestContext.Current.CancellationToken;
+        var attempts = 0;
+        var main = new SessionModelProvider("done", _ => Interlocked.Increment(ref attempts) == 1
+            ? new SequenceStep(Error: new ProviderException("title unavailable", retryable: true))
+            : new SequenceStep(Reply: "重试后的标题"));
+        var unusedTitle = new TextProvider("unused");
+        var (store, runtime) = await SessionAsync(main, unusedTitle, summary: static _ => null);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
 
-        // Cancelled before its user message reached the store: the session has not started, so its next turn is still its
-        // first one and the model's name lands there.
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+        await WaitForTitleAttemptAsync(runtime, ct);
+
+        var failed = await store.GetSessionAsync(runtime.SessionId, ct);
+        Assert.NotNull(failed);
+        Assert.Equal(CreationDefault, failed.Title);
+        Assert.Null(failed.TitleSource);
+        Assert.Single(main.TitleRequests);
+
+        await runtime.RunTurnAsync("第二条消息", [], static _ => { }, ct);
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "重试后的标题", SessionTitleSource.Agent), result);
+        Assert.Equal(2, main.TitleRequests.Count);
+        var retriedText = MessageText(Assert.Single(main.TitleRequests[1].Messages));
+        Assert.Contains(FirstMessage, retriedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("第二条消息", retriedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_summary_model_falls_back_to_the_session_model()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var summary = new TextProvider("unused", failure: new ProviderException("summary unavailable", retryable: true));
+        var main = new SessionModelProvider("done", static _ => new SequenceStep(Reply: "会话模型标题"));
+        var (store, runtime) = await SessionAsync(main, summary);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "会话模型标题", SessionTitleSource.Agent), result);
+        Assert.Single(summary.Requests);
+        Assert.Single(main.TitleRequests);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
+        Assert.NotNull(row);
+        Assert.Equal("会话模型标题", row.Title);
+    }
+
+    [Fact]
+    public async Task A_summary_model_resolver_failure_falls_back_to_the_session_model()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new SessionModelProvider("done", static _ => new SequenceStep(Reply: "回退标题"));
+        var unusedTitle = new TextProvider("unused");
+        var (store, runtime) = await SessionAsync(
+            main,
+            unusedTitle,
+            summary: static _ => throw new InvalidOperationException("bad summary setting"));
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "回退标题", SessionTitleSource.Agent), result);
+        Assert.Single(main.TitleRequests);
+        Assert.Empty(unusedTitle.Requests);
+    }
+
+    [Fact]
+    public async Task A_cancelled_turn_that_never_persisted_its_message_does_not_start_a_title_request()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("修复登录跳转");
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => runtime.RunTurnAsync(FirstMessage, [], _ => { }, new CancellationToken(canceled: true)));
-        Assert.Equal(0, await ((ISessionStore)store).LastSeqAsync(runtime.SessionId, CancellationToken.None));
+            () => runtime.RunTurnAsync(FirstMessage, [], static _ => { }, new CancellationToken(canceled: true)));
+        Assert.Equal(0, await ((ISessionStore)store).LastSeqAsync(runtime.SessionId, ct));
+        Assert.Empty(title.Requests);
 
-        await RunTurnAsync(runtime);
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "修复登录跳转", SessionTitleSource.Agent), result);
+    }
 
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
+    [Fact]
+    public async Task A_generated_title_records_its_request_usage()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var mainUsage = new TokenUsage(11, 2);
+        var titleUsage = new TokenUsage(17, 5, CacheReadTokens: 3);
+        var main = new TextProvider("done", usage: mainUsage);
+        var title = new TextProvider("修复登录跳转", usage: titleUsage);
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+        var liveUsage = new TaskCompletionSource<TokenUsage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleUsageRecorded += (_, usage) => liveUsage.TrySetResult(usage);
+
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+
+        await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        // The hidden call is charged to the session's usage, not the root loop's turn counters.
+        Assert.Equal(mainUsage, runtime.ReadRootCounters().Usage);
+        Assert.Equal(titleUsage, await liveUsage.Task.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        var recorded = Assert.Single(await ((ISessionUsageStore)store).ListAsync(runtime.SessionId, ct));
+        Assert.Equal(SessionUsageSource.Title, recorded.Source);
+        Assert.Equal(titleUsage, recorded.Usage);
+        Assert.Equal(SummaryModelId, recorded.Model);
+    }
+
+    [Fact]
+    public async Task A_title_request_sends_at_most_the_first_input_budget()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("长输入标题");
+        var (_, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+        var longMessage = "开头 " + new string('x', 4_000) + "TAIL_MARKER";
+
+        await runtime.RunTurnAsync(longMessage, [], static _ => { }, ct);
+
+        await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var text = MessageText(Assert.Single(Assert.Single(title.Requests).Messages));
+        const string open = "<message>\n";
+        const string close = "\n</message>";
+        var start = text.IndexOf(open, StringComparison.Ordinal) + open.Length;
+        var end = text.IndexOf(close, StringComparison.Ordinal);
+        Assert.True(end > start, "the title request frames the first message");
+        var input = text[start..end];
+        Assert.Equal(SessionTitleGenerator.MaxFirstMessageLength, input.Length);
+        Assert.StartsWith("开头 ", input, StringComparison.Ordinal);
+        Assert.DoesNotContain("TAIL_MARKER", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_runtime_without_a_summary_model_resolver_never_starts_title_generation()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var main = new TextProvider("done", release: release.Task);
+        var title = new TextProvider("unused");
+        var store = TempDirectories.Sessions(directory);
+        var created = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, CreationDefault), ct);
+        var runtime = new SessionRuntime(
+            new AgentRuntimeServices(
+                ProviderFactory: model => model.Model == SummaryModelId ? title : main,
+                RunCode: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings(SessionModelId)),
+            created);
+        using var disposed = runtime;
+        var turn = runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+
+        try
+        {
+            await main.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Null(runtime.PendingTitleTask);
+            Assert.Single(main.Requests);
+            Assert.Empty(title.Requests);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await turn.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+
+        Assert.Null(runtime.CurrentTitleSource);
+        Assert.Single(main.Requests);
+        Assert.Empty(title.Requests);
+    }
+
+    [Fact]
+    public async Task A_generated_title_keeps_its_first_line_while_the_label_cuts_it_to_one_tab_label()
+    {
+        const string FirstLine = "目前会话的命名出现了大段文本变成命名的情况；且没有约束到只有首轮才能命名";
+        const string Label = "目前会话的命名出现了大段文本变成命名的情况";
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("  \n  目前会话的命名出现了大段文本变成命名的情况；且没有约束到只有首轮才能命名  \nSecond line");
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, FirstLine, SessionTitleSource.Agent), result);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
         Assert.NotNull(row);
-        Assert.Equal(AgentTitle, row.Title);
-        Assert.Equal(SessionTitleSource.Agent, row.TitleSource);
+        Assert.Equal(FirstLine, row.Title);
+        Assert.Equal(Label, SessionTitles.Name(row.Title));
     }
 
     [Fact]
-    public async Task The_root_naming_line_rides_two_requests_and_children_are_never_nudged()
+    public async Task A_root_agent_session_also_generates_its_title()
     {
         Directory.CreateDirectory(directory);
-        var (store, runtime, provider) = await Session(
-            new Script("set_title", """{"title":""}"""),
-            new Script("set_title", """{"title":""}"""),
-            new Script());
-        using var http = new HttpClient();
-        _ = Tab(store, runtime, http);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("修复登录跳转");
+        var (store, runtime) = await SessionAsync(main, title, agentKind: "Worker");
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
 
-        await RunTurnAsync(runtime);
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
 
-        // Three requests in one turn (the two nameless set_title calls write nothing): the line stops after the second, so an
-        // ignoring model costs a fixed amount.
-        Assert.Contains("Session title", Suffix(provider.Captured[0]), StringComparison.Ordinal);
-        Assert.Contains("Session title", Suffix(provider.Captured[1]), StringComparison.Ordinal);
-        Assert.DoesNotContain("Session title", Suffix(provider.Captured[2]), StringComparison.Ordinal);
-
-        // A model-spawned child has no naming window and therefore no naming line, on its first run or later.
-        runtime.TrackSubAgent(new AgentSubAgentStarted(
-            "root", "worker-1", "Worker", "task", "child-model", "child-session", DateTimeOffset.UnixEpoch, FirstTurn: true));
-        Assert.False(runtime.CanNameSession("child-session"));
-        Assert.Null(runtime.DynamicContext("worker-1"));
-        runtime.TrackSubAgent(new AgentSubAgentFinished("worker-1", SubAgentStatus.Completed, TokenUsage.Empty, TimeSpan.FromSeconds(1), Error: null, DateTimeOffset.UnixEpoch));
-        Assert.False(runtime.CanNameSession("child-session"));
-        Assert.Null(runtime.DynamicContext("worker-1"));
-    }
-
-    [Fact]
-    public async Task A_model_spawned_child_is_not_offered_set_title_and_never_spends_a_turn_naming_itself()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, provider) = await Session(new Script());
-        using var http = new HttpClient();
-        _ = Tab(store, runtime, http);
-
-        var outcome = await runtime.SpawnChildAsync("Worker", "看看登录跳转", _ => { }, CancellationToken.None);
-
-        Assert.False(outcome.IsError, outcome.Text);
-        var sent = Assert.Single(provider.Sent);
-        Assert.DoesNotContain(sent.Tools, static tool => tool.Name == "set_title");
-        Assert.DoesNotContain("Session title", Suffix(sent.Messages), StringComparison.Ordinal);
-        // The child is still persisted with the harness-derived title; it did not need a model call to get one.
-        var row = await store.GetSessionAsync(outcome.ChildSessionId, CancellationToken.None);
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "修复登录跳转", SessionTitleSource.Agent), result);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
         Assert.NotNull(row);
-        Assert.StartsWith("Worker: ", row.Title, StringComparison.Ordinal);
-        Assert.Null(row.TitleSource);
+        Assert.Equal("修复登录跳转", row.Title);
     }
 
     [Fact]
-    public async Task A_long_name_from_the_model_is_cut_to_one_tab_label()
+    public async Task The_orchestration_directive_is_stripped_from_the_title_input()
     {
         Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(
-            new Script("set_title", """{"title":"目前会话的命名出现了大段文本变成命名的情况；且没有约束到只有首轮才能命名"}"""),
-            new Script());
-
-        var events = await RunTurnAsync(runtime);
-
-        // The model answered with a sentence; the session keeps its first clause, and the model is told exactly what the tab
-        // now shows rather than the sentence it asked for.
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(row);
-        Assert.Equal("目前会话的命名出现了大段文本变成命名的情况", row.Title);
-        Assert.Equal(SessionTitleSource.Agent, row.TitleSource);
-        Assert.Contains(
-            "Chat title set to \"目前会话的命名出现了大段文本变成命名的情况\".",
-            events.OfType<AgentToolFinished>().Select(finished => finished.Result.Text));
-    }
-
-    [Fact]
-    public async Task A_first_message_that_is_a_paragraph_derives_only_its_first_clause()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script());
-
-        await RunTurnAsync(runtime, "目前会话的命名出现了大段文本变成命名的情况；且没有约束到只有首轮才能命名");
-
-        // The placeholder is a label, not the opening of the request: a long first message keeps its first clause and drops
-        // the rest, so a tab never reads as a paragraph.
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(row);
-        Assert.Equal("目前会话的命名出现了大段文本变成命名的情况", row.Title);
-        Assert.Equal(SessionTitleSource.Derived, row.TitleSource);
-    }
-
-    [Fact]
-    public async Task An_automation_turn_cannot_be_named_by_its_model()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script("set_title", """{"title":"Nightly triage"}"""), new Script());
-
-        await runtime.RunTurnAsync(FirstMessage, [], _ => { }, CancellationToken.None, deriveTitle: false);
-
-        // The automation named this session when it created it, so its turn never opens the window - the name stays.
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(row);
-        Assert.Equal(CreationDefault, row.Title);
-        Assert.Null(row.TitleSource);
-    }
-
-    [Fact]
-    public async Task A_direct_orchestration_message_is_named_after_the_request_not_the_directive()
-    {
-        Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session(new Script());
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("修复登录跳转");
+        var (_, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
         var message = OrchestrationDirective.Apply(OrchestrationChoice.Direct, FirstMessage);
 
-        await runtime.RunTurnAsync(message, [], _ => { }, CancellationToken.None);
+        await runtime.RunTurnAsync(message, [], static _ => { }, ct);
+        await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
-        // The composer wraps the request in an instruction block; the label has to read as the person's own words.
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
-        Assert.NotNull(row);
-        Assert.Equal(DerivedTitle, row.Title);
-        Assert.Equal(SessionTitleSource.Derived, row.TitleSource);
+        var text = MessageText(Assert.Single(Assert.Single(title.Requests).Messages));
+        Assert.Contains($"<message>\n{FirstMessage}\n</message>", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("<orchestration>", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_skill_invocation_titles_from_its_arguments_not_the_command()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("修复登录跳转");
+        var (_, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
+        var skill = new SkillInvocation("review", "full skill body", FirstMessage, "/review " + FirstMessage);
+
+        await runtime.RunTurnAsync(skill.DisplayText, [], static _ => { }, ct, skill: skill);
+        await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        var text = MessageText(Assert.Single(Assert.Single(title.Requests).Messages));
+        Assert.Contains($"<message>\n{FirstMessage}\n</message>", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("/review", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("full skill body", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_named_session_syncs_its_cached_source_and_stops_starting_title_tasks()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var main = new TextProvider("done");
+        var title = new TextProvider("不应出现");
+        var (store, runtime) = await SessionAsync(main, title);
+        using var disposed = runtime;
+        Assert.True(await ((ISessionCatalog)store).RenameAsync(runtime.SessionId, "外部改名", ct));
+
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
+        await WaitForTitleAttemptAsync(runtime, ct);
+
+        Assert.Empty(title.Requests);
+        Assert.Equal(SessionTitleSource.User, runtime.CurrentTitleSource);
+        await runtime.RunTurnAsync("第二条消息", [], static _ => { }, ct);
+        await WaitForTitleAttemptAsync(runtime, ct);
+        Assert.Empty(title.Requests);
     }
 
     [Fact]
     public async Task A_store_write_refuses_a_source_the_reader_would_not_understand()
     {
         Directory.CreateDirectory(directory);
-        var (store, runtime, _) = await Session();
+        var ct = TestContext.Current.CancellationToken;
+        var (store, runtime) = await SessionAsync(new TextProvider("done"), new TextProvider("unused"));
+        using var disposed = runtime;
+        var catalog = (ISessionCatalog)store;
 
-        // "user" is the dialog's own path and a typo would leave this session unreadable for good, so the write refuses both
-        // before it reaches SQL - and the row is untouched afterwards.
         await Assert.ThrowsAsync<ArgumentException>(
-            () => ((ISessionCatalog)store).TryTitleAsync(runtime.SessionId, "名字", SessionTitleSource.User, CancellationToken.None));
+            () => catalog.TryTitleAsync(runtime.SessionId, "名字", SessionTitleSource.User, ct));
         await Assert.ThrowsAsync<ArgumentException>(
-            () => ((ISessionCatalog)store).TryTitleAsync(runtime.SessionId, "名字", "derivedd", CancellationToken.None));
+            () => catalog.TryTitleAsync(runtime.SessionId, "名字", "derived", ct));
 
-        var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
         Assert.NotNull(row);
         Assert.Equal(CreationDefault, row.Title);
         Assert.Null(row.TitleSource);
     }
 
     [Fact]
-    public void The_set_title_definition_is_neutral_and_only_the_unnamed_tail_asks_for_a_name()
+    public async Task Disposing_the_runtime_cancels_a_blocked_title_request()
     {
-        var definition = new Forge.Core.Agents.SetTitleTool((_, _, _) => ValueTask.FromResult<string?>(null)).Definition;
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var main = new TextProvider("done");
+        var title = new TextProvider("不应写入", release: release.Task);
+        var (store, runtime) = await SessionAsync(main, title);
+        var named = new List<string>();
+        runtime.TitleNamed += (sessionId, value, source) => named.Add(sessionId + ":" + source + ":" + value);
 
-        // The definition rides every request of every session, named ones included: a call to action here made the model try
-        // to rename a session whose name was already settled (the host answers "kept", the model should not have asked).
-        Assert.DoesNotContain("turn 1", definition.Description, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("3–6", definition.Description, StringComparison.Ordinal);
-        Assert.DoesNotContain("3-6", definition.Description, StringComparison.Ordinal);
-        Assert.DoesNotContain("do not retry", definition.Description, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("3–6", definition.InputSchemaJson, StringComparison.Ordinal);
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await title.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        runtime.Dispose();
 
-        // The cue and the wording guidance live in the dynamic tail line, which only an unnamed session's requests carry.
-        var nudge = SessionTitles.Nudge(null);
-        Assert.Contains("Session title: this chat is still unnamed", nudge, StringComparison.Ordinal);
-        Assert.Contains("3-6 word name", nudge, StringComparison.Ordinal);
-        Assert.Contains("describing the outcome", nudge, StringComparison.Ordinal);
+        await title.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Empty(named);
+        var row = await store.GetSessionAsync(runtime.SessionId, ct);
+        Assert.NotNull(row);
+        Assert.Equal(CreationDefault, row.Title);
+        Assert.Null(row.TitleSource);
     }
 
     [Fact]
-    public async Task The_title_tool_names_the_callers_own_session_and_lets_the_host_decide_whether_it_may()
+    public void The_title_cleaner_keeps_the_first_line_and_cuts_on_a_code_point_boundary()
     {
-        var written = new List<(string SessionId, string Title)>();
-        var tool = new Forge.Core.Agents.SetTitleTool((sessionId, title, _) =>
+        Assert.Equal("first", SessionTitleGenerator.Clean("\r\n  first \r\nsecond"));
+        Assert.Null(SessionTitleGenerator.Clean(" \n\t "));
+        Assert.Equal(new string('a', 100), SessionTitleGenerator.Clean(new string('a', 100)));
+        Assert.Equal(new string('a', 97) + "...", SessionTitleGenerator.Clean(new string('a', 120)));
+        Assert.Equal(new string('a', 96) + "...", SessionTitleGenerator.Clean(new string('a', 96) + "😀tail"));
+    }
+
+    [Fact]
+    public void The_label_normalizer_keeps_a_colon_and_never_splits_a_surrogate_pair()
+    {
+        Assert.Equal("Bug: login redirect loop", SessionTitles.Name("Bug: login redirect loop in auth"));
+        Assert.Equal(new string('a', 23), SessionTitles.Name(new string('a', 23) + "😀tail"));
+    }
+
+    [Fact]
+    public async Task A_v31_database_clears_legacy_derived_sources_and_keeps_other_title_sources()
+    {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        string derivedId;
+        string agentId;
+        string userId;
+        string unnamedId;
+        await using (var store = new SqliteSessionStore(directory))
         {
-            written.Add((sessionId, title));
-            return ValueTask.FromResult<string?>(null);
-        });
+            derivedId = (await store.CreateAsync(new SessionCreate(directory, "derived placeholder"), ct)).Id;
+            agentId = (await store.CreateAsync(new SessionCreate(directory, "generated title"), ct)).Id;
+            userId = (await store.CreateAsync(new SessionCreate(directory, "my title"), ct)).Id;
+            unnamedId = (await store.CreateAsync(new SessionCreate(directory, CreationDefault), ct)).Id;
+        }
 
-        // A sub-agent holds the tool too, and its context names its own session: the seam reads the caller's id, never the
-        // host's root - the host refuses the write itself with "kept" (its naming window is the session's).
-        var result = await tool.InvokeAsync(
-            new ToolCall("c1", "set_title", """{"title":"子 Agent 的名字"}"""),
-            new ToolContext("child-session", "wd", AgentDepth: 1),
-            CancellationToken.None);
+        SqliteConnection.ClearAllPools();
+        await using (var connection = new SqliteConnection($"Data Source={Path.Combine(directory, "forge.db")}"))
+        {
+            await connection.OpenAsync(ct);
+            await using var update = connection.CreateCommand();
+            update.CommandText = """
+                UPDATE sessions SET title_source = 'derived' WHERE id = $derived;
+                UPDATE sessions SET title_source = 'agent' WHERE id = $agent;
+                UPDATE sessions SET title_source = 'user' WHERE id = $user;
+                PRAGMA user_version = 31;
+                """;
+            update.Parameters.AddWithValue("$derived", derivedId);
+            update.Parameters.AddWithValue("$agent", agentId);
+            update.Parameters.AddWithValue("$user", userId);
+            await update.ExecuteNonQueryAsync(ct);
+        }
 
-        Assert.False(result.IsError);
-        Assert.Equal("Chat title kept: this chat's name is already settled.", result.Text);
-        Assert.Equal([("child-session", "子 Agent 的名字")], written);
+        SqliteConnection.ClearAllPools();
+        await using var upgraded = new SqliteSessionStore(directory);
+        var derived = await upgraded.GetSessionAsync(derivedId, ct);
+        var agent = await upgraded.GetSessionAsync(agentId, ct);
+        var user = await upgraded.GetSessionAsync(userId, ct);
+        var unnamed = await upgraded.GetSessionAsync(unnamedId, ct);
+        Assert.NotNull(derived);
+        Assert.Equal("derived placeholder", derived.Title);
+        Assert.Null(derived.TitleSource);
+        Assert.NotNull(agent);
+        Assert.Equal(SessionTitleSource.Agent, agent.TitleSource);
+        Assert.NotNull(user);
+        Assert.Equal(SessionTitleSource.User, user.TitleSource);
+        Assert.NotNull(unnamed);
+        Assert.Null(unnamed.TitleSource);
     }
 
-    /// <summary>A session whose stored row still carries the creation default, the way the "+" button leaves it.</summary>
-    private async Task<(SqliteSessionStore Store, SessionRuntime Runtime, ScriptedProvider Provider)> Session(params Script[] scripts)
+    [Fact]
+    public async Task An_acp_summary_model_generates_the_title_through_a_temporary_acp_session()
     {
+        Directory.CreateDirectory(directory);
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new ProviderCatalogFixture();
+        var catalog = fixture.Create(
+            "http",
+            new FixtureProvider("http", "HTTP", ["http-model"]),
+            new FixtureProvider(
+                "acp",
+                "ACP",
+                ["acp-model"],
+                Protocol: ProviderProtocol.Acp,
+                Acp: new AcpProviderConfig("fake-agent", [], new Dictionary<string, string?>(), null, null, null)));
         var store = TempDirectories.Sessions(directory);
-        var created = await ((ISessionCatalog)store).CreateAsync(
-            new SessionCreate(directory, CreationDefault),
-            CancellationToken.None);
-        Assert.Null(created.TitleSource);
-
-        var provider = new ScriptedProvider(scripts);
-        return (store, Runtime(store, created, provider), provider);
-    }
-
-    private SessionRuntime Runtime(SqliteSessionStore store, SessionInfo session, IChatProvider provider) =>
-        new(
+        var created = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, CreationDefault), ct);
+        var mainUsage = new TokenUsage(5, 1);
+        var main = new TextProvider("done", usage: mainUsage);
+        await using var agent = new FakeAcpAgent();
+        var runtime = new SessionRuntime(
             new AgentRuntimeServices(
-                ProviderFactory: _ => provider,
+                ProviderFactory: _ => main,
                 RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
-                Model: new ModelSettings("test-model")),
-            session);
+                Model: new ModelSettings(SessionModelId))
+            {
+                SummaryModel = _ => new ModelSettings("acp-model", ProviderId: "acp"),
+                Providers = () => catalog,
+                AcpChannelFactory = options => new AcpChannel(
+                    options,
+                    store,
+                    transcriptSummary: null,
+                    connect: (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token)),
+            },
+            created);
+        using var disposed = runtime;
+        var named = new TaskCompletionSource<(string SessionId, string Title, string Source)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.TitleNamed += (sessionId, value, source) => named.TrySetResult((sessionId, value, source));
 
-    /// <summary>The tab that installs this session's per-request suffix (budget and naming lines) on the runtime.</summary>
-    private SessionWorkspaceViewModel Tab(ISessionStore store, SessionRuntime runtime, HttpClient http) =>
-        new(
-            runtime.Session,
-            runtime,
-            checkpoints: null,
-            store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
+        await runtime.RunTurnAsync(FirstMessage, [], static _ => { }, ct);
 
-    private static async Task<List<AgentEvent>> RunTurnAsync(SessionRuntime runtime, string text = FirstMessage)
-    {
-        var events = new List<AgentEvent>();
-        await runtime.RunTurnAsync(text, events.Add, CancellationToken.None);
-        Assert.Contains(events, e => e is AgentTurnCompleted);
-        return events;
+        var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal((runtime.SessionId, "delegated work done", SessionTitleSource.Agent), result);
+        Assert.Equal(mainUsage, runtime.ReadRootCounters().Usage);
+        var mainRequest = Assert.Single(main.Requests);
+        Assert.Equal(new ModelSettings(SessionModelId), mainRequest.Model);
+        var recorded = Assert.Single(await ((ISessionUsageStore)store).ListAsync(runtime.SessionId, ct));
+        Assert.Equal(SessionUsageSource.Title, recorded.Source);
+        Assert.Equal(new TokenUsage(120, 10, 40), recorded.Usage);
+        Assert.Equal("acp", recorded.ProviderId);
+        Assert.Equal("acp-model", recorded.Model);
     }
 
-    /// <summary>The trailing dynamic suffix of a request - the last user message, which is where the naming line rides.</summary>
-    private static string Suffix(IReadOnlyList<ChatMessage> messages) =>
-        messages[^1].Content.OfType<TextBlock>().Aggregate(string.Empty, (text, block) => text + block.Text);
-
-    /// <summary>Every tool result the request carries, which is where the model reads set_title's own answer.</summary>
-    private static string Results(IReadOnlyList<ChatMessage> messages) =>
-        string.Join(
-            '\n',
-            messages
-                .SelectMany(message => message.Content)
-                .OfType<ToolResultBlock>()
-                .SelectMany(result => result.Blocks)
-                .OfType<TextBlock>()
-                .Select(block => block.Text));
-
-    private sealed record Script(string? CallName = null, string? ArgumentsJson = null);
-
-    /// <summary>Answers one script entry per request: a tool call, or the end of the turn.</summary>
-    private sealed class ScriptedProvider(params Script[] scripts) : IChatProvider
+    private async Task<(SqliteSessionStore Store, SessionRuntime Runtime)> SessionAsync(
+        IChatProvider main,
+        IChatProvider title,
+        Func<ModelSettings, ModelSettings?>? summary = null,
+        string? agentKind = null)
     {
-        private int calls;
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var created = await ((ISessionCatalog)store).CreateAsync(
+            new SessionCreate(directory, CreationDefault) { AgentKind = agentKind },
+            ct);
+        Assert.Null(created.TitleSource);
+        var runtime = new SessionRuntime(
+            new AgentRuntimeServices(
+                ProviderFactory: model => model.Model == SummaryModelId ? title : main,
+                RunCode: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings(SessionModelId))
+            {
+                SummaryModel = summary ?? (_ => new ModelSettings(SummaryModelId)),
+            },
+            created);
+        return (store, runtime);
+    }
+
+    private static string MessageText(ChatMessage message) =>
+        string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text));
+
+    private static async Task WaitForTitleAttemptAsync(SessionRuntime runtime, CancellationToken ct)
+    {
+        if (runtime.PendingTitleTask is { } task)
+        {
+            await task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+    }
+
+    private sealed record SequenceStep(string? Reply = null, Exception? Error = null);
+
+    /// <summary>Answers one scripted reply or failure per request.</summary>
+    private sealed class TextProvider(
+        string reply,
+        Task? release = null,
+        Exception? failure = null,
+        TokenUsage? usage = null) : IChatProvider
+    {
+        private readonly Lock requestsLock = new();
+        private readonly List<ChatRequest> requests = [];
 
         public string Id => "scripted";
 
-        public int Requests => calls;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public List<IReadOnlyList<ChatMessage>> Captured { get; } = [];
+        public TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public List<ChatRequest> Sent { get; } = [];
+        public IReadOnlyList<ChatRequest> Requests
+        {
+            get
+            {
+                lock (requestsLock)
+                {
+                    return [.. requests];
+                }
+            }
+        }
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
-            await Task.CompletedTask;
-
-            Captured.Add([.. request.Messages]);
-            Sent.Add(request);
-            var script = scripts[calls];
-            var index = ++calls;
-            if (script.CallName is { } name)
+            lock (requestsLock)
             {
-                yield return new MessageCompleted(
-                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"c{index}", name, script.ArgumentsJson ?? "{}")]),
-                    TokenUsage.Empty,
-                    StopReason.ToolUse);
+                requests.Add(request);
             }
-            else
+
+            Entered.TrySetResult();
+            if (release is not null)
             {
-                yield return new MessageCompleted(ChatMessage.Assistant("done"), TokenUsage.Empty, StopReason.EndTurn);
+                try
+                {
+                    await release.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    Canceled.TrySetResult();
+                    throw;
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+            if (failure is not null)
+            {
+                throw failure;
+            }
+
+            yield return new TextDelta(reply);
+            yield return new MessageCompleted(ChatMessage.Assistant(reply), usage ?? TokenUsage.Empty, StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>Answers main turns and title requests separately in one scripted session-model provider.</summary>
+    private sealed class SessionModelProvider(string mainReply, Func<ChatRequest, SequenceStep> titleStep) : IChatProvider
+    {
+        private readonly Lock requestsLock = new();
+        private readonly List<ChatRequest> requests = [];
+
+        public string Id => "scripted";
+
+        public IReadOnlyList<ChatRequest> TitleRequests
+        {
+            get
+            {
+                lock (requestsLock)
+                {
+                    return [.. requests.Where(IsTitleRequest)];
+                }
             }
         }
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            lock (requestsLock)
+            {
+                requests.Add(request);
+            }
+
+            await Task.CompletedTask;
+            ct.ThrowIfCancellationRequested();
+            var step = IsTitleRequest(request) ? titleStep(request) : new SequenceStep(Reply: mainReply);
+            if (step.Error is not null)
+            {
+                throw step.Error;
+            }
+
+            var reply = step.Reply!;
+            yield return new TextDelta(reply);
+            yield return new MessageCompleted(ChatMessage.Assistant(reply), TokenUsage.Empty, StopReason.EndTurn);
+        }
+
+        private static bool IsTitleRequest(ChatRequest request) =>
+            request.SystemPrompt.Contains("You name conversations", StringComparison.Ordinal);
     }
 }
 
 /// <summary>
-/// The automation path through the view, which is where the decision is really made: an automation turn must neither write a
-/// placeholder over the automation's own name nor tell the model the session is unnamed. Only a turn driven through
-/// <see cref="SessionWorkspaceViewModel.RunAutomationTurnAsync"/> exercises `automationTurn`, the flag both halves read.
+/// The automation path through the view: an automation turn must not start a title request or rename the session the
+/// automation named.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SessionTitleAutomationTurnTests : IDisposable
@@ -449,7 +785,7 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
     }
 
     [Fact]
-    public Task An_automation_turn_neither_renames_the_session_nor_asks_the_model_to() => SharedUi.RunAsync(async () =>
+    public Task An_automation_turn_neither_renames_the_session_nor_starts_title_generation() => SharedUi.RunAsync(async () =>
     {
         Directory.CreateDirectory(directory);
         var store = TempDirectories.Sessions(directory);
@@ -462,7 +798,10 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
-                Model: new ModelSettings("test-model")),
+                Model: new ModelSettings("test-model"))
+            {
+                SummaryModel = _ => new ModelSettings("summary-model"),
+            },
             created);
         using var http = new HttpClient();
         var view = new SessionWorkspaceViewModel(
@@ -478,30 +817,75 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
 
         Assert.Equal(MailboxStatus.Completed, result.Status);
         Assert.Empty(named);
+        Assert.Null(runtime.PendingTitleTask);
         var row = await store.GetSessionAsync(runtime.SessionId, CancellationToken.None);
         Assert.NotNull(row);
         Assert.Equal(CreationDefault, row.Title);
         Assert.Null(row.TitleSource);
-
-        // The naming line rides the last user message: the automation turn must not carry it, or the model would rename a
-        // session the automation named.
-        var sent = Assert.Single(provider.Captured);
-        Assert.DoesNotContain("Session title", sent[^1].Content.OfType<TextBlock>().Aggregate(string.Empty, (text, b) => text + b.Text), StringComparison.Ordinal);
+        var request = Assert.Single(provider.Requests);
+        Assert.DoesNotContain("You name conversations", request.SystemPrompt, StringComparison.Ordinal);
     });
 
-    /// <summary>Answers every request by ending the turn - the model never calls a tool here.</summary>
+    [Fact]
+    public Task The_unread_mark_changes_only_the_tab_label_not_the_stored_title_source() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(directory);
+        var store = TempDirectories.Sessions(directory);
+        var created = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, CreationDefault), CancellationToken.None);
+        using var runtime = new SessionRuntime(
+            new AgentRuntimeServices(
+                ProviderFactory: _ => new EndTurnProvider(),
+                RunCode: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model"))
+            {
+                SummaryModel = _ => new ModelSettings("summary-model"),
+            },
+            created);
+        using var http = new HttpClient();
+        using var view = new SessionWorkspaceViewModel(
+            created,
+            runtime,
+            checkpoints: null,
+            store,
+            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
+        var titleChanges = 0;
+        var tabTitleChanges = 0;
+        view.TitleChanged += (_, _) => titleChanges++;
+        view.TabTitleChanged += (_, _) => tabTitleChanges++;
+
+        view.HasUnread = true;
+        view.HasUnread = false;
+
+        Assert.Equal(0, titleChanges);
+        Assert.Equal(2, tabTitleChanges);
+        Assert.Equal(CreationDefault, view.Info.Title);
+        Assert.Null(view.Info.TitleSource);
+        Assert.Null(runtime.CurrentTitleSource);
+
+        view.Rename("新标题", SessionTitleSource.Agent);
+
+        Assert.Equal(1, titleChanges);
+        Assert.Equal(SessionTitleSource.Agent, view.Info.TitleSource);
+        Assert.Equal(SessionTitleSource.Agent, runtime.CurrentTitleSource);
+        Assert.Equal("新标题", runtime.CurrentTitle);
+    });
+
+    /// <summary>Answers every request by ending the turn, recording what the model was sent.</summary>
     private sealed class EndTurnProvider : IChatProvider
     {
         public string Id => "end-turn";
 
-        public List<IReadOnlyList<ChatMessage>> Captured { get; } = [];
+        public List<ChatRequest> Requests { get; } = [];
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
-            Captured.Add([.. request.Messages]);
+            Requests.Add(request);
             yield return new MessageCompleted(ChatMessage.Assistant("done"), TokenUsage.Empty, StopReason.EndTurn);
         }
     }

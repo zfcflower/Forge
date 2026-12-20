@@ -12,16 +12,20 @@ public static class ContentPlaceholders
     public static string ImagePlaceholder(ImageBlock image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        var label = string.IsNullOrWhiteSpace(image.Name) ? image.MediaType : image.Name;
-        return string.Concat("[image: ", label, ", ", Kilobytes(image.Data), " KB]");
+        return FormatPlaceholder("image", image.Name, image.MediaType, image.Data);
     }
 
     /// <summary><c>[file: report.pdf, 123 KB]</c>, or the media type when the file has no name.</summary>
     public static string FilePlaceholder(FileBlock file)
     {
         ArgumentNullException.ThrowIfNull(file);
-        var label = string.IsNullOrWhiteSpace(file.Name) ? file.MediaType : file.Name;
-        return string.Concat("[file: ", label, ", ", Kilobytes(file.Data), " KB]");
+        return FormatPlaceholder("file", file.Name, file.MediaType, file.Data);
+    }
+
+    private static string FormatPlaceholder(string kind, string? name, string mediaType, string data)
+    {
+        var label = string.IsNullOrWhiteSpace(name) ? mediaType : name;
+        return string.Concat("[", kind, ": ", label, ", ", Kilobytes(data), " KB]");
     }
 
     /// <summary>Decoded byte count of a base64 string, from its length and padding alone (nothing is decoded).</summary>

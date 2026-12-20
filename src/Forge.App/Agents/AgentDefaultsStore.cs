@@ -20,7 +20,7 @@ internal static class AgentIds
     public const string Plan = "plan";
     public const string Reviewer = "reviewer";
 
-    /// <summary>The hidden compaction agent id whose explicit <c>agents.compaction</c> entry picks the summary model.</summary>
+    /// <summary>The hidden id whose explicit <c>agents.compaction</c> entry picks the summary model (compaction and session titles).</summary>
     public const string Compaction = "compaction";
 
     /// <summary>The root agent and the four built-in kinds, in the order the settings page lists them; user agents follow.</summary>
@@ -277,9 +277,9 @@ internal sealed class AgentDefaultsStore
     }
 
     /// <summary>
-    /// The model the hidden <c>compaction</c> agent uses, from an explicit <c>agents.compaction</c> entry only: unlike
+    /// The summary model used by compaction and session titles, from an explicit <c>agents.compaction</c> entry only: unlike
     /// <see cref="Resolve"/> it never inherits the Worker's entry. Null when there is no usable explicit entry or its
-    /// provider is unavailable, which makes compaction fall back to the session's model.
+    /// provider is unavailable, which makes the caller fall back to the session's model.
     /// </summary>
     public ModelSettings? ResolveCompaction(ProviderCatalog catalog)
     {

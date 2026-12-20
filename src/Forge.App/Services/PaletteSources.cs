@@ -1,3 +1,4 @@
+using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.Editor.Lsp;
 using Forge.IO;
@@ -159,6 +160,38 @@ internal static class PaletteSources
                 Detail = session.DetailText,
                 Badge = session.IsArchived ? PaletteStrings.PaletteBadgeArchived : string.Empty,
                 SessionId = session.Id,
+            };
+        }
+
+        return items;
+    }
+
+    /// <summary>
+    /// Full-text history hits (#32): one row per matched session, its title and the first matched snippet; activating the
+    /// row opens the session. Archived sessions keep the archived badge, matching the Sessions source.
+    /// </summary>
+    public static IReadOnlyList<PaletteItem> History(SessionSearchResult result, int limit)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (limit <= 0 || result.Results is not { Count: > 0 } hits)
+        {
+            return [];
+        }
+
+        var count = Math.Min(hits.Count, limit);
+        var items = new PaletteItem[count];
+        for (var index = 0; index < count; index++)
+        {
+            var hit = hits[index];
+            var detail = hit.Matches.Count > 0 ? hit.Matches[0].Text.ReplaceLineEndings(" ").Trim() : string.Empty;
+            items[index] = new PaletteItem
+            {
+                Source = PaletteSource.History,
+                Kind = PaletteItemKind.Session,
+                Title = hit.Session.Title,
+                Detail = detail,
+                Badge = hit.Session.Status == SessionStatus.Archived ? PaletteStrings.PaletteBadgeArchived : string.Empty,
+                SessionId = hit.Session.Id,
             };
         }
 

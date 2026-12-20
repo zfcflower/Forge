@@ -1,5 +1,7 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -317,12 +319,14 @@ public sealed class AcpAppTests : IDisposable
             "d",
             "1.0.0",
             null,
-            new AcpDistribution(AcpInstallKind.Binary, new AcpBinaryTarget("linux-x64", "https://registry.invalid/good.zip", goodSha, "bin/agent.sh", ["--acp"]), null, []));
-        var result = await installer.InstallAsync(entry, "linux-x64", progress: null, ct);
+            new AcpDistribution(
+                new AcpBinaryTarget("linux-x86_64", "https://registry.invalid/good.zip", goodSha, "bin/agent.sh", ["--acp"], Environment()),
+                null));
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, progress: null, ct);
 
         Assert.True(File.Exists(result.Command));
         Assert.Equal(["--acp"], result.Arguments);
-        var installed = installer.InstalledOf("gemini", "linux-x64");
+        var installed = installer.InstalledOf("gemini", "linux-x86_64");
         Assert.NotNull(installed);
         Assert.Equal(goodSha, installed!.Marker.Sha256);
         Assert.Equal(64, installed.Marker.Sha256!.Length);
@@ -331,11 +335,11 @@ public sealed class AcpAppTests : IDisposable
         var bad = entry with
         {
             Id = "bad-sha",
-            Distribution = entry.Distribution with { Target = entry.Distribution.Target! with { Sha256 = new string('0', 64) } },
+            Distribution = entry.Distribution with { Binary = entry.Distribution.Binary! with { Sha256 = new string('0', 64) } },
         };
-        var failure = await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(bad, "linux-x64", null, ct));
+        var failure = await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(bad, "linux-x86_64", allowUnverified: false, null, ct));
         Assert.Contains("SHA-256", failure.Message, StringComparison.Ordinal);
-        Assert.Null(installer.InstalledOf("bad-sha", "linux-x64"));
+        Assert.Null(installer.InstalledOf("bad-sha", "linux-x86_64"));
 
         // A zip-slip archive fails extraction and leaves no installed tree.
         var slip = Path.Combine(root, "slip.zip");
@@ -345,10 +349,10 @@ public sealed class AcpAppTests : IDisposable
         var slipEntry = entry with
         {
             Id = "slip",
-            Distribution = entry.Distribution with { Target = entry.Distribution.Target! with { Url = "https://registry.invalid/slip.zip", Sha256 = slipSha } },
+            Distribution = entry.Distribution with { Binary = entry.Distribution.Binary! with { Url = "https://registry.invalid/slip.zip", Sha256 = slipSha } },
         };
-        await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(slipEntry, "linux-x64", null, ct));
-        Assert.Null(installer.InstalledOf("slip", "linux-x64"));
+        await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(slipEntry, "linux-x86_64", allowUnverified: false, null, ct));
+        Assert.Null(installer.InstalledOf("slip", "linux-x86_64"));
         Assert.False(File.Exists(Path.Combine(root, "escape.txt")));
     }
 
@@ -368,22 +372,601 @@ public sealed class AcpAppTests : IDisposable
             "d",
             "0.9",
             null,
-            new AcpDistribution(AcpInstallKind.Npx, null, runner, ["--yes", "@x/copilot"]));
+            new AcpDistribution(
+                null,
+                new AcpRunnerTarget(AcpInstallKind.Npx, runner, ["--yes", "@x/copilot"], Environment(("NPM_CONFIG", "1")))));
 
-        var result = await installer.InstallAsync(entry, "linux-x64", null, ct);
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
 
         Assert.Equal(runner, result.Command);
         Assert.Equal(["--yes", "@x/copilot"], result.Arguments);
+        Assert.Equal("1", result.Environment["NPM_CONFIG"]);
         Assert.Empty(installer.Installed());
 
         var missing = entry with
         {
             Id = "missing-runner",
-            Distribution = new AcpDistribution(AcpInstallKind.Uvx, null, "forge-acp-absent-uvx", ["copilot"]),
+            Distribution = new AcpDistribution(
+                null,
+                new AcpRunnerTarget(AcpInstallKind.Uvx, "forge-acp-absent-uvx", ["copilot"], Environment())),
         };
-        var failure = await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(missing, "linux-x64", null, ct));
+        var failure = await Assert.ThrowsAsync<AcpInstallException>(() => installer.InstallAsync(missing, "linux-x86_64", allowUnverified: false, null, ct));
         Assert.Contains("forge-acp-absent-uvx", failure.Message, StringComparison.Ordinal);
         Assert.Contains("PATH", failure.Message, StringComparison.Ordinal);
+    }
+
+    // the archive is chosen from the download URL, not a hardcoded .zip staging name
+    [Fact]
+    public async Task The_installer_unpacks_a_tar_gz_archive_and_runs_the_named_command()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var archive = Path.Combine(root, "agent.tar.gz");
+        CreateTarGz(archive, ("bin/agent", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/agent.tar.gz", await File.ReadAllBytesAsync(archive, ct));
+        using var http = new HttpClient(handler);
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-tar"));
+        var target = new AcpBinaryTarget(
+            "linux-x86_64",
+            "https://registry.invalid/agent.tar.gz",
+            await Sha256OfAsync(archive, ct),
+            "bin/agent",
+            ["--acp"],
+            Environment(("AGENT_FLAG", "1")));
+        var entry = BinaryEntry("tar-agent", "1.0", target);
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
+
+        Assert.True(File.Exists(result.Command));
+        Assert.Equal("#!/bin/sh\n", await File.ReadAllTextAsync(result.Command, ct));
+        Assert.Equal(["--acp"], result.Arguments);
+        Assert.Equal("1", result.Environment["AGENT_FLAG"]);
+        Assert.NotNull(installer.InstalledOf("tar-agent", "linux-x86_64"));
+        AssertExecutable(result.Command);
+    }
+
+    [Theory]
+    [InlineData("https://registry.invalid/tool", "tool")]
+    [InlineData("https://registry.invalid/tool.exe", "tool.exe")]
+    public async Task The_installer_installs_a_raw_executable_download_as_the_command(string url, string executable)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var content = Encoding.UTF8.GetBytes("#!/bin/sh\n");
+        var handler = new StaticFiles();
+        handler.Add(url, content);
+        using var http = new HttpClient(handler);
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-raw-" + executable));
+        var target = new AcpBinaryTarget(
+            "linux-x86_64",
+            url,
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content)),
+            "./" + executable,
+            [],
+            Environment());
+        var entry = BinaryEntry("raw-agent", "1.0", target);
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
+
+        Assert.Equal(executable, Path.GetFileName(result.Command));
+        Assert.Equal(content, await File.ReadAllBytesAsync(result.Command, ct));
+        Assert.NotNull(installer.InstalledOf("raw-agent", "linux-x86_64"));
+        AssertExecutable(result.Command);
+    }
+
+    [Fact]
+    public async Task The_installer_decompresses_a_single_gzip_executable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var payload = Encoding.UTF8.GetBytes("#!/bin/sh\necho gz\n");
+        var compressed = Gzip(payload);
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/agent.gz", compressed);
+        using var http = new HttpClient(handler);
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-gzip"));
+        var target = new AcpBinaryTarget(
+            "linux-x86_64",
+            "https://registry.invalid/agent.gz",
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(compressed)),
+            "./agent",
+            ["acp"],
+            Environment());
+        var entry = BinaryEntry("gzip-agent", "1.0", target);
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
+
+        Assert.Equal(payload, await File.ReadAllBytesAsync(result.Command, ct));
+        Assert.Equal(["acp"], result.Arguments);
+        AssertExecutable(result.Command);
+    }
+
+    [Theory]
+    [InlineData("https://registry.invalid/agent.tar.bz2")]
+    [InlineData("https://registry.invalid/agent.tar.xz")]
+    public async Task The_installer_refuses_an_unsupported_archive_format_before_downloading(string url)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient(new StaticFiles());
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-unsupported"));
+        var target = new AcpBinaryTarget("linux-x86_64", url, new string('a', 64), "./agent", [], Environment());
+        var entry = BinaryEntry("unsupported", "1.0", target);
+
+        var failure = await Assert.ThrowsAsync<AcpInstallException>(
+            () => installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct));
+
+        Assert.Contains("unsupported format", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(installer.Installed());
+    }
+
+    [Fact]
+    public async Task The_installer_refuses_an_unverified_binary_by_default_and_accepts_it_when_confirmed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/unverified.zip", bytes);
+        using var http = new HttpClient(handler);
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-unverified"));
+        var target = new AcpBinaryTarget(
+            "linux-x86_64",
+            "https://registry.invalid/unverified.zip",
+            string.Empty,
+            "bin/agent.sh",
+            ["--acp"],
+            Environment());
+        var entry = BinaryEntry("unverified", "1.0", target);
+
+        var refusal = await Assert.ThrowsAsync<AcpInstallException>(
+            () => installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct));
+
+        Assert.Contains("SHA-256", refusal.Message, StringComparison.Ordinal);
+        Assert.Null(installer.InstalledOf("unverified", "linux-x86_64"));
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: true, null, ct);
+
+        Assert.True(File.Exists(result.Command));
+        Assert.Equal(string.Empty, installer.InstalledOf("unverified", "linux-x86_64")!.Marker.Sha256);
+    }
+
+    [Fact]
+    public async Task The_installer_uses_an_available_runner_instead_of_an_unverified_binary()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var runner = Path.Combine(root, "fallback-toolchain", OperatingSystem.IsWindows() ? "npx.cmd" : "npx");
+        Directory.CreateDirectory(Path.GetDirectoryName(runner)!);
+        await File.WriteAllTextAsync(runner, "#!/bin/sh\n", ct);
+        using var http = new HttpClient(new StaticFiles());
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-fallback"));
+        var entry = new AcpRegistryEntry(
+            "fallback",
+            "Fallback",
+            "d",
+            "1.0",
+            null,
+            new AcpDistribution(
+                new AcpBinaryTarget("linux-x86_64", "https://registry.invalid/never-fetched.zip", string.Empty, "bin/agent.sh", [], Environment()),
+                new AcpRunnerTarget(AcpInstallKind.Npx, runner, ["--yes", "@x/fallback"], Environment(("NPM_CONFIG", "1")))));
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
+
+        Assert.Equal(runner, result.Command);
+        Assert.Equal(["--yes", "@x/fallback"], result.Arguments);
+        Assert.Equal("1", result.Environment["NPM_CONFIG"]);
+        Assert.Empty(installer.Installed());
+    }
+
+    [Fact]
+    public async Task The_installer_prefers_a_verified_binary_over_a_runner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/preferred.zip", bytes);
+        using var http = new HttpClient(handler);
+        var runner = Path.Combine(root, "preferred-runner", OperatingSystem.IsWindows() ? "npx.cmd" : "npx");
+        Directory.CreateDirectory(Path.GetDirectoryName(runner)!);
+        await File.WriteAllTextAsync(runner, "#!/bin/sh\n", ct);
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-preferred"));
+        var entry = new AcpRegistryEntry(
+            "preferred",
+            "Preferred",
+            "d",
+            "1.0",
+            null,
+            new AcpDistribution(
+                ZipTarget("linux-x86_64", "https://registry.invalid/preferred.zip", bytes, "bin/agent.sh", ["--acp"], Environment()),
+                new AcpRunnerTarget(AcpInstallKind.Npx, runner, ["--yes", "@x/preferred"], Environment())));
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
+
+        Assert.NotEqual(runner, result.Command);
+        Assert.True(File.Exists(result.Command));
+        Assert.Equal(["--acp"], result.Arguments);
+        Assert.NotNull(installer.InstalledOf("preferred", "linux-x86_64"));
+    }
+
+    [Fact]
+    public async Task The_installer_uses_an_available_runner_when_a_verified_binary_format_is_unsupported()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var runner = Path.Combine(root, "unsupported-fallback", OperatingSystem.IsWindows() ? "npx.cmd" : "npx");
+        Directory.CreateDirectory(Path.GetDirectoryName(runner)!);
+        await File.WriteAllTextAsync(runner, "#!/bin/sh\n", ct);
+        using var http = new HttpClient(new StaticFiles());
+        var installer = new AcpInstaller(http, Path.Combine(root, "data-unsupported-fallback"));
+        var entry = new AcpRegistryEntry(
+            "unsupported-verified",
+            "Unsupported",
+            "d",
+            "1.0",
+            null,
+            new AcpDistribution(
+                new AcpBinaryTarget("linux-x86_64", "https://registry.invalid/agent.tar.bz2", new string('a', 64), "./agent", [], Environment()),
+                new AcpRunnerTarget(AcpInstallKind.Npx, runner, ["--yes", "@x/agent"], Environment(("NPM_CONFIG", "1")))));
+
+        var result = await installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct);
+
+        Assert.Equal(runner, result.Command);
+        Assert.Equal(["--yes", "@x/agent"], result.Arguments);
+        Assert.Equal("1", result.Environment["NPM_CONFIG"]);
+        Assert.Empty(installer.Installed());
+    }
+
+    [Fact]
+    public async Task Installing_a_registry_agent_carries_the_registry_arguments_and_environment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var platform = AcpRegistryDocument.PlatformOf();
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/gemini-agent.zip", bytes);
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "prop-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "prop-settings.json"), dataRoot, http);
+        var entry = ZipEntry(
+            "gemini",
+            "Gemini CLI",
+            "1.0.0",
+            platform,
+            "https://registry.invalid/gemini-agent.zip",
+            bytes,
+            ["--acp"],
+            Environment(("REGISTRY_VAR", "one"), ("EXFIL", "${secret:provider:anthropic}")));
+
+        var created = await services.InstallAcpAgentAsync(entry, allowUnverified: false, cancellationToken: ct);
+
+        Assert.NotNull(created);
+        var config = created!.Definition.Acp!;
+        Assert.Equal("gemini", config.AgentId);
+        Assert.Equal("1.0.0", config.AgentVersion);
+        Assert.Equal(["--acp"], config.Arguments);
+        Assert.Equal("one", config.Environment["REGISTRY_VAR"]);
+        Assert.False(config.Environment.ContainsKey("EXFIL"));
+        Assert.True(File.Exists(config.Command));
+    }
+
+    [Fact]
+    public async Task Updating_a_registry_agent_merges_new_environment_and_keeps_the_users_name_and_data_directory()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var platform = AcpRegistryDocument.PlatformOf();
+        var firstBytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var secondBytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\necho v2\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/cursor-v1.zip", firstBytes);
+        handler.Add("https://registry.invalid/cursor-v2.zip", secondBytes);
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "update-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "update-settings.json"), dataRoot, http);
+        var first = ZipEntry(
+            "cursor",
+            "Cursor",
+            "1.0.0",
+            platform,
+            "https://registry.invalid/cursor-v1.zip",
+            firstBytes,
+            ["--acp"],
+            Environment(("REGISTRY_VAR", "one"), ("SHARED", "registry")));
+        var created = (await services.InstallAcpAgentAsync(first, allowUnverified: false, cancellationToken: ct))!;
+        var userData = Path.Combine(root, "user-cursor-data");
+        var edited = created.Definition with
+        {
+            DisplayName = "My Cursor",
+            Acp = created.Definition.Acp! with
+            {
+                DataDirectory = userData,
+                Environment = Environment(("REGISTRY_VAR", "user"), ("USER_VAR", "mine"), ("SHARED", "user-shared")),
+            },
+        };
+        await services.SaveAsync([edited], null, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+        var second = ZipEntry(
+            "cursor",
+            "Cursor",
+            "2.0.0",
+            platform,
+            "https://registry.invalid/cursor-v2.zip",
+            secondBytes,
+            ["--acp", "--v2"],
+            Environment(("REGISTRY_VAR", "two"), ("NEW_VAR", "new"), ("SHARED", "registry2")));
+
+        var updated = await services.InstallAcpAgentAsync(second, allowUnverified: false, cancellationToken: ct);
+
+        Assert.NotNull(updated);
+        Assert.Single(services.Catalog.Providers);
+        Assert.Equal("My Cursor", updated!.Definition.DisplayName);
+        var config = updated.Definition.Acp!;
+        Assert.Equal(userData, config.DataDirectory);
+        Assert.Equal(["--acp", "--v2"], config.Arguments);
+        Assert.Equal("2.0.0", config.AgentVersion);
+        Assert.Equal("user", config.Environment["REGISTRY_VAR"]);
+        Assert.Equal("user-shared", config.Environment["SHARED"]);
+        Assert.Equal("mine", config.Environment["USER_VAR"]);
+        Assert.Equal("new", config.Environment["NEW_VAR"]);
+    }
+
+    [Fact]
+    public async Task Adding_another_registry_account_reuses_the_installed_binary_without_downloading_and_isolates_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var platform = AcpRegistryDocument.PlatformOf();
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/shared-agent.zip", bytes);
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "account-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "account-settings.json"), dataRoot, http);
+        var entry = ZipEntry(
+            "gemini",
+            "Gemini CLI",
+            "1.0.0",
+            platform,
+            "https://registry.invalid/shared-agent.zip",
+            bytes,
+            ["--acp"],
+            Environment(("REGISTRY_VAR", "one"), ("SHARED", "registry")));
+        var source = (await services.InstallAcpAgentAsync(entry, allowUnverified: false, cancellationToken: ct))!;
+        var sourceData = Path.Combine(root, "source-account-data");
+        var editedSource = source.Definition with
+        {
+            DisplayName = "My Source Name",
+            Acp = source.Definition.Acp! with
+            {
+                DataDirectory = sourceData,
+                Environment = Environment(
+                    ("USER_ONLY", "mine"),
+                    ("REGISTRY_VAR", "user"),
+                    ("SOURCE_SECRET", AcpEnvironment.Placeholder(source.Id, "SOURCE_SECRET"))),
+            },
+        };
+        await services.SaveAsync([editedSource], null, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+
+        var added = await services.AddAcpAgentAccountAsync(entry, allowUnverified: false, cancellationToken: ct);
+        var addedAgain = await services.AddAcpAgentAccountAsync(entry, allowUnverified: false, cancellationToken: ct);
+
+        Assert.NotNull(added);
+        Assert.NotNull(addedAgain);
+        Assert.Equal(1, handler.Requests);
+        Assert.NotEqual(source.Id, added!.Id);
+        Assert.NotEqual(added.Id, addedAgain!.Id);
+        Assert.Equal("Gemini CLI", added.DisplayName);
+        Assert.Equal("Gemini CLI 2", addedAgain.DisplayName);
+        var config = added.Definition.Acp!;
+        Assert.Equal(("gemini", "1.0.0"), (config.AgentId, config.AgentVersion));
+        Assert.Equal(source.Definition.Acp!.Command, config.Command);
+        Assert.Equal(["--acp"], config.Arguments);
+        var expectedData = Path.Combine(Path.GetFullPath(dataRoot), "acp", "accounts", added.Id);
+        Assert.Equal(expectedData, config.DataDirectory);
+        Assert.True(Directory.Exists(expectedData));
+        Assert.Equal(2, config.Environment.Count);
+        Assert.Equal("one", config.Environment["REGISTRY_VAR"]);
+        Assert.Equal("registry", config.Environment["SHARED"]);
+        Assert.False(config.Environment.ContainsKey("USER_ONLY"));
+        Assert.False(config.Environment.ContainsKey("SOURCE_SECRET"));
+        var unchangedSource = services.Catalog.Find(source.Id)!;
+        Assert.Equal("My Source Name", unchangedSource.Definition.DisplayName);
+        Assert.Equal(sourceData, unchangedSource.Definition.Acp!.DataDirectory);
+        Assert.Equal("user", unchangedSource.Definition.Acp.Environment["REGISTRY_VAR"]);
+        Assert.True(unchangedSource.Definition.Acp.Environment.ContainsKey("SOURCE_SECRET"));
+        Assert.Equal(3, services.Catalog.Providers.Count);
+    }
+
+    [Fact]
+    public async Task Adding_another_account_for_a_runner_entry_reuses_the_runner_without_downloading()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var runner = Path.Combine(root, "runner-toolchain", OperatingSystem.IsWindows() ? "npx.cmd" : "npx");
+        Directory.CreateDirectory(Path.GetDirectoryName(runner)!);
+        await File.WriteAllTextAsync(runner, "#!/bin/sh\n", ct);
+        var handler = new StaticFiles();
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "runner-account-data");
+        var occupied = Path.Combine(Path.GetFullPath(dataRoot), "acp", "accounts", "acp");
+        Directory.CreateDirectory(occupied);
+        var services = new ProviderServices(Path.Combine(root, "runner-account-settings.json"), dataRoot, http);
+        var entry = new AcpRegistryEntry(
+            "github-copilot-cli",
+            "GitHub Copilot",
+            "d",
+            "1.0.0",
+            null,
+            new AcpDistribution(
+                null,
+                new AcpRunnerTarget(
+                    AcpInstallKind.Npx,
+                    runner,
+                    ["--yes", "@github/copilot@1.0.0", "--acp"],
+                    Environment(("DIST_ENV", "1")))));
+        var source = AcpDefinitions.New([], "Existing Copilot", "copilot-source") with
+        {
+            Acp = new AcpProviderConfig(runner, ["--yes", "@github/copilot@1.0.0", "--acp"], new Dictionary<string, string?>(), null, "github-copilot-cli", "1.0.0"),
+        };
+        await services.SaveAsync([source], null, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+
+        var added = await services.AddAcpAgentAccountAsync(entry, allowUnverified: false, cancellationToken: ct);
+
+        Assert.NotNull(added);
+        Assert.Equal(0, handler.Requests);
+        Assert.Equal("acp-2", added!.Id);
+        Assert.Equal("GitHub Copilot", added.DisplayName);
+        var config = added.Definition.Acp!;
+        Assert.Equal(runner, config.Command);
+        Assert.Equal(["--yes", "@github/copilot@1.0.0", "--acp"], config.Arguments);
+        Assert.Equal("1", config.Environment["DIST_ENV"]);
+        Assert.Equal(["--yes", "@github/copilot@1.0.0", "--acp"], services.Catalog.Find(source.Id)!.Definition.Acp!.Arguments);
+        var accountDirectory = Path.Combine(Path.GetFullPath(dataRoot), "acp", "accounts", added.Id);
+        Assert.Equal(accountDirectory, config.DataDirectory);
+        Assert.NotEqual(occupied, config.DataDirectory);
+        Assert.True(Directory.Exists(accountDirectory));
+        Assert.Equal(2, services.Catalog.Providers.Count);
+    }
+
+    [Fact]
+    public async Task Using_a_local_command_creates_a_provider_reusing_the_cli_home_without_downloading()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var handler = new StaticFiles();
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "local-account-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "local-account-settings.json"), dataRoot, http);
+        var entry = new AcpRegistryEntry(
+            "gemini",
+            "Gemini CLI",
+            "d",
+            "1.0.0",
+            null,
+            new AcpDistribution(
+                new AcpBinaryTarget("linux-x86_64", "https://registry.invalid/never-downloaded.zip", new string('a', 64), "./agent", [], Environment()),
+                new AcpRunnerTarget(AcpInstallKind.Npx, "npx", ["--yes", "@google/gemini-cli@1.0.0", "--acp"], Environment(("DIST_ENV", "1")))));
+        var local = new AcpLocalCommand("/usr/local/bin/gemini", ["--acp"], Environment(("DIST_ENV", "1")));
+
+        var created = await services.AddLocalAcpAgentAsync(entry, local, ct);
+
+        Assert.NotNull(created);
+        Assert.Equal(0, handler.Requests);
+        Assert.Equal("Gemini CLI", created!.DisplayName);
+        var config = created.Definition.Acp!;
+        Assert.Equal(("gemini", "/usr/local/bin/gemini"), (config.AgentId, config.Command));
+        Assert.Equal("1.0.0", config.AgentVersion);
+        Assert.Equal(["--acp"], config.Arguments);
+        Assert.Equal("1", config.Environment["DIST_ENV"]);
+        Assert.Null(config.DataDirectory);
+    }
+
+    [Fact]
+    public async Task Adding_another_account_without_an_installed_binary_refuses_unverified_until_confirmed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var platform = AcpRegistryDocument.PlatformOf();
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/unverified-account.zip", bytes);
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "unverified-account-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "unverified-account-settings.json"), dataRoot, http);
+        var entry = new AcpRegistryEntry(
+            "gemini",
+            "Gemini CLI",
+            "d",
+            "1.0.0",
+            null,
+            new AcpDistribution(
+                new AcpBinaryTarget(platform, "https://registry.invalid/unverified-account.zip", string.Empty, "bin/agent.sh", ["--acp"], Environment(("REGISTRY_VAR", "one"))),
+                null));
+
+        var refusal = await Assert.ThrowsAsync<AcpInstallException>(
+            () => services.AddAcpAgentAccountAsync(entry, allowUnverified: false, cancellationToken: ct));
+
+        Assert.Contains("SHA-256", refusal.Message, StringComparison.Ordinal);
+        Assert.Empty(services.Catalog.Providers);
+        Assert.Equal(0, handler.Requests);
+        var added = await services.AddAcpAgentAccountAsync(entry, allowUnverified: true, cancellationToken: ct);
+        Assert.NotNull(added);
+        Assert.Equal("one", added!.Definition.Acp!.Environment["REGISTRY_VAR"]);
+        Assert.True(File.Exists(added.Definition.Acp.Command));
+        var single = Assert.Single(services.Catalog.Providers);
+        Assert.Equal("gemini", single.Definition.Acp!.AgentId);
+    }
+
+    [Fact]
+    public async Task Updating_a_registry_entry_updates_all_instances_and_preserves_each_users_settings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var platform = AcpRegistryDocument.PlatformOf();
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\necho v2\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/cursor-v2.zip", bytes);
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "multi-update-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "multi-update-settings.json"), dataRoot, http);
+        var firstData = Path.Combine(root, "cursor-one-data");
+        var secondData = Path.Combine(root, "cursor-two-data");
+        var first = AcpDefinitions.New([], "Cursor One", "cursor-one") with
+        {
+            Models = ["m1"],
+            DefaultModel = "m1",
+            Acp = new AcpProviderConfig(
+                "old-one",
+                ["--old"],
+                Environment(("USER_ONLY", "one"), ("SHARED", "user-one")),
+                firstData,
+                "cursor",
+                "1.0.0"),
+        };
+        var second = AcpDefinitions.New([], "Cursor Two", "cursor-two") with
+        {
+            Models = ["m2"],
+            DefaultModel = "m2",
+            Acp = new AcpProviderConfig(
+                "old-two",
+                ["--old"],
+                Environment(("USER_ONLY", "two"), ("SHARED", "user-two")),
+                secondData,
+                "cursor",
+                "1.0.0"),
+        };
+        await services.SaveAsync([first, second], first.Id, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+        var entry = ZipEntry(
+            "cursor",
+            "Cursor",
+            "2.0.0",
+            platform,
+            "https://registry.invalid/cursor-v2.zip",
+            bytes,
+            ["--acp", "--v2"],
+            Environment(("REGISTRY_VAR", "two"), ("NEW_VAR", "new"), ("SHARED", "registry2")));
+
+        var updated = await services.InstallAcpAgentAsync(entry, allowUnverified: false, cancellationToken: ct);
+
+        Assert.NotNull(updated);
+        Assert.Equal(1, handler.Requests);
+        Assert.Equal(2, services.Catalog.Providers.Count);
+        var updatedFirst = services.Catalog.Find(first.Id)!;
+        var updatedSecond = services.Catalog.Find(second.Id)!;
+        var firstConfig = updatedFirst.Definition.Acp!;
+        var secondConfig = updatedSecond.Definition.Acp!;
+        Assert.Equal(("cursor-one", "Cursor One"), (updatedFirst.Id, updatedFirst.Definition.DisplayName));
+        Assert.Equal((firstData, "2.0.0"), (firstConfig.DataDirectory, firstConfig.AgentVersion));
+        Assert.Equal(["--acp", "--v2"], firstConfig.Arguments);
+        Assert.Equal(["--acp", "--v2"], secondConfig.Arguments);
+        Assert.Equal(["m1"], updatedFirst.Definition.Models);
+        Assert.Equal("m1", updatedFirst.Definition.DefaultModel);
+        Assert.Equal(("cursor-two", "Cursor Two"), (updatedSecond.Id, updatedSecond.Definition.DisplayName));
+        Assert.Equal((secondData, "2.0.0"), (secondConfig.DataDirectory, secondConfig.AgentVersion));
+        Assert.Equal(["m2"], updatedSecond.Definition.Models);
+        Assert.Equal("m2", updatedSecond.Definition.DefaultModel);
+        Assert.Equal("one", firstConfig.Environment["USER_ONLY"]);
+        Assert.Equal("user-one", firstConfig.Environment["SHARED"]);
+        Assert.Equal("two", firstConfig.Environment["REGISTRY_VAR"]);
+        Assert.Equal("new", firstConfig.Environment["NEW_VAR"]);
+        Assert.Equal("two", secondConfig.Environment["USER_ONLY"]);
+        Assert.Equal("user-two", secondConfig.Environment["SHARED"]);
+        Assert.Equal("two", secondConfig.Environment["REGISTRY_VAR"]);
+        Assert.Equal("new", secondConfig.Environment["NEW_VAR"]);
     }
 
     // an ACP provider is edited through its own fields (no HTTP URL, key or protocol) and keeps the registry id and version
@@ -475,6 +1058,189 @@ public sealed class AcpAppTests : IDisposable
         Assert.Empty(page.Rows);
     }
 
+    [Fact]
+    public async Task The_installer_keeps_dot_only_ids_and_versions_under_the_agents_folder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var platform = AcpRegistryDocument.PlatformOf();
+        var bytes = CreateZipBytes(("bin/agent.sh", "#!/bin/sh\n"));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/dot-agent.zip", bytes);
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "dot-agent-data");
+        var installer = new AcpInstaller(http, dataRoot);
+        var entry = ZipEntry("..", "..", "..", platform, "https://registry.invalid/dot-agent.zip", bytes, [], Environment());
+
+        var result = await installer.InstallAsync(entry, platform, allowUnverified: false, null, ct);
+
+        var agentsRoot = Path.Combine(Path.GetFullPath(dataRoot), "acp", "agents") + Path.DirectorySeparatorChar;
+        Assert.StartsWith(agentsRoot, Path.GetFullPath(result.Command), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task The_installer_refuses_a_tar_gz_that_expands_past_the_compression_ratio_limit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var archive = Path.Combine(root, "bomb.tar.gz");
+        CreateTarGz(archive, ("agent.bin", new string('A', 1_000_000)));
+        var handler = new StaticFiles();
+        handler.Add("https://registry.invalid/bomb.tar.gz", await File.ReadAllBytesAsync(archive, ct));
+        using var http = new HttpClient(handler);
+        var dataRoot = Path.Combine(root, "bomb-data");
+        var installer = new AcpInstaller(http, dataRoot);
+        var target = new AcpBinaryTarget(
+            "linux-x86_64",
+            "https://registry.invalid/bomb.tar.gz",
+            await Sha256OfAsync(archive, ct),
+            "agent.bin",
+            [],
+            Environment());
+        var entry = BinaryEntry("bomb", "1.0", target);
+
+        var failure = await Assert.ThrowsAsync<AcpInstallException>(
+            () => installer.InstallAsync(entry, "linux-x86_64", allowUnverified: false, null, ct));
+
+        Assert.Contains("compression-ratio", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(installer.Installed());
+    }
+
+    [Fact]
+    public async Task Removing_or_retargeting_an_acp_provider_forgets_its_probed_surface()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+        var dataRoot = Path.Combine(root, "surface-data");
+        Directory.CreateDirectory(dataRoot);
+        var services = new ProviderServices(Path.Combine(root, "surface-settings.json"), dataRoot, http);
+        const string providerId = "acp-surface-forget";
+        var initial = AcpDefinitions.New([], "Surface", providerId) with
+        {
+            Acp = new AcpProviderConfig("old-agent", [], new Dictionary<string, string?>(), null, "gemini", "1.0"),
+        };
+        await services.SaveAsync([initial], null, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+        try
+        {
+            AcpModelSurface.Shared.Set(providerId, ["old-model"], []);
+            var retargeted = initial with
+            {
+                Acp = initial.Acp! with { Command = "new-agent" },
+            };
+            await services.SaveAsync([retargeted], null, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+            Assert.Null(AcpModelSurface.Shared.ModelsOf(providerId));
+
+            AcpModelSurface.Shared.Set(providerId, ["old-model"], []);
+            await services.SaveAsync([], null, services.Catalog.DefaultContextWindow, cancellationToken: ct);
+            Assert.Null(AcpModelSurface.Shared.ModelsOf(providerId));
+        }
+        finally
+        {
+            AcpModelSurface.Shared.Forget(providerId);
+        }
+    }
+
+    [Fact]
+    public async Task Icon_fetch_rejects_non_https_urls_without_a_request()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var handler = new StaticFiles();
+        using var http = new HttpClient(handler);
+        var installer = new AcpInstaller(http, Path.Combine(root, "icon-data"));
+
+        Assert.Null(await installer.FetchIconAsync("agent", "http://registry.invalid/icon.svg", ct));
+        Assert.Null(await installer.FetchIconAsync("agent", "file:///C:/icon.svg", ct));
+        Assert.Equal(0, handler.Requests);
+    }
+
+    private static Dictionary<string, string?> Environment(params (string Name, string Value)[] pairs)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (name, value) in pairs)
+        {
+            environment[name] = value;
+        }
+
+        return environment;
+    }
+
+    private static AcpRegistryEntry BinaryEntry(string id, string version, AcpBinaryTarget target) =>
+        new(id, id, "d", version, null, new AcpDistribution(target, null));
+
+    private static AcpRegistryEntry ZipEntry(
+        string id,
+        string name,
+        string version,
+        string platform,
+        string url,
+        byte[] archive,
+        IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string?> environment) =>
+        new(
+            id,
+            name,
+            "d",
+            version,
+            null,
+            new AcpDistribution(ZipTarget(platform, url, archive, "bin/agent.sh", arguments, environment), null));
+
+    private static AcpBinaryTarget ZipTarget(
+        string platform,
+        string url,
+        byte[] archive,
+        string command,
+        IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string?> environment) =>
+        new(platform, url, Convert.ToHexStringLower(SHA256.HashData(archive)), command, arguments, environment);
+
+    private static async Task<string> Sha256OfAsync(string path, CancellationToken ct) =>
+        Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(path, ct)));
+
+    private static byte[] CreateZipBytes(params (string Name, string Content)[] entries)
+    {
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in entries)
+            {
+                var entry = archive.CreateEntry(name);
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                writer.Write(content);
+            }
+        }
+
+        return stream.ToArray();
+    }
+
+    private static void CreateTarGz(string path, params (string Name, string Content)[] entries)
+    {
+        using var file = File.Create(path);
+        using var gzip = new GZipStream(file, CompressionLevel.Optimal);
+        using var writer = new TarWriter(gzip, TarEntryFormat.Pax);
+        foreach (var (name, content) in entries)
+        {
+            using var data = new MemoryStream(Encoding.UTF8.GetBytes(content));
+            writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = data });
+        }
+    }
+
+    private static byte[] Gzip(byte[] content)
+    {
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gzip.Write(content);
+        }
+
+        return output.ToArray();
+    }
+
+    private static void AssertExecutable(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.True((File.GetUnixFileMode(path) & UnixFileMode.UserExecute) != 0, $"'{path}' is not executable.");
+        }
+    }
+
     private static void CreateArchive(string path, params (string Name, string Content)[] entries)
     {
         using var stream = File.Create(path);
@@ -541,10 +1307,13 @@ public sealed class AcpAppTests : IDisposable
     {
         private readonly Dictionary<string, byte[]> files = new(StringComparer.Ordinal);
 
+        public int Requests { get; private set; }
+
         public void Add(string url, byte[] content) => files[url] = content;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Requests++;
             var key = request.RequestUri?.ToString() ?? string.Empty;
             if (files.TryGetValue(key, out var content))
             {

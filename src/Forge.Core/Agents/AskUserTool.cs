@@ -25,7 +25,7 @@ public sealed class AskUserTool : ITool
     private const string Description =
         "Ask the user 1–4 multiple-choice questions and wait for answers. Use only for user-owned decisions unresolvable from code/specs (design, missing requirements, trade-offs) before writing a dependent proposal. Never use for plan approval (use `todo` plan panel) or obvious/already-requested steps — pick a sensible default and state it.\n"
         + "Batch related questions into one call; list recommended option first. `minSelect`/`maxSelect` require `multiSelect: true`. Users can attach per-option notes; free text is allowed unless `allowFreeText: false`.\n"
-        + "Results return labels, notes, free text, `(skipped)`, or `(discussion requested)` (explain in plain text without calling `ask_user` in the same message, then re-ask only unresolved items). If dismissed, use best judgment or ask in plain text.";
+        + "Results return labels, notes, free text, or `(discussion requested)` (explain in plain text without calling `ask_user` in the same message, then re-ask only unresolved items). If dismissed, use best judgment or ask in plain text.";
 
     private readonly IUserQuestionHandler handler;
     private readonly TimeProvider time;
@@ -322,12 +322,6 @@ public sealed class AskUserTool : ITool
             }
 
             builder.Append(question.Header).Append(": ");
-            if (answer is { Skipped: true })
-            {
-                builder.Append("(skipped)");
-                continue;
-            }
-
             if (answer is { Discussion: { } discussion })
             {
                 discussing = true;

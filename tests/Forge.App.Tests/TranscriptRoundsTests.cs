@@ -438,6 +438,22 @@ public sealed class TranscriptRoundsTests
     }
 
     [Fact]
+    public void Drawer_arguments_keep_JSON_symbols_as_typed()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall("t1", "shell", "{\"command\":\"dotnet build 2>&1 | Select-Object -Last 6\"}");
+        card.AddTool(call, At);
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        bar.Select(0, 1);
+
+        Assert.Equal(
+            "{" + Environment.NewLine + "  \"command\": \"dotnet build 2>&1 | Select-Object -Last 6\"" + Environment.NewLine + "}",
+            bar.ArgumentsCode);
+    }
+
+    [Fact]
     public void A_question_card_offers_every_option_and_marks_the_chosen_one()
     {
         const string arguments = """
@@ -585,9 +601,9 @@ public sealed class TranscriptRoundsTests
         var pending = new ToolRowViewModel("ask_user", arguments);
         Assert.Equal(2, pending.QuestionItems.Count);
 
-        // Answered: the second question was skipped, which is not an answer and does not belong in the record.
+        // Answered: the second question got no answer, which does not belong in the record.
         var row = new ToolRowViewModel("ask_user", arguments);
-        row.Complete(new ToolResult([new TextBlock("Scope: Only the diff\nStyle: (skipped)")]));
+        row.Complete(new ToolResult([new TextBlock("Scope: Only the diff\nStyle: (no answer)")]));
         var answered = Assert.Single(row.QuestionItems);
         Assert.Equal("Scope", answered.Header);
         Assert.True(answered.Options[0].IsChosen);

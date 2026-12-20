@@ -25,7 +25,6 @@ internal sealed record QuestionCardItem(string Header, string Prompt, string Abo
 // the same live and when a stored transcript is replayed.
 internal sealed partial class ToolRowViewModel
 {
-    private const string SkippedMarker = "(skipped)";
     private const string NoAnswerMarker = "(no answer)";
     private const string DiscussionMarker = "(discussion requested";
     private const string DismissedPrefix = "The user dismissed";
@@ -86,9 +85,8 @@ internal sealed partial class ToolRowViewModel
     }
 
     /// <summary>
-    /// The choices the user made, in the user's language. A question the card still hides (never answered, or skipped by an
-    /// older build) has no answer text, and the card leaves it out: the transcript records what was decided, not what was
-    /// asked.
+    /// The choices the user made, in the user's language. A question the card still hides (never answered) has no answer
+    /// text, and the card leaves it out: the transcript records what was decided, not what was asked.
     /// </summary>
     private static string Describe(string raw)
     {
@@ -148,8 +146,7 @@ internal sealed partial class ToolRowViewModel
                         {
                             var raw = lines[cursor][prefix.Length..].TrimEnd('\r').Trim();
                             cursor++;
-                            if (!string.Equals(raw, SkippedMarker, StringComparison.Ordinal)
-                                && !string.Equals(raw, NoAnswerMarker, StringComparison.Ordinal))
+                            if (!string.Equals(raw, NoAnswerMarker, StringComparison.Ordinal))
                             {
                                 answer = Describe(raw);
                             }

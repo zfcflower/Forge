@@ -11,17 +11,74 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ToolExposureTests
 {
-    private sealed class ProbeTool(string name) : ITool
+    private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly) : ITool
     {
         public ToolDefinition Definition { get; } = new(name, name, "{}");
 
-        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+        public ToolSideEffect SideEffect => effect;
 
         public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
             ValueTask.FromResult(new ToolResult("ok"));
     }
 
     private static ToolRegistry Registry(params string[] names) => new(names.Select(static name => (ITool)new ProbeTool(name)));
+
+    private static AgentHost Host(params (string Name, ToolSideEffect Effect)[] tools) =>
+        new(new AgentHostOptions
+        {
+            Providers = _ => throw new InvalidOperationException("no provider is built in this test"),
+            Tools = tools.Select(static tool => (ITool)new ProbeTool(tool.Name, tool.Effect)),
+            Layers = new PromptLayers("sys", null, null),
+        });
+
+    [Fact]
+    public void Prompt_profile_uses_the_selected_tools_and_root_session_rules()
+    {
+        var host = Host(
+            ("read", ToolSideEffect.ReadOnly),
+            ("edit", ToolSideEffect.Write),
+            ("git_commit", ToolSideEffect.Write),
+            ("shell", ToolSideEffect.Execute));
+        var restricted = new AgentDefinition(
+            "Restricted",
+            "description",
+            "prompt",
+            new ModelSettings("m"),
+            ToolPermissions.FromAllowList(["read"]));
+
+        // The root session rules grant git_commit whatever the kind's own allow-list says; a child does not get that grant.
+        Assert.Equal(PromptProfile.Coding, host.PromptProfileOf(restricted, depth: 0));
+        Assert.Equal(PromptProfile.ReadOnly, host.PromptProfileOf(restricted, depth: 1));
+
+        // Reviewer holds shell for evidence but no write tool, so it stays on the read-only prompt.
+        Assert.Equal(PromptProfile.ReadOnly, host.PromptProfileOf(BuiltInAgents.Reviewer, depth: 1));
+        var worker = new AgentDefinition(
+            "Worker",
+            "description",
+            "prompt",
+            new ModelSettings("m"),
+            ToolPermissions.FromAllowList(["read", "edit"]));
+        Assert.Equal(PromptProfile.Coding, host.PromptProfileOf(worker, depth: 1));
+    }
+
+    [Theory]
+    [InlineData("git_branch")]
+    [InlineData("git_sync")]
+    [InlineData("extension")]
+    [InlineData("review_comment_resolve")]
+    [InlineData("message_session")]
+    [InlineData("todo")]
+    public void The_definition_profile_covers_every_mutating_action(string action)
+    {
+        var definition = new AgentDefinition(
+            "Custom",
+            "description",
+            "prompt",
+            new ModelSettings("m"),
+            ToolPermissions.FromAllowList([action]));
+
+        Assert.Equal(PromptProfile.Coding, PromptProfiles.Of(definition));
+    }
 
     [Fact]
     public void Denied_tools_are_neither_offered_nor_resolvable_while_allowed_tools_are_held()

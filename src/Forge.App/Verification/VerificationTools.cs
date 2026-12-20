@@ -15,6 +15,9 @@ internal sealed class VerifySpecsTool : ITool
     private readonly Func<string, VerificationPolicy> policyProvider;
     private readonly VerificationApprovalPath approve;
 
+    /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+    private readonly ToolArguments declared;
+
     public VerifySpecsTool(
         VerificationEngine engine,
         Func<string, VerificationPolicy> policyProvider,
@@ -26,6 +29,7 @@ internal sealed class VerifySpecsTool : ITool
         this.engine = engine;
         this.policyProvider = policyProvider;
         this.approve = approve;
+        declared = ToolArguments.FromSchema(Definition.InputSchemaJson);
     }
 
     public ToolDefinition Definition { get; } = new(
@@ -60,6 +64,11 @@ internal sealed class VerifySpecsTool : ITool
             if (arguments.ValueKind != JsonValueKind.Object)
             {
                 return Error("verify_specs arguments must be a JSON object.");
+            }
+
+            if (declared.UnknownProperty(arguments) is { } unknown)
+            {
+                return Error($"verify_specs: {unknown}");
             }
 
             var action = StringValue(arguments, "action")?.Trim().ToLowerInvariant() ?? "verify";
@@ -183,12 +192,16 @@ internal sealed class RequestContractChangeTool : ITool
     private readonly VerificationEngine engine;
     private readonly VerificationApprovalPath approve;
 
+    /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+    private readonly ToolArguments declared;
+
     public RequestContractChangeTool(VerificationEngine engine, VerificationApprovalPath approve)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(approve);
         this.engine = engine;
         this.approve = approve;
+        declared = ToolArguments.FromSchema(Definition.InputSchemaJson);
     }
 
     public ToolDefinition Definition { get; } = new(
@@ -218,6 +231,11 @@ internal sealed class RequestContractChangeTool : ITool
         using (document)
         {
             var root = document.RootElement;
+            if (declared.UnknownProperty(root) is { } unknown)
+            {
+                return new ToolResult($"request_contract_change: {unknown}", IsError: true);
+            }
+
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("reason", out var reasonElement)
                 || reasonElement.ValueKind != JsonValueKind.String

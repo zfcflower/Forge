@@ -27,6 +27,15 @@ public sealed class SkillSnapshotTests : IDisposable
             $"---\nname: {name}\n{flag}description: {name} does a thing\n---\nbody\n");
     }
 
+    private void SkillIn(string folder, string name)
+    {
+        var path = Path.Combine(root, "ws", ".forge", "skills", folder);
+        Directory.CreateDirectory(path);
+        File.WriteAllText(
+            Path.Combine(path, "SKILL.md"),
+            $"---\nname: {name}\ndescription: {name} does a thing\n---\nbody\n");
+    }
+
     private SkillSnapshot Snapshot(IReadOnlyList<string>? sets = null, bool mainRoot = true)
     {
         var workspace = Path.Combine(root, "ws");
@@ -129,6 +138,24 @@ public sealed class SkillSnapshotTests : IDisposable
         var none = Snapshot([SkillSettings.Entry("Worker", [])]);
         Assert.Same(BuiltInAgents.Worker, none.Decorate(BuiltInAgents.Worker, out var empty));
         Assert.Same(OrchestrationBreakdown.Empty, empty);
+    }
+
+    [Fact]
+    public void A_collection_set_and_the_switch_match_a_skill_by_its_folder_or_its_display_name()
+    {
+        SkillIn("ops", "Incident triage");
+
+        // The folder id is the key a set or the switch writes; an older row that saved the display name still holds.
+        var byId = Snapshot([SkillSettings.Entry("Worker", ["ops"])]);
+        Assert.Equal(["Incident triage"], byId.OfKind("Worker").Select(skill => skill.Name).ToArray());
+        var byName = Snapshot([SkillSettings.Entry("Worker", ["Incident triage"])]);
+        Assert.Equal(["Incident triage"], byName.OfKind("Worker").Select(skill => skill.Name).ToArray());
+
+        var off = new SkillSnapshot(
+            SkillCatalog.Discover(SkillSources.Resolve(Path.Combine(root, "ws"), null, null, null)),
+            SkillPreferences.Default with { Disabled = ["ops"] },
+            mainRoot: true);
+        Assert.Empty(off.RootSkills);
     }
 
     [Fact]

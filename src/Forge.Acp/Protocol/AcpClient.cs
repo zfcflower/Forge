@@ -14,6 +14,7 @@ internal sealed class AcpClient : IAsyncDisposable
     private static readonly TimeSpan LoadSessionTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan ConfigTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan AuthenticateTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan PumpGrace = TimeSpan.FromSeconds(5);
 
     private readonly AcpProcess? process;
@@ -35,6 +36,12 @@ internal sealed class AcpClient : IAsyncDisposable
     /// <summary>The agent's capabilities as its <c>initialize</c> answer reported them (empty when it sent none).</summary>
     public JsonElement Capabilities { get; private set; }
 
+    /// <summary>The whole <c>initialize</c> answer, cloned so callers may read it after later traffic.</summary>
+    public JsonElement InitializeResult { get; private set; }
+
+    /// <summary>The sign-in methods the agent advertised in <c>initialize</c>.</summary>
+    public IReadOnlyList<AcpAuthMethod> AuthMethods { get; private set; } = [];
+
     /// <summary>
     /// Starts the agent process in <paramref name="workingDirectory"/> and initializes the connection. The client declares
     /// <c>loadSession</c> (it can continue an agent session with a replayed history) and serves no <c>fs/*</c> or
@@ -55,8 +62,8 @@ internal sealed class AcpClient : IAsyncDisposable
 
         var process = AcpProcess.Start(executable, arguments, workingDirectory, environment, executable);
         var transport = new AcpJsonRpcTransport(process.StandardInput) { Message = onMessage };
-        var cancellation = new CancellationTokenSource();
-        var pumps = process.PumpAsync(
+        var client = new AcpClient(process, transport, pumps: null);
+        client.pumps = process.PumpAsync(
             transport.Accept,
             error =>
             {
@@ -67,8 +74,7 @@ internal sealed class AcpClient : IAsyncDisposable
                 var message = tail.Length == 0 ? ending : $"{ending}{Environment.NewLine}{tail}";
                 transport.Fault(new AcpConnectionClosedException(message, error));
             },
-            cancellation.Token);
-        var client = new AcpClient(process, transport, pumps);
+            client.pumpCancellation.Token);
         try
         {
             await client.InitializeAsync(clientVersion, cancellationToken).ConfigureAwait(false);
@@ -136,6 +142,9 @@ internal sealed class AcpClient : IAsyncDisposable
                     writer.WriteNumber("protocolVersion", 1);
                     writer.WriteStartObject("clientCapabilities");
                     writer.WriteBoolean("loadSession", true);
+                    writer.WriteStartObject("auth");
+                    writer.WriteBoolean("terminal", true);
+                    writer.WriteEndObject();
                     writer.WriteEndObject();
                     writer.WriteStartObject("clientInfo");
                     writer.WriteString("name", "forge");
@@ -146,9 +155,11 @@ internal sealed class AcpClient : IAsyncDisposable
                 InitializeTimeout,
                 cancellationToken)
             .ConfigureAwait(false);
-        Capabilities = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("agentCapabilities", out var capabilities)
+        InitializeResult = result.ValueKind == JsonValueKind.Undefined ? default : result.Clone();
+        Capabilities = InitializeResult.ValueKind == JsonValueKind.Object && InitializeResult.TryGetProperty("agentCapabilities", out var capabilities)
             ? capabilities.Clone()
             : default;
+        AuthMethods = AcpAuth.ParseMethods(InitializeResult);
     }
 
     /// <summary>Whether the agent reported the <c>session/resume</c> capability (an unstable ACP surface).</summary>
@@ -202,6 +213,22 @@ internal sealed class AcpClient : IAsyncDisposable
             },
             NewSessionTimeout,
             cancellationToken);
+
+    /// <summary>Sends <c>authenticate</c> for one method the agent advertised; a browser sign-in may take minutes.</summary>
+    public Task<JsonElement> AuthenticateAsync(string methodId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(methodId);
+        return transport.RequestAsync(
+            "authenticate",
+            writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("methodId", methodId);
+                writer.WriteEndObject();
+            },
+            AuthenticateTimeout,
+            cancellationToken);
+    }
 
     /// <summary>Continues a stored session with <c>session/load</c>; the answer may carry the replayed session's options.</summary>
     public Task<JsonElement> LoadSessionAsync(string sessionId, string workingDirectory, CancellationToken cancellationToken) =>

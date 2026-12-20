@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Acp.Protocol;
 using Forge.Acp.Segments;
 
@@ -20,8 +22,8 @@ public sealed record AcpSessionOptions
     /// <summary>Extra environment variables for the child; a null value removes one the parent had.</summary>
     public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>(StringComparer.Ordinal);
 
-    /// <summary>The provider's data directory: for <c>claude-acp</c> it is injected as the child's <c>CLAUDE_CONFIG_DIR</c>
-    /// not part of the stored session identity.</summary>
+    /// <summary>The provider's data directory: injected as the agent's own configuration variable (or under XDG_* for an
+    /// unknown agent), not part of the stored session identity.</summary>
     public string? DataDirectory { get; init; }
 
     /// <summary>The ACP registry entry the provider was installed from, or null for a hand-filled command.</summary>
@@ -59,6 +61,9 @@ public sealed record AcpPromptUsage(long InputTokens, long OutputTokens, long Th
         new((int)Math.Min(int.MaxValue, InputTokens), (int)Math.Min(int.MaxValue, OutputTokens + ThoughtTokens), (int)Math.Min(int.MaxValue, CachedReadTokens));
 }
 
+/// <summary>The assistant text and reported usage of one standalone ACP prompt (the session title call).</summary>
+public sealed record AcpCompletion(string Text, AcpPromptUsage Usage);
+
 /// <summary>
 /// One Forge session's ACP conversation: a lazily started agent child, one ACP session inside it, the segment mapper of the
 /// prompt in flight, and the permission requests of that session answered through the delegate the agent loop bound.
@@ -83,8 +88,11 @@ public sealed class AcpChannel : IAsyncDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly Lock stateGate = new();
     private readonly SemaphoreSlim promptGate = new(1, 1);
+    private readonly SemaphoreSlim clientGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, TemporarySession> temporarySessions = new(StringComparer.Ordinal);
 
     private AcpClient? client;
+    private IReadOnlyList<AcpAuthMethod> authMethods = [];
     private string? agentSessionId;
     private IReadOnlyList<AcpConfigOption> config = [];
     private ApprovalJudge? approval;
@@ -164,6 +172,9 @@ public sealed class AcpChannel : IAsyncDisposable
     /// <summary>Where an agent process would be started (diagnostics and tests).</summary>
     public string Command => options.Command;
 
+    /// <summary>The sign-in methods the agent reported in <c>initialize</c>; available once the client has started.</summary>
+    public IReadOnlyList<AcpAuthMethod> AuthMethods => Volatile.Read(ref authMethods);
+
     /// <summary>The ACP session id inside the agent, or null before the first prompt started one.</summary>
     public string? AgentSessionId => Volatile.Read(ref agentSessionId);
 
@@ -207,6 +218,95 @@ public sealed class AcpChannel : IAsyncDisposable
         }
 
         return Volatile.Read(ref config);
+    }
+
+    /// <summary>
+    /// Sends the agent's own <c>authenticate</c> request for one advertised method. No session is needed; the caller disposes
+    /// the channel when the sign-in flow ends.
+    /// </summary>
+    public async Task<JsonElement> AuthenticateAsync(string methodId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(methodId);
+        ThrowIfDisposed();
+        var started = await EnsureClientAsync(cancellationToken).ConfigureAwait(false);
+        return await started.AuthenticateAsync(methodId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs one standalone text prompt on a fresh temporary ACP session of this channel's agent (the hidden session-title
+    /// call). The temporary session never uses or changes the conversation's agent session id, continuation state or
+    /// segment mapper; its updates are routed by session id, any permission request it makes is rejected without a card,
+    /// and the temporary session is closed when the prompt settles. An explicit model choice is applied to the temporary
+    /// session only.
+    /// </summary>
+    public async Task<AcpCompletion> CompleteAsync(ModelSettings model, string promptText, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(promptText);
+        ThrowIfDisposed();
+        Claim();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        var ct = linked.Token;
+        var started = await EnsureClientAsync(ct).ConfigureAwait(false);
+        var created = await started.NewSessionAsync(options.WorkingDirectory, ct).ConfigureAwait(false);
+        var session = AcpJson.GetString(created, "sessionId");
+        if (string.IsNullOrWhiteSpace(session))
+        {
+            throw new AcpRefusalException("The ACP agent created a session without an id.");
+        }
+
+        var temporary = new TemporarySession();
+        temporarySessions[session] = temporary;
+        try
+        {
+            try
+            {
+                await ApplyModelAsync(started, session, model, ReadConfig(created, []), ct).ConfigureAwait(false);
+            }
+            catch (AcpRefusalException exception)
+            {
+                // The temporary session keeps the agent's default model when the requested one is refused.
+                ForgeLog.Info("acp", $"the temporary ACP session keeps its default model: {exception.Message}");
+            }
+
+            JsonElement result;
+            try
+            {
+                result = await started.PromptAsync(session, promptText, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                await TryCancelTemporaryAsync(started, session).ConfigureAwait(false);
+                throw;
+            }
+
+            return new AcpCompletion(temporary.Text, ReadUsage(result));
+        }
+        finally
+        {
+            temporarySessions.TryRemove(session, out _);
+            try
+            {
+                await started.CloseSessionAsync(session, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is AcpJsonRpcException or AcpConnectionClosedException or OperationCanceledException or IOException or ObjectDisposedException)
+            {
+                ForgeLog.Info("acp", $"the temporary ACP session was not closed: {exception.Message}");
+            }
+        }
+    }
+
+    private async Task TryCancelTemporaryAsync(AcpClient started, string session)
+    {
+        using var timeout = new CancellationTokenSource(options.CancelGrace);
+        try
+        {
+            await started.CancelAsync(session, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is AcpConnectionClosedException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // The temporary session's connection is already gone.
+        }
     }
 
     /// <summary>
@@ -433,6 +533,7 @@ public sealed class AcpChannel : IAsyncDisposable
 
         Release();
         promptGate.Dispose();
+        clientGate.Dispose();
         lifetime.Dispose();
     }
 
@@ -475,47 +576,65 @@ public sealed class AcpChannel : IAsyncDisposable
 
     private async Task<AcpClient> EnsureClientAsync(CancellationToken cancellationToken)
     {
-        lock (stateGate)
+        await clientGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            if (client is { IsClosed: false } existing)
+            lock (stateGate)
             {
-                return existing;
+                if (client is { IsClosed: false } existing)
+                {
+                    return existing;
+                }
             }
-        }
 
-        await KillClientAsync().ConfigureAwait(false);
-        var environment = ChildEnvironment();
-        var started = await (connect is null
-                ? AcpClient.StartAsync(
-                    options.Command,
-                    options.Arguments,
-                    options.WorkingDirectory,
-                    environment,
-                    options.ClientVersion,
-                    OnMessage,
-                    cancellationToken)
-                : connect(OnMessage, cancellationToken))
-            .ConfigureAwait(false);
-        if (Volatile.Read(ref disposed) != 0)
+            await KillClientAsync().ConfigureAwait(false);
+            var environment = ChildEnvironment();
+            var started = await (connect is null
+                    ? AcpClient.StartAsync(
+                        options.Command,
+                        options.Arguments,
+                        options.WorkingDirectory,
+                        environment,
+                        options.ClientVersion,
+                        OnMessage,
+                        cancellationToken)
+                    : connect(OnMessage, cancellationToken))
+                .ConfigureAwait(false);
+            Volatile.Write(ref authMethods, started.AuthMethods);
+            var dispose = false;
+            lock (stateGate)
+            {
+                if (Volatile.Read(ref disposed) != 0)
+                {
+                    dispose = true;
+                }
+                else
+                {
+                    client = started;
+                }
+            }
+
+            if (dispose)
+            {
+                await started.DisposeAsync().ConfigureAwait(false);
+                throw new ObjectDisposedException(nameof(AcpChannel));
+            }
+
+            return started;
+        }
+        finally
         {
-            await started.DisposeAsync().ConfigureAwait(false);
-            throw new ObjectDisposedException(nameof(AcpChannel));
+            clientGate.Release();
         }
-
-        lock (stateGate)
-        {
-            client = started;
-        }
-
-        return started;
     }
 
     private Dictionary<string, string?> ChildEnvironment() => ChildEnvironment(options);
 
     /// <summary>
-    /// The environment one agent child inherits: the provider's own variables plus the one per-agent quirk this project
-    /// carries. Only the Claude Code adapter reads <c>CLAUDE_CONFIG_DIR</c>, and only when the provider has a
-    /// data directory; every other agent keeps its own default login/config root and is never told about the directory.
+    /// The environment one agent child inherits: the provider's own variables plus the data-directory isolation for the
+    /// agent. A known agent gets its own configuration variable; every other agent gets the four XDG base directories under
+    /// <c>config</c>, <c>data</c>, <c>cache</c> and <c>state</c> subfolders of the data directory. Injected variables win over
+    /// an explicit variable of the same name, as before.
     /// </summary>
     internal static Dictionary<string, string?> ChildEnvironment(AcpSessionOptions options)
     {
@@ -526,13 +645,80 @@ public sealed class AcpChannel : IAsyncDisposable
             environment[name] = value;
         }
 
-        if (!string.IsNullOrWhiteSpace(options.DataDirectory)
-            && string.Equals(options.AgentId, AcpAgentIds.ClaudeCode, StringComparison.Ordinal))
+        foreach (var (name, value) in DataDirectoryEnvironment(options.DataDirectory, options.AgentId, options.Command))
         {
-            environment["CLAUDE_CONFIG_DIR"] = options.DataDirectory;
+            environment[name] = value;
         }
 
         return environment;
+    }
+
+    /// <summary>
+    /// The variables that isolate an agent's configuration under a data directory: the agent's own configuration variable
+    /// when the agent or executable is known, otherwise the four XDG base directories. Empty when no data directory is set.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string?> DataDirectoryEnvironment(string? dataDirectory, string? agentId, string command)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(dataDirectory))
+        {
+            return environment;
+        }
+
+        var directory = dataDirectory;
+        switch (KnownAgentOf(agentId, command))
+        {
+            case AcpAgentIds.ClaudeCode:
+                environment["CLAUDE_CONFIG_DIR"] = directory;
+                break;
+            case AcpAgentIds.Codex:
+                environment["CODEX_HOME"] = directory;
+                break;
+            case AcpAgentIds.Gemini:
+                environment["GEMINI_CLI_HOME"] = directory;
+                break;
+            case AcpAgentIds.GitHubCopilot:
+                environment["COPILOT_HOME"] = directory;
+                break;
+            case AcpAgentIds.Cursor:
+                environment["CURSOR_CONFIG_DIR"] = directory;
+                break;
+            default:
+                environment["XDG_CONFIG_HOME"] = Path.Combine(directory, "config");
+                environment["XDG_DATA_HOME"] = Path.Combine(directory, "data");
+                environment["XDG_CACHE_HOME"] = Path.Combine(directory, "cache");
+                environment["XDG_STATE_HOME"] = Path.Combine(directory, "state");
+                break;
+        }
+
+        return environment;
+    }
+
+    private static string? KnownAgentOf(string? agentId, string command)
+    {
+        if (!string.IsNullOrWhiteSpace(agentId))
+        {
+            return agentId.Trim().ToLowerInvariant() switch
+            {
+                AcpAgentIds.ClaudeCode => AcpAgentIds.ClaudeCode,
+                AcpAgentIds.Codex => AcpAgentIds.Codex,
+                AcpAgentIds.Gemini => AcpAgentIds.Gemini,
+                AcpAgentIds.GitHubCopilot => AcpAgentIds.GitHubCopilot,
+                AcpAgentIds.Cursor => AcpAgentIds.Cursor,
+                _ => null,
+            };
+        }
+
+        var name = Path.GetFileNameWithoutExtension(command.Trim()).ToLowerInvariant();
+        return name switch
+        {
+            "claude" or "claude-acp" or "claude-agent-acp" or "claude-code-acp" or "claude-code" => AcpAgentIds.ClaudeCode,
+            "codex" or "codex-acp" => AcpAgentIds.Codex,
+            "gemini" or "gemini-cli" or "gemini-acp" => AcpAgentIds.Gemini,
+            "copilot" or "copilot-cli" or "github-copilot-cli" => AcpAgentIds.GitHubCopilot,
+            "cursor" or "cursor-agent" => AcpAgentIds.Cursor,
+            _ => null,
+        };
     }
 
     private async Task EnsureSessionAsync(AcpClient started, CancellationToken cancellationToken)
@@ -762,11 +948,26 @@ public sealed class AcpChannel : IAsyncDisposable
     private async Task ApplyModelAsync(AcpClient started, string session, ModelSettings model, CancellationToken cancellationToken)
     {
         var current = Volatile.Read(ref config);
-        var modelOption = AcpSessionConfig.Find(current, "model");
+        var updated = await ApplyModelAsync(started, session, model, current, cancellationToken).ConfigureAwait(false);
+        if (!ReferenceEquals(updated, current))
+        {
+            SetConfig(updated);
+        }
+    }
+
+    private static async Task<IReadOnlyList<AcpConfigOption>> ApplyModelAsync(
+        AcpClient started,
+        string session,
+        ModelSettings model,
+        IReadOnlyList<AcpConfigOption> current,
+        CancellationToken cancellationToken)
+    {
+        var options = current;
+        var modelOption = AcpSessionConfig.Find(options, "model");
         if (modelOption is null)
         {
             // An agent that reports no model option has nothing to choose; its own default stands.
-            return;
+            return options;
         }
 
         if (!string.IsNullOrWhiteSpace(model.Model))
@@ -779,14 +980,14 @@ public sealed class AcpChannel : IAsyncDisposable
 
             if (!string.Equals(modelOption.CurrentValue, model.Model, StringComparison.Ordinal))
             {
-                await SetOptionAsync(started, session, "model", model.Model, cancellationToken).ConfigureAwait(false);
+                options = await SetOptionAsync(started, session, "model", model.Model, options, cancellationToken).ConfigureAwait(false);
             }
         }
 
         // Off means "do not send the option": the agent keeps whatever level it has.
         if (AcpThinking.ValueOf(model.Thinking) is { } thinking)
         {
-            var now = AcpSessionConfig.Find(Volatile.Read(ref config), "thought_level");
+            var now = AcpSessionConfig.Find(options, "thought_level");
             if (now is null || !HasValue(now, thinking))
             {
                 throw new AcpRefusalException(
@@ -795,12 +996,20 @@ public sealed class AcpChannel : IAsyncDisposable
 
             if (!string.Equals(now.CurrentValue, thinking, StringComparison.Ordinal))
             {
-                await SetOptionAsync(started, session, "thought_level", thinking, cancellationToken).ConfigureAwait(false);
+                options = await SetOptionAsync(started, session, "thought_level", thinking, options, cancellationToken).ConfigureAwait(false);
             }
         }
+
+        return options;
     }
 
-    private async Task SetOptionAsync(AcpClient started, string session, string configId, string value, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<AcpConfigOption>> SetOptionAsync(
+        AcpClient started,
+        string session,
+        string configId,
+        string value,
+        IReadOnlyList<AcpConfigOption> current,
+        CancellationToken cancellationToken)
     {
         JsonElement response;
         try
@@ -812,20 +1021,46 @@ public sealed class AcpChannel : IAsyncDisposable
             throw new AcpRefusalException(exception.Message);
         }
 
-        AdoptConfig(response);
+        return ReadConfig(response, current);
     }
+
+    private static IReadOnlyList<AcpConfigOption> ReadConfig(JsonElement result, IReadOnlyList<AcpConfigOption> fallback) =>
+        result.ValueKind == JsonValueKind.Object && result.TryGetProperty("configOptions", out var reported)
+            ? AcpSessionConfig.Parse(reported)
+            : fallback;
 
     private void OnMessage(AcpServerMessage message)
     {
         switch (message.Method)
         {
             case "session/update":
-                mapper.OnUpdate(message.Params);
+                var sessionId = AcpJson.GetString(message.Params, "sessionId");
+                if (sessionId is not null && temporarySessions.TryGetValue(sessionId, out var temporary))
+                {
+                    temporary.OnUpdate(message.Params);
+                    return;
+                }
+
+                if (sessionId is null
+                    || (agentSessionId is { Length: > 0 } conversation
+                        && string.Equals(sessionId, conversation, StringComparison.Ordinal)))
+                {
+                    mapper.OnUpdate(message.Params);
+                }
+
                 return;
             case "session/request_permission":
                 if (message.RequestId is { } id)
                 {
-                    _ = AnswerPermissionAsync(message, id);
+                    var permissionSession = AcpJson.GetString(message.Params, "sessionId");
+                    if (permissionSession is not null && temporarySessions.ContainsKey(permissionSession))
+                    {
+                        _ = AnswerTemporaryPermissionAsync(message, id);
+                    }
+                    else
+                    {
+                        _ = AnswerPermissionAsync(message, id);
+                    }
                 }
 
                 return;
@@ -836,6 +1071,34 @@ public sealed class AcpChannel : IAsyncDisposable
                 }
 
                 return;
+        }
+    }
+
+    /// <summary>
+    /// Answers a permission request from a temporary session (the hidden title call): always rejected, with no approval
+    /// card, so a title prompt can never act in the workspace.
+    /// </summary>
+    private async Task AnswerTemporaryPermissionAsync(AcpServerMessage message, AcpRequestId requestId)
+    {
+        AcpClient? started;
+        lock (stateGate)
+        {
+            started = client;
+        }
+
+        if (started is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var option = AcpPermissions.SelectOption(message.Params, allow: false);
+            await started.RespondPermissionAsync(requestId, option, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is AcpConnectionClosedException or IOException or ObjectDisposedException)
+        {
+            // The temporary session is gone with the connection.
         }
     }
 
@@ -1041,13 +1304,60 @@ public sealed class AcpChannel : IAsyncDisposable
     }
 
     private readonly record struct AcpDelivery(long Generation, AcpSegment? Segment, Exception? Error);
+
+    /// <summary>Collects the assistant text chunks of one temporary session; other update kinds are ignored.</summary>
+    private sealed class TemporarySession
+    {
+        private readonly Lock gate = new();
+        private readonly StringBuilder text = new();
+
+        public string Text
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return text.ToString();
+                }
+            }
+        }
+
+        public void OnUpdate(JsonElement parameters)
+        {
+            if (!AcpJson.TryGetObject(parameters, "update", out var update)
+                || !string.Equals(AcpJson.GetString(update, "sessionUpdate"), "agent_message_chunk", StringComparison.Ordinal)
+                || !AcpJson.TryGetObject(update, "content", out var content)
+                || !string.Equals(AcpJson.GetString(content, "type"), "text", StringComparison.Ordinal)
+                || AcpJson.GetString(content, "text") is not { Length: > 0 } chunk)
+            {
+                return;
+            }
+
+            lock (gate)
+            {
+                text.Append(chunk);
+            }
+        }
+    }
 }
 
-/// <summary>The ACP registry ids this project knows by name, for the one per-agent quirk it carries.</summary>
+/// <summary>The ACP registry ids this project knows by name for per-agent environment isolation.</summary>
 public static class AcpAgentIds
 {
     /// <summary>The official Claude Agent SDK adapter, <c>agentclientprotocol/claude-agent-acp</c>.</summary>
     public const string ClaudeCode = "claude-acp";
+
+    /// <summary>The OpenAI Codex adapter, <c>agentclientprotocol/codex-acp</c>.</summary>
+    public const string Codex = "codex-acp";
+
+    /// <summary>Google's Gemini CLI agent.</summary>
+    public const string Gemini = "gemini";
+
+    /// <summary>GitHub Copilot CLI.</summary>
+    public const string GitHubCopilot = "github-copilot-cli";
+
+    /// <summary>Cursor's agent.</summary>
+    public const string Cursor = "cursor";
 }
 
 /// <summary>The path normalization the stored session state compares with.</summary>

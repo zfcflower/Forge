@@ -12,12 +12,14 @@ namespace Forge.App.Providers;
 /// <param name="Config">The whole option set the probe session reported (kept for the thinking-step source).</param>
 /// <param name="Error">The reason the probe failed, when it did.</param>
 /// <param name="LoginRequired">True when the failure reads as "not signed in": the UI then shows how to sign in to the agent.</param>
+/// <param name="AuthMethods">The sign-in methods the agent advertised in <c>initialize</c>, kept on failure too.</param>
 internal sealed record AcpProbeResult(
     bool Ok,
     IReadOnlyList<string> Models,
     IReadOnlyList<AcpConfigOption> Config,
     string? Error,
-    bool LoginRequired);
+    bool LoginRequired,
+    IReadOnlyList<AcpAuthMethod> AuthMethods);
 
 /// <summary>
 /// The probe behind 「测试/刷新模型」 for an ACP provider: it starts the agent, creates one session,
@@ -32,16 +34,27 @@ internal static class AcpProbe
     /// <summary>The environment variable that points <c>claude-acp</c> at a local <c>claude</c> executable.</summary>
     public const string ClaudeExecutableVariable = "CLAUDE_CODE_EXECUTABLE";
 
-    public static async Task<AcpProbeResult> RunAsync(
+    public static Task<AcpProbeResult> RunAsync(
         string providerId,
         AcpProviderConfig config,
         string workingDirectory,
         string clientVersion,
+        CancellationToken ct) =>
+        RunAsync(providerId, config, workingDirectory, clientVersion, static options => new AcpChannel(options), ct);
+
+    /// <summary>The probe over a supplied channel factory, so a test can drive a scripted in-memory agent.</summary>
+    internal static async Task<AcpProbeResult> RunAsync(
+        string providerId,
+        AcpProviderConfig config,
+        string workingDirectory,
+        string clientVersion,
+        Func<AcpSessionOptions, AcpChannel> createChannel,
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentNullException.ThrowIfNull(createChannel);
 
         if (string.Equals(config.AgentId, AcpAgentIds.ClaudeCode, StringComparison.Ordinal)
             && config.Environment.TryGetValue(ClaudeExecutableVariable, out var local)
@@ -50,14 +63,14 @@ internal static class AcpProbe
             var tooOld = await CheckClaudeExecutableAsync(local!, ct).ConfigureAwait(false);
             if (tooOld is not null)
             {
-                return new AcpProbeResult(false, [], [], tooOld, LoginRequired: false);
+                return new AcpProbeResult(false, [], [], tooOld, LoginRequired: false, []);
             }
         }
 
         AcpChannel? channel = null;
         try
         {
-            channel = new AcpChannel(new AcpSessionOptions
+            channel = createChannel(new AcpSessionOptions
             {
                 Command = config.Command,
                 Arguments = config.Arguments,
@@ -73,7 +86,7 @@ internal static class AcpProbe
             var options = await channel.ProbeAsync(ct).ConfigureAwait(false);
             var models = AcpSessionConfig.Find(options, "model")?.Values.Select(static value => value.Value).ToList() ?? [];
             AcpModelSurface.Shared.Set(providerId, models, options);
-            return new AcpProbeResult(true, models, options, null, LoginRequired: false);
+            return new AcpProbeResult(true, models, options, null, LoginRequired: false, channel.AuthMethods);
         }
         catch (OperationCanceledException)
         {
@@ -82,9 +95,8 @@ internal static class AcpProbe
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             var message = exception.Message;
-            var login = string.Equals(config.AgentId, AcpAgentIds.ClaudeCode, StringComparison.Ordinal)
-                && LooksSignedOut(message);
-            return new AcpProbeResult(false, [], [], message, login);
+            var login = exception is AcpAuthenticationRequiredException || LooksSignedOut(message);
+            return new AcpProbeResult(false, [], [], message, login, channel?.AuthMethods ?? []);
         }
         finally
         {
@@ -234,11 +246,20 @@ internal static class AcpProbe
         return null;
     }
 
-    private static bool LooksSignedOut(string message) =>
-        message.Contains("login", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("log in", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("sign in", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("authenticat", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("oauth", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("api key", StringComparison.OrdinalIgnoreCase);
+    private static bool LooksSignedOut(string message)
+    {
+        var text = message.ToLowerInvariant();
+        return text.Contains("authenticat", StringComparison.Ordinal)
+            || text.Contains("auth required", StringComparison.Ordinal)
+            || text.Contains("authorization", StringComparison.Ordinal)
+            || text.Contains("unauthorized", StringComparison.Ordinal)
+            || text.Contains("login", StringComparison.Ordinal)
+            || text.Contains("log in", StringComparison.Ordinal)
+            || text.Contains("logged in", StringComparison.Ordinal)
+            || text.Contains("sign in", StringComparison.Ordinal)
+            || text.Contains("signed in", StringComparison.Ordinal)
+            || text.Contains("credential", StringComparison.Ordinal)
+            || text.Contains("api key", StringComparison.Ordinal)
+            || text.Contains("oauth", StringComparison.Ordinal);
+    }
 }

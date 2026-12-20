@@ -9,10 +9,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A receipt queued behind a running turn is the seam's promise that it was kept (forge-core "回程回执"). Two ways a tab can stop
-/// being the one that runs it: it is <em>taken over</em> and its queue travels into the rebuilt live view (so nothing may be
-/// written, or the same receipt runs twice), or it <em>closes</em> and the queue is gone (so the row must be written). This pins
-/// both, because the wrong side of that line is a duplicated receipt or a lost one.
+/// A receipt queued behind a running turn lives in the persistent inbox (#5/#41) at the moment it is queued. A tab that
+/// is taken over or closed gives up only its in-memory binding: the row stays exactly once, so reopening the session
+/// hydrates the receipt again instead of losing it or duplicating it.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class DroppedReceiptTests : IDisposable
@@ -50,7 +49,7 @@ public sealed class DroppedReceiptTests : IDisposable
     }
 
     [Fact]
-    public Task A_taken_over_tab_keeps_a_queued_receipt_and_a_closing_tab_hands_it_back_once() =>
+    public Task A_taken_over_and_closed_tab_both_leave_the_queued_receipt_row_once() =>
         SharedUi.RunAsync(async () =>
         {
             var store = TempDirectories.Sessions(directory);
@@ -68,7 +67,7 @@ public sealed class DroppedReceiptTests : IDisposable
                     Model: new ModelSettings("test-model")),
                 root);
             using var http = new HttpClient();
-            using var tab = new SessionWorkspaceViewModel(
+            var tab = new SessionWorkspaceViewModel(
                 root,
                 runtime,
                 checkpoints: null,
@@ -77,8 +76,6 @@ public sealed class DroppedReceiptTests : IDisposable
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };
-            var dropped = new List<ChatMessage>();
-            tab.DroppedReceipt += dropped.Add;
 
             try
             {
@@ -87,25 +84,31 @@ public sealed class DroppedReceiptTests : IDisposable
                 await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
                 Assert.True(tab.IsRunning);
 
-                // The receipt waits behind the running turn - which is exactly the state the seam answered "kept" for.
+                // The receipt waits behind the running turn and is durable at once: the store row is the source of truth.
                 Assert.True(tab.TryQueueMessage(
                     ChatMessage.Synthetic("receipt text", description: "background", source: "background"),
                     receipt: true));
                 Assert.Single(tab.Queued);
+                await tab.FlushInboxAsync();
+                var row = Assert.Single(await store.ListInboxAsync(root.Id, CancellationToken.None));
+                Assert.Equal("receipt text", row.Text);
+                Assert.Equal(SessionInboxKind.Synthetic, row.Kind);
+                Assert.Equal("background", row.SyntheticSource);
+                Assert.Equal("background", row.SyntheticDescription);
+                Assert.True(row.Receipt);
 
-                // Taken over: the queue belongs to the view that replaces this one, so the receipt must not be written here -
-                // writing it and then running it again is the duplicate this asserts against.
+                // Taken over: the queue belongs to the view that replaces this one, so the row is left untouched here.
                 tab.EnterReadOnly(root);
-                Assert.Empty(dropped);
+                await tab.FlushInboxAsync();
                 Assert.Single(tab.Queued);
+                Assert.Single(await store.ListInboxAsync(root.Id, CancellationToken.None));
 
-                // Closing takes the queue with it, so the row is what keeps the earlier "kept" true. Exactly once.
+                // Closing the tab releases only its bindings: the row is what keeps the earlier "kept" true, exactly once.
                 tab.Dispose();
-                var droppedReceipt = Assert.Single(dropped);
-                Assert.Equal("receipt text", SessionRuntime.MessageText(droppedReceipt));
-                Assert.Equal(MessageKind.Synthetic, droppedReceipt.Kind);
-                Assert.Equal("background", droppedReceipt.Source);
-                Assert.Equal("background", droppedReceipt.Description);
+                await tab.FlushInboxAsync();
+                var kept = Assert.Single(await store.ListInboxAsync(root.Id, CancellationToken.None));
+                Assert.Equal("receipt text", kept.Text);
+                Assert.True(kept.Receipt);
             }
             finally
             {

@@ -32,6 +32,7 @@ public sealed class SessionSearchToolsTests : IDisposable
         var second = await store.CreateSessionAsync(otherDirectory, "Other session", CancellationToken.None);
         await store.AppendAsync(first.Id, ChatMessage.User("We decided on compact walrus layout"), null, CancellationToken.None);
         await store.AppendAsync(first.Id, ChatMessage.Assistant("regular answer"), null, CancellationToken.None);
+        var firstUserId = await ExternalIdAtAsync(store, first.Id, 1, CancellationToken.None);
         await store.AppendAsync(second.Id, ChatMessage.User("unrelated"), null, CancellationToken.None);
         await store.AppendAsync(second.Id, ChatMessage.Assistant("the final decision was walrus"), null, CancellationToken.None);
         var compaction = await store.AppendCompactionAsync(
@@ -62,7 +63,8 @@ public sealed class SessionSearchToolsTests : IDisposable
         var only = Assert.Single(scoped.Results!);
         Assert.Equal(first.Id, only.Session.Id);
         Assert.Contains(only.Matches, static match => match.Type == "title" && match.MessageId is null);
-        Assert.Contains(only.Matches, static match => match.Type == "user" && match.MessageId == "m1");
+        Assert.Contains(only.Matches, match => match.Type == "user" && match.MessageId == firstUserId);
+        Assert.StartsWith("msg_", firstUserId, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -120,33 +122,34 @@ public sealed class SessionSearchToolsTests : IDisposable
             new CompactionRecord(session.Id, compaction, CompactionStatus.Completed, CompactionReason.Auto, "## Objective\n- summary"),
             CancellationToken.None);
         await store.AppendAsync(session.Id, ChatMessage.User("five"), null, CancellationToken.None);
+        var ids = await MessageIdsAsync(store, session.Id, CancellationToken.None);
 
         var around = await store.ReadSessionPageAsync(
-            new SessionReadQuery(session.Id, "m3", "around", 3, false),
+            new SessionReadQuery(session.Id, ids[3], "around", 3, false),
             CancellationToken.None);
         Assert.NotNull(around);
-        Assert.Equal(["m2", "m3", "m4"], around!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m2", around.Older);
-        Assert.Equal("m4", around.Newer);
+        Assert.Equal([ids[2], ids[3], ids[4]], around!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[2], around.Older);
+        Assert.Equal(ids[4], around.Newer);
 
         var before = await store.ReadSessionPageAsync(
-            new SessionReadQuery(session.Id, "m3", "before", 1, false),
+            new SessionReadQuery(session.Id, ids[3], "before", 1, false),
             CancellationToken.None);
-        Assert.Equal(["m2"], before!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m2", before.Older);
-        Assert.Equal("m2", before.Newer);
+        Assert.Equal([ids[2]], before!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[2], before.Older);
+        Assert.Equal(ids[2], before.Newer);
 
         var after = await store.ReadSessionPageAsync(
-            new SessionReadQuery(session.Id, "m3", "after", 2, false),
+            new SessionReadQuery(session.Id, ids[3], "after", 2, false),
             CancellationToken.None);
-        Assert.Equal(["m4", "c5"], after!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m4", after.Older);
+        Assert.Equal([ids[4], "c5"], after!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[4], after.Older);
         Assert.Equal("c5", after.Newer);
 
         var newest = await store.ReadSessionPageAsync(
             new SessionReadQuery(session.Id, null, "around", 2, false),
             CancellationToken.None);
-        Assert.Equal(["c5", "m6"], newest!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(["c5", ids[6]], newest!.Messages.Select(static row => row.MessageId));
         Assert.Equal("c5", newest.Older);
         Assert.Null(newest.Newer);
         Assert.Equal("## Objective\n- summary", newest.Messages[0].Compaction!.Summary);
@@ -170,6 +173,7 @@ public sealed class SessionSearchToolsTests : IDisposable
             new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "file content")]),
             null,
             CancellationToken.None);
+        var firstMessageId = await ExternalIdAtAsync(store, session.Id, 1, CancellationToken.None);
 
         var search = new SessionSearchTool(store, store);
         var searchResult = await search.InvokeAsync(
@@ -181,12 +185,12 @@ public sealed class SessionSearchToolsTests : IDisposable
         {
             var hit = Assert.Single(document.RootElement.GetProperty("results").EnumerateArray());
             Assert.Equal(session.Id, hit.GetProperty("sessionID").GetString());
-            Assert.Equal("m1", hit.GetProperty("matches")[0].GetProperty("messageID").GetString());
+            Assert.Equal(firstMessageId, hit.GetProperty("matches")[0].GetProperty("messageID").GetString());
         }
 
         var read = new SessionReadTool(store);
         var full = await read.InvokeAsync(
-            new ToolCall("r1", SessionReadTool.Name, """{"messageID":"m1","direction":"after","limit":2,"full":true}"""),
+            new ToolCall("r1", SessionReadTool.Name, $$"""{"messageID":"{{firstMessageId}}","direction":"after","limit":2,"full":true}"""),
             new ToolContext(session.Id, directory),
             CancellationToken.None);
         Assert.False(full.IsError);
@@ -216,6 +220,34 @@ public sealed class SessionSearchToolsTests : IDisposable
             CancellationToken.None);
         Assert.True(missingMessage.IsError);
         Assert.Equal($"Message m99 not found in session {session.Id}", missingMessage.Content);
+    }
+
+    private static async Task<Dictionary<long, string>> MessageIdsAsync(
+        SqliteSessionStore store,
+        string sessionId,
+        CancellationToken ct)
+    {
+        var ids = new Dictionary<long, string>();
+        await foreach (var row in store.ReadAsync(sessionId, 1, long.MaxValue, ct))
+        {
+            ids[row.Seq] = row.MessageId;
+        }
+
+        return ids;
+    }
+
+    private static async Task<string> ExternalIdAtAsync(
+        SqliteSessionStore store,
+        string sessionId,
+        long seq,
+        CancellationToken ct)
+    {
+        await foreach (var row in store.ReadAsync(sessionId, seq, seq, ct))
+        {
+            return row.MessageId;
+        }
+
+        throw new InvalidOperationException($"No message at seq {seq} in {sessionId}.");
     }
 
     [Fact]

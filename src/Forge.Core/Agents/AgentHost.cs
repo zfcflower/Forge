@@ -1,4 +1,4 @@
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
@@ -211,14 +211,6 @@ public sealed record AgentHostOptions
     public bool IncludeRetrievalTools { get; init; } = true;
 
     /// <summary>
-    /// Writes a name the model asked for through <c>set_title</c> and answers the name the session now shows - the host cuts
-    /// it to one tab label - or null when a person, an earlier call or the session's first turn already settled it. Only the
-    /// main root session is offered the naming tool; agent-session tabs and model-spawned children derive their names from
-    /// their task/kind and never spend a turn on it. Null - the default - does not offer the tool at all.
-    /// </summary>
-    public Func<string, string, CancellationToken, ValueTask<string?>>? RenameSession { get; init; }
-
-    /// <summary>
     /// Tool names switched off from the start (built-in or external); <see cref="AgentHost.SetDisabledTools"/> changes the
     /// set later. A disabled tool is neither offered to the model nor callable through the host.
     /// </summary>
@@ -355,17 +347,13 @@ public sealed class AgentHost : IDisposable
             builtIns.Add(new AskUserTool(questionHandler));
         }
 
-        if (options.RenameSession is { } renameSession)
-        {
-            builtIns.Add(new SetTitleTool(renameSession));
-        }
-
         scheduler = new SubAgentScheduler(catalog, layers, composer, options.Store, this.options);
         // A background child outlives the turn that started it, so its events go to the session that shows it - the same seam
         // every other session event takes - instead of a turn channel that may already be gone.
         scheduler.SessionEvents = options.SessionEvents;
         scheduler.SubAgentCheckpoint = options.SubAgentCheckpoint;
         scheduler.CanMutateWorkspace = instance => CanMutateWorkspace(instance.Definition, instance.Depth);
+        scheduler.PromptProfile = (definition, depth) => PromptProfileOf(definition, depth);
 
         // One runner behind every way a review starts: the tool a model calls, the starter the window uses to review a step
         // without running a turn, and spawn_agent's reviewer kind. The package, the delta base, the ledger rule and the report
@@ -949,6 +937,10 @@ public sealed class AgentHost : IDisposable
     /// what a root's stop means (the whole tree). A background run is not linked to the turn that started it, so this is the walk
     /// that ends it; the host keeps taking background spawns afterwards.
     /// </summary>
+    /// <summary>Cancels one background job by its id within this host's root session tree; used by the remote control API.</summary>
+    public BackgroundJobCancelOutcome CancelBackgroundJob(string rootSessionId, string jobId) =>
+        backgroundJobs.Cancel(rootSessionId, rootSessionId, jobId);
+
     public int StopBackgroundChildren(string? parentSessionId, string? reason = null)
     {
         // The root's stop also cancels queued/in-flight message_session deliveries this host owes, so a stopped session
@@ -1061,7 +1053,7 @@ public sealed class AgentHost : IDisposable
             sessionId,
             directory,
             0,
-            ComposePrompt(RoleWithDelegation(kind, 0), kind))
+            ComposePrompt(RoleWithDelegation(kind, 0), kind, 0))
         {
             OwningSession = sessionId,
         };
@@ -1084,8 +1076,15 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>The prompt of one agent of this tree: the host's layers and role, through the host's own composer.</summary>
-    private ComposedPrompt ComposePrompt(string? role, AgentDefinition definition) =>
-        composer.Compose(new PromptInput(layers, role, PromptProfiles.Of(definition)));
+    private ComposedPrompt ComposePrompt(string? role, AgentDefinition definition, int depth) =>
+        composer.Compose(new PromptInput(layers, role, PromptProfileOf(definition, depth)));
+
+    /// <summary>The prompt profile one agent of this tree runs with, classified from the effective tools it is offered at its depth.</summary>
+    internal PromptProfile PromptProfileOf(AgentDefinition? definition, int depth)
+    {
+        var selected = SelectTools(definition, depth);
+        return PromptProfiles.Of(selected.Tools, selected.Scripted);
+    }
 
     /// <summary>
     /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root when <c>spawn_agent</c> is in its selected

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Microsoft.Win32.SafeHandles;
 
 namespace Forge.TerminalHost;

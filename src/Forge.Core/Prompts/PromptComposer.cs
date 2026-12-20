@@ -29,7 +29,7 @@ public sealed class PromptComposer : IPromptComposer
         var layers = input.Layers;
 
         var builder = new StringBuilder(2048);
-        AppendSection(builder, SystemHeading, SystemLayer(layers.System, input.Profile));
+        AppendSection(builder, SystemHeading, EffectiveSystem(layers.System, input.Profile));
         if (input.Profile == PromptProfile.Coding)
         {
             AppendSection(builder, ArtifactsHeading, BuiltInPrompts.Artifacts);
@@ -65,12 +65,12 @@ public sealed class PromptComposer : IPromptComposer
     }
 
     /// <summary>
-    /// The system layer is <see cref="PromptLayers.System"/> as given: the effective <c>system</c> slot, which already is
-    /// the built-in text, a replacement, or the built-in with appended text. Blank falls back to
+    /// The <see cref="PromptLayers.System"/> text as this profile sends it: the effective <c>system</c> slot, which
+    /// already is the built-in text, a replacement, or the built-in with appended text. Blank falls back to
     /// <see cref="BuiltInPrompts.System"/> for a coding agent or <see cref="BuiltInPrompts.ReadOnlySystem"/> for a
     /// read-only one. A customized system slot is kept verbatim for both profiles.
     /// </summary>
-    private static string SystemLayer(string? systemText, PromptProfile profile)
+    public static string EffectiveSystem(string? systemText, PromptProfile profile)
     {
         var text = TextNormalizer.Normalize(systemText);
         if (text.Length == 0)

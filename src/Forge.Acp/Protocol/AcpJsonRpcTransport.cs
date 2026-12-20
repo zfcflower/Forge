@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Acp.Protocol;
 
@@ -290,7 +290,9 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
             var message = error.TryGetProperty("message", out var messageElement)
                 ? messageElement.GetString() ?? "Unknown error"
                 : "Unknown error";
-            reply.TrySetException(new AcpJsonRpcException(code, message, error.Clone()));
+            reply.TrySetException(code == AcpErrorCodes.AuthRequired
+                ? new AcpAuthenticationRequiredException(message)
+                : new AcpJsonRpcException(code, message, error.Clone()));
             return;
         }
 

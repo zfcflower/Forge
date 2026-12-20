@@ -278,11 +278,11 @@ public sealed class SubAgentReuseTests
 
         scheduler.Runner = (instance, message, _, _) =>
         {
-            // Simulate a dynamic <forge-context> title nudge and <system-reminder> carried on the child's history.
+            // Simulate a dynamic <forge-context> wrapper and <system-reminder> carried on the child's history.
             instance.Add(
                 ChatMessage.User(
                     "Read package.json and report its name.\n\n"
-                    + "<forge-context>\nSession title: this chat is still unnamed. Call `set_title`.\n</forge-context>\n"
+                    + "<forge-context>\nSession title: hidden harness title context.\n</forge-context>\n"
                     + "<system-reminder>spec notice</system-reminder>"),
                 1);
             instance.Add(ChatMessage.Assistant("Lines: 16; specs directory also exists at root."), 2);

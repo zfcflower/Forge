@@ -2,7 +2,7 @@ using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Core.Prompts;
 using Forge.Core.Providers;
 
@@ -961,8 +961,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             WireCheck(model),
             SendsToolImages(model),
             instance.MediaLimits.Bounds(model));
+        var prompt = instance.Prompt;
         return new ChatRequest(
-            instance.Prompt.StablePrefix,
+            prompt.StablePrefix,
             definitions,
             shaped,
             model,
@@ -1156,14 +1157,15 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     private async ValueTask RecordFingerprintAsync(AgentInstance instance, ToolRegistry registry, CancellationToken ct)
     {
         var state = instance.CacheState;
-        if (ReferenceEquals(state.FingerprintTools, registry) && ReferenceEquals(state.FingerprintPrompt, instance.Prompt))
+        var prompt = instance.Prompt;
+        if (ReferenceEquals(state.FingerprintTools, registry) && ReferenceEquals(state.FingerprintPrompt, prompt))
         {
             return;
         }
 
         state.FingerprintTools = registry;
-        state.FingerprintPrompt = instance.Prompt;
-        var fingerprint = PromptFingerprint.Compute(instance.Prompt.StablePrefix, registry.Definitions);
+        state.FingerprintPrompt = prompt;
+        var fingerprint = PromptFingerprint.Compute(prompt.StablePrefix, registry.Definitions);
         if (string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
         {
             return;
@@ -2619,10 +2621,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var injectedTokens = usage is not null && message.Role == MessageRole.Assistant
             ? instance.LastRequestTailTokens
             : 0;
+        var prefixTokens = usage is not null && message.Role == MessageRole.Assistant
+            ? CompactionTokens.Count(instance.Prompt.StablePrefix)
+            : (int?)null;
         var seq = services.Store is null
             ? 0
             : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey, injectedTokens).ConfigureAwait(false);
-        instance.Add(message, seq, usage, modelKey, injectedTokens);
+        instance.Add(message, seq, usage, modelKey, injectedTokens, prefixTokens);
         return seq;
     }
 

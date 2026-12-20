@@ -1,15 +1,17 @@
+using Forge.Abstractions;
 using Forge.App.Input;
 using Forge.Editor.Lsp;
 using Forge.IO;
 
 namespace Forge.App.Services;
 
-/// <summary>The five sources the palette can search. The order is the order of the source strip.</summary>
+/// <summary>The six sources the palette can search. The order is the order of the source strip.</summary>
 internal enum PaletteSource
 {
     Files,
     Content,
     Sessions,
+    History,
     Commands,
     Symbols,
 }
@@ -182,6 +184,9 @@ internal interface IPaletteHost
     /// palette's own budget: the per-source limit, or a multiple of it while directories are excluded).
     /// </summary>
     Task<GrepResult> SearchContentAsync(string query, int limit, CancellationToken ct);
+
+    /// <summary>Full-text search across the stored session messages for one query.</summary>
+    Task<SessionSearchResult> SearchHistoryAsync(string query, int limit, CancellationToken ct);
 
     /// <summary>Opens <paramref name="item"/>: a file at its line, a session, or the command it names.</summary>
     Task ActivateAsync(PaletteItem item, CancellationToken ct);

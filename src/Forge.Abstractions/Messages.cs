@@ -11,7 +11,7 @@ public enum MessageKind { Standard, Synthetic, Skill, Shell, LocationSwitched }
 /// <summary>
 /// The <c>metadata.source</c> values of synthetic messages. <see cref="Shell"/> and <see cref="CodeMode"/> are the background
 /// job kinds, <see cref="Subagent"/> a spawned child's report, <see cref="Session"/> a session-to-session reply receipt,
-/// and <see cref="Automation"/> scheduled task input. <see cref="LegacyBackground"/> is read from older stored rows.
+/// and <see cref="Automation"/> scheduled task input. <see cref="Background"/> is read from older stored rows.
 /// </summary>
 public static class SyntheticSources
 {
@@ -191,9 +191,9 @@ public sealed record ChatMessage(MessageRole Role, IReadOnlyList<ContentBlock> C
 /// five-minute write. It is persisted in the message usage JSON (<c>cache_write_1h</c>, written only when non-zero) and priced at
 /// its own rate (2× the input price) by the session cost, which bills the five-minute remainder at the cache-write rate.
 /// </param>
-public sealed record TokenUsage(int InputTokens, int OutputTokens, int CacheReadTokens = 0, int CacheWriteTokens = 0, int CacheWrite1hTokens = 0)
+public readonly record struct TokenUsage(int InputTokens, int OutputTokens, int CacheReadTokens = 0, int CacheWriteTokens = 0, int CacheWrite1hTokens = 0)
 {
-    public static TokenUsage Empty { get; } = new(0, 0);
+    public static TokenUsage Empty => default;
     public static TokenUsage operator +(TokenUsage a, TokenUsage b) =>
         new(a.InputTokens + b.InputTokens, a.OutputTokens + b.OutputTokens,
             a.CacheReadTokens + b.CacheReadTokens, a.CacheWriteTokens + b.CacheWriteTokens,

@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static partial class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 31;
+    public const int Version = 34;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -228,12 +228,13 @@ internal static partial class StorageSchema
     /// </summary>
     private static readonly (string Table, string[] Key, string[] Columns)[] TimestampColumns =
     [
-        ("sessions", ["id"], ["created_at", "last_active_at", "deleted_at"]),
+        ("sessions", ["id"], ["created_at", "last_active_at", "deleted_at", "archived_at"]),
         ("messages", ["session_id", "seq"], ["at"]),
         ("session_compactions", ["session_id", "seq"], ["at"]),
         ("projects", ["id"], ["added_at", "closed_at"]),
         ("todos", ["id"], ["updated_at"]),
         ("sub_agent_state", ["session_id"], ["finished_at"]),
+        ("background_jobs", ["owner_session_id", "id"], ["started_at"]),
         ("ui_state", ["key"], ["updated_at"]),
         ("turn_checkpoints", ["session_id", "turn"], ["started_at", "ended_at"]),
         ("turn_metrics", ["session_id", "turn"], ["started_at", "ended_at"]),
@@ -244,7 +245,38 @@ internal static partial class StorageSchema
         ("automation_runs", ["id"], ["started_at", "ended_at", "resume_at"]),
         ("artifacts", ["id"], ["at"]),
         ("provider_sessions", ["session_id"], ["updated_at"]),
+        ("session_usage", ["id"], ["at"]),
+        ("session_inbox", ["seq"], ["enqueued_at"]),
+        ("session_reverts", ["session_id"], ["staged_at"]),
+        ("remote_devices", ["id"], ["created_at", "last_seen_at", "revoked_at", "muted_until"]),
+        ("session_reads", ["session_id", "device_id"], ["read_at"]),
+        ("media_blobs", ["id"], ["created_at"]),
+        ("remote_notifications", ["id"], ["created_at", "read_at"]),
+        ("typed_forms", ["id"], ["created_at", "updated_at", "cancelled_at"]),
+        ("api_inputs", ["input_id"], ["created_at"]),
     ];
+
+    /// <summary>
+    /// Auxiliary per-request usage of a session (a background title request's tokens and model). The v33 step creates it
+    /// for an older database while a fresh one gets it from the V1 build; <c>SqliteSessionStore.Lifecycle.cs</c> deletes
+    /// the rows with their session.
+    /// </summary>
+    private const string SessionUsageSql = """
+        CREATE TABLE IF NOT EXISTS session_usage (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id            TEXT NOT NULL,
+            source                TEXT NOT NULL,
+            provider              TEXT NULL,
+            model                 TEXT NULL,
+            input_tokens          INTEGER NOT NULL,
+            output_tokens         INTEGER NOT NULL,
+            cache_read_tokens     INTEGER NOT NULL,
+            cache_write_tokens    INTEGER NOT NULL,
+            cache_write_1h_tokens INTEGER NOT NULL,
+            at                    TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_session_usage_session ON session_usage (session_id, id);
+        """;
 
     /// <summary>
     /// The ACP provider's continuation state of a root session: which provider served it, the agent's
@@ -371,6 +403,7 @@ internal static partial class StorageSchema
             CREATE INDEX IF NOT EXISTS ix_background_jobs_owner ON background_jobs (owner_session_id, started_at);
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await EnsureOwnedTimestampsAsync(connection, "background_jobs", ct).ConfigureAwait(false);
     }
 
     /// <summary>Adds a column an older build of an owner-created table did not have; a no-op once it is there.</summary>
@@ -540,6 +573,15 @@ internal static partial class StorageSchema
             case 30:
                 await MigrateToV31Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
+            case 31:
+                await MigrateToV32Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 32:
+                await MigrateToV33Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 33:
+                await MigrateToV34Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
         }
@@ -559,8 +601,10 @@ internal static partial class StorageSchema
         await ExecuteAsync(connection, transaction, BaseSchemaSql, ct).ConfigureAwait(false);
         await ExecuteAsync(connection, transaction, SessionColumnsSql, ct).ConfigureAwait(false);
         await ExecuteAsync(connection, transaction, V1SchemaSql, ct).ConfigureAwait(false);
-        // A fresh database is born with the ACP continuation table; an older one gains it at the v24 step.
+        // A fresh database is born with the ACP continuation table and the auxiliary usage table; older ones gain them at
+        // their ladder steps (v24 and v33).
         await ExecuteAsync(connection, transaction, ProviderSessionsSql, ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, SessionUsageSql, ct).ConfigureAwait(false);
         await BackfillActivityAsync(connection, transaction, databasePath, ct).ConfigureAwait(false);
     }
 
@@ -1049,6 +1093,153 @@ internal static partial class StorageSchema
         await AddColumnIfMissingAsync(connection, transaction, "session_compactions", "credential_id", "TEXT NULL", ct)
             .ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The v32 step: titles derived from the first message are no longer a source. Their text stays as a placeholder while
+    /// the source is cleared, so the summary model can replace it on the session's next turn.
+    /// </summary>
+    private static async Task MigrateToV32Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await ExecuteAsync(
+            connection,
+            transaction,
+            "UPDATE sessions SET title_source = NULL WHERE title_source = 'derived';",
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v33 step: auxiliary session usage outside messages and compactions, starting with background title requests;
+    /// the timestamps are guarded like every other table.
+    /// </summary>
+    private static async Task MigrateToV33Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await ExecuteAsync(connection, transaction, SessionUsageSql, ct).ConfigureAwait(false);
+        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v34 step: session-management features shared with remote clients. Sessions gain persisted unread, archive
+    /// time and fork lineage; messages gain a stable external id; pending inputs, staged rewinds, paired devices, device
+    /// read marks, media metadata, notification feed, typed forms and idempotent API input records each get a side table.
+    /// Existing messages are backfilled with their historical <c>m&lt;seq&gt;</c> id; new rows get fresh ids so a committed
+    /// rewind never reuses an external id.
+    /// </summary>
+    private static async Task MigrateToV34Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "unread", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "archived_at", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "fork_session_id", "TEXT NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "sessions", "fork_boundary_seq", "INTEGER NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "messages", "message_id", "TEXT NULL", ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, V34SchemaSql, ct).ConfigureAwait(false);
+        await ExecuteAsync(
+            connection,
+            transaction,
+            """
+            UPDATE messages SET message_id = 'm' || seq WHERE message_id IS NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_messages_external_id ON messages (session_id, message_id) WHERE message_id IS NOT NULL;
+            """,
+            ct).ConfigureAwait(false);
+        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    private const string V34SchemaSql = """
+        CREATE TABLE IF NOT EXISTS session_inbox (
+            seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+            id          TEXT NOT NULL UNIQUE,
+            session_id  TEXT NOT NULL,
+            kind        TEXT NOT NULL,
+            delivery    TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            receipt     INTEGER NOT NULL DEFAULT 0,
+            input_id    TEXT NULL,
+            from_session_id TEXT NULL,
+            enqueued_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_session_inbox_session ON session_inbox (session_id, seq);
+
+        CREATE TABLE IF NOT EXISTS api_inputs (
+            input_id   TEXT PRIMARY KEY,
+            kind       TEXT NOT NULL,
+            session_id TEXT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_api_inputs_session ON api_inputs (session_id);
+
+        CREATE TABLE IF NOT EXISTS session_reverts (
+            session_id  TEXT PRIMARY KEY,
+            from_seq    INTEGER NOT NULL,
+            from_turn   INTEGER NOT NULL,
+            restore_json TEXT NOT NULL,
+            staged_at   TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS remote_devices (
+            id            TEXT PRIMARY KEY,
+            name          TEXT NOT NULL,
+            token_hash    TEXT NOT NULL UNIQUE,
+            scopes        TEXT NOT NULL,
+            created_at    TEXT NOT NULL,
+            last_seen_at  TEXT NULL,
+            revoked_at    TEXT NULL,
+            push_token    TEXT NULL,
+            push_platform TEXT NULL,
+            muted_until   TEXT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS session_reads (
+            session_id TEXT NOT NULL,
+            device_id  TEXT NOT NULL,
+            read_at    TEXT NOT NULL,
+            PRIMARY KEY (session_id, device_id)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS media_blobs (
+            id           TEXT PRIMARY KEY,
+            session_id   TEXT NULL,
+            file_name    TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            size_bytes   INTEGER NOT NULL,
+            sha256       TEXT NOT NULL,
+            created_at   TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_media_blobs_session ON media_blobs (session_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS remote_notifications (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NULL,
+            kind       TEXT NOT NULL,
+            title      TEXT NOT NULL,
+            body       TEXT NOT NULL,
+            dedupe_key TEXT NULL,
+            created_at TEXT NOT NULL,
+            read_at    TEXT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_remote_notifications_created ON remote_notifications (created_at, id);
+
+        CREATE TABLE IF NOT EXISTS typed_forms (
+            id            TEXT PRIMARY KEY,
+            session_id    TEXT NULL,
+            title         TEXT NOT NULL,
+            schema_json   TEXT NOT NULL,
+            response_json TEXT NULL,
+            status        TEXT NOT NULL,
+            created_at    TEXT NOT NULL,
+            updated_at    TEXT NOT NULL,
+            cancelled_at  TEXT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_typed_forms_session ON typed_forms (session_id, created_at);
+        """;
 
     /// <summary>
     /// The v23 step, the per-step timings the duration bar draws: <c>turn_metrics.steps_json</c>. The column has been in the V1

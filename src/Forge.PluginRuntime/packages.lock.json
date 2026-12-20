@@ -95,16 +95,19 @@
         }
       },
       "forge.abstractions": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.Extensions.Logging": "[11.*, )",
-          "ZLogger": "[2.6.2, )"
-        }
+        "type": "Project"
       },
       "forge.approval": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
+        }
+      },
+      "forge.logging": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Logging": "[11.*, )",
+          "ZLogger": "[2.6.2, )"
         }
       },
       "forge.worker.contracts": {
@@ -114,6 +117,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Forge.Worker.Contracts": "[0.0.3, )"
         }
       }

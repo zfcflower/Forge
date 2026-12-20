@@ -11,10 +11,14 @@ namespace Forge.Workspace;
 /// </summary>
 internal abstract class GitToolBase : ITool
 {
+    /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+    private readonly ToolArguments declared;
+
     protected GitToolBase(GitCli git, string name, string description, string schema, ToolSideEffect sideEffect)
     {
         Git = git;
         Definition = new ToolDefinition(name, description, schema);
+        declared = ToolArguments.FromSchema(schema);
         SideEffect = sideEffect;
     }
 
@@ -41,6 +45,16 @@ internal abstract class GitToolBase : ITool
 
         using (document)
         {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return new ToolResult($"{Definition.Name} failed: Arguments must be a JSON object.", IsError: true);
+            }
+
+            if (declared.UnknownProperty(document.RootElement) is { } unknown)
+            {
+                return new ToolResult($"{Definition.Name} failed: {unknown}", IsError: true);
+            }
+
             try
             {
                 return await InvokeCoreAsync(document.RootElement, context, ct).ConfigureAwait(false);
@@ -104,36 +118,6 @@ internal abstract class GitToolBase : ITool
 /// <summary>Strict readers for tool arguments; a property of the wrong JSON type is an error, never a silent default.</summary>
 internal static class GitToolJson
 {
-    /// <summary>Refuses anything but a JSON object and rejects properties the tool does not declare.</summary>
-    public static void EnsureObject(JsonElement arguments, params string[] allowed)
-    {
-        if (arguments.ValueKind != JsonValueKind.Object)
-        {
-            throw new ArgumentException("Arguments must be a JSON object.");
-        }
-
-        foreach (var property in arguments.EnumerateObject())
-        {
-            var known = false;
-            foreach (var name in allowed)
-            {
-                if (string.Equals(property.Name, name, StringComparison.Ordinal))
-                {
-                    known = true;
-                    break;
-                }
-            }
-
-            if (!known)
-            {
-                throw new ArgumentException(
-                    allowed.Length == 0
-                        ? $"Unknown property '{property.Name}'; this tool takes no arguments."
-                        : $"Unknown property '{property.Name}'; allowed properties: {string.Join(", ", allowed)}.");
-            }
-        }
-    }
-
     public static string? String(JsonElement root, string name)
     {
         if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)

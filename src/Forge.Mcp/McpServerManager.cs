@@ -1,5 +1,5 @@
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Mcp;
 

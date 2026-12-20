@@ -7,8 +7,9 @@ internal sealed record PayloadProgress(long Bytes, long? Total);
 
 /// <summary>
 /// Streams a payload to disk while hashing it: bounded chunks, a size cap, cancellation, a declared-size check and the
-/// SHA-256 comparison, all before the file is handed on. The dependency downloads are the only caller — the update
-/// package keeps its own staging because it also owns rollback and channel bookkeeping (see forge-app「自动更新」).
+/// SHA-256 comparison, all before the file is handed on. Callers are the dependency installer and the ACP installer; an
+/// empty expected hash is passed only for an ACP target whose unverified download the user explicitly confirmed, and the
+/// dependency catalog never yields an entry without a 64-hex hash (see <see cref="DependencyEntry.IsUsable"/>).
 /// </summary>
 internal static class PayloadFetcher
 {
@@ -84,7 +85,8 @@ internal static class PayloadFetcher
             }
 
             var actual = Convert.ToHexStringLower(hash.GetHashAndReset());
-            if (!string.Equals(actual, payload.Sha256, StringComparison.OrdinalIgnoreCase))
+            // An empty hash is only passed by the ACP installer for an unverified target the caller explicitly confirmed.
+            if (payload.Sha256.Length > 0 && !string.Equals(actual, payload.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new PayloadFetchException(PayloadFailure.HashMismatch, 0, downloaded);
             }

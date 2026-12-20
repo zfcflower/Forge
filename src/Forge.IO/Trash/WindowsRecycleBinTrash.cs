@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Microsoft.VisualBasic.FileIO;
 
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.IO;
 

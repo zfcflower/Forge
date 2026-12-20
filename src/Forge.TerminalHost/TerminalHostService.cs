@@ -1,5 +1,5 @@
 using System.Collections;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.TerminalHost;
 

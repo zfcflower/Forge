@@ -180,7 +180,7 @@ public static class RunCodeDescription
     public static readonly string[] NeverCallable =
     [
         "run_code", "session_read", "session_search",
-        "ask_user", "todo", "set_title", "skill", "spawn_agent",
+        "ask_user", "todo", "skill", "spawn_agent",
         "subagent", "message_session", "wait", "cancel",
     ];
 
@@ -189,13 +189,13 @@ public static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1600);
-        text.Append("Run a C# 15/.NET 11 top-level script in an isolated sandbox (`await`/`var`/`return`; last expression is the result; no direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, local types).\n")
-            .Append("Use for multi-call chains or non-direct tools (e.g. `spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `copy`/`move`/`delete`, `models`, MCP, plugins, review comments); direct tools still work inside scripts for chains. Call `Tools.Names` first when unsure what this agent holds. Full API/landmines/recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
-            .Append("Async API (must `await`; only `Tools.CallAsync` and `Tools.WhenAll` need `await`):\n")
-            .Append("- `Tools.CallAsync(new <PascalCase>Request(...))`: built-in tools; request type = PascalCase(tool) + `Request`, constructor args = schema names in order (`ReadRequest(\"a.cs\", offset: 1, limit: 50)`; `copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`); callability is checked at call time (`Tools.Names` is authoritative).\n")
-            .Append("- `Tools.CallAsync(\"name\", new { arg = 1 })`: dynamic/MCP/plugin calls (omit args for `{}`); argument names from `Tools.Describe(name)` — never assume a casing.\n")
-            .Append("- Both return `ValueTask<ToolResult>`; tool failures are `IsSuccess == false` with `Error` set (only cancellation/budget throws): `(await Tools.CallAsync(...)).ValueOrThrow()`, or inspect `IsSuccess`/`Value`/`Error`.\n")
-            .Append("- `await Tools.WhenAll(calls)`: parallel batch; keeps input order, failed items stay their own `ToolResult`.\n")
+        text.Append("Run a C# 15/.NET 11 top-level script in an isolated sandbox (`await`/`var`/`return`; last expression is the result; no direct file/network/process/reflection APIs — `Environment`/`Console`/`Thread`/unsafe/`#r`/`#load` are blocked; LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, local types).\n")
+            .Append("Use for multi-call chains and for tools not offered directly (e.g. `spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `copy`/`move`/`delete`, `models`, review comments, MCP, plugins); the direct file, web and verification tools stay callable inside a script too. Call `Tools.Names` first when unsure what this agent holds. Full API/landmines/recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
+            .Append("Async API (`await` required — `Tools.CallAsync`, `Tools.WhenAll`):\n")
+            .Append("- Built-in tools MUST use their request object: `Tools.CallAsync(new <PascalCase>Request(...))`. Request type = PascalCase(tool) + `Request`; constructor parameters = that tool's schema property names in schema order (`Tools.Describe(name)` is that schema; all signatures: skill `codemode`), required ones first with no default, optional ones after with theirs. C# types: `string`/`string?`, `int?`, `bool`/`bool?` (where unset differs from false), `IReadOnlyList<string>?`, `StringOrArray` for `string|string[]` (`copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`); e.g. `new ReadRequest(\"a.cs\", offset: 1, limit: 50)`, `new CopyRequest([\"a.txt\", \"b.txt\"], \"out/\")`. Whether a tool is callable is checked at call time, not when the script compiles.\n")
+            .Append("- `Tools.CallAsync(\"name\", new { arg = 1 })` is ONLY for tools without a request object — MCP server tools and plugin tools (omit args for `{}`); argument names come from `Tools.Describe(name)` — never assume a casing. Never call a built-in this way: every built-in has a `<X>Request`.\n")
+            .Append("- `Tools.CallAsync` returns `ValueTask<ToolResult>`; a tool failure is `IsSuccess == false` with `Error` set (only cancellation/budget throws): `(await Tools.CallAsync(...)).ValueOrThrow()` or inspect `IsSuccess`/`Value`/`Error`.\n")
+            .Append("- `await Tools.WhenAll(calls)`: parallel batch; returns `IReadOnlyList<ToolResult>` in input order, a failed item stays its own `ToolResult`.\n")
             .Append("\nSync helpers (no `await`): `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)` (`ToolCallException` if unknown), `ParseJson<T>(s)`/`JsonElement ParseJson(s)`, `void Log(value)`/`Log(result)`, `Cancellation.ThrowIfCancellationRequested()`.\n")
             .Append("\nLimits: timeout ")
             .Append(Seconds(options.DefaultTimeout))
@@ -205,10 +205,10 @@ public static class RunCodeDescription
             .Append(execution.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture))
             .Append(" concurrent calls; inner results cut at ")
             .Append(execution.MaxInnerResultBytes.ToString(CultureInfo.InvariantCulture))
-            .Append(" UTF-8 bytes before the truncation note; script output hard transport cap ")
+            .Append(" UTF-8 bytes, the truncation note added beyond that; script output hard transport cap ")
             .Append(execution.MaxResultBytes.ToString(CultureInfo.InvariantCulture))
             .Append(" bytes including its note (larger results are truncated before returning).\n")
-            .Append("Boundaries: appends `[--- calls N total ... ---]`/`[--- changed N files ---]`; no nesting; excludes harness tools, `mcp_tool_search`, `git_diff`, `git_commit` and extension-authoring tools.\n");
+            .Append("Boundaries: a run that calls tools ends with a `[--- calls N total ... ---]` ledger, and a call that changed files carries a `[--- changed N files ---]` list; no nesting (a script cannot call `run_code`); excludes harness tools, `mcp_tool_search`, `git_diff`, `git_commit` and extension-authoring tools.\n");
         return text.ToString();
     }
 

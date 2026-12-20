@@ -79,6 +79,7 @@ internal sealed class AppComposition : IAsyncDisposable
     private readonly SqliteTurnMetricsStore turnMetrics;
     private readonly TurnMetricsRecorder metricsRecorder;
     private readonly AgentRuntimeManager runtimes;
+    private readonly Lazy<Agents.SessionRevertService> sessionReverts;
     private readonly PreferencesStore preferences;
     private readonly SettingsSections settings;
     private readonly AppearanceFeature appearance;
@@ -160,6 +161,9 @@ internal sealed class AppComposition : IAsyncDisposable
         this.metricsRecorder = metricsRecorder;
         Checkpoints = checkpoints;
         Worktrees = worktrees;
+        sessionReverts = new Lazy<Agents.SessionRevertService>(
+            () => new Agents.SessionRevertService(sessions, sessions, checkpoints),
+            LazyThreadSafetyMode.ExecutionAndPublication);
         this.runtimes = runtimes;
         GitSettings = gitSettings;
         GitPanelSettings = GitPreferences.PanelSettings(preferences.Current);
@@ -271,11 +275,20 @@ internal sealed class AppComposition : IAsyncDisposable
 
     public ISessionStore Sessions => sessions;
 
+    /// <summary>Concrete session store for the remote feature stores sharing forge.db (inbox, devices, media, forms).</summary>
+    internal SqliteSessionStore Store => sessions;
+
     public ISessionCatalog Catalog => sessions;
+
+    public ISessionLifecycleStore SessionLifecycle => sessions;
 
     public IProjectRegistry Projects => projects;
 
     public ITodoStore Todos => todos;
+
+    public ITodoGroupStore TodoGroups => todos;
+
+    public IPlanStore Plans => todos;
 
     public IUiStateStore UiState => uiState;
 
@@ -309,6 +322,9 @@ internal sealed class AppComposition : IAsyncDisposable
     public WorktreeService Worktrees { get; }
 
     public AgentRuntimeManager Runtimes => runtimes;
+
+    /// <summary>Write-ahead staged rewind service (#2/#3) shared by the desktop view and the remote API.</summary>
+    public Agents.SessionRevertService SessionReverts => sessionReverts.Value;
 
     /// <summary>Process-level workspace states (operation in progress, merge conflict) the turn-start check and the tree read.</summary>
     public WorkspaceStates WorkspaceStates { get; } = new();
@@ -803,6 +819,7 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.ClientVersion = ReadInformationalVersion();
         // The ACP continuation table lives in the same forge.db the session store owns.
         runtimeServices.ProviderSessions = sessions;
+        runtimeServices.AcpSecretResolver = providers.Secrets.Get;
         runtimeServices.PromptTemplates = promptTemplates;
         runtimeServices.AgentDefaults = agentId => agentDefaults.Resolve(agentId, providers.Catalog);
         runtimeServices.SubAgentDefaults = agentId => agentDefaults.ResolveSubAgent(agentId, providers.Catalog);
@@ -848,8 +865,8 @@ internal sealed class AppComposition : IAsyncDisposable
             return ProviderAttachments.CanCarry(provider.Protocol, mediaType);
         };
         runtimeServices.SendToolImages = () => preferences.Current.ChatToolImagesToModel;
-        // The hidden compaction agent's model is an explicit agents.compaction entry; absent or unavailable uses the session
-        // model. Resolved on each compaction so a saved entry applies without rebuilding the host.
+        // The summary model (compaction summaries and session titles) is an explicit agents.compaction entry; absent or
+        // unavailable uses the session model. Resolved per use so a saved entry applies without rebuilding the host.
         runtimeServices.SummaryModel = _ => agentDefaults.ResolveCompaction(providers.Catalog);
         // Refreshed whenever a session resolves its host, so a settings.json edit reaches that session's next turn.
         runtimeServices.CompactionChanges = compactionSettings;

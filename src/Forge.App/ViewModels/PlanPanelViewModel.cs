@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text;
 using Avalonia.Threading;
 using Forge.Abstractions;
+using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.Core.Tools;
@@ -39,6 +40,8 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     private static readonly IReadOnlyDictionary<string, int> NoOpenFindings = new Dictionary<string, int>(StringComparer.Ordinal);
 
     private readonly ITodoStore store;
+    private readonly ITodoGroupStore? groupStore;
+    private readonly IPlanStore? planStore;
     private readonly IPlanPanelHost host;
     private readonly IStepReviewStore? reviews;
 
@@ -83,6 +86,8 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     public PlanPanelViewModel(ITodoStore store, IPlanPanelHost host, IStepReviewStore? reviews = null, ReviewStore? reviewComments = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
+        groupStore = store as ITodoGroupStore;
+        planStore = store as IPlanStore;
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.reviews = reviews;
         this.reviewComments = reviewComments;
@@ -175,7 +180,15 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         ShowApproval && approvalState != PlanApprovalState.NoSummary && rejectReason.Trim().Length > 0 && session is { IsReadOnly: false };
 
     /// <summary>The session the panel shows, for its header; empty when the window has none.</summary>
-    public string SessionTitle => session?.Title ?? string.Empty;
+    public string SessionTitle => session is { } current
+        ? SessionTitles.Name(current.Title) ?? current.Title
+        : string.Empty;
+
+    /// <summary>The session's stored title in full, for the header's tooltip when the label had to be shortened.</summary>
+    public string? SessionTitleTip => session is { } current
+        && !string.Equals(current.Title, SessionTitle, StringComparison.Ordinal)
+            ? current.Title
+            : null;
 
     /// <summary>True when there is a session to read (otherwise the panel says so instead of showing an empty plan).</summary>
     public bool HasSession => session is not null;
@@ -257,6 +270,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     {
         session = host.PlanSession;
         OnPropertyChanged(nameof(SessionTitle));
+        OnPropertyChanged(nameof(SessionTitleTip));
         OnPropertyChanged(nameof(HasSession));
         OnPropertyChanged(nameof(SuggestedExportName));
         _ = RefreshAsync(CancellationToken.None);
@@ -323,7 +337,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         // The store writes on the thread pool: its transaction waits for forge.db, which the session store is writing all the time.
         var (id, textHash, fingerprint) = (current.Id, shownTextHash, shownFingerprint);
-        if (!await BackgroundRead.RunAsync(token => store.SetPlanApprovalAsync(id, textHash, fingerprint, token), ct).ConfigureAwait(true))
+        if (planStore is null || !await BackgroundRead.RunAsync(token => planStore.SetPlanApprovalAsync(id, textHash, fingerprint, token), ct).ConfigureAwait(true))
         {
             SetStatus(PlanStrings.PlanApprovalStaleText(), failure: true);
             await RefreshAsync(ct).ConfigureAwait(true);
@@ -345,7 +359,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         }
 
         var id = current.Id;
-        await BackgroundRead.RunAsync(token => store.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
+        if (planStore is not null)
+        {
+            await BackgroundRead.RunAsync(token => planStore.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
+        }
         SetApprovalState(PlanApprovalState.Pending);
         ReportTold(host.HandoffToAgent(PlanStrings.RevokedPrompt), PlanStrings.PlanApprovalToldRevokedText());
     }
@@ -363,7 +380,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         var reason = rejectReason.Trim();
         var id = current.Id;
-        await BackgroundRead.RunAsync(token => store.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
+        if (planStore is not null)
+        {
+            await BackgroundRead.RunAsync(token => planStore.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
+        }
         SetApprovalState(PlanApprovalState.Pending);
         var outcome = host.HandoffToAgent(PlanStrings.RejectedPrompt(reason));
         if (outcome is AgentHandoff.Sent or AgentHandoff.Queued)
@@ -529,6 +549,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         {
             session = null;
             OnPropertyChanged(nameof(SessionTitle));
+            OnPropertyChanged(nameof(SessionTitleTip));
             OnPropertyChanged(nameof(HasSession));
             ApplyEmpty();
             return;
@@ -538,6 +559,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         {
             session = current;
             OnPropertyChanged(nameof(SessionTitle));
+            OnPropertyChanged(nameof(SessionTitleTip));
             OnPropertyChanged(nameof(HasSession));
             OnPropertyChanged(nameof(SuggestedExportName));
         }
@@ -550,10 +572,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             var load = await BackgroundRead.RunAsync(
                 async readToken =>
                 {
-                    var planSummary = await store.GetPlanSummaryAsync(id, readToken).ConfigureAwait(false);
+                    var planSummary = planStore is not null ? await planStore.GetPlanSummaryAsync(id, readToken).ConfigureAwait(false) : null;
                     var items = await store.ListAsync(id, readToken).ConfigureAwait(false);
-                    var groups = await store.ListGroupsAsync(id, readToken).ConfigureAwait(false);
-                    var revisions = await store.ListPlanRevisionsAsync(id, RevisionTake, readToken).ConfigureAwait(false);
+                    var groups = groupStore is not null ? await groupStore.ListGroupsAsync(id, readToken).ConfigureAwait(false) : [];
+                    var revisions = planStore is not null ? await planStore.ListPlanRevisionsAsync(id, RevisionTake, readToken).ConfigureAwait(false) : [];
                     var verdicts = await ReadVerdictsAsync(id, readToken).ConfigureAwait(false);
                     var openFindings = await ReadOpenFindingsAsync(id, readToken).ConfigureAwait(false);
                     var files = await ReadStepFilesAsync(items, readToken).ConfigureAwait(false);

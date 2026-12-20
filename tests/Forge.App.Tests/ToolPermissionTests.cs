@@ -440,7 +440,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal("f " + shown, ls.Content);
 
         var find = await new FindTool().InvokeAsync(
-            new ToolCall("call", "find", JsonSerializer.Serialize(new { pattern = "*.json", path = outside })),
+            new ToolCall("call", "find", JsonSerializer.Serialize(new { glob = "*.json", path = outside })),
             new ToolContext("session", workspace),
             token);
         Assert.False(find.IsError, find.Content);

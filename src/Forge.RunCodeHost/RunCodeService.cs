@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Security.Cryptography;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Worker.Contracts;
 using Forge.WorkerHost;
 using CodeExecutionOptions = Forge.Plugin.Sdk.CodeExecutionOptions;

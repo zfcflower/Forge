@@ -178,7 +178,7 @@ public sealed class SessionMessageActionsTests : IDisposable
             Assert.Equal(SessionStrings.SessionMessageUndo, messages[2].RevertLabel);
             Assert.Equal(SessionStrings.SessionMessageRevert, messages[1].RevertLabel);
 
-            var opened = new List<(SessionInfo Info, ComposerPrompt Prompt)>();
+            var opened = new List<(SessionInfo Info, ComposerPrompt? Prompt)>();
             tab.OpenForkedSession = (info, prompt) =>
             {
                 opened.Add((info, prompt));
@@ -192,8 +192,11 @@ public sealed class SessionMessageActionsTests : IDisposable
             Assert.Equal(SessionTitleSource.User, first.Info.TitleSource);
             Assert.Equal(directory, first.Info.WorkspacePath);
             Assert.NotEqual(root.Id, first.Info.Id);
-            Assert.Equal("second question", first.Prompt.Text);
-            Assert.Empty(first.Prompt.Attachments);
+            Assert.Equal(root.Id, first.Info.ForkSessionId);
+            Assert.Equal(messages[1].Seq, first.Info.ForkBoundarySeq);
+            var firstPrompt = Assert.IsType<ComposerPrompt>(first.Prompt);
+            Assert.Equal("second question", firstPrompt.Text);
+            Assert.Empty(firstPrompt.Attachments);
 
             var stored = await ReadAllAsync(store, first.Info.Id);
             Assert.Equal([1L, 2L], stored.Select(static message => message.Seq));
@@ -206,13 +209,15 @@ public sealed class SessionMessageActionsTests : IDisposable
                 session => session.Id == first.Info.Id);
             Assert.Equal("Original title (fork #1)", row.Title);
             Assert.Equal(SessionTitleSource.User, row.TitleSource);
+            Assert.Equal(root.Id, row.ForkSessionId);
+            Assert.Equal(3, row.ForkBoundarySeq);
 
             // Forking again copies only what precedes the boundary (nothing for the first prompt), and a title that already
             // carries the suffix increments it.
             await tab.Transcript.ForkMessage!(messages[0]);
             Assert.Equal(2, opened.Count);
             Assert.Equal("Original title (fork #1)", opened[1].Info.Title);
-            Assert.Equal("first question", opened[1].Prompt.Text);
+            Assert.Equal("first question", Assert.IsType<ComposerPrompt>(opened[1].Prompt).Text);
             Assert.Empty(await ReadAllAsync(store, opened[1].Info.Id));
             Assert.Equal(6, (await ReadAllAsync(store, root.Id)).Count);
             Assert.Equal("Original title (fork #2)", SessionWorkspaceViewModel.ForkTitle("Original title (fork #1)"));
@@ -230,6 +235,56 @@ public sealed class SessionMessageActionsTests : IDisposable
                 sessionsBefore,
                 (await ((ISessionCatalog)store).QueryAsync(new SessionQuery(), CancellationToken.None)).Count);
             Assert.Equal(6, (await ReadAllAsync(store, root.Id)).Count);
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Forking_full_history_copies_every_turn_and_refuses_a_read_only_view() => SharedUi.RunAsync(async () =>
+    {
+        var (store, root) = await SeedAsync("Full history", [
+            ("first question", "first answer"),
+            ("second question", "second answer"),
+        ]);
+        var notifications = new RecordingNotifications();
+        var (runtime, tab) = NewTab(store, root, new NeverUsedProvider(), notifications);
+        try
+        {
+            await tab.LoadHistoryAsync(CancellationToken.None);
+            var opened = new List<(SessionInfo Info, ComposerPrompt? Prompt)>();
+            tab.OpenForkedSession = (info, prompt) =>
+            {
+                opened.Add((info, prompt));
+                return Task.CompletedTask;
+            };
+
+            await tab.ForkFullHistoryAsync(CancellationToken.None);
+
+            var fork = Assert.Single(opened);
+            Assert.Null(fork.Prompt);
+            Assert.Equal("Full history (fork #1)", fork.Info.Title);
+            Assert.Equal(SessionTitleSource.User, fork.Info.TitleSource);
+            Assert.Equal(root.Id, fork.Info.ForkSessionId);
+            Assert.Equal(long.MaxValue, fork.Info.ForkBoundarySeq);
+            var copied = await ReadAllAsync(store, fork.Info.Id);
+            Assert.Equal(
+                ["first question", "first answer", "second question", "second answer"],
+                copied.Select(static message => TextOf(message.Message)));
+            var row = Assert.Single(
+                await ((ISessionCatalog)store).QueryAsync(new SessionQuery(), CancellationToken.None),
+                session => session.Id == fork.Info.Id);
+            Assert.Equal(root.Id, row.ForkSessionId);
+            Assert.Equal(long.MaxValue, row.ForkBoundarySeq);
+
+            // A read-only history view may not fork: its guard leaves the list of forks untouched.
+            tab.EnterReadOnly(root);
+            await tab.ForkFullHistoryAsync(CancellationToken.None);
+            Assert.Single(opened);
         }
         finally
         {
@@ -273,6 +328,7 @@ public sealed class SessionMessageActionsTests : IDisposable
             Assert.Equal(6, (await ReadAllAsync(store, root.Id)).Count);
 
             shown.Action.Invoke();
+            await notifications.WaitForDismiss(shown.Key!).WaitAsync(TimeSpan.FromMinutes(1));
 
             Assert.Equal("unsent draft", tab.Draft);
             var restored = tab.Transcript.FlatRows().OfType<UserMessageViewModel>().ToArray();
@@ -347,6 +403,7 @@ public sealed class SessionMessageActionsTests : IDisposable
 
             // Undo puts back the transcript, the previous draft and the message that was waiting behind the stopped run.
             shown.Action!.Invoke();
+            await notifications.WaitForDismiss(shown.Key!).WaitAsync(TimeSpan.FromMinutes(1));
 
             Assert.Equal(string.Empty, tab.Draft);
             Assert.Contains(
@@ -395,6 +452,7 @@ public sealed class SessionMessageActionsTests : IDisposable
             Assert.Equal(2, (await ReadAllAsync(store, root.Id)).Count);
             var shown = Assert.Single(notifications.Items, static item => item.Action is not null);
             shown.Action!.Invoke();
+            await notifications.WaitForDismiss(shown.Key!).WaitAsync(TimeSpan.FromMinutes(1));
             Assert.Equal("blocked during gate", tab.Draft);
             Assert.Contains(
                 tab.Transcript.FlatRows().OfType<UserMessageViewModel>(),
@@ -475,6 +533,7 @@ public sealed class SessionMessageActionsTests : IDisposable
             Assert.Empty(tab.Queued);
             var shown = Assert.Single(notifications.Items, static item => item.Action is not null);
             shown.Action!.Invoke();
+            await notifications.WaitForDismiss(shown.Key!).WaitAsync(TimeSpan.FromMinutes(1));
 
             var restored = Assert.Single(tab.Queued);
             Assert.Equal("steer", restored.Text);
@@ -670,6 +729,25 @@ public sealed class SessionMessageActionsTests : IDisposable
             Assert.Equal(1, actions.Opacity);
             Assert.True(actions.IsHitTestVisible);
             Assert.True(bubble.IsPointerOver);
+
+            // The footer sits under the bubble at its right edge, with the footer rail clear to its left.
+            var bubbleBottom = bubble.TranslatePoint(new Point(0, bubble.Bounds.Height), window)!.Value;
+            var bubbleRight = bubble.TranslatePoint(new Point(bubble.Bounds.Width, 0), window)!.Value.X;
+            var actionsTop = actions.TranslatePoint(default, window)!.Value.Y;
+            var actionsLeft = actions.TranslatePoint(default, window)!.Value.X;
+            var actionsRight = actions.TranslatePoint(new Point(actions.Bounds.Width, 0), window)!.Value.X;
+            Assert.True(actionsTop >= bubbleBottom.Y, $"the actions start at {actionsTop}, above the bubble bottom {bubbleBottom.Y}");
+            Assert.True(Math.Abs(actionsRight - bubbleRight) <= 1, $"the actions end at {actionsRight}, the bubble at {bubbleRight}");
+            var footer = Assert.IsType<Grid>(actions.GetVisualParent());
+            var footerRail = Assert.Single(footer.GetVisualChildren().OfType<Border>(), border => border.Classes.Contains("rail"));
+            var railRight = footerRail.TranslatePoint(new Point(footerRail.Bounds.Width, 0), window)!.Value.X;
+            Assert.True(actionsLeft > railRight, $"the actions start at {actionsLeft}, covering the rail ending at {railRight}");
+
+            // Moving off the bubble into the footer's hover surface (the gap before the buttons) keeps the actions open.
+            window.MouseMove(new Point(bubbleRight - 8, (bubbleBottom.Y + actionsTop) / 2));
+            SharedUi.Settle(window);
+            Assert.Equal(1, actions.Opacity);
+            Assert.True(actions.IsHitTestVisible);
 
             // The pointer can leave the bubble for the footer and press Copy: the clipboard gets the message text whole,
             // and the button flips to its check for the copy tick.

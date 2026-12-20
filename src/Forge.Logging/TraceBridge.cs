@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 
-namespace Forge.Abstractions.Logging;
+namespace Forge.Logging;
 
 /// <summary>
 /// Forwards <see cref="Trace"/> output into <see cref="ForgeLog"/>: the channel the libraries wrote to before the shared
@@ -19,6 +19,7 @@ internal sealed class TraceBridge : TraceListener
 {
     private const int MaxTagLength = 40;
     private const int MaxPendingCharacters = 16 * 1024;
+    private const int MaxCachedLoggers = 256;
 
     private static readonly ConcurrentDictionary<string, ILogger> Loggers = new(StringComparer.Ordinal);
 
@@ -183,7 +184,11 @@ internal sealed class TraceBridge : TraceListener
         }
 
         var (category, text) = Parse(line);
-        var logger = Loggers.GetOrAdd(category, static name => ForgeLog.Create(name));
+        var logger = Loggers.TryGetValue(category, out var cached)
+            ? cached
+            : Loggers.Count < MaxCachedLoggers
+                ? Loggers.GetOrAdd(category, static name => ForgeLog.Create(name))
+                : ForgeLog.Create(category);
         if (logger.IsEnabled(level))
         {
             logger.Log(level, default, text, null, static (state, _) => state);

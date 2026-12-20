@@ -88,23 +88,50 @@ internal sealed class SkillSnapshot
 
     /// <summary>
     /// Resolves <paramref name="name"/> for one caller: a root session (<paramref name="agentDepth"/> 0) reads its root set,
-    /// anything deeper reads its kind's set. On failure the result says why - switched off, wrong conversation type or wrong
-    /// agent kind - and lists the names that caller could in fact load.
+    /// anything deeper reads its kind's set. The argument is a skill's folder id first - the stable identity - and a display
+    /// name only when it belongs to exactly one skill; two skills that display the same name are refused with their ids.
+    /// On failure the result says why - ambiguous, switched off, wrong conversation type or wrong agent kind - and lists the
+    /// ids that caller could in fact load.
     /// </summary>
     public bool TryResolve(string name, int agentDepth, string? agentName, out SlashEntry entry, out string reason)
     {
         var available = agentDepth == 0 ? RootSkills : OfKind(agentName ?? string.Empty);
+        List<SlashEntry>? named = null;
         foreach (var candidate in available)
         {
-            if (string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(candidate.Id, name, StringComparison.OrdinalIgnoreCase))
             {
                 entry = candidate;
                 reason = string.Empty;
                 return true;
             }
+
+            if (string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                (named ??= []).Add(candidate);
+            }
+        }
+
+        if (named is [{ } single])
+        {
+            entry = single;
+            reason = string.Empty;
+            return true;
         }
 
         entry = null!;
+        if (named is not null)
+        {
+            var ids = new List<string>(named.Count);
+            foreach (var candidate in named)
+            {
+                ids.Add(candidate.Id);
+            }
+
+            reason = $"Skill name '{name}' belongs to {named.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)} skills; call it by id: {string.Join(", ", ids)}.";
+            return false;
+        }
+
         var known = Find(entered, name);
         if (known is null)
         {
@@ -112,15 +139,15 @@ internal sealed class SkillSnapshot
         }
         else if (!IsOn(known))
         {
-            reason = Available(available, $"Skill '{known.Name}' is switched off.");
+            reason = Available(available, $"Skill '{known.Id}' is switched off.");
         }
         else if (agentDepth == 0)
         {
-            reason = Available(available, $"Skill '{known.Name}' is not available in this conversation type.");
+            reason = Available(available, $"Skill '{known.Id}' is not available in this conversation type.");
         }
         else
         {
-            reason = Available(available, $"Skill '{known.Name}' is not available to this agent kind.");
+            reason = Available(available, $"Skill '{known.Id}' is not available to this agent kind.");
         }
 
         return false;
@@ -141,7 +168,7 @@ internal sealed class SkillSnapshot
         var set = new List<SlashEntry>(names?.Count ?? entered.Count);
         foreach (var entry in entered)
         {
-            if (IsOn(entry) && (names is null || Contains(names, entry.Name)))
+            if (IsOn(entry) && (names is null || Contains(names, entry.Id) || Contains(names, entry.Name)))
             {
                 set.Add(entry);
             }
@@ -155,8 +182,13 @@ internal sealed class SkillSnapshot
         return set;
     }
 
-    /// <summary>Whether a skill is switched on for every session type.</summary>
-    private bool IsOn(SlashEntry entry) => !preferences.Disabled.Contains(entry.Name, StringComparer.Ordinal);
+    /// <summary>
+    /// Whether a skill is switched on for every session type. The row names the skill by its folder id; a row written
+    /// before the id was the key names its display name, so both are honoured.
+    /// </summary>
+    private bool IsOn(SlashEntry entry) =>
+        !preferences.Disabled.Contains(entry.Id, StringComparer.Ordinal)
+        && !preferences.Disabled.Contains(entry.Name, StringComparer.Ordinal);
 
     private static string Available(IReadOnlyList<SlashEntry> set, string lead)
     {
@@ -165,13 +197,13 @@ internal sealed class SkillSnapshot
             return lead + " No skill is available here.";
         }
 
-        var names = new List<string>(set.Count);
+        var ids = new List<string>(set.Count);
         foreach (var entry in set)
         {
-            names.Add(entry.Name);
+            ids.Add(entry.Id);
         }
 
-        return lead + " Available here: " + string.Join(", ", names) + ".";
+        return lead + " Available here: " + string.Join(", ", ids) + ".";
     }
 
     private static SlashEntry? Find(IReadOnlyList<SlashEntry> entries, string name)

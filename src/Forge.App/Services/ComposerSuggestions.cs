@@ -40,6 +40,15 @@ internal readonly record struct ComposerToken(ComposerTokenKind Kind, int Start,
 internal sealed record SlashEntry(string Name, string Description, bool IsSkill, string Path = "", SkillScope Scope = SkillScope.None, bool IsWorkflow = false, IReadOnlyList<string>? AllowedTools = null, bool IsAgent = false, string? AgentName = null)
 {
     /// <summary>
+    /// The skill's stable identity: the folder that owns its <c>SKILL.md</c> (the entry's own name for a command). The front
+    /// matter's <c>name</c> is display text a skill may reword at will, so what has to keep pointing at the same skill across
+    /// an edit - collisions between sources, the <c>skill</c> tool's argument, preference keys - keys on this instead.
+    /// </summary>
+    public string Id => IsSkill && Path.Length > 0
+        ? System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(Path)) ?? Name
+        : Name;
+
+    /// <summary>
     /// Whether <see cref="AllowedTools"/> names a git write (<c>git_sync</c>, <c>git_branch</c>) the asking session cannot
     /// have (<paramref name="hasGitWrite"/> is false). That is the one family a sub-session is denied, so a skill that
     /// declares nothing, or anything else, never needs it.
@@ -566,8 +575,9 @@ internal static class ComposerSuggestions
 /// <see cref="SkillSources.Resolve"/> lists, plus the <c>SKILL.md</c> of a folder the user added. The name comes from the
 /// front matter's <c>name:</c> (else the folder name), the description from <c>description:</c>, and the tools the skill
 /// declares from <c>allowed-tools</c>. Each entry carries the <see cref="SkillScope"/> of the folder it was found in, and
-/// the first root that names a skill keeps it — so the scope of a shadowed skill is the scope of the copy that wins,
-/// exactly like the prompts layering.
+/// the first root that holds a skill's folder name keeps it — so the scope of a shadowed skill is the scope of the copy
+/// that wins, exactly like the prompts layering, while two skills whose folders differ but whose display names match are
+/// two skills and both load.
 /// <para>The roots are the workspace's <c>.forge/skills</c>, the folders the user added, then the user directory's
 /// <c>skills</c>, then the version directory <c>BuiltInSkills.Materialize</c> returned. The first three are the project's
 /// and the user's; a repository's <c>.github/skills</c> is not a source at all: those files serve other agents and are
@@ -577,8 +587,8 @@ internal static class SkillCatalog
 {
     /// <summary>
     /// Every discoverable skill, in the order the picker lays them out (the root order of
-    /// <paramref name="roots"/>). The first root that names a skill keeps it; every later copy goes into
-    /// <see cref="SkillDiscovery.Shadowed"/> with the file it was read from.
+    /// <paramref name="roots"/>). The first root that holds a skill's folder name keeps it; every later copy of that folder
+    /// goes into <see cref="SkillDiscovery.Shadowed"/> with the file it was read from.
     /// </summary>
     public static SkillDiscovery Discover(IReadOnlyList<SkillRoot> roots)
     {
@@ -586,7 +596,7 @@ internal static class SkillCatalog
 
         var found = new List<SlashEntry>();
         var shadowed = new List<ShadowedSkill>();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in roots)
         {
             string[] folders;
@@ -628,11 +638,13 @@ internal static class SkillCatalog
                 }
 
                 var (name, description, isWorkflow, allowedTools) = ParseAll(text);
-                name = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(folder) : name;
-                if (!names.Add(name))
+                var id = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+                name = string.IsNullOrWhiteSpace(name) ? id : name;
+                if (!ids.Add(id))
                 {
-                    // A later copy of a name that is already taken never loads; the card names its real file instead.
-                    shadowed.Add(new ShadowedSkill(name, file, Winner(found, name)));
+                    // A later copy of a folder that is already taken never loads; the card names its real file instead. Two
+                    // skills that merely display the same name are different skills and both load.
+                    shadowed.Add(new ShadowedSkill(name, file, Winner(found, id)));
                     continue;
                 }
 
@@ -650,11 +662,11 @@ internal static class SkillCatalog
         return new SkillDiscovery(found, shadowed);
     }
 
-    private static string Winner(List<SlashEntry> found, string name)
+    private static string Winner(List<SlashEntry> found, string id)
     {
         foreach (var entry in found)
         {
-            if (string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(entry.Id, id, StringComparison.OrdinalIgnoreCase))
             {
                 return entry.Path;
             }

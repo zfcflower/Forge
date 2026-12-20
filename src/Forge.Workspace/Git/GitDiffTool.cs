@@ -32,7 +32,6 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "base", "paths", "statOnly");
 
         var directory = context.WorkingDirectory;
         var paths = GitToolJson.Strings(arguments, "paths");

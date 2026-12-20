@@ -140,6 +140,7 @@ internal sealed partial class TabHeaderView : TemplatedControl
         (tipText ??= Views.ToolTipText.Wrap(null)).Text = tab.Content switch
         {
             SubAgentViewModel agent => agent.Task,
+            SessionWorkspaceViewModel session => session.AgentFullTitle,
             _ => tab.Title,
         };
         ToolTip.SetTip(this, tipText);

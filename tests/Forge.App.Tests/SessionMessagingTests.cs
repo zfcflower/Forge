@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Microsoft.Data.Sqlite;

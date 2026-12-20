@@ -60,7 +60,7 @@ public sealed class SpawnReviewerRoutingTests
         Assert.Equal(
             "Review started: Reviewer 'Reviewer-1' (session " + reviewer.SessionId
             + ") is reading 1 file at 1111111 against 2222222. It runs in the background, so there is no verdict yet: its verdict, findings "
-            + "and guide arrive later as a `<background-result kind=\"subagent\">` message in this conversation, and you can keep working meanwhile "
+            + "and guide arrive later as a `<background-result kind=\"subagent\">` message in this conversation. Advance other work of the task while it reads; when nothing else is left, end your turn instead of waiting - the report starts your next turn "
             + "(subagent {\"action\":\"stop\",\"agentId\":\"Reviewer-1\"} ends it).",
             result.Content);
         Assert.DoesNotContain("still running, so there is no report yet", result.Content, StringComparison.Ordinal);

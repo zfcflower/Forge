@@ -96,6 +96,7 @@ internal sealed class SkillRowViewModel : NotifyingObject
     internal SkillRowViewModel(
         SkillsSettingsSectionViewModel owner,
         AppPreferences preferences,
+        string skillId,
         string name,
         string description,
         string path,
@@ -108,6 +109,7 @@ internal sealed class SkillRowViewModel : NotifyingObject
     {
         this.owner = owner;
         this.preferences = preferences;
+        SkillId = skillId;
         Name = name;
         Description = description;
         Path = path;
@@ -118,7 +120,7 @@ internal sealed class SkillRowViewModel : NotifyingObject
         Problem = problem;
         HasProblem = problem.Length > 0;
         Sets = sets;
-        isEnabled = preferences.IsSkillEnabled(name);
+        isEnabled = preferences.IsSkillEnabled(skillId) && preferences.IsSkillEnabled(name);
         // A shadowed or missing copy is not what a session would read, so it has nothing to switch.
         CanToggle = isEffective;
         CanReveal = isEffective && path.Length > 0;
@@ -130,6 +132,12 @@ internal sealed class SkillRowViewModel : NotifyingObject
     }
 
     public string Name { get; }
+
+    /// <summary>
+    /// The skill's folder id: what the switch and the chips write, so rewording the front matter's display name never
+    /// drops a skill's switches.
+    /// </summary>
+    public string SkillId { get; }
 
     public string Description { get; }
 
@@ -189,7 +197,8 @@ internal sealed class SkillRowViewModel : NotifyingObject
     public bool IsLast { get; internal set; }
 
     /// <summary>
-    /// The master switch: writes <c>skillsDisabled</c> by name. A switched-off skill keeps its place and its chips, but the
+    /// The master switch: writes <c>skillsDisabled</c> by folder id, clearing a row an older version saved under the display
+    /// name too, so switching a skill back on always takes. A switched-off skill keeps its place and its chips, but the
     /// chips are disabled: the switch is the only way back in.
     /// </summary>
     public bool IsEnabled
@@ -202,7 +211,11 @@ internal sealed class SkillRowViewModel : NotifyingObject
                 return;
             }
 
-            preferences.SetSkillEnabled(Name, value);
+            preferences.SetSkillEnabled(SkillId, value);
+            if (value && !string.Equals(SkillId, Name, StringComparison.Ordinal))
+            {
+                preferences.SetSkillEnabled(Name, true);
+            }
             OnPropertyChanged(nameof(CanEditSets));
             owner.RefreshSummary();
         }
@@ -380,11 +393,11 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
             existing.Add(Path.TrimEndingDirectorySeparator(reading.Import.Path));
         }
 
-        // name -> the file already using it, so a refused candidate can say which copy it collides with.
+        // Folder name -> the file already holding that folder, so a refused candidate can say which copy it collides with.
         var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in discovery.Skills)
         {
-            taken.TryAdd(entry.Name, entry.Path);
+            taken.TryAdd(entry.Id, entry.Path);
         }
 
         try
@@ -512,7 +525,7 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
         var enabled = 0;
         foreach (var entry in discovery.Skills)
         {
-            if (preferences.IsSkillEnabled(entry.Name))
+            if (preferences.IsSkillEnabled(entry.Id) && preferences.IsSkillEnabled(entry.Name))
             {
                 enabled++;
             }
@@ -686,13 +699,15 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
     private void BuildGroups()
     {
         groups.Clear();
-        var shadowedByName = new Dictionary<string, List<ShadowedSkill>>(StringComparer.OrdinalIgnoreCase);
+        // Keyed by the winner's own file: discovery shadows a copy by the folder that owns a skill, so the copy belongs to
+        // whichever row took that folder, whatever either copy calls itself.
+        var shadowedByWinner = new Dictionary<string, List<ShadowedSkill>>(StringComparer.OrdinalIgnoreCase);
         foreach (var shadowed in discovery.Shadowed)
         {
-            if (!shadowedByName.TryGetValue(shadowed.Name, out var copies))
+            if (!shadowedByWinner.TryGetValue(shadowed.WinnerPath, out var copies))
             {
                 copies = [];
-                shadowedByName[shadowed.Name] = copies;
+                shadowedByWinner[shadowed.WinnerPath] = copies;
             }
 
             copies.Add(shadowed);
@@ -727,7 +742,7 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
         {
             var row = Row(
                 entry,
-                shadowedByName.GetValueOrDefault(entry.Name) ?? [],
+                shadowedByWinner.GetValueOrDefault(entry.Path) ?? [],
                 importByFile.GetValueOrDefault(entry.Path, string.Empty),
                 problem: string.Empty,
                 collections);
@@ -771,6 +786,7 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
             added.Add(new SkillRowViewModel(
                 this,
                 preferences,
+                Path.GetFileName(Path.TrimEndingDirectorySeparator(import.Path)),
                 reading.Name,
                 reading.Description,
                 import.Exists ? file : string.Empty,
@@ -819,12 +835,19 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
         var chips = new List<SkillSetChipViewModel>(collections.Count);
         foreach (var (key, label) in collections)
         {
-            chips.Add(new SkillSetChipViewModel(this, entry.Name, key, label, Contains(EffectiveSet(key), entry.Name)));
+            var set = EffectiveSet(key);
+            chips.Add(new SkillSetChipViewModel(
+                this,
+                entry.Id,
+                key,
+                label,
+                Contains(set, entry.Id) || Contains(set, entry.Name)));
         }
 
         return new SkillRowViewModel(
             this,
             preferences,
+            entry.Id,
             entry.Name,
             entry.Description,
             entry.Path,
@@ -838,8 +861,8 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
 
     /// <summary>
     /// The folders a pick offers: the picked folder itself when it holds a <c>SKILL.md</c> (it is one skill), otherwise every
-    /// direct subfolder that does. A name already discovered, or claimed by an earlier candidate, makes the rest unselectable so
-    /// the stored list never holds two copies of one name; a folder already in the list says so.
+    /// direct subfolder that does. A folder name already discovered, or claimed by an earlier candidate, makes the rest
+    /// unselectable so the stored list never holds two copies of one folder; a folder already in the list says so.
     /// </summary>
     private static IReadOnlyList<SkillAddCandidate> Scan(
         string directory,
@@ -888,13 +911,14 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
                 continue;
             }
 
-            if (taken.TryGetValue(name, out var takenBy))
+            var id = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+            if (taken.TryGetValue(id, out var takenBy))
             {
                 found.Add(new SkillAddCandidate(SkillSources.StorePath(folder, workspaceDirectory), name, description, SkillAddState.NameTaken, takenBy));
                 continue;
             }
 
-            taken[name] = folder;
+            taken[id] = folder;
             found.Add(new SkillAddCandidate(SkillSources.StorePath(folder, workspaceDirectory), name, description, SkillAddState.Addable));
         }
 
@@ -903,16 +927,16 @@ internal sealed class SkillsSettingsSectionViewModel : NotifyingObject, IDisposa
 
     private IReadOnlyList<string> EnabledNames()
     {
-        var names = new List<string>(discovery.Skills.Count);
+        var ids = new List<string>(discovery.Skills.Count);
         foreach (var entry in discovery.Skills)
         {
-            if (preferences.IsSkillEnabled(entry.Name))
+            if (preferences.IsSkillEnabled(entry.Id) && preferences.IsSkillEnabled(entry.Name))
             {
-                names.Add(entry.Name);
+                ids.Add(entry.Id);
             }
         }
 
-        return names;
+        return ids;
     }
 
     private static bool IsRootSet(string key) =>

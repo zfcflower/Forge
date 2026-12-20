@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace Forge.Acp.Registry;
@@ -19,23 +21,48 @@ public enum AcpInstallKind
 }
 
 /// <summary>One platform's binary distribution of a registry entry.</summary>
-/// <param name="Platform">The target this distribution is for: <c>windows-x64</c>, <c>linux-x64</c>, <c>macos-arm64</c>, …</param>
-/// <param name="Url">Where the archive is downloaded from.</param>
-/// <param name="Sha256">The archive's SHA-256, hex; empty when the registry gave none (then nothing is verified).</param>
-/// <param name="Command">The executable inside the unpacked archive to run.</param>
+/// <param name="Platform">The registry target this distribution is for: <c>windows-x86_64</c>, <c>linux-x86_64</c>, <c>darwin-aarch64</c>, …</param>
+/// <param name="Url">Where the archive or executable is downloaded from.</param>
+/// <param name="Sha256">The download's SHA-256, 64 hexadecimal digits; empty or malformed when the registry gave none (then nothing is verified).</param>
+/// <param name="Command">The executable inside the unpacked tree (or the raw download itself) to run.</param>
 /// <param name="Arguments">Arguments the agent is started with.</param>
-public sealed record AcpBinaryTarget(string Platform, string Url, string Sha256, string Command, IReadOnlyList<string> Arguments);
+/// <param name="Environment">Environment variables the distribution declares for the agent process.</param>
+public sealed record AcpBinaryTarget(
+    string Platform,
+    string Url,
+    string Sha256,
+    string Command,
+    IReadOnlyList<string> Arguments,
+    IReadOnlyDictionary<string, string?> Environment)
+{
+    /// <summary>True when the registry supplied a 64-digit hexadecimal SHA-256; an unverified binary needs explicit confirmation.</summary>
+    public bool IsVerified => Sha256.Length == 64 && Sha256.All(static digit => char.IsAsciiHexDigit(digit));
+}
 
-/// <summary>What a registry entry offers: a per-platform archive, or a runner command (<c>npx</c>/<c>uvx</c>).</summary>
-/// <param name="Kind">Which distribution applies on this machine.</param>
-/// <param name="Target">The chosen binary target, when <paramref name="Kind"/> is <see cref="AcpInstallKind.Binary"/>.</param>
-/// <param name="Command">The runner (<c>npx</c>/<c>uvx</c>) when the entry is runner-distributed.</param>
-/// <param name="Arguments">The arguments the runner is given (<c>["--yes", "pkg"]</c>).</param>
-public sealed record AcpDistribution(
+/// <summary>One runner distribution of a registry entry: an <c>npx</c> or <c>uvx</c> command.</summary>
+/// <param name="Kind"><see cref="AcpInstallKind.Npx"/> or <see cref="AcpInstallKind.Uvx"/>.</param>
+/// <param name="Command">The runner executable (<c>npx</c> or <c>uvx</c>).</param>
+/// <param name="Arguments">The runner arguments in order, package included (<c>["--yes", "pkg", …]</c> or <c>["pkg", …]</c>).</param>
+/// <param name="Environment">Environment variables the distribution declares for the agent process.</param>
+public sealed record AcpRunnerTarget(
     AcpInstallKind Kind,
-    AcpBinaryTarget? Target,
-    string? Command,
-    IReadOnlyList<string> Arguments);
+    string Command,
+    IReadOnlyList<string> Arguments,
+    IReadOnlyDictionary<string, string?> Environment);
+
+/// <summary>What a registry entry offers on this machine: a binary target, a runner, or both.</summary>
+/// <param name="Binary">The platform's binary target, when the registry lists one.</param>
+/// <param name="Runner">The <c>npx</c>/<c>uvx</c> alternative, when the registry lists one.</param>
+public sealed record AcpDistribution(AcpBinaryTarget? Binary, AcpRunnerTarget? Runner)
+{
+    /// <summary>
+    /// The installation method the registry prefers on this machine: a verified binary first, otherwise the runner, and an
+    /// unverified binary only when nothing else is offered. The installer still checks runner availability on <c>PATH</c>.
+    /// </summary>
+    public AcpInstallKind Kind =>
+        Binary is { IsVerified: true } ? AcpInstallKind.Binary
+        : Runner?.Kind ?? (Binary is not null ? AcpInstallKind.Binary : AcpInstallKind.None);
+}
 
 /// <summary>One agent the ACP registry lists: what it is, which version, and how it installs here.</summary>
 /// <param name="Id">The stable registry id (<c>claude-acp</c>, <c>gemini</c>, …).</param>
@@ -63,10 +90,18 @@ public sealed record AcpRegistryIndex(IReadOnlyList<AcpRegistryEntry> Entries, b
 public static class AcpRegistryDocument
 {
     /// <summary>Parses a registry document for <paramref name="platform"/> (see <see cref="PlatformOf"/>).</summary>
-    public static IReadOnlyList<AcpRegistryEntry> Parse(string json, string platform)
+    public static IReadOnlyList<AcpRegistryEntry> Parse(string json, string platform) =>
+        TryParse(json, platform, out var entries) ? entries : [];
+
+    /// <summary>
+    /// Parses a registry document and reports whether its JSON and top-level shape are a registry at all. A malformed or
+    /// unrelated HTTP 200 body is <see langword="false"/> instead of looking like an empty registry.
+    /// </summary>
+    public static bool TryParse(string json, string platform, out IReadOnlyList<AcpRegistryEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(json);
         ArgumentException.ThrowIfNullOrWhiteSpace(platform);
+        entries = [];
 
         JsonDocument document;
         try
@@ -75,7 +110,7 @@ public static class AcpRegistryDocument
         }
         catch (JsonException)
         {
-            return [];
+            return false;
         }
 
         using (document)
@@ -100,10 +135,10 @@ public static class AcpRegistryDocument
             }
             else
             {
-                return [];
+                return false;
             }
 
-            var entries = new List<AcpRegistryEntry>(16);
+            var parsed = new List<AcpRegistryEntry>(16);
             foreach (var element in list.EnumerateArray())
             {
                 if (element.ValueKind != JsonValueKind.Object)
@@ -117,7 +152,7 @@ public static class AcpRegistryDocument
                     continue;
                 }
 
-                entries.Add(new AcpRegistryEntry(
+                parsed.Add(new AcpRegistryEntry(
                     id,
                     Text(element, "name") ?? Text(element, "title") ?? id,
                     Text(element, "description") ?? string.Empty,
@@ -126,58 +161,161 @@ public static class AcpRegistryDocument
                     ParseDistribution(element, platform)));
             }
 
-            return entries;
+            entries = parsed;
+            return true;
         }
     }
 
-    /// <summary>The registry's platform key for this machine (<c>windows-x64</c>, <c>linux-arm64</c>, <c>macos-arm64</c>).</summary>
-    public static string PlatformOf()
+    /// <summary>
+    /// True when <paramref name="candidate"/> is strictly newer than <paramref name="installed"/>: numeric
+    /// <c>major.minor.patch</c> cores are compared first, then pre-release suffixes (a release is newer than a pre-release of
+    /// the same core), and non-numeric versions fall back to an ordinal comparison. The relation is antisymmetric.
+    /// </summary>
+    public static bool IsNewerVersion(string? candidate, string? installed)
     {
-        var os = OperatingSystem.IsWindows() ? "windows"
-            : OperatingSystem.IsMacOS() ? "macos"
-            : "linux";
-        return os + "-" + (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture switch
+        if (string.IsNullOrWhiteSpace(candidate))
         {
-            System.Runtime.InteropServices.Architecture.Arm64 => "arm64",
-            System.Runtime.InteropServices.Architecture.X86 => "x86",
-            _ => "x64",
-        });
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(installed))
+        {
+            return true;
+        }
+
+        return CompareVersions(NormalizeVersion(candidate), NormalizeVersion(installed)) > 0;
+    }
+
+    private static int CompareVersions(string candidate, string installed)
+    {
+        if (string.Equals(candidate, installed, StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        if (TryReadVersionCore(candidate, out var candidateCore, out var candidateSuffix)
+            && TryReadVersionCore(installed, out var installedCore, out var installedSuffix))
+        {
+            var compared = candidateCore.CompareTo(installedCore);
+            if (compared != 0)
+            {
+                return compared;
+            }
+
+            if (candidateSuffix.Length == 0 && installedSuffix.Length == 0)
+            {
+                return 0;
+            }
+
+            if (candidateSuffix.Length == 0)
+            {
+                return 1;
+            }
+
+            if (installedSuffix.Length == 0)
+            {
+                return -1;
+            }
+
+            return string.CompareOrdinal(candidateSuffix, installedSuffix);
+        }
+
+        return string.CompareOrdinal(candidate, installed);
+    }
+
+    private static string NormalizeVersion(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.Length > 1 && trimmed[0] is 'v' or 'V' ? trimmed[1..] : trimmed;
+    }
+
+    private static bool TryReadVersionCore(string value, out Version version, out string suffix)
+    {
+        version = new Version(0, 0, 0);
+        suffix = string.Empty;
+        var end = 0;
+        while (end < value.Length && (char.IsAsciiDigit(value[end]) || value[end] == '.'))
+        {
+            end++;
+        }
+
+        if (end == 0)
+        {
+            return false;
+        }
+
+        var core = value[..end];
+        if (core.EndsWith('.'))
+        {
+            return false;
+        }
+
+        var parts = core.Split('.');
+        if (parts.Length > 3)
+        {
+            return false;
+        }
+
+        var numbers = new int[3];
+        for (var index = 0; index < parts.Length; index++)
+        {
+            if (parts[index].Length == 0
+                || !int.TryParse(parts[index], NumberStyles.None, CultureInfo.InvariantCulture, out numbers[index]))
+            {
+                return false;
+            }
+        }
+
+        version = new Version(numbers[0], numbers[1], numbers[2]);
+        suffix = value[end..];
+        return true;
+    }
+
+    /// <summary>The registry's platform key for this machine (<c>windows-x86_64</c>, <c>linux-aarch64</c>, <c>darwin-aarch64</c>, …).</summary>
+    public static string PlatformOf() =>
+        PlatformOf(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), RuntimeInformation.OSArchitecture, RuntimeInformation.RuntimeIdentifier);
+
+    internal static string PlatformOf(bool isWindows, bool isMacOS, Architecture architecture, string runtimeIdentifier)
+    {
+        ArgumentNullException.ThrowIfNull(runtimeIdentifier);
+        var os = isWindows ? "windows"
+            : isMacOS ? "darwin"
+            : "linux";
+        var arch = architecture switch
+        {
+            Architecture.X64 => "x86_64",
+            Architecture.Arm64 => "aarch64",
+            Architecture.X86 => "x86",
+            Architecture.Arm => "arm",
+            _ => "unknown",
+        };
+        var musl = !isWindows && !isMacOS && runtimeIdentifier.Contains("musl", StringComparison.OrdinalIgnoreCase);
+        return os + "-" + arch + (musl ? "-musl" : string.Empty);
     }
 
     private static AcpDistribution ParseDistribution(JsonElement entry, string platform)
     {
-        var none = new AcpDistribution(AcpInstallKind.None, null, null, []);
         if (!entry.TryGetProperty("distribution", out var distribution) || distribution.ValueKind != JsonValueKind.Object)
         {
-            return none;
+            return new AcpDistribution(null, null);
         }
 
-        if (distribution.TryGetProperty("binary", out var binary) && binary.ValueKind == JsonValueKind.Object)
-        {
-            var target = ParseTarget(binary, platform);
-            if (target is not null)
-            {
-                return new AcpDistribution(AcpInstallKind.Binary, target, null, []);
-            }
-        }
+        var binary = distribution.TryGetProperty("binary", out var binaryElement) && binaryElement.ValueKind == JsonValueKind.Object
+            ? ParseTarget(binaryElement, platform)
+            : null;
+        return new AcpDistribution(binary, ParseRunner(distribution));
+    }
 
+    private static AcpRunnerTarget? ParseRunner(JsonElement distribution)
+    {
         if (distribution.TryGetProperty("npx", out var npx) && npx.ValueKind == JsonValueKind.Object)
         {
             var package = Text(npx, "package") ?? Text(npx, "name");
             if (!string.IsNullOrWhiteSpace(package))
             {
-                var arguments = new List<string> { "--yes" };
-                var declared = Arguments(npx, "args");
-                if (declared.Count == 0)
-                {
-                    arguments.Add(package);
-                }
-                else
-                {
-                    arguments.AddRange(declared);
-                }
-
-                return new AcpDistribution(AcpInstallKind.Npx, null, "npx", arguments);
+                var arguments = new List<string> { "--yes", package };
+                arguments.AddRange(Arguments(npx, "args"));
+                return new AcpRunnerTarget(AcpInstallKind.Npx, "npx", arguments, Variables(npx, "env"));
             }
         }
 
@@ -186,18 +324,13 @@ public static class AcpRegistryDocument
             var package = Text(uvx, "package") ?? Text(uvx, "name");
             if (!string.IsNullOrWhiteSpace(package))
             {
-                var arguments = new List<string>();
+                var arguments = new List<string> { package };
                 arguments.AddRange(Arguments(uvx, "args"));
-                if (arguments.Count == 0)
-                {
-                    arguments.Add(package);
-                }
-
-                return new AcpDistribution(AcpInstallKind.Uvx, null, "uvx", arguments);
+                return new AcpRunnerTarget(AcpInstallKind.Uvx, "uvx", arguments, Variables(uvx, "env"));
             }
         }
 
-        return none;
+        return null;
     }
 
     private static AcpBinaryTarget? ParseTarget(JsonElement binary, string platform)
@@ -227,7 +360,7 @@ public static class AcpRegistryDocument
 
             target = binary;
         }
-        else if (binary.TryGetProperty("url", out _))
+        else if (binary.TryGetProperty("archive", out _) || binary.TryGetProperty("url", out _) || binary.TryGetProperty("downloadUrl", out _))
         {
             target = binary;
         }
@@ -236,14 +369,20 @@ public static class AcpRegistryDocument
             return null;
         }
 
-        var url = Text(target, "url") ?? Text(target, "downloadUrl");
+        var url = Text(target, "archive") ?? Text(target, "url") ?? Text(target, "downloadUrl");
         if (string.IsNullOrWhiteSpace(url))
         {
             return null;
         }
 
         var command = Text(target, "cmd") ?? Text(target, "command") ?? Text(target, "executable") ?? string.Empty;
-        return new AcpBinaryTarget(platform, url, (Text(target, "sha256") ?? string.Empty).ToLowerInvariant(), command, Arguments(target, "args"));
+        return new AcpBinaryTarget(
+            platform,
+            url,
+            (Text(target, "sha256") ?? string.Empty).Trim().ToLowerInvariant(),
+            command,
+            Arguments(target, "args"),
+            Variables(target, "env"));
     }
 
     private static IReadOnlyList<string> Arguments(JsonElement element, string name)
@@ -261,6 +400,31 @@ public static class AcpRegistryDocument
             if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } value)
             {
                 values.Add(value);
+            }
+        }
+
+        return values;
+    }
+
+    private static IReadOnlyDictionary<string, string?> Variables(JsonElement element, string name)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (element.ValueKind != JsonValueKind.Object
+            || !element.TryGetProperty(name, out var variables)
+            || variables.ValueKind != JsonValueKind.Object)
+        {
+            return values;
+        }
+
+        foreach (var property in variables.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.String)
+            {
+                values[property.Name] = property.Value.GetString();
+            }
+            else if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                values[property.Name] = null;
             }
         }
 
@@ -302,7 +466,7 @@ public sealed class AcpRegistryClient
     }
 
     /// <summary>The registry document the product reads by default.</summary>
-    public const string DefaultSourceUrl = "https://raw.githubusercontent.com/agentclientprotocol/registry/main/registry.json";
+    public const string DefaultSourceUrl = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
     /// <summary>
     /// Reads the registry: the cached copy while it is younger than <see cref="CacheLifetime"/>, otherwise a fetch whose
@@ -312,10 +476,13 @@ public sealed class AcpRegistryClient
     public async Task<AcpRegistryIndex> ReadAsync(string? sourceUrl, CancellationToken ct)
     {
         var url = string.IsNullOrWhiteSpace(sourceUrl) ? DefaultSourceUrl : sourceUrl.Trim();
+        var platform = AcpRegistryDocument.PlatformOf();
         var cached = ReadCache();
-        if (cached is { } fresh && time.GetUtcNow() - fresh.ReadAt < CacheLifetime)
+        if (cached is { } fresh
+            && time.GetUtcNow() - fresh.ReadAt < CacheLifetime
+            && AcpRegistryDocument.TryParse(fresh.Json, platform, out var freshEntries))
         {
-            return new AcpRegistryIndex(AcpRegistryDocument.Parse(fresh.Json, AcpRegistryDocument.PlatformOf()), Stale: false, fresh.ReadAt);
+            return new AcpRegistryIndex(freshEntries, Stale: false, fresh.ReadAt);
         }
 
         try
@@ -323,15 +490,23 @@ public sealed class AcpRegistryClient
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
             var json = await http.GetStringAsync(url, timeout.Token).ConfigureAwait(false);
-            WriteCache(json);
-            var now = time.GetUtcNow();
-            return new AcpRegistryIndex(AcpRegistryDocument.Parse(json, AcpRegistryDocument.PlatformOf()), Stale: false, now);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
-        {
-            if (cached is { } stale)
+            if (!AcpRegistryDocument.TryParse(json, platform, out var entries))
             {
-                return new AcpRegistryIndex(AcpRegistryDocument.Parse(stale.Json, AcpRegistryDocument.PlatformOf()), Stale: true, stale.ReadAt);
+                throw new InvalidDataException("The ACP registry answer is not a registry document.");
+            }
+
+            WriteCache(json);
+            return new AcpRegistryIndex(entries, Stale: false, time.GetUtcNow());
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            if (cached is { } stale && AcpRegistryDocument.TryParse(stale.Json, platform, out var staleEntries))
+            {
+                return new AcpRegistryIndex(staleEntries, Stale: true, stale.ReadAt);
             }
 
             return new AcpRegistryIndex([], Stale: true, time.GetUtcNow());
@@ -358,6 +533,7 @@ public sealed class AcpRegistryClient
 
     private void WriteCache(string json)
     {
+        var temporary = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var directory = Path.GetDirectoryName(cachePath);
@@ -366,11 +542,20 @@ public sealed class AcpRegistryClient
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllText(cachePath, json);
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, cachePath, overwrite: true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // The cache is an optimisation; the fetched answer still stands for this call.
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                // A stale temp file is harmless and overwritten/ignored on later reads.
+            }
         }
     }
 }

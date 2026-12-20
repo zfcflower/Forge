@@ -1,6 +1,7 @@
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 
-namespace Forge.Abstractions.Logging;
+namespace Forge.Logging;
 
 /// <summary>
 /// Folds identical lines: the same category, level and text inside <see cref="window"/> is written once, and the next
@@ -15,20 +16,25 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
     private const int MaxKeys = 512;
 
     private readonly Lock gate = new();
-    private readonly Dictionary<Key, Counted> seen = [];
-    private readonly Dictionary<string, ILogger> loggers = new(StringComparer.Ordinal);
+    private readonly Dictionary<Key, Counted> seen = new(OrdinalKeyComparer.Instance);
+    private readonly Dictionary<string, (ILogger Inner, Folding Wrapper)> loggers = new(StringComparer.Ordinal);
     private readonly long windowTicks = (long)(window.TotalSeconds * time.TimestampFrequency);
     private long nextSweep = time.GetTimestamp();
 
     public ILogger CreateLogger(string categoryName)
     {
-        var logger = inner.CreateLogger(categoryName);
         lock (gate)
         {
-            loggers[categoryName] = logger;
-        }
+            if (loggers.TryGetValue(categoryName, out var existing))
+            {
+                return existing.Wrapper;
+            }
 
-        return new Folding(logger, this, categoryName);
+            var logger = inner.CreateLogger(categoryName);
+            var wrapper = new Folding(logger, this, categoryName);
+            loggers[categoryName] = (logger, wrapper);
+            return wrapper;
+        }
     }
 
     public void AddProvider(ILoggerProvider provider) => inner.AddProvider(provider);
@@ -55,15 +61,16 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
                 nextSweep = now + windowTicks;
             }
 
-            if (seen.TryGetValue(key, out var counted) && now - counted.LastWrite < windowTicks)
+            ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(seen, key, out var exists);
+            if (exists && now - entry.LastWrite < windowTicks)
             {
-                counted.Folded++;
+                entry.Folded++;
                 folded = 0;
                 return false;
             }
 
-            folded = counted?.Folded ?? 0;
-            seen[key] = new Counted(now);
+            folded = exists ? entry.Folded : 0;
+            entry = new Counted(now);
             if (seen.Count > MaxKeys)
             {
                 Prune(now);
@@ -81,9 +88,9 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
         {
             foreach (var (key, counted) in seen)
             {
-                if (counted.Folded > 0 && loggers.TryGetValue(key.Category, out var logger))
+                if (counted.Folded > 0 && loggers.TryGetValue(key.Category, out var entry))
                 {
-                    pending.Add((logger, key.Level, key.Text, counted.Folded));
+                    pending.Add((entry.Inner, key.Level, key.Text, counted.Folded));
                 }
             }
 
@@ -114,40 +121,23 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
     /// </summary>
     private void Sweep(long now)
     {
-        List<Key>? stale = null;
         foreach (var (key, counted) in seen)
         {
             if (counted.Folded == 0 && now - counted.LastWrite >= windowTicks)
             {
-                (stale ??= []).Add(key);
+                seen.Remove(key);
             }
-        }
-
-        if (stale is null)
-        {
-            return;
-        }
-
-        foreach (var key in stale)
-        {
-            seen.Remove(key);
         }
     }
 
     private void Prune(long now)
     {
-        List<Key> stale = [];
         foreach (var (key, counted) in seen)
         {
             if (now - counted.LastWrite >= windowTicks)
             {
-                stale.Add(key);
+                seen.Remove(key);
             }
-        }
-
-        foreach (var key in stale)
-        {
-            seen.Remove(key);
         }
 
         if (seen.Count > MaxKeys)
@@ -160,11 +150,27 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
 
     private readonly record struct Key(string Category, LogLevel Level, string Text);
 
-    private sealed class Counted(long lastWrite)
+    private sealed class OrdinalKeyComparer : IEqualityComparer<Key>
     {
-        public long LastWrite { get; set; } = lastWrite;
+        public static readonly OrdinalKeyComparer Instance = new();
 
-        public int Folded { get; set; }
+        public bool Equals(Key x, Key y) =>
+            x.Level == y.Level
+            && string.Equals(x.Category, y.Category, StringComparison.Ordinal)
+            && string.Equals(x.Text, y.Text, StringComparison.Ordinal);
+
+        public int GetHashCode(Key obj) =>
+            HashCode.Combine(
+                StringComparer.Ordinal.GetHashCode(obj.Category),
+                obj.Level,
+                StringComparer.Ordinal.GetHashCode(obj.Text));
+    }
+
+    private struct Counted(long lastWrite)
+    {
+        public long LastWrite = lastWrite;
+
+        public int Folded;
     }
 
     private sealed class Folding(ILogger inner, DeduplicatingLoggerFactory owner, string category) : ILogger

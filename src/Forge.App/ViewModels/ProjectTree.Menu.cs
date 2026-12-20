@@ -138,6 +138,7 @@ internal sealed partial class TreeNodeViewModel
         TreeMenuKey.NewWorkspace or TreeMenuKey.NewSession => NewSessionCommand,
         TreeMenuKey.LinkWorkspace => LinkWorkspaceCommand,
         TreeMenuKey.RenameProject or TreeMenuKey.RenameSession => RenameCommand,
+        TreeMenuKey.ForkSession => ForkSessionCommand,
         TreeMenuKey.Reveal => RevealCommand,
         TreeMenuKey.CloseProject or TreeMenuKey.RemoveWorkspace or TreeMenuKey.RemoveSession => RemoveCommand,
         TreeMenuKey.Fork => ForkCommand,

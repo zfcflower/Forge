@@ -9,6 +9,7 @@
     <Project Path="src/Forge.Editor/Forge.Editor.csproj" />
     <Project Path="src/Forge.IO/Forge.IO.csproj" />
     <Project Path="src/Forge.Localization.Generator/Forge.Localization.Generator.csproj" />
+    <Project Path="src/Forge.Logging/Forge.Logging.csproj" />
     <Project Path="src/Forge.Mcp/Forge.Mcp.csproj" />
     <Project Path="src/Forge.Plugin.Sdk/Forge.Plugin.Sdk.csproj" />
     <Project Path="src/Forge.PluginRuntime/Forge.PluginRuntime.csproj" />

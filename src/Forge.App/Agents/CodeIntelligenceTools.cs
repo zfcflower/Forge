@@ -93,6 +93,9 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         "column":{"type":"integer","description":"Optional 1-based column if identifier appears multiple times on the line (default: first).","minimum":1}
         """;
 
+    /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+    private readonly ToolArguments declared = ToolArguments.FromSchema(schema);
+
     public ToolDefinition Definition { get; } = new(name, description, schema);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -133,6 +136,11 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return new ToolResult($"{Definition.Name} arguments must be a JSON object.", IsError: true);
+            }
+
+            if (declared.UnknownProperty(document.RootElement) is { } unknown)
+            {
+                return new ToolResult($"{Definition.Name}: {unknown}", IsError: true);
             }
 
             try

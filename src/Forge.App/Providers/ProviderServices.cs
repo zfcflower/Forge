@@ -1,4 +1,8 @@
+using System.Globalization;
 using Forge.Abstractions;
+using Forge.Acp;
+using Forge.Acp.Protocol;
+using Forge.Acp.Registry;
 using Forge.App.Localization;
 using Forge.Core.Providers;
 
@@ -91,6 +95,12 @@ internal sealed class ProviderServices
     /// <summary>The current catalogue; replaced whole on every save, so readers never see a half-applied edit.</summary>
     public ProviderCatalog Catalog => catalog;
 
+    /// <summary>
+    /// Opens a sign-in program in a terminal of the active session and calls <c>ended</c> once it exits; false when no
+    /// terminal could be opened. Set by the main window; without it the UI shows the command line instead.
+    /// </summary>
+    public Func<IReadOnlyList<string>, IReadOnlyDictionary<string, string>, Action, bool>? RunInTerminal { get; set; }
+
     /// <summary>Raised on the thread that saved or reloaded, after <see cref="Catalog"/> has been replaced.</summary>
     public event EventHandler? Changed;
 
@@ -143,14 +153,73 @@ internal sealed class ProviderServices
         IReadOnlyList<ProviderDefinition> frozen = [.. definitions];
         // Null means "the page did not touch the address"; the URL is only ever changed from the catalog row.
         var sourceUrl = modelCatalogSourceUrl ?? catalog.ModelCatalogSourceUrl;
+        var staleAcpProviders = ChangedAcpSurfaceProviders(frozen);
         await Task.Run(() => Store.Save(frozen, defaultId, defaultContextWindow, sourceUrl), cancellationToken).ConfigureAwait(true);
         // Re-read rather than rebuild from the arguments: the file also holds the wire claim, and a catalogue assembled from the save
         // call alone would silently drop it until the next launch.
         catalog = await Task.Run(() => Store.Load(Secrets, Credentials, Cache, ModelCatalog), cancellationToken).ConfigureAwait(true);
+        foreach (var providerId in staleAcpProviders)
+        {
+            AcpModelSurface.Shared.Forget(providerId);
+        }
+
         await ModelCatalog.UpdateProvidersAsync(CatalogRows(catalog)).ConfigureAwait(true);
         Memo.Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
     }
+
+    // A removed ACP provider or one whose command/launch configuration changed no longer owns the models and thinking
+    // levels its last probe cached under the old id.
+    private IReadOnlyList<string> ChangedAcpSurfaceProviders(IReadOnlyList<ProviderDefinition> next)
+    {
+        var previous = new Dictionary<string, AcpProviderConfig?>(StringComparer.Ordinal);
+        foreach (var provider in catalog.Providers)
+        {
+            if (provider.Definition.Protocol == ProviderProtocol.Acp)
+            {
+                previous[provider.Definition.Id] = provider.Definition.Acp;
+            }
+        }
+
+        if (previous.Count == 0)
+        {
+            return [];
+        }
+
+        var incoming = new Dictionary<string, AcpProviderConfig?>(StringComparer.Ordinal);
+        foreach (var definition in next)
+        {
+            if (definition.Protocol == ProviderProtocol.Acp)
+            {
+                incoming[definition.Id] = definition.Acp;
+            }
+        }
+
+        var stale = new List<string>(previous.Count);
+        foreach (var (id, config) in previous)
+        {
+            if (!incoming.TryGetValue(id, out var updated) || !SameAcpLaunch(config, updated))
+            {
+                stale.Add(id);
+            }
+        }
+
+        return stale;
+    }
+
+    private static bool SameAcpLaunch(AcpProviderConfig? left, AcpProviderConfig? right) =>
+        left is not null
+        && right is not null
+        && string.Equals(left.Command, right.Command, StringComparison.Ordinal)
+        && left.Arguments.Count == right.Arguments.Count
+        && left.Arguments.SequenceEqual(right.Arguments, StringComparer.Ordinal)
+        && left.Environment.Count == right.Environment.Count
+        && left.Environment.All(pair =>
+            right.Environment.TryGetValue(pair.Key, out var value)
+            && string.Equals(pair.Value, value, StringComparison.Ordinal))
+        && string.Equals(left.DataDirectory, right.DataDirectory, StringComparison.Ordinal)
+        && string.Equals(left.AgentId, right.AgentId, StringComparison.Ordinal)
+        && string.Equals(left.AgentVersion, right.AgentVersion, StringComparison.Ordinal);
 
     /// <summary>
     /// Saves one provider's cache lifetime and swaps the catalogue in, so the next turn uses it. Only the field named here changes; every
@@ -338,39 +407,485 @@ internal sealed class ProviderServices
         AcpInstaller.CreateRegistryClient().ReadAsync(sourceUrl, cancellationToken);
 
     /// <summary>
-    /// Installs or updates one registry entry on this machine and saves it as an ACP provider (or replaces the provider that
-    /// already names that registry id). A failed install throws <see cref="AcpInstallException"/> and writes nothing.
+    /// Stores one <c>env_var</c> sign-in's values in the encrypted secret store and records only the
+    /// <see cref="AcpEnvironment.Placeholder"/> references in the provider's environment; other entries stay untouched.
+    /// </summary>
+    public Task SaveAcpEnvironmentValuesAsync(
+        ConnectedProvider provider,
+        IReadOnlyDictionary<string, string> values,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        return SaveAcpEnvironmentValuesAsync(provider.Id, values, cancellationToken);
+    }
+
+    /// <summary>Stores the sign-in values for one connected provider under its id and saves its environment references.</summary>
+    public async Task SaveAcpEnvironmentValuesAsync(
+        string providerId,
+        IReadOnlyDictionary<string, string> values,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count == 0)
+        {
+            throw new ArgumentException("At least one environment value is required.", nameof(values));
+        }
+
+        var validated = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, value) in values)
+        {
+            if (!AcpEnvironment.IsValidVariableName(name))
+            {
+                throw new ArgumentException($"'{name}' is not a valid environment variable name.", nameof(values));
+            }
+
+            if (string.IsNullOrWhiteSpace(value) || value.Contains('\r') || value.Contains('\n') || value.Contains('\0'))
+            {
+                throw new ArgumentException($"The value for '{name}' cannot be empty or contain a newline.", nameof(values));
+            }
+
+            validated[name] = value;
+        }
+
+        var provider = catalog.Find(providerId)
+            ?? throw new InvalidOperationException($"Provider '{providerId}' is not connected.");
+        var config = provider.Definition.Acp
+            ?? throw new InvalidOperationException($"Provider '{providerId}' is not an ACP provider.");
+        await Task.Run(
+                () =>
+                {
+                    foreach (var (name, value) in validated)
+                    {
+                        Secrets.Set(AcpEnvironment.Reference(providerId, name), value);
+                    }
+                },
+                cancellationToken)
+            .ConfigureAwait(true);
+
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (name, value) in config.Environment)
+        {
+            environment[name] = value;
+        }
+
+        foreach (var name in validated.Keys)
+        {
+            environment[name] = AcpEnvironment.Placeholder(providerId, name);
+        }
+
+        var updated = provider.Definition with { Acp = config with { Environment = environment } };
+        var definitions = catalog.Providers.Select(candidate => candidate.Definition).ToList();
+        var index = definitions.FindIndex(candidate => string.Equals(candidate.Id, updated.Id, StringComparison.Ordinal));
+        if (index >= 0)
+        {
+            definitions[index] = updated;
+        }
+        else
+        {
+            definitions.Add(updated);
+        }
+
+        await SaveAsync(
+                definitions,
+                catalog.Default?.Id,
+                catalog.DefaultContextWindow,
+                catalog.ModelCatalogSourceUrl,
+                cancellationToken)
+            .ConfigureAwait(true);
+    }
+
+    /// <summary>Sends the agent's <c>authenticate</c> request for one method on a fresh channel; nothing is saved.</summary>
+    public async Task AuthenticateAcpAgentAsync(
+        ConnectedProvider provider,
+        string methodId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(methodId);
+        var config = provider.Definition.Acp
+            ?? throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
+        var channel = new AcpChannel(new AcpSessionOptions
+        {
+            Command = config.Command,
+            Arguments = config.Arguments,
+            Environment = AcpEnvironment.Resolve(config.Environment, provider.Id, Secrets.Get),
+            DataDirectory = config.DataDirectory,
+            AgentId = config.AgentId,
+            AgentVersion = config.AgentVersion,
+            ClientVersion = string.Empty,
+            SessionId = "auth-" + provider.Id,
+            ProviderId = "auth:" + provider.Id,
+            WorkingDirectory = AcpWorkingDirectory(),
+        });
+        try
+        {
+            await channel.AuthenticateAsync(methodId, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            throw new InvalidOperationException(
+                $"ACP authentication for '{provider.DisplayName}' failed: {exception.Message}",
+                exception);
+        }
+        finally
+        {
+            await channel.DisposeAsync().ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>
+    /// Builds the program and environment for a terminal sign-in method: the provider's executable/package runner, the
+    /// data-directory isolation variables and the method's own arguments/environment overrides.
+    /// </summary>
+    public AcpTerminalCommand AcpTerminalSignInCommand(ConnectedProvider provider, AcpAuthMethod method)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(method);
+        if (method.Kind != AcpAuthMethodKind.Terminal)
+        {
+            throw new InvalidOperationException($"The ACP authentication method '{method.Id}' is not a terminal sign-in method.");
+        }
+
+        var config = provider.Definition.Acp
+            ?? throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
+        if (string.IsNullOrWhiteSpace(config.Command))
+        {
+            throw new InvalidOperationException($"Provider '{provider.Id}' has no command.");
+        }
+
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (name, value) in AcpEnvironment.Resolve(config.Environment, provider.Id, Secrets.Get))
+        {
+            environment[name] = value;
+        }
+
+        var displayEnvironment = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, value) in AcpChannel.DataDirectoryEnvironment(config.DataDirectory, config.AgentId, config.Command))
+        {
+            environment[name] = value;
+            if (value is not null)
+            {
+                displayEnvironment[name] = value;
+            }
+        }
+
+        foreach (var (name, value) in method.Environment)
+        {
+            environment[name] = value;
+            displayEnvironment[name] = value;
+        }
+
+        var program = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(method.Command))
+        {
+            program.Add(method.Command);
+            program.AddRange(method.Arguments);
+        }
+        else
+        {
+            program.Add(config.Command);
+            program.AddRange(RunnerPackageArguments(config.Command, config.Arguments));
+            program.AddRange(method.Arguments);
+        }
+
+        var terminalEnvironment = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, value) in environment)
+        {
+            if (value is not null)
+            {
+                terminalEnvironment[name] = value;
+            }
+        }
+
+        return new AcpTerminalCommand(program, terminalEnvironment, displayEnvironment);
+    }
+
+    private static IReadOnlyList<string> RunnerPackageArguments(string command, IReadOnlyList<string> arguments)
+    {
+        var runner = Path.GetFileNameWithoutExtension(command.Trim());
+        if (string.Equals(runner, "npx", StringComparison.OrdinalIgnoreCase))
+        {
+            if (arguments.Count == 0)
+            {
+                return [];
+            }
+
+            return arguments.Count > 1 && string.Equals(arguments[0], "--yes", StringComparison.Ordinal)
+                ? [arguments[0], arguments[1]]
+                : [arguments[0]];
+        }
+
+        if (string.Equals(runner, "uvx", StringComparison.OrdinalIgnoreCase))
+        {
+            return arguments.Count > 0 ? [arguments[0]] : [];
+        }
+
+        return [];
+    }
+
+    /// <summary>
+    /// Installs or updates one registry entry on this machine and saves it as an ACP provider. Every connected provider that
+    /// names this registry id is updated in place (preserving its id, name, data directory, models and user environment
+    /// overrides); when none exists a new provider is created. A failed install throws <see cref="AcpInstallException"/> and
+    /// writes nothing. An unverified binary is refused unless <paramref name="allowUnverified"/> explicitly confirms it.
     /// </summary>
     public async Task<ConnectedProvider?> InstallAcpAgentAsync(
-        Forge.Acp.Registry.AcpRegistryEntry entry,
+        AcpRegistryEntry entry,
+        bool allowUnverified,
         Action<AcpInstallProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        var platform = Forge.Acp.Registry.AcpRegistryDocument.PlatformOf();
-        var installed = await AcpInstaller.InstallAsync(entry, platform, progress, cancellationToken).ConfigureAwait(true);
-        var existing = catalog.Providers.FirstOrDefault(provider =>
-            string.Equals(provider.Definition.Acp?.AgentId, entry.Id, StringComparison.Ordinal));
-        var definition = (existing?.Definition ?? AcpDefinitions.New(catalog.Providers, entry.Name))
-            with
+        var platform = AcpRegistryDocument.PlatformOf();
+        var installed = await AcpInstaller.InstallAsync(entry, platform, allowUnverified, progress, cancellationToken).ConfigureAwait(true);
+        var existing = catalog.Providers
+            .Where(provider => string.Equals(provider.Definition.Acp?.AgentId, entry.Id, StringComparison.Ordinal))
+            .ToList();
+        var definitions = catalog.Providers.Select(provider => provider.Definition).ToList();
+        if (existing.Count == 0)
+        {
+            var created = AcpDefinitions.New(catalog.Providers, entry.Name) with
             {
-                DisplayName = string.IsNullOrWhiteSpace(existing?.Definition.DisplayName) ? entry.Name : existing!.Definition.DisplayName,
                 Acp = new AcpProviderConfig(
                     installed.Command,
                     installed.Arguments,
-                    existing?.Definition.Acp?.Environment ?? new Dictionary<string, string?>(StringComparer.Ordinal),
-                    existing?.Definition.Acp?.DataDirectory,
+                    CopyEnvironment(installed.Environment),
+                    null,
                     entry.Id,
                     installed.Version ?? entry.Version),
             };
+            definitions.Add(created);
+            await SaveAsync(
+                    definitions,
+                    catalog.Default?.Id,
+                    catalog.DefaultContextWindow,
+                    catalog.ModelCatalogSourceUrl,
+                    cancellationToken)
+                .ConfigureAwait(true);
+            return catalog.Find(created.Id);
+        }
+
+        foreach (var provider in existing)
+        {
+            var current = provider.Definition.Acp!;
+            var updated = provider.Definition with
+            {
+                Acp = new AcpProviderConfig(
+                    installed.Command,
+                    installed.Arguments,
+                    MergedAcpEnvironment(installed.Environment, current.Environment),
+                    current.DataDirectory,
+                    entry.Id,
+                    installed.Version ?? entry.Version),
+            };
+            var index = definitions.FindIndex(candidate => string.Equals(candidate.Id, provider.Definition.Id, StringComparison.Ordinal));
+            if (index >= 0)
+            {
+                definitions[index] = updated;
+            }
+            else
+            {
+                definitions.Add(updated);
+            }
+        }
+
         await SaveAsync(
-                [.. catalog.Providers.Select(provider => provider.Definition), definition],
+                definitions,
+                catalog.Default?.Id,
+                catalog.DefaultContextWindow,
+                catalog.ModelCatalogSourceUrl,
+                cancellationToken)
+            .ConfigureAwait(true);
+        return catalog.Find(existing[0].Definition.Id);
+    }
+
+    /// <summary>
+    /// Adds another isolated account instance of a registry agent without changing existing instances. A valid installed
+    /// binary marker for the same entry/version/platform is reused without downloading; otherwise the entry is installed
+    /// normally under <paramref name="allowUnverified"/>.
+    /// </summary>
+    public async Task<ConnectedProvider?> AddAcpAgentAccountAsync(
+        AcpRegistryEntry entry,
+        bool allowUnverified,
+        Action<AcpInstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var platform = AcpRegistryDocument.PlatformOf();
+        AcpInstallResult installed;
+        if (ReusableBinaryMarker(entry, platform) is { } marker)
+        {
+            var binary = entry.Distribution.Binary!;
+            IReadOnlyList<string> arguments = marker.Marker.Arguments is { } saved ? saved : binary.Arguments;
+            installed = new AcpInstallResult(marker.Marker.Command!, arguments, marker.Version, binary.Environment);
+        }
+        else
+        {
+            installed = await AcpInstaller.InstallAsync(entry, platform, allowUnverified, progress, cancellationToken).ConfigureAwait(true);
+        }
+
+        return await CreateAcpAccountAsync(entry, installed, installed.Version ?? entry.Version, cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Adds a provider that runs a detected local CLI instead of downloading anything. It keeps the agent's default
+    /// configuration root (no data-directory override) so an existing CLI sign-in and settings are reused, and records the
+    /// registry version it was added at; another account can still be added later with its own isolated folder.
+    /// </summary>
+    public async Task<ConnectedProvider?> AddLocalAcpAgentAsync(
+        AcpRegistryEntry entry,
+        AcpLocalCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(command);
+        var baseName = string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name.Trim();
+        var definition = AcpDefinitions.New(catalog.Providers, UniqueAcpDisplayName(baseName)) with
+        {
+            Acp = new AcpProviderConfig(
+                command.Command,
+                command.Arguments,
+                CopyEnvironment(command.Environment),
+                null,
+                entry.Id,
+                entry.Version),
+        };
+        var definitions = catalog.Providers.Select(provider => provider.Definition).ToList();
+        definitions.Add(definition);
+        await SaveAsync(
+                definitions,
                 catalog.Default?.Id,
                 catalog.DefaultContextWindow,
                 catalog.ModelCatalogSourceUrl,
                 cancellationToken)
             .ConfigureAwait(true);
         return catalog.Find(definition.Id);
+    }
+
+    private AcpInstalledAgent? ReusableBinaryMarker(AcpRegistryEntry entry, string platform)
+    {
+        if (entry.Distribution.Binary is null)
+        {
+            return null;
+        }
+
+        var marker = AcpInstaller.InstalledOf(entry.Id, platform);
+        return marker is not null
+            && string.Equals(marker.Id, entry.Id, StringComparison.Ordinal)
+            && string.Equals(marker.Version, entry.Version, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(marker.Marker.Command)
+            && File.Exists(marker.Marker.Command)
+                ? marker
+                : null;
+    }
+
+    private async Task<ConnectedProvider?> CreateAcpAccountAsync(
+        AcpRegistryEntry entry,
+        AcpInstallResult installed,
+        string? agentVersion,
+        CancellationToken cancellationToken)
+    {
+        var baseName = string.IsNullOrWhiteSpace(entry.Name) ? entry.Id : entry.Name.Trim();
+        var definition = AcpDefinitions.New(catalog.Providers, UniqueAcpDisplayName(baseName));
+        var accountId = UniqueAccountId(definition.Id);
+        var accountDirectory = AccountDirectory(accountId);
+        Directory.CreateDirectory(accountDirectory);
+        definition = definition with
+        {
+            Id = accountId,
+            Acp = new AcpProviderConfig(
+                installed.Command,
+                installed.Arguments,
+                CopyEnvironment(installed.Environment),
+                accountDirectory,
+                entry.Id,
+                agentVersion),
+        };
+        var definitions = catalog.Providers.Select(provider => provider.Definition).ToList();
+        definitions.Add(definition);
+        await SaveAsync(
+                definitions,
+                catalog.Default?.Id,
+                catalog.DefaultContextWindow,
+                catalog.ModelCatalogSourceUrl,
+                cancellationToken)
+            .ConfigureAwait(true);
+        return catalog.Find(definition.Id);
+    }
+
+    private string UniqueAcpDisplayName(string baseName)
+    {
+        var names = catalog.Providers
+            .Select(static provider => provider.DisplayName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!names.Contains(baseName))
+        {
+            return baseName;
+        }
+
+        for (var suffix = 2; ; suffix++)
+        {
+            var candidate = baseName + " " + suffix.ToString(CultureInfo.InvariantCulture);
+            if (!names.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    private string UniqueAccountId(string baseId)
+    {
+        var id = baseId;
+        for (var suffix = 2;
+             catalog.Providers.Any(provider => string.Equals(provider.Id, id, StringComparison.Ordinal))
+             || Directory.Exists(AccountDirectory(id))
+             || File.Exists(AccountDirectory(id));
+             suffix++)
+        {
+            id = baseId + "-" + suffix.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return id;
+    }
+
+    private string AccountDirectory(string providerId) =>
+        Path.Combine(Path.GetFullPath(dataDirectory), "acp", "accounts", providerId);
+
+    // Registry and detected-CLI distributions are external metadata: a value shaped like a Forge secret reference is
+    // dropped instead of being allowed to point at the encrypted store.
+    private static Dictionary<string, string?> CopyEnvironment(IReadOnlyDictionary<string, string?> environment)
+    {
+        var copy = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (name, value) in environment)
+        {
+            if (!AcpEnvironment.HasPlaceholder(value))
+            {
+                copy[name] = value;
+            }
+        }
+
+        return copy;
+    }
+
+    private static Dictionary<string, string?> MergedAcpEnvironment(
+        IReadOnlyDictionary<string, string?> registry,
+        IReadOnlyDictionary<string, string?>? existing)
+    {
+        var environment = CopyEnvironment(registry);
+        if (existing is not null)
+        {
+            foreach (var (name, value) in existing)
+            {
+                environment[name] = value;
+            }
+        }
+
+        return environment;
     }
 
     /// <summary>
@@ -417,13 +932,14 @@ internal sealed class ProviderServices
         ArgumentNullException.ThrowIfNull(definition);
         var config = definition.Acp
             ?? throw new InvalidOperationException($"Provider '{definition.Id}' is not an ACP provider.");
-        var workingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(workingDirectory))
-        {
-            workingDirectory = dataDirectory;
-        }
+        var resolved = config with { Environment = AcpEnvironment.Resolve(config.Environment, definition.Id, Secrets.Get) };
+        return AcpProbe.RunAsync(providerId, resolved, AcpWorkingDirectory(), string.Empty, cancellationToken);
+    }
 
-        return AcpProbe.RunAsync(providerId, config, workingDirectory, string.Empty, cancellationToken);
+    private string AcpWorkingDirectory()
+    {
+        var workingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return string.IsNullOrWhiteSpace(workingDirectory) ? dataDirectory : workingDirectory;
     }
 
     /// <summary>The sentence the shell shows when nothing is connected, resolved in the current language.</summary>

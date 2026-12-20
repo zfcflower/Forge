@@ -5,9 +5,9 @@ namespace Forge.App.Agents;
 
 /// <summary>
 /// What the chat can draw, told to the model: a model that does not know a fenced <c>mermaid</c> block becomes a diagram, or that
-/// a local picture path becomes an image, writes ASCII art and bare paths instead. It rides the system slot, so every agent of
-/// every session kind reads the same bytes and a sub-agent needs no plumbing of its own; it is a pure function of the diagram
-/// whitelist, so the same setting always yields the same bytes and the cached prompt prefix stays stable.
+/// a local picture path becomes an image, writes ASCII art and bare paths instead. It is appended to the root agent's role text
+/// by <c>SessionRuntime.WithOrchestration</c>, so sub-agents do not carry user-facing rendering instructions; it is a pure
+/// function of the diagram whitelist, so the same setting always yields the same bytes and the cached prompt prefix stays stable.
 /// </summary>
 internal static class ChatRenderingPrompt
 {

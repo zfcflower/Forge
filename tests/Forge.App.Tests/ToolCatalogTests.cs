@@ -63,7 +63,7 @@ public sealed class ToolCatalogTests : IDisposable
 
         // Core's built-ins: a static table, so one missing name is a page with a row silently gone.
         Assert.Equal(ToolGroups.Session, byName["todo"].Group);
-        Assert.Equal(ToolGroups.Session, byName["set_title"].Group);
+        Assert.Equal(ToolGroups.Session, byName[Forge.Abstractions.SessionReplies.ToolName].Group);
         Assert.Equal(ToolOrigin.BuiltIn, byName["spawn_agent"].Origin);
 
         // The spec tools were missing from the page for as long as this list was hand-copied per session.

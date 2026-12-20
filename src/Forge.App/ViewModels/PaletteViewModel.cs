@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Forge.Abstractions;
 using Forge.App.Input;
 using Forge.App.Localization;
 using Forge.App.Logging;
@@ -33,6 +34,9 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
     private GrepResult contentResult = GrepResult.Empty;
     private string contentQuery = string.Empty;
     private string contentProblem = string.Empty;
+    private SessionSearchResult historyResult = new(Results: []);
+    private string historyQuery = string.Empty;
+    private string historyProblem = string.Empty;
 
     private bool isOpen;
     private PaletteSource source = PaletteSource.Files;
@@ -47,6 +51,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
     private string statusProblem = string.Empty;
 
     private CancellationTokenSource? contentCts;
+    private CancellationTokenSource? historyCts;
     private CancellationTokenSource? previewCts;
     private CancellationTokenSource? refreshCts;
     private int refreshGeneration;
@@ -65,6 +70,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         sources.Add(new PaletteSourceOption(PaletteSource.Files, PaletteStrings.Keys.PaletteSourceFiles, KeymapActionIds.OpenFilePalette));
         sources.Add(new PaletteSourceOption(PaletteSource.Content, PaletteStrings.Keys.PaletteSourceContent, KeymapActionIds.OpenSearchPalette));
         sources.Add(new PaletteSourceOption(PaletteSource.Sessions, PaletteStrings.Keys.PaletteSourceSessions, null));
+        sources.Add(new PaletteSourceOption(PaletteSource.History, PaletteStrings.Keys.PaletteSourceHistory, null));
         sources.Add(new PaletteSourceOption(PaletteSource.Commands, PaletteStrings.Keys.PaletteSourceCommands, KeymapActionIds.OpenCommandPalette));
         sources.Add(new PaletteSourceOption(PaletteSource.Symbols, PaletteStrings.Keys.PaletteSourceSymbols, null));
         selectedSource = sources[0];
@@ -159,6 +165,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
     {
         PaletteSource.Content => PaletteStrings.Keys.PalettePlaceholderContent,
         PaletteSource.Sessions => PaletteStrings.Keys.PalettePlaceholderSessions,
+        PaletteSource.History => PaletteStrings.Keys.PalettePlaceholderHistory,
         PaletteSource.Commands => PaletteStrings.Keys.PalettePlaceholderCommands,
         PaletteSource.Symbols => PaletteStrings.Keys.PalettePlaceholderSymbols,
         _ => PaletteStrings.Keys.PalettePlaceholderFiles,
@@ -174,6 +181,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         {
             PaletteSource.Content => effectiveQuery.Length == 0 ? PaletteStrings.Keys.PaletteEmptyContentQuery : PaletteStrings.Keys.PaletteEmptyContent,
             PaletteSource.Sessions => PaletteStrings.Keys.PaletteEmptySessions,
+            PaletteSource.History => effectiveQuery.Length == 0 ? PaletteStrings.Keys.PaletteEmptyHistoryQuery : PaletteStrings.Keys.PaletteEmptyHistory,
             PaletteSource.Commands => PaletteStrings.Keys.PaletteEmptyCommands,
             PaletteSource.Symbols => PaletteStrings.Keys.PaletteEmptySymbols,
             _ => PaletteStrings.Keys.PaletteEmptyFiles,
@@ -261,6 +269,9 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         contentResult = GrepResult.Empty;
         contentQuery = string.Empty;
         contentProblem = string.Empty;
+        historyResult = new SessionSearchResult(Results: []);
+        historyQuery = string.Empty;
+        historyProblem = string.Empty;
         statusProblem = string.Empty;
         isTruncated = false;
         ShowSource(target);
@@ -275,6 +286,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         }
 
         Cancel(ref contentCts);
+        Cancel(ref historyCts);
         Cancel(ref previewCts);
         Cancel(ref refreshCts);
         refreshGeneration++;
@@ -368,6 +380,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         KeymapApplier.Changed -= OnKeymapChanged;
         Cancel(ref contentCts);
+        Cancel(ref historyCts);
         Cancel(ref previewCts);
         Cancel(ref refreshCts);
         preview.Clear();
@@ -439,6 +452,10 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         {
             ScheduleContentSearch();
         }
+        else if (source == PaletteSource.History)
+        {
+            ScheduleHistorySearch();
+        }
     }
 
     /// <summary>Switches to <paramref name="target"/>: new snapshot, empty list, a refresh of that source.</summary>
@@ -455,6 +472,9 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
 
         contentResult = GrepResult.Empty;
         contentProblem = string.Empty;
+        historyResult = new SessionSearchResult(Results: []);
+        historyQuery = string.Empty;
+        historyProblem = string.Empty;
         statusProblem = string.Empty;
         isTruncated = false;
         Cancel(ref previewCts);
@@ -467,6 +487,15 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
         if (target != PaletteSource.Content)
         {
             Cancel(ref contentCts);
+        }
+
+        if (target != PaletteSource.History)
+        {
+            Cancel(ref historyCts);
+        }
+
+        if (target is not (PaletteSource.Content or PaletteSource.History))
+        {
             IsSearching = false;
         }
 

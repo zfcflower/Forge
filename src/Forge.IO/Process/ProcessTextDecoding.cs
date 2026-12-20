@@ -4,7 +4,7 @@ using System.Runtime.Versioning;
 using System.Security;
 using System.Text;
 using System.Text.Unicode;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Microsoft.Win32;
 
 namespace Forge.IO;

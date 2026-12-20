@@ -20,21 +20,8 @@ public static class OutputText
     /// Lines in <paramref name="text"/> under OpenCode's rule: empty is 0, a trailing newline does not open an extra empty
     /// line, and every other <c>\n</c> starts one.
     /// </summary>
-    public static int LineCount(ReadOnlySpan<char> text)
-    {
-        if (text.IsEmpty)
-        {
-            return 0;
-        }
-
-        var lines = 1;
-        for (var index = text.IndexOf('\n'); index >= 0 && index < text.Length - 1; index = text[(index + 1)..].IndexOf('\n') is var next and >= 0 ? index + 1 + next : -1)
-        {
-            lines++;
-        }
-
-        return lines;
-    }
+    public static int LineCount(ReadOnlySpan<char> text) =>
+        text.IsEmpty ? 0 : text[..^1].Count('\n') + 1;
 
     /// <summary>Lines in <paramref name="text"/>; zero for null or empty.</summary>
     public static int LineCount(string? text) => string.IsNullOrEmpty(text) ? 0 : LineCount(text.AsSpan());
@@ -150,23 +137,35 @@ public static class OutputText
         return index;
     }
 
-    private static bool ExceedsLines(ReadOnlySpan<char> text, int maxLines)
+    internal static bool ExceedsLines(ReadOnlySpan<char> text, int maxLines)
     {
         if (text.IsEmpty)
         {
             return false;
         }
 
-        var lines = 1;
-        for (var index = text.IndexOf('\n'); index >= 0 && index < text.Length - 1; index = text[(index + 1)..].IndexOf('\n') is var next and >= 0 ? index + 1 + next : -1)
+        if (maxLines < 1)
         {
+            return true;
+        }
+
+        var remaining = text[..^1];
+        var lines = 1;
+        while (true)
+        {
+            var index = remaining.IndexOf('\n');
+            if (index < 0)
+            {
+                return false;
+            }
+
             if (++lines > maxLines)
             {
                 return true;
             }
-        }
 
-        return false;
+            remaining = remaining[(index + 1)..];
+        }
     }
 
     private static int Utf8Length(int codePoint) => codePoint <= 0x7FF ? 2 : codePoint <= 0xFFFF ? 3 : 4;

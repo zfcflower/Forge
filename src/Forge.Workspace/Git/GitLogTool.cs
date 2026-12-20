@@ -27,8 +27,6 @@ internal sealed class GitLogTool(GitCli git) : GitToolBase(
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "revision", "paths", "patch", "limit");
-
         var revision = GitToolJson.String(arguments, "revision");
         // Above the ceiling the request is clamped and reported; below 1 it is a malformed call.
         var requested = GitToolJson.Integer(arguments, "limit", DefaultLimit);

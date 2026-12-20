@@ -159,6 +159,11 @@ public static class HarnessMarkers
             start++;
         }
 
+        if (start >= payload.Length || (payload[start] | 0x20) is not ('s' or 'b'))
+        {
+            return false;
+        }
+
         foreach (var tag in DefusedTagNames)
         {
             if (start + tag.Length > payload.Length
@@ -192,17 +197,33 @@ public static class HarnessMarkers
             return string.Empty;
         }
 
-        var builder = new System.Text.StringBuilder(content.Length);
-        foreach (var character in content)
+        var span = content.AsSpan();
+        var hasNewline = span.IndexOfAny('\r', '\n') >= 0;
+        var hasFactMarkers = span.Contains(FactEnd, StringComparison.Ordinal)
+                             || span.Contains(FactStart, StringComparison.Ordinal);
+        if (!hasNewline && !hasFactMarkers)
         {
-            builder.Append(character is '\n' or '\r' ? ' ' : character);
+            var trimmed = span.Trim();
+            return trimmed.Length == span.Length ? content : trimmed.ToString();
+        }
+
+        var text = content;
+        if (hasNewline)
+        {
+            text = string.Create(content.Length, content, static (destination, source) =>
+            {
+                for (var index = 0; index < source.Length; index++)
+                {
+                    var character = source[index];
+                    destination[index] = character is '\n' or '\r' ? ' ' : character;
+                }
+            });
         }
 
         // A content that carries the marker's own brackets would close the marker early (or open a second one), and the rest
         // of the line would read as payload. Content is the harness's own text - a command line, a session title - so the
         // shape can be rewritten here without losing anything a reader needs: the brackets get one space and stop matching.
-        return builder
-            .ToString()
+        return text
             .Replace(FactEnd, " --- ]", StringComparison.Ordinal)
             .Replace(FactStart, "[ --- ", StringComparison.Ordinal)
             .Trim();

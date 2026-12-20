@@ -63,6 +63,17 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     /// <summary>Fails the next <c>session/new</c> with a JSON-RPC error, as a refused session creation would.</summary>
     public bool FailNextNewSession { get; set; }
 
+    /// <summary>The error code and message of <see cref="FailNextNewSession"/>.</summary>
+    public int NewSessionFailureCode { get; set; } = -32603;
+
+    public string NewSessionFailureMessage { get; set; } = "the session could not be created";
+
+    /// <summary>The <c>authMethods</c> the initialize answer advertises.</summary>
+    public object[] AuthMethods { get; set; } = [];
+
+    /// <summary>The result object the <c>authenticate</c> request answers with.</summary>
+    public object? AuthenticateResult { get; set; } = new { };
+
     /// <summary>What the client's input produced, in order; the params are clones.</summary>
     public IReadOnlyList<(string Method, JsonElement Params)> Received
     {
@@ -171,17 +182,20 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         switch (method)
         {
             case "initialize":
-                Respond(id, new { protocolVersion = 1, agentCapabilities = new { } });
+                Respond(id, new { protocolVersion = 1, agentCapabilities = new { }, authMethods = AuthMethods });
                 return;
             case "session/new":
                 if (FailNextNewSession)
                 {
                     FailNextNewSession = false;
-                    RespondError(id, -32603, "the session could not be created");
+                    RespondError(id, NewSessionFailureCode, NewSessionFailureMessage);
                     return;
                 }
 
                 Respond(id, new { sessionId = "s-1", configOptions = ConfigOptions() });
+                return;
+            case "authenticate":
+                Respond(id, AuthenticateResult ?? new { });
                 return;
             case "session/set_config_option":
                 if (!TryApplyOption(parameters, out var error))

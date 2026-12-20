@@ -107,13 +107,15 @@ public partial class App : Application
         LocalApiServer? server = null;
         try
         {
-            server = new LocalApiServer(viewModel, token, port);
+            var options = LocalApiServerOptions.FromEnvironment(port, dataRoot);
+            server = new LocalApiServer(viewModel, token, options);
             server.Start();
             localApi = server;
+            var tls = server.TlsFingerprint is { } fingerprint ? $"; tls sha256: {fingerprint}" : string.Empty;
             AppLogs.Shell.ZLogInformation(
-                $"local API listening on {server.BaseUri}; bearer token file: {LocalApiToken.PathFor(dataRoot)}");
+                $"local API listening on {server.BaseUri}{tls}; bearer token file: {LocalApiToken.PathFor(dataRoot)}");
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
         {
             server?.Dispose();
             AppLogs.Shell.ZLogWarning($"local API not started: {exception.Message}");

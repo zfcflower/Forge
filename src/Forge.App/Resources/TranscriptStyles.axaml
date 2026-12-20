@@ -66,15 +66,15 @@
     <Setter Property="HorizontalAlignment" Value="Left" />
   </Style>
 
-  <!-- User bubble hover actions: under the bubble, hidden until the bubble or the action row itself is hovered (the row is
-       part of the same bubble block, so moving onto a button keeps it open). The buttons are the 20px ghost-muted icon tier
-       OpenCode's prompt footer uses. -->
+  <!-- User bubble hover actions: under the bubble, hidden until the bubble or the action footer itself is hovered (the
+       transparent wrapper covers both and the gap between them, so moving onto a button keeps them open). The buttons are
+       the 20px ghost-muted icon tier OpenCode's prompt footer uses. -->
   <Style Selector="views|UserMessageActions.user-actions">
     <Setter Property="Opacity" Value="0" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
 
-  <Style Selector="StackPanel.user-message:pointerover views|UserMessageActions.user-actions">
+  <Style Selector="Grid.user-message-body:pointerover views|UserMessageActions.user-actions">
     <Setter Property="Opacity" Value="1" />
     <Setter Property="IsHitTestVisible" Value="True" />
   </Style>

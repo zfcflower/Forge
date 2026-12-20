@@ -458,6 +458,9 @@ public sealed class WebSearchTool : ITool
     public const string NotConfiguredMessage =
         "no search backend is configured. Ask the user to choose one (Exa, Tavily, DeepSeek, Brave or SearXNG) in Settings -> Web tools.";
 
+    /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+    private static readonly ToolArguments DeclaredArguments = ToolArguments.FromSchema(SchemaJson);
+
     private readonly Func<IWebSearchBackend?> backend;
     private readonly TimeSpan timeout;
 
@@ -492,6 +495,16 @@ public sealed class WebSearchTool : ITool
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return Error("the arguments must be a JSON object.");
+            }
+
+            if (DeclaredArguments.UnknownProperty(doc.RootElement) is { } unknown)
+            {
+                return Error(unknown);
+            }
+
             query = doc.RootElement.TryGetProperty("query", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() : null;
             if (doc.RootElement.TryGetProperty("limit", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n))
             {

@@ -26,7 +26,6 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "commentId", "verdict", "note");
 
         var id = ReadId(arguments);
         var verdictText = GitToolJson.RequiredString(arguments, "verdict");

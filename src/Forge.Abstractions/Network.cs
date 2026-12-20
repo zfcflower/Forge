@@ -42,6 +42,59 @@ public sealed record NetworkSettings(
     IReadOnlyList<string> ProxyBypass)
 {
     public static NetworkSettings Default { get; } = new(DnsMode.System, [], null, ProxyMode.System, null, []);
+
+    public bool Equals(NetworkSettings? other) =>
+        other is not null
+        && Dns == other.Dns
+        && string.Equals(DohUrl, other.DohUrl, StringComparison.Ordinal)
+        && Proxy == other.Proxy
+        && string.Equals(ProxyUrl, other.ProxyUrl, StringComparison.Ordinal)
+        && ListEquals(DnsServers, other.DnsServers)
+        && ListEquals(ProxyBypass, other.ProxyBypass);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Dns);
+        hash.Add(DohUrl, StringComparer.Ordinal);
+        hash.Add(Proxy);
+        hash.Add(ProxyUrl, StringComparer.Ordinal);
+        AddListHash(ref hash, DnsServers);
+        AddListHash(ref hash, ProxyBypass);
+        return hash.ToHashCode();
+    }
+
+    private static bool ListEquals(IReadOnlyList<string> left, IReadOnlyList<string> right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Count; index++)
+        {
+            if (!string.Equals(left[index], right[index], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void AddListHash(ref HashCode hash, IReadOnlyList<string> items)
+    {
+        hash.Add(items.Count);
+        for (var index = 0; index < items.Count; index++)
+        {
+            hash.Add(items[index], StringComparer.Ordinal);
+        }
+    }
 }
 
 /// <summary>Per-handler choices of an <see cref="INetworkStack"/> handler; the network settings themselves are shared.</summary>

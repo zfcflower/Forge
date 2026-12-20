@@ -36,7 +36,8 @@ public sealed class SessionSearchStorageTests : IDisposable
         var kept = await store.SearchSessionsAsync(new SessionSearchQuery("keptword", SessionId: session.Id), ct);
         var match = Assert.Single(Assert.Single(kept.Results!).Matches);
         Assert.Equal("user", match.Type);
-        Assert.Equal("m1", match.MessageId);
+        Assert.Equal(await ExternalIdAtAsync(store, session.Id, 1, ct), match.MessageId);
+        Assert.StartsWith("msg_", match.MessageId, StringComparison.Ordinal);
 
         Assert.Empty((await store.SearchSessionsAsync(new SessionSearchQuery("shellword", SessionId: session.Id), ct)).Results!);
         Assert.Empty((await store.SearchSessionsAsync(new SessionSearchQuery("locationword", SessionId: session.Id), ct)).Results!);
@@ -59,7 +60,7 @@ public sealed class SessionSearchStorageTests : IDisposable
         var result = await store.SearchSessionsAsync(new SessionSearchQuery("second", SessionId: session.Id), ct);
 
         var match = Assert.Single(Assert.Single(result.Results!).Matches);
-        Assert.Equal("m1", match.MessageId);
+        Assert.Equal(await ExternalIdAtAsync(store, session.Id, 1, ct), match.MessageId);
         Assert.Equal("first block second block", match.Text);
     }
 
@@ -81,12 +82,40 @@ public sealed class SessionSearchStorageTests : IDisposable
         await using var upgraded = new SqliteSessionStore(directory);
         Assert.Empty((await upgraded.SearchSessionsAsync(new SessionSearchQuery("shellword", SessionId: sessionId), ct)).Results!);
         var kept = await upgraded.SearchSessionsAsync(new SessionSearchQuery("keptword", SessionId: sessionId), ct);
-        Assert.Equal("m1", Assert.Single(Assert.Single(kept.Results!).Matches).MessageId);
+        Assert.Equal(await ExternalIdAtAsync(upgraded, sessionId, 1, ct), Assert.Single(Assert.Single(kept.Results!).Matches).MessageId);
         var seq = await upgraded.AppendAsync(sessionId, ChatMessage.User("newword after upgrade"), null, ct);
         Assert.Equal(3L, seq);
         var added = await upgraded.SearchSessionsAsync(new SessionSearchQuery("newword", SessionId: sessionId), ct);
-        Assert.Equal("m3", Assert.Single(Assert.Single(added.Results!).Matches).MessageId);
+        Assert.Equal(await ExternalIdAtAsync(upgraded, sessionId, 3, ct), Assert.Single(Assert.Single(added.Results!).Matches).MessageId);
         Assert.Equal((long)StorageSchema.Version, await ReadUserVersionAsync());
+    }
+
+    [Fact]
+    public async Task Search_pages_sessions_by_offset_and_reports_the_next_offset()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var sessions = new List<string>();
+        for (var index = 0; index < 3; index++)
+        {
+            var session = await store.CreateSessionAsync(directory, $"match {index}", ct);
+            sessions.Add(session.Id);
+            await store.AppendAsync(session.Id, ChatMessage.User($"sharedterm {index}"), null, ct);
+        }
+
+        var first = await store.SearchSessionsAsync(new SessionSearchQuery("sharedterm", Limit: 2, Offset: 0), ct);
+        Assert.Equal(2, first.Results!.Count);
+        Assert.Equal(2, first.Next);
+        var second = await store.SearchSessionsAsync(new SessionSearchQuery("sharedterm", Limit: 2, Offset: 2), ct);
+        Assert.Single(second.Results!);
+        Assert.Null(second.Next);
+        var paged = first.Results.Concat(second.Results!).Select(static hit => hit.Session.Id).ToArray();
+        Assert.Equal(sessions.Order(StringComparer.Ordinal), paged.Order(StringComparer.Ordinal));
+        Assert.Equal(3, paged.Distinct(StringComparer.Ordinal).Count());
+
+        var beyond = await store.SearchSessionsAsync(new SessionSearchQuery("sharedterm", Limit: 2, Offset: 10), ct);
+        Assert.Empty(beyond.Results!);
+        Assert.Null(beyond.Next);
     }
 
     [Fact]
@@ -95,21 +124,25 @@ public sealed class SessionSearchStorageTests : IDisposable
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
         var sessionId = await SeedTranscriptAsync(store, directory, ct);
+        var ids = await MessageIdsAsync(store, sessionId, ct);
 
         var first = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, Direction: "after", Limit: 2), ct);
-        Assert.Equal(["m1", "m2"], first!.Messages.Select(static row => row.MessageId));
+        Assert.Equal([ids[1], ids[2]], first!.Messages.Select(static row => row.MessageId));
         Assert.Null(first.Older);
-        Assert.Equal("m2", first.Newer);
+        Assert.Equal(ids[2], first.Newer);
 
-        var second = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, "m2", "after", 2), ct);
-        Assert.Equal(["m4", "c5"], second!.Messages.Select(static row => row.MessageId));
+        var second = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, ids[2], "after", 2), ct);
+        Assert.Equal([ids[4], "c5"], second!.Messages.Select(static row => row.MessageId));
         Assert.Equal("compaction", second.Messages[1].Type);
-        Assert.Equal("m4", second.Older);
+        Assert.Equal(ids[4], second.Older);
         Assert.Equal("c5", second.Newer);
 
+        var legacy = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, "m2", "after", 2), ct);
+        Assert.Equal([ids[4], "c5"], legacy!.Messages.Select(static row => row.MessageId));
+
         var third = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, "c5", "after", 2), ct);
-        Assert.Equal(["m6", "m7"], third!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m6", third.Older);
+        Assert.Equal([ids[6], ids[7]], third!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[6], third.Older);
         Assert.Null(third.Newer);
     }
 
@@ -119,10 +152,11 @@ public sealed class SessionSearchStorageTests : IDisposable
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
         var sessionId = await SeedTranscriptAsync(store, directory, ct);
+        var ids = await MessageIdsAsync(store, sessionId, ct);
 
         var full = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, Direction: "after", Limit: 50, Full: true), ct);
 
-        Assert.Equal(["m1", "m2", "m3", "m4", "c5", "m6", "m7"], full!.Messages.Select(static row => row.MessageId));
+        Assert.Equal([ids[1], ids[2], ids[3], ids[4], "c5", ids[6], ids[7]], full!.Messages.Select(static row => row.MessageId));
     }
 
     [Fact]
@@ -131,21 +165,22 @@ public sealed class SessionSearchStorageTests : IDisposable
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
         var sessionId = await SeedTranscriptAsync(store, directory, ct);
+        var ids = await MessageIdsAsync(store, sessionId, ct);
 
         var newest = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, Direction: "before", Limit: 2), ct);
-        Assert.Equal(["m6", "m7"], newest!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m6", newest.Older);
+        Assert.Equal([ids[6], ids[7]], newest!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[6], newest.Older);
         Assert.Null(newest.Newer);
 
         var older = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, newest.Older, "before", 2), ct);
-        Assert.Equal(["m4", "c5"], older!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m4", older.Older);
+        Assert.Equal([ids[4], "c5"], older!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[4], older.Older);
         Assert.Equal("c5", older.Newer);
 
         var oldest = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, older.Older, "before", 2), ct);
-        Assert.Equal(["m1", "m2"], oldest!.Messages.Select(static row => row.MessageId));
+        Assert.Equal([ids[1], ids[2]], oldest!.Messages.Select(static row => row.MessageId));
         Assert.Null(oldest.Older);
-        Assert.Equal("m2", oldest.Newer);
+        Assert.Equal(ids[2], oldest.Newer);
     }
 
     [Fact]
@@ -154,16 +189,17 @@ public sealed class SessionSearchStorageTests : IDisposable
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
         var sessionId = await SeedTranscriptAsync(store, directory, ct);
+        var ids = await MessageIdsAsync(store, sessionId, ct);
 
         var around = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, "c5", "around", 3), ct);
-        Assert.Equal(["m4", "c5", "m6"], around!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m4", around.Older);
-        Assert.Equal("m6", around.Newer);
+        Assert.Equal([ids[4], "c5", ids[6]], around!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[4], around.Older);
+        Assert.Equal(ids[6], around.Newer);
 
-        var single = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, "m2", "around", 1), ct);
-        Assert.Equal(["m2"], single!.Messages.Select(static row => row.MessageId));
-        Assert.Equal("m2", single.Older);
-        Assert.Equal("m2", single.Newer);
+        var single = await store.ReadSessionPageAsync(new SessionReadQuery(sessionId, ids[2], "around", 1), ct);
+        Assert.Equal([ids[2]], single!.Messages.Select(static row => row.MessageId));
+        Assert.Equal(ids[2], single.Older);
+        Assert.Equal(ids[2], single.Newer);
     }
 
     [Fact]
@@ -173,11 +209,12 @@ public sealed class SessionSearchStorageTests : IDisposable
         await using var store = new SqliteSessionStore(directory);
         var session = await store.CreateSessionAsync(directory, "archived", ct);
         await store.AppendAsync(session.Id, ChatMessage.User("still readable"), null, ct);
+        var expectedId = await ExternalIdAtAsync(store, session.Id, 1, ct);
         await store.SetStatusAsync(session.Id, SessionStatus.Archived, ct);
 
         var page = await store.ReadSessionPageAsync(new SessionReadQuery(session.Id), ct);
 
-        Assert.Equal("m1", Assert.Single(page!.Messages).MessageId);
+        Assert.Equal(expectedId, Assert.Single(page!.Messages).MessageId);
     }
 
     [Fact]
@@ -193,6 +230,34 @@ public sealed class SessionSearchStorageTests : IDisposable
         Assert.Empty(page!.Messages);
         Assert.Null(page.Older);
         Assert.Null(page.Newer);
+    }
+
+    private static async Task<Dictionary<long, string>> MessageIdsAsync(
+        SqliteSessionStore store,
+        string sessionId,
+        CancellationToken ct)
+    {
+        var ids = new Dictionary<long, string>();
+        await foreach (var row in store.ReadAsync(sessionId, 1, long.MaxValue, ct))
+        {
+            ids[row.Seq] = row.MessageId;
+        }
+
+        return ids;
+    }
+
+    private static async Task<string> ExternalIdAtAsync(
+        SqliteSessionStore store,
+        string sessionId,
+        long seq,
+        CancellationToken ct)
+    {
+        await foreach (var row in store.ReadAsync(sessionId, seq, seq, ct))
+        {
+            return row.MessageId;
+        }
+
+        throw new InvalidOperationException($"No message at seq {seq} in {sessionId}.");
     }
 
     private static async Task<string> SeedTranscriptAsync(

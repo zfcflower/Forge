@@ -1,6 +1,6 @@
 using System.Globalization;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Core.Automations;
 

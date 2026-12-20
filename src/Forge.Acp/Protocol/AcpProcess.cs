@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Acp.Protocol;
 
@@ -96,7 +96,7 @@ internal sealed class AcpProcess : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
 
-        var startInfo = new ProcessStartInfo(fileName)
+        var startInfo = new ProcessStartInfo(AcpExecutable.LocateOnPath(fileName) ?? fileName)
         {
             UseShellExecute = false,
             CreateNoWindow = true,

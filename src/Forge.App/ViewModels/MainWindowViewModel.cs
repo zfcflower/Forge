@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Avalonia.Threading;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.App.Agents;
 using Forge.App.Approval;
 using Forge.App.Composition;
@@ -232,6 +232,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 StringComparer.Ordinal),
         };
         Projects.SessionArchived = OnSessionArchived;
+        Projects.ForkSession = ForkSessionFullHistoryAsync;
         Projects.ArchiveGuard = ConfirmArchiveAsync;
         Projects.HasVsCode = instruments.HasVsCode;
         Projects.OpenInVsCode = instruments.OpenInVsCode;
@@ -266,6 +267,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             OpenInVsCode = instruments.OpenInVsCode,
             IsSessionUnread = IsSessionUnread,
             SessionRenamed = OnSessionRenamed,
+            ForkSession = ForkSessionFullHistoryAsync,
         };
         WireLifecycle(GeneralChats);
         Changes = new ChangesViewModel(
@@ -357,6 +359,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             composition.TerminalHost,
             () => RevealBottomGroup(activeSession));
         composition.GitSettings.AttachPlatform(composition.Gh, () => activeSession?.WorkDir, RunInNewTerminal);
+        composition.Providers.RunInTerminal = RunInNewTerminal;
         if (ApprovalServices.Current is { } questionServices)
         {
             questionPanels = new QuestionWorkbench(Workbench, questionServices.Queue, () => RevealBottomGroup(activeSession));
@@ -1277,12 +1280,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         var wasActive = ReferenceEquals(activeSession, view);
         sessions.Remove(view.SessionId);
         openTabs.Remove(view.SessionId);
-        SetSessionUnread(view.SessionId, unread: false);
+        UnhookRemoteSessionEvents(view);
         view.BecameReadOnly -= OnSessionBecameReadOnly;
         view.TurnCompleted -= OnTurnCompleted;
         view.SubAgentsChanged -= OnSubAgentsChanged;
         view.AgentTreeChanged -= OnAgentTreeChanged;
-        view.TabTitleChanged -= OnSessionTitleChanged;
+        view.TabTitleChanged -= OnSessionTabTitleChanged;
+        view.TitleChanged -= OnSessionTitleChanged;
         view.WorkspaceDirectoryChanged -= OnSessionWorkspaceDirectoryChanged;
         UnhookAutomations(view);
         view.Dispose();
@@ -1316,7 +1320,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             openSession: () => ActivateSessionTab(info.Id),
             sessionMentions: () => created is null ? [] : SessionMentionTargetsFor(created),
             saveAsInstruction: OpenPromptFromMessage,
-            catalog: composition.Catalog)
+            catalog: composition.Catalog,
+            uiState: composition.UiState,
+            sessionReverts: composition.SessionReverts)
         {
             ChildQuery = readOnly
                 ? (parent, token) => catalog.QueryAsync(new SessionQuery { ParentSessionId = parent }, token)
@@ -1331,8 +1337,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         session.BecameReadOnly += OnSessionBecameReadOnly;
         session.TurnCompleted += OnTurnCompleted;
         session.WorkspaceDirectoryChanged += OnSessionWorkspaceDirectoryChanged;
-        // A receipt still queued when the tab closes is written down, so the seam's "kept" stays true (forge-core "回程回执").
-        session.DroppedReceipt += message => KeepQueuedReceipt(session.SessionId, message);
+        HookRemoteSessionEvents(session);
         if (!readOnly)
         {
             HookAutomations(session);
@@ -2117,11 +2122,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     private async Task RunStartupLifecycleAsync()
     {
-        var catalog = composition.Catalog;
+        var lifecycle = composition.SessionLifecycle;
         try
         {
             await BackgroundRead.RunAsync(
-                    token => catalog.HealMissingDirectoriesAsync(Directory.Exists, Directory.Exists, token),
+                    token => lifecycle.HealMissingDirectoriesAsync(Directory.Exists, Directory.Exists, token),
                     CancellationToken.None)
                 .ConfigureAwait(true);
         }
@@ -2133,10 +2138,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         await RetryPurgeCleanupAsync().ConfigureAwait(true);
 
+        // Feature #2: staged rewinds left by a crash are restored to their pre-rewind files and cleared before any tab reads them.
+        await BackgroundRead.RunAsync(
+                token => composition.SessionReverts.RecoverStagedAsync(token),
+                CancellationToken.None)
+            .ConfigureAwait(true);
+
         IReadOnlyList<StorageNotice> notices;
         try
         {
-            notices = await BackgroundRead.RunAsync(token => catalog.ReadNoticesAsync(token), CancellationToken.None)
+            notices = await BackgroundRead.RunAsync(token => lifecycle.ReadNoticesAsync(token), CancellationToken.None)
                 .ConfigureAwait(true);
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
@@ -2185,7 +2196,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             await BackgroundRead.RunAsync(
                     async token =>
                     {
-                        await catalog.AcknowledgeNoticesAsync(ids, token).ConfigureAwait(false);
+                        await lifecycle.AcknowledgeNoticesAsync(ids, token).ConfigureAwait(false);
                         return true;
                     },
                     CancellationToken.None)
@@ -2211,11 +2222,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             {
                 if (existing.Content is SessionWorkspaceViewModel previous)
                 {
-                    previous.TabTitleChanged -= OnSessionTitleChanged;
+                    previous.TabTitleChanged -= OnSessionTabTitleChanged;
+                    previous.TitleChanged -= OnSessionTitleChanged;
                 }
 
                 existing.Content = session;
-                session.TabTitleChanged += OnSessionTitleChanged;
+                session.TabTitleChanged += OnSessionTabTitleChanged;
+                session.TitleChanged += OnSessionTitleChanged;
             }
 
             existing.Title = session.TabTitle;
@@ -2229,7 +2242,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         Workbench.OpenTab(
             Workbench.MainTabs, id, TabKind.Session, session, session.TabTitle, activate: activate, index: index);
-        session.TabTitleChanged += OnSessionTitleChanged;
+        session.TabTitleChanged += OnSessionTabTitleChanged;
+        session.TitleChanged += OnSessionTitleChanged;
     }
 
     private void ActivateSessionTab(string sessionId)
@@ -2248,6 +2262,15 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private void OnSessionTabTitleChanged(object? sender, EventArgs e)
+    {
+        if (sender is SessionWorkspaceViewModel session
+            && Workbench.FindTab(WorkbenchIds.SessionTab(session.SessionId)) is { } tab)
+        {
+            tab.Title = session.TabTitle;
+        }
+    }
+
     private void OnSessionTitleChanged(object? sender, EventArgs e)
     {
         if (sender is not SessionWorkspaceViewModel session)
@@ -2255,30 +2278,34 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        if (Workbench.FindTab(WorkbenchIds.SessionTab(session.SessionId)) is { } tab)
-        {
-            tab.Title = session.TabTitle;
-        }
-
-        // A derived placeholder or the model's own set_title lands here as the store accepted it: the tree row and the
-        // @ picker's names follow, exactly as they do for a name a person typed.
-        Retitle(session.SessionId, session.Info.Title);
+        // A generated or typed title lands here as the store accepted it: the tree row and the @ picker's names follow.
+        Retitle(session.SessionId, session.Info.Title, session.Info.TitleSource);
     }
 
-    private void Retitle(string sessionId, string title)
+    private void Retitle(string sessionId, string title, string? titleSource)
     {
         GeneralChats.RenameSession(sessionId, title);
         Projects.RenameSession(sessionId, title);
-        if (sessions.TryGetValue(sessionId, out var view) && !string.Equals(view.Info.Title, title, StringComparison.Ordinal))
+        if (sessions.TryGetValue(sessionId, out var view)
+            && (!string.Equals(view.Info.Title, title, StringComparison.Ordinal)
+                || (titleSource is not null && view.Info.TitleSource != titleSource)))
         {
-            view.ApplyStoredTitle(title);
+            view.ApplyStoredTitle(title, titleSource);
         }
 
         RenameMentionTarget(sessionId, title);
         RefreshSessionMentionsOf(sessionId);
+        PublishRemoteEvent("session.updated", sessionId, writer =>
+        {
+            writer.WriteString("title", title);
+            if (titleSource is not null)
+            {
+                writer.WriteString("titleSource", titleSource);
+            }
+        });
     }
 
-    private void OnSessionRenamed(string sessionId, string title) => Retitle(sessionId, title);
+    private void OnSessionRenamed(string sessionId, string title) => Retitle(sessionId, title, SessionTitleSource.User);
 
     private bool IsSessionUnread(string sessionId) =>
         sessions.TryGetValue(sessionId, out var view) && view.HasUnread;
@@ -2287,6 +2314,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         SetTreeRunning(session.SessionId, false);
         NoteTurnEndedForReader(session);
+        PublishTurnCompletedEvent(session);
         NotifyAutomationsTurnCompleted(session);
         if (!openTabs.Contains(session.SessionId))
         {
@@ -2320,6 +2348,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         session.HasUnread = true;
         SetSessionUnread(session.SessionId, unread: true);
+        PersistUnread(session.SessionId, unread: true, "turn");
+        NotifyRemoteTurnDone(session);
         composition.Notifications.Notify(
             NotificationLevel.Success,
             NotificationsStrings.NotificationsTitleTurnDoneText(),
@@ -2336,9 +2366,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         }
 
         lastTreeRunning.Remove(session.SessionId);
-        // The unread mark is the open view's, so it goes with it - and the row is cleared here rather than at the next full
-        // tree read, which would recompute it to "no view, no mark" anyway and leave a stale dot until then.
-        SetSessionUnread(session.SessionId, unread: false);
+        // A persisted unread flag survives the closed tab: the row keeps its dot from the stored session row.
+        UnhookRemoteSessionEvents(session);
         UnhookAutomations(session);
         session.Dispose();
         composition.Runtimes.Release(session.SessionId);
@@ -2364,6 +2393,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         if (sessions.TryGetValue(sessionId, out var session) && !session.HasActiveTurn)
         {
             sessions.Remove(sessionId);
+            UnhookRemoteSessionEvents(session);
             UnhookAutomations(session);
             session.Dispose();
         }
@@ -2628,9 +2658,23 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// so the user can answer its questions there; no shell parses it. <paramref name="ended"/> runs on the UI thread once the
     /// program has exited or could not start. False when there is no active session.
     /// </summary>
-    private bool RunInNewTerminal(IReadOnlyList<string> program, Action ended)
+    /// <summary>Runs <paramref name="program"/> in a new terminal tab without environment overrides.</summary>
+    private bool RunInNewTerminal(IReadOnlyList<string> program, Action ended) =>
+        OpenProgramTerminal(program, environment: null, ended);
+
+    /// <summary>Runs <paramref name="program"/> in a new terminal tab with sign-in environment overrides.</summary>
+    private bool RunInNewTerminal(
+        IReadOnlyList<string> program,
+        IReadOnlyDictionary<string, string> environment,
+        Action ended) =>
+        OpenProgramTerminal(program, environment, ended);
+
+    private bool OpenProgramTerminal(
+        IReadOnlyList<string> program,
+        IReadOnlyDictionary<string, string>? environment,
+        Action ended)
     {
-        if (terminals.OpenTerminal(program) is not { } terminal)
+        if (terminals.OpenTerminal(program, environment) is not { } terminal)
         {
             return false;
         }
@@ -2736,7 +2780,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         if (tab.Kind == TabKind.Session && tab.Content is SessionWorkspaceViewModel session)
         {
-            session.TabTitleChanged -= OnSessionTitleChanged;
+            session.TabTitleChanged -= OnSessionTabTitleChanged;
+            session.TitleChanged -= OnSessionTitleChanged;
             openTabs.Remove(session.SessionId);
 
             if (!session.HasActiveTurn)
@@ -2794,6 +2839,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         // direct write left behind would otherwise outlive the view that explains it.
         session.MarkSeen();
         SetSessionUnread(session.SessionId, unread: false);
+        PersistUnread(session.SessionId, unread: false, "desktop");
 
         if (!ReferenceEquals(session, activeSession))
         {
@@ -2886,9 +2932,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             // Three store reads: awaited, so the UI thread is free while they run.
             var todos = composition.Todos;
-            var plan = await todos.GetPlanSummaryAsync(session.SessionId, CancellationToken.None).ConfigureAwait(false);
+            var plan = await composition.Plans.GetPlanSummaryAsync(session.SessionId, CancellationToken.None).ConfigureAwait(false);
             var steps = await todos.ListAsync(session.SessionId, CancellationToken.None).ConfigureAwait(false);
-            var groups = await todos.ListGroupsAsync(session.SessionId, CancellationToken.None).ConfigureAwait(false);
+            var groups = await composition.TodoGroups.ListGroupsAsync(session.SessionId, CancellationToken.None).ConfigureAwait(false);
             var body = Forge.Workspace.PrBodyRenderer.Render(plan, steps, groups);
             return body.Length > 0 ? body : null;
         }

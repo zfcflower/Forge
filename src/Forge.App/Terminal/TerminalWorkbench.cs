@@ -59,10 +59,13 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
     /// <summary>
     /// Opens a terminal in the active session: the working directory is the session worktree, the shell and its arguments
     /// come from the preferences – or, when <paramref name="program"/> is given, the terminal runs that program with those
-    /// exact arguments instead of a shell (nothing parses them; the tab ends when the program does). Returns null when there
-    /// is no active session (the caller reports it).
+    /// exact arguments instead of a shell (nothing parses them; the tab ends when the program does). Additional
+    /// <paramref name="environment"/> variables are applied on top of the terminal's inherited environment. Returns null
+    /// when there is no active session (the caller reports it).
     /// </summary>
-    public TerminalViewModel? OpenTerminal(IReadOnlyList<string>? program = null)
+    public TerminalViewModel? OpenTerminal(
+        IReadOnlyList<string>? program = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         if (Volatile.Read(ref disposed) != 0)
         {
@@ -79,13 +82,14 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
         var shell = (preferences.TerminalShell ?? string.Empty).Trim();
         var size = new TerminalSize(TerminalViewModel.InitialColumns, TerminalViewModel.InitialRows);
         var request = program is { Count: > 0 }
-            ? new TerminalStartRequest(sessionId, workDir, size, program[0], program.Skip(1).ToArray())
+            ? new TerminalStartRequest(sessionId, workDir, size, program[0], program.Skip(1).ToArray(), environment)
             : new TerminalStartRequest(
                 sessionId,
                 workDir,
                 size,
                 shell.Length == 0 ? null : shell,
-                TerminalCommandLine.Split(preferences.TerminalArguments));
+                TerminalCommandLine.Split(preferences.TerminalArguments),
+                environment);
 
         var index = ++nextIndex;
         var terminal = new TerminalViewModel(sessionId, index, host, request, preferences);

@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Core.Agents;
 

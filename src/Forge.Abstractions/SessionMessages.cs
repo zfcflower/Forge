@@ -1,3 +1,7 @@
+using System.Buffers;
+using System.Globalization;
+using System.Text;
+
 namespace Forge.Abstractions;
 
 /// <summary>How a session's own delivered or answer turn ended; the reply receipt's status is always one of these, never absent.
@@ -18,6 +22,8 @@ public enum SessionReplyStatus
 /// </summary>
 public static class SessionReplies
 {
+    private static readonly SearchValues<char> AttributeSpecialChars = SearchValues.Create("&<>\"\r\n");
+
     /// <summary>The delivery tool. Pure async: it returns as soon as the message is queued, never a reply.</summary>
     public const string ToolName = "message_session";
 
@@ -41,6 +47,17 @@ public static class SessionReplies
     /// </summary>
     public const string Marker = HarnessMarkers.ReminderStart + "会话回复";
 
+    /// <summary>The receipt header's separators, one definition for the producer and every reader of the wire text.</summary>
+    public const string FromMark = " · 来自 ";
+
+    public const string StatusMark = " · 状态:";
+
+    /// <summary>What the receipt calls the message it answers: the <c>session_read</c> call that reads it back.</summary>
+    public const string AboutMark = " · 回你投递的: ";
+
+    /// <summary>What the receipt's second line starts with before the report itself.</summary>
+    public const string ReportPrefix = "报告: ";
+
     /// <summary>
     /// The note a cut report ends with, so a reader knows the rest did not fit. A fact, not a parenthesized sentence: the
     /// receipt's second line is the target's own text, and everything the harness adds after it has to be one of the two
@@ -48,8 +65,8 @@ public static class SessionReplies
     /// </summary>
     public static string CutNote { get; } =
         "\n" + HarnessMarkers.Fact(
-            $"report cut at {ReportCharLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)} characters / "
-            + $"{ReportLineLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)} lines · the rest is not in this receipt");
+            $"report cut at {ReportCharLimit.ToString(CultureInfo.InvariantCulture)} characters / "
+            + $"{ReportLineLimit.ToString(CultureInfo.InvariantCulture)} lines · the rest is not in this receipt");
 
     /// <summary>
     /// Cuts a report to what a receipt can carry <b>with the note that says it was cut</b>: the note's line and length are
@@ -64,35 +81,10 @@ public static class SessionReplies
         // Escaped before cutting: the caps measure what is actually sent, and escaping grows the text. Cutting first
         // would hand Build a report that fits as written and exceeds the cap once a tag became an entity, so the one
         // receipt that has no saved report to point at would throw - the exact loss Cut exists to prevent.
-        report = Defused(report);
+        report = HarnessMarkers.Defuse(report);
         var budget = ReportCharLimit - CutNote.Length;
-        var builder = new System.Text.StringBuilder(Math.Min(report.Length, budget) + CutNote.Length);
-        var used = 0;
-        var lines = 0;
-        foreach (var line in report.AsSpan().EnumerateLines())
-        {
-            if (lines == ReportLineLimit - 1)
-            {
-                break;
-            }
-
-            var separator = lines > 0 ? 1 : 0;
-            if (used + separator + line.Length > budget)
-            {
-                break;
-            }
-
-            if (separator == 1)
-            {
-                builder.Append('\n');
-                used++;
-            }
-
-            builder.Append(line);
-            used += line.Length;
-            lines++;
-        }
-
+        var builder = new StringBuilder(Math.Min(report.Length, budget) + CutNote.Length);
+        AppendLinesWithinBudget(builder, report, budget, ReportLineLimit - 1, allowPartialLine: false);
         return builder.Append(CutNote).ToString();
     }
 
@@ -104,6 +96,10 @@ public static class SessionReplies
         SessionReplyStatus.Stopped => $"已停止({Reason(reason)})",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "A reply status added to the enum must be mapped here explicitly."),
     };
+
+    /// <summary>One definition of the origin frame OpenCode puts before a prompt another session delivered.</summary>
+    public static string OriginNote(string sessionId) =>
+        $"[From session {sessionId} — respond normally here, do not reply back unless asked]";
 
     /// <summary>
     /// Builds the receipt the initiator's transcript gets once the target's turn ended — completed, failed or stopped alike.
@@ -117,21 +113,6 @@ public static class SessionReplies
     /// lost without a way to read it back. With a path the pointer is always appended, whether or not the cut lost anything.
     /// </summary>
     /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="reportPath"/> is null.</exception>
-    /// <summary>The receipt header's separators, one definition for the producer and every reader of the wire text.</summary>
-    public const string FromMark = " · 来自 ";
-
-    public const string StatusMark = " · 状态:";
-
-    /// <summary>What the receipt calls the message it answers: the <c>session_read</c> call that reads it back.</summary>
-    public const string AboutMark = " · 回你投递的: ";
-
-    /// <summary>What the receipt's second line starts with before the report itself.</summary>
-    public const string ReportPrefix = "报告: ";
-
-    /// <summary>One definition of the origin frame OpenCode puts before a prompt another session delivered.</summary>
-    public static string OriginNote(string sessionId) =>
-        $"[From session {sessionId} — respond normally here, do not reply back unless asked]";
-
     public static string Build(
         string dispatchId,
         string fromSession,
@@ -141,48 +122,15 @@ public static class SessionReplies
         string report,
         string? reportPath = null)
     {
-        report = Defused(report);
-        var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
+        report = HarnessMarkers.Defuse(report);
+        var text = new StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
         text.Append(Marker).Append(" #").Append(Label(dispatchId, 24))
-            .Append(FromMark).Append(Label(Defused(fromSession)))
+            .Append(FromMark).Append(Label(HarnessMarkers.Defuse(fromSession)))
             .Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, AboutMark, promptSeq);
         text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append(ReportPrefix);
-        var saved = string.IsNullOrWhiteSpace(reportPath) ? null : reportPath.Trim();
-        var fitted = AppendCapped(text, report);
-        if (!fitted && saved is null)
-        {
-            throw new ArgumentException("A report past the caps must be saved to a file first; pass its path.", nameof(reportPath));
-        }
-
-        if (!fitted || saved is not null)
-        {
-            AppendFullReport(text, saved!);
-        }
-
+        AppendReportBody(text, report, reportPath);
         return text.ToString();
-    }
-
-    /// <summary>The fact line naming the retained file that holds the complete report.</summary>
-    private static void AppendFullReport(System.Text.StringBuilder text, string reportPath) =>
-        text.Append('\n').Append(HarnessMarkers.Fact("full report saved to " + reportPath));
-
-    /// <summary>
-    /// Names the message a receipt answers: one call the model can copy as it stands, reading exactly that message. Nothing is
-    /// quoted - the field is a way back to the reader's own words, not a shortened copy of them - so a dispatch with no
-    /// message of its own (seq 0) leaves the field out entirely rather than printing a call that reads nothing.
-    /// </summary>
-    private static void AppendPrompt(System.Text.StringBuilder text, string mark, long promptSeq)
-    {
-        if (promptSeq <= 0)
-        {
-            return;
-        }
-
-        text.Append(mark)
-            .Append("session_read {\"messageID\":\"")
-            .Append(SessionMessageIds.ForMessage(promptSeq))
-            .Append("\",\"full\":true}");
     }
 
     /// <summary>
@@ -200,31 +148,53 @@ public static class SessionReplies
         string? reportPath = null,
         bool running = false)
     {
-        report = Defused(report);
-        var text = new System.Text.StringBuilder(160 + Math.Min(report.Length, ReportCharLimit));
+        report = HarnessMarkers.Defuse(report);
+        var text = new StringBuilder(160 + Math.Min(report.Length, ReportCharLimit));
         text.Append("<background-result kind=\"subagent\" sessionID=\"").Append(EscapeAttribute(childSessionId))
             .Append("\" state=\"").Append(StateName(status, running))
             .Append("\" description=\"").Append(EscapeAttribute(kind)).Append("\">");
         if (!string.IsNullOrWhiteSpace(reason) && status != SessionReplyStatus.Completed)
         {
-            text.Append("\nstop reason: ").Append(Label(Defused(reason.Trim()), 120));
+            text.Append("\nstop reason: ").Append(Label(HarnessMarkers.Defuse(reason.Trim()), 120));
         }
 
         text.Append('\n');
+        AppendReportBody(text, report, reportPath);
+        text.Append("\n</background-result>");
+        return text.ToString();
+    }
+
+    private static void AppendReportBody(StringBuilder text, string report, string? reportPath)
+    {
         var saved = string.IsNullOrWhiteSpace(reportPath) ? null : reportPath.Trim();
-        var fitted = AppendCapped(text, report);
+        var fitted = AppendLinesWithinBudget(text, report, ReportCharLimit, ReportLineLimit, allowPartialLine: true);
         if (!fitted && saved is null)
         {
             throw new ArgumentException("A report past the caps must be saved to a file first; pass its path.", nameof(reportPath));
         }
 
-        if (!fitted || saved is not null)
+        if (saved is not null)
         {
-            AppendFullReport(text, saved!);
+            text.Append('\n').Append(HarnessMarkers.Fact("full report saved to " + saved));
+        }
+    }
+
+    /// <summary>
+    /// Names the message a receipt answers: one call the model can copy as it stands, reading exactly that message. Nothing is
+    /// quoted - the field is a way back to the reader's own words, not a shortened copy of them - so a dispatch with no
+    /// message of its own (seq 0) leaves the field out entirely rather than printing a call that reads nothing.
+    /// </summary>
+    private static void AppendPrompt(StringBuilder text, string mark, long promptSeq)
+    {
+        if (promptSeq <= 0)
+        {
+            return;
         }
 
-        text.Append("\n</background-result>");
-        return text.ToString();
+        text.Append(mark)
+            .Append("session_read {\"messageID\":\"")
+            .Append(SessionMessageIds.ForMessage(promptSeq))
+            .Append("\",\"full\":true}");
     }
 
     private static string StateName(SessionReplyStatus status, bool running) =>
@@ -240,7 +210,12 @@ public static class SessionReplies
 
     private static string EscapeAttribute(string value)
     {
-        var builder = new System.Text.StringBuilder(value.Length);
+        if (value.AsSpan().IndexOfAny(AttributeSpecialChars) < 0)
+        {
+            return value;
+        }
+
+        var builder = new StringBuilder(value.Length + 8);
         foreach (var c in value)
         {
             builder.Append(c switch
@@ -261,19 +236,24 @@ public static class SessionReplies
     /// Appends the report up to the caps and says whether <em>all</em> of it fit — the caller hangs the saved-file pointer on
     /// that answer instead of comparing lengths, which a multi-line report (CRLF separators) would mis-report as truncated.
     /// </summary>
-    private static bool AppendCapped(System.Text.StringBuilder text, string report)
+    private static bool AppendLinesWithinBudget(
+        StringBuilder text,
+        string report,
+        int charLimit,
+        int lineLimit,
+        bool allowPartialLine)
     {
         var used = 0;
         var lines = 0;
         foreach (var line in report.AsSpan().EnumerateLines())
         {
-            if (lines == ReportLineLimit)
+            if (lines == lineLimit)
             {
                 return false;
             }
 
             var separator = lines > 0 ? 1 : 0;
-            if (used + separator + line.Length <= ReportCharLimit)
+            if (used + separator + line.Length <= charLimit)
             {
                 if (separator == 1)
                 {
@@ -287,21 +267,24 @@ public static class SessionReplies
                 continue;
             }
 
-            // What still fits is kept (a first line can be longer than the whole cap), the rest goes to the saved file.
-            var room = ReportCharLimit - used - separator;
-            if (room > 0 && room < line.Length && char.IsLowSurrogate(line[room]))
+            if (allowPartialLine)
             {
-                room--;
-            }
-
-            if (room > 0)
-            {
-                if (separator == 1)
+                // What still fits is kept (a first line can be longer than the whole cap), the rest goes to the saved file.
+                var room = charLimit - used - separator;
+                if (room > 0 && room < line.Length && char.IsLowSurrogate(line[room]))
                 {
-                    text.Append('\n');
+                    room--;
                 }
 
-                text.Append(line[..room]);
+                if (room > 0)
+                {
+                    if (separator == 1)
+                    {
+                        text.Append('\n');
+                    }
+
+                    text.Append(line[..room]);
+                }
             }
 
             return false;
@@ -311,20 +294,17 @@ public static class SessionReplies
     }
 
     private static string Reason(string? reason) =>
-        string.IsNullOrWhiteSpace(reason) ? "原因未知" : Label(Defused(reason.Trim()), 120);
-
-    /// <summary>
-    /// The target's own words, neutralized: the report and the stop reason arrive inside a receipt that the harness and the
-    /// model read as a structural shape, so a reminder or background-result tag inside them would ride a shape the caller
-    /// obeys. Same rule as every tool result (<see cref="HarnessMarkers.Defuse"/>), applied here because a receipt is not a tool
-    /// result and never passes through the loop's single entry.
-    /// </summary>
-    private static string Defused(string text) => HarnessMarkers.Defuse(text);
+        string.IsNullOrWhiteSpace(reason) ? "原因未知" : Label(HarnessMarkers.Defuse(reason.Trim()), 120);
 
     /// <summary>One line, no runs of whitespace, optionally capped at <paramref name="limit"/> characters with trailing “…”.</summary>
     private static string Label(string value, int? limit = 60)
     {
-        var text = new System.Text.StringBuilder(limit is { } max ? Math.Min(value.Length, max) + 1 : value.Length);
+        if (IsCleanLabel(value.AsSpan(), limit))
+        {
+            return value;
+        }
+
+        var text = new StringBuilder(limit is { } max ? Math.Min(value.Length, max) + 1 : value.Length);
         var pendingSpace = false;
         foreach (var c in value)
         {
@@ -349,5 +329,43 @@ public static class SessionReplies
         }
 
         return text.ToString();
+    }
+
+    private static bool IsCleanLabel(ReadOnlySpan<char> value, int? limit)
+    {
+        if (value.IsEmpty)
+        {
+            return true;
+        }
+
+        if (limit is { } cap && value.Length > cap)
+        {
+            return false;
+        }
+
+        if (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
+        {
+            return false;
+        }
+
+        var previousWasSpace = false;
+        foreach (var c in value)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (c != ' ' || previousWasSpace)
+                {
+                    return false;
+                }
+
+                previousWasSpace = true;
+            }
+            else
+            {
+                previousWasSpace = false;
+            }
+        }
+
+        return true;
     }
 }

@@ -1,6 +1,8 @@
-using System.Diagnostics;
+using System.Buffers;
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Forge.Acp;
 using Forge.Acp.Registry;
 using Forge.App.Prerequisites;
 using Forge.App.Services;
@@ -44,8 +46,12 @@ internal sealed partial class AcpInstallJsonContext : JsonSerializerContext
 /// <summary>Progress of one ACP installation: the stage (fetch/extract/verify) and the bytes of the archive so far.</summary>
 internal sealed record AcpInstallProgress(string Stage, long Bytes, long? Total);
 
-/// <summary>What one install produced: where the executable landed and which arguments start it.</summary>
-internal sealed record AcpInstallResult(string Command, IReadOnlyList<string> Arguments, string? Version);
+/// <summary>What one install produced: where the executable landed, which arguments start it and the environment it declared.</summary>
+internal sealed record AcpInstallResult(
+    string Command,
+    IReadOnlyList<string> Arguments,
+    string? Version,
+    IReadOnlyDictionary<string, string?> Environment);
 
 /// <summary>One agent already unpacked under the data root, as its marker records it.</summary>
 internal sealed record AcpInstalledAgent(string Id, string Version, string Platform, AcpInstallMarker Marker, string Directory);
@@ -93,12 +99,15 @@ internal sealed class AcpInstaller
 
     /// <summary>
     /// Installs (or replaces) one registry entry for <paramref name="platform"/> and returns the command to store in the
-    /// provider. A failed download, a checksum mismatch or a broken archive removes the staging tree and leaves any earlier
-    /// installed version untouched.
+    /// provider. A verified binary is preferred; a runner (<c>npx</c>/<c>uvx</c>) is used next when its executable is on
+    /// PATH; an unverified binary is only installed when <paramref name="allowUnverified"/> explicitly confirms it. A failed
+    /// download, a checksum mismatch or a broken archive removes the staging tree and leaves any earlier installed version
+    /// untouched.
     /// </summary>
     public async Task<AcpInstallResult> InstallAsync(
         AcpRegistryEntry entry,
         string platform,
+        bool allowUnverified,
         Action<AcpInstallProgress>? progress,
         CancellationToken ct)
     {
@@ -106,38 +115,48 @@ internal sealed class AcpInstaller
         ArgumentException.ThrowIfNullOrWhiteSpace(platform);
 
         var distribution = entry.Distribution;
-        switch (distribution.Kind)
+        if (distribution.Binary is { IsVerified: true } verified)
         {
-            case AcpInstallKind.Npx:
-            case AcpInstallKind.Uvx:
-                if (LocateOnPath(distribution.Command!) is null)
-                {
-                    throw new AcpInstallException(
-                        $"{distribution.Command} was not found on PATH; install {(distribution.Kind == AcpInstallKind.Npx ? "Node.js" : "uv")} and try again.");
-                }
+            // A verified archive this build cannot unpack still falls back to an available runner rather than blocking sign-in.
+            if (!string.IsNullOrWhiteSpace(verified.Url)
+                && !TryPayloadSuffix(UrlPath(verified.Url), out _)
+                && distribution.Runner is { } fallback
+                && LocateOnPath(fallback.Command) is { } fallbackPath)
+            {
+                return new AcpInstallResult(fallbackPath, fallback.Arguments, entry.Version, fallback.Environment);
+            }
 
-                return new AcpInstallResult(distribution.Command!, distribution.Arguments, entry.Version);
-
-            case AcpInstallKind.Binary:
-                var target = distribution.Target
-                    ?? throw new AcpInstallException($"The registry entry '{entry.Id}' has no binary for {platform}.");
-                if (string.IsNullOrWhiteSpace(target.Url))
-                {
-                    throw new AcpInstallException($"The registry entry '{entry.Id}' has no download URL for {platform}.");
-                }
-
-                if (target.Sha256.Length != 64)
-                {
-                    // Only corruption is guarded against, and that guard is the checksum: an entry without one is refused
-                    // rather than run unverified.
-                    throw new AcpInstallException($"The registry entry '{entry.Id}' carries no SHA-256 for {platform}; refusing an unverified download.");
-                }
-
-                return await InstallBinaryAsync(entry, target, platform, progress, ct).ConfigureAwait(false);
-
-            default:
-                throw new AcpInstallException($"The registry entry '{entry.Id}' has no distribution for {platform}.");
+            return await InstallBinaryAsync(entry, verified, platform, progress, ct).ConfigureAwait(false);
         }
+
+        if (distribution.Runner is { } runner && LocateOnPath(runner.Command) is { } runnerPath)
+        {
+            return new AcpInstallResult(runnerPath, runner.Arguments, entry.Version, runner.Environment);
+        }
+
+        if (distribution.Binary is { } binary)
+        {
+            if (!allowUnverified)
+            {
+                // Only corruption is guarded against, and that guard is the checksum: an entry without one is refused
+                // rather than run unverified unless the caller explicitly confirmed it.
+                var runnerNote = distribution.Runner is { } unavailable
+                    ? $" and {unavailable.Command} was not found on PATH"
+                    : string.Empty;
+                throw new AcpInstallException(
+                    $"The registry entry '{entry.Id}' carries no SHA-256 for {platform}{runnerNote}; refusing an unverified download.");
+            }
+
+            return await InstallBinaryAsync(entry, binary, platform, progress, ct).ConfigureAwait(false);
+        }
+
+        if (distribution.Runner is { } missing)
+        {
+            throw new AcpInstallException(
+                $"{missing.Command} was not found on PATH; install {(missing.Kind == AcpInstallKind.Npx ? "Node.js" : "uv")} and try again.");
+        }
+
+        throw new AcpInstallException($"The registry entry '{entry.Id}' has no distribution for {platform}.");
     }
 
     private async Task<AcpInstallResult> InstallBinaryAsync(
@@ -147,21 +166,33 @@ internal sealed class AcpInstaller
         Action<AcpInstallProgress>? progress,
         CancellationToken ct)
     {
-        if (target.Command.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(target.Command))
+        if (string.IsNullOrWhiteSpace(target.Url))
         {
-            throw new AcpInstallException($"The registry entry '{entry.Id}' names an executable outside its archive.");
+            throw new AcpInstallException($"The registry entry '{entry.Id}' has no download URL for {platform}.");
         }
+
+        var relativeCommand = string.IsNullOrWhiteSpace(target.Command)
+            ? null
+            : NormalizeRelative(target.Command, entry.Id);
+        var urlPath = UrlPath(target.Url);
+        var suffix = PayloadSuffix(urlPath, entry.Id);
 
         Directory.CreateDirectory(StagingDirectory);
         var staging = Path.Combine(StagingDirectory, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
         {
-            var archive = Path.Combine(staging, "agent.zip");
-            var payload = new DependencyEntry(entry.Version, target.Url, target.Sha256, 0, []);
+            var archive = Path.Combine(staging, suffix.Length == 0 ? "download" : "download" + suffix);
+            var payload = new DependencyEntry(
+                entry.Version,
+                target.Url,
+                target.IsVerified ? target.Sha256 : string.Empty,
+                0,
+                []);
+            long size;
             try
             {
-                await PayloadFetcher.FetchAsync(
+                size = await PayloadFetcher.FetchAsync(
                         http,
                         payload,
                         archive,
@@ -184,17 +215,39 @@ internal sealed class AcpInstaller
             progress?.Invoke(new AcpInstallProgress("extract", 0, null));
             var extracted = Path.Combine(staging, "tree");
             Directory.CreateDirectory(extracted);
+            string? stagedExecutable = null;
             try
             {
-                UpdatePackages.Extract(archive, extracted);
+                switch (suffix)
+                {
+                    case "":
+                        stagedExecutable = StageRawExecutable(archive, extracted, relativeCommand ?? FileNameOf(urlPath, stripGzip: false, entry.Id), entry.Id);
+                        break;
+                    case ".gz":
+                        stagedExecutable = StageGzipExecutable(archive, extracted, relativeCommand ?? FileNameOf(urlPath, stripGzip: true, entry.Id), entry.Id);
+                        break;
+                    default:
+                        UpdatePackages.Extract(archive, extracted);
+                        break;
+                }
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 throw new AcpInstallException($"The archive for '{entry.Id}' could not be unpacked: {exception.Message}");
             }
 
-            var executable = ResolveExecutable(extracted, target.Command, entry.Id);
-            var installDirectory = Path.Combine(AgentsDirectory, SafeSegment(entry.Id), SafeSegment(string.IsNullOrWhiteSpace(entry.Version) ? "0" : entry.Version), SafeSegment(platform));
+            var executable = stagedExecutable ?? ResolveExecutable(extracted, relativeCommand, entry.Id);
+            EnsureExecutable(executable);
+            var agentsRoot = Path.GetFullPath(AgentsDirectory);
+            var installDirectory = Path.GetFullPath(Path.Combine(
+                agentsRoot,
+                SafeSegment(entry.Id),
+                SafeSegment(string.IsNullOrWhiteSpace(entry.Version) ? "0" : entry.Version),
+                SafeSegment(platform)));
+            if (!UpdateApplyPaths.IsStrictlyInside(installDirectory, agentsRoot))
+            {
+                throw new AcpInstallException($"The registry entry '{entry.Id}' would be installed outside the ACP agents folder.");
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(installDirectory)!);
             var replaced = Path.Combine(staging, "replaced");
             var movedAside = false;
@@ -218,15 +271,15 @@ internal sealed class AcpInstaller
                     Platform = platform,
                     Command = command,
                     Arguments = [.. target.Arguments],
-                    Size = new FileInfo(archive).Length,
-                    Sha256 = target.Sha256,
+                    Size = size,
+                    Sha256 = target.IsVerified ? target.Sha256 : string.Empty,
                     InstalledAt = DateTimeOffset.UtcNow,
                 };
                 File.WriteAllText(
                     Path.Combine(installDirectory, "forge-acp.json"),
                     JsonSerializer.Serialize(marker, AcpInstallJsonContext.Default.AcpInstallMarker));
                 movedAside = false;
-                return new AcpInstallResult(command, target.Arguments, entry.Version);
+                return new AcpInstallResult(command, target.Arguments, entry.Version, target.Environment);
             }
             catch
             {
@@ -251,17 +304,17 @@ internal sealed class AcpInstaller
     }
 
     /// <summary>The executable the entry names inside the unpacked tree, or the sole candidate when it names none.</summary>
-    private static string ResolveExecutable(string tree, string named, string id)
+    private static string ResolveExecutable(string tree, string? relativeCommand, string id)
     {
-        if (!string.IsNullOrWhiteSpace(named))
+        if (!string.IsNullOrWhiteSpace(relativeCommand))
         {
-            var candidate = Path.Combine(tree, named);
+            var candidate = TargetPath(tree, relativeCommand, id);
             if (File.Exists(candidate))
             {
                 return candidate;
             }
 
-            throw new AcpInstallException($"The archive for '{id}' does not contain the executable '{named}'.");
+            throw new AcpInstallException($"The archive for '{id}' does not contain the executable '{relativeCommand}'.");
         }
 
         var executables = Directory.EnumerateFiles(tree, "*", SearchOption.AllDirectories)
@@ -276,6 +329,200 @@ internal sealed class AcpInstaller
         }
 
         throw new AcpInstallException($"The registry entry '{id}' names no executable and its archive holds no single one.");
+    }
+
+    /// <summary>True when this installer can unpack the archive URL (or treat it as a raw executable).</summary>
+    internal static bool SupportsPayloadUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) && TryPayloadSuffix(UrlPath(url), out _);
+
+    /// <summary>
+    /// True when installing this entry needs the user's explicit confirmation: its binary carries no valid SHA-256 and no
+    /// runner on PATH can be used instead.
+    /// </summary>
+    internal static bool RequiresUnverifiedConfirmation(AcpRegistryEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Distribution.Binary is { IsVerified: false }
+            && (entry.Distribution.Runner is not { } runner || LocateOnPath(runner.Command) is null);
+    }
+
+    private static string PayloadSuffix(string urlPath, string id)
+    {
+        if (TryPayloadSuffix(urlPath, out var suffix))
+        {
+            return suffix;
+        }
+
+        throw new AcpInstallException(
+            $"The archive for '{id}' ('{Path.GetFileName(urlPath)}') uses an unsupported format; only .zip, .tar.gz, .tgz, .gz and raw executables can be installed.");
+    }
+
+    private static bool TryPayloadSuffix(string urlPath, out string suffix)
+    {
+        if (urlPath.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
+        {
+            suffix = ".tar.gz";
+            return true;
+        }
+
+        if (urlPath.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
+        {
+            suffix = ".tgz";
+            return true;
+        }
+
+        if (urlPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            suffix = ".zip";
+            return true;
+        }
+
+        if (urlPath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+        {
+            suffix = ".gz";
+            return true;
+        }
+
+        if (urlPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(urlPath).Length == 0)
+        {
+            suffix = string.Empty;
+            return true;
+        }
+
+        suffix = string.Empty;
+        return false;
+    }
+
+    private static string UrlPath(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return Uri.UnescapeDataString(uri.AbsolutePath);
+        }
+
+        var end = url.IndexOf('?');
+        var fragment = url.IndexOf('#');
+        if (fragment >= 0 && (end < 0 || fragment < end))
+        {
+            end = fragment;
+        }
+
+        return end >= 0 ? url[..end] : url;
+    }
+
+    private static string FileNameOf(string urlPath, bool stripGzip, string id)
+    {
+        var name = Path.GetFileName(urlPath);
+        if (stripGzip && name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[..^3];
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = "agent";
+        }
+
+        return NormalizeRelative(name, id);
+    }
+
+    private static string NormalizeRelative(string command, string id)
+    {
+        var relative = command.Trim().Replace('\\', '/');
+        while (relative.StartsWith("./", StringComparison.Ordinal))
+        {
+            relative = relative[2..];
+        }
+
+        if (relative.Length == 0
+            || relative.StartsWith('/')
+            || Path.IsPathRooted(relative)
+            || (relative.Length > 1 && relative[1] == ':'))
+        {
+            throw new AcpInstallException($"The registry entry '{id}' names an executable outside its archive.");
+        }
+
+        foreach (var segment in relative.Split('/'))
+        {
+            if (segment.Length == 0 || segment is "." or "..")
+            {
+                throw new AcpInstallException($"The registry entry '{id}' names an executable outside its archive.");
+            }
+        }
+
+        return relative;
+    }
+
+    private static string TargetPath(string root, string relative, string id)
+    {
+        var fullRoot = Path.GetFullPath(root);
+        var target = Path.GetFullPath(Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
+        if (!UpdateApplyPaths.IsStrictlyInside(target, fullRoot))
+        {
+            throw new AcpInstallException($"The registry entry '{id}' names an executable outside its archive.");
+        }
+
+        return target;
+    }
+
+    private static string StageRawExecutable(string archive, string tree, string relative, string id)
+    {
+        var destination = TargetPath(tree, relative, id);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Move(archive, destination);
+        return destination;
+    }
+
+    private static string StageGzipExecutable(string archive, string tree, string relative, string id)
+    {
+        var destination = TargetPath(tree, relative, id);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        var compressed = new FileInfo(archive).Length;
+        var limit = Math.Min(UpdatePackages.MaxEntryBytes, compressed * UpdatePackages.MaxCompressionRatio);
+        using var input = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var gzip = new GZipStream(input, CompressionMode.Decompress);
+        using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None);
+        var buffer = ArrayPool<byte>.Shared.Rent(81920);
+        try
+        {
+            long total = 0;
+            while (true)
+            {
+                var read = gzip.Read(buffer, 0, buffer.Length);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+                if (total > limit)
+                {
+                    throw new InvalidDataException("the compressed executable expands past the extraction limit.");
+                }
+
+                output.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        return destination;
+    }
+
+    private static void EnsureExecutable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var mode = File.GetUnixFileMode(path);
+        if ((mode & UnixFileMode.UserExecute) == 0)
+        {
+            File.SetUnixFileMode(path, mode | UnixFileMode.UserExecute);
+        }
     }
 
     /// <summary>Every installed agent whose marker still points at a file that exists.</summary>
@@ -323,17 +570,19 @@ internal sealed class AcpInstaller
             .OrderByDescending(static agent => agent.Marker.InstalledAt)
             .FirstOrDefault();
 
-    /// <summary>Caches one agent's icon, bounded in size; returns the cached path or null when it was not fetched.</summary>
+    /// <summary>Caches one agent's icon from its HTTPS registry URL, bounded in size and time; returns the cached path or null.</summary>
     public async Task<string?> FetchIconAsync(string id, string? url, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out _))
+        if (string.IsNullOrWhiteSpace(url)
+            || !Uri.TryCreate(url, UriKind.Absolute, out var iconUri)
+            || !string.Equals(iconUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
         var directory = IconsDirectory;
         Directory.CreateDirectory(directory);
-        var extension = Path.GetExtension(new Uri(url).AbsolutePath);
+        var extension = Path.GetExtension(iconUri.AbsolutePath);
         if (extension.Length is 0 or > 8)
         {
             extension = ".png";
@@ -345,27 +594,29 @@ internal sealed class AcpInstaller
             return path;
         }
 
+        string? temporary = null;
         try
         {
-            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            if (response.Content.Headers.ContentLength is > MaxIconBytes)
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var response = await http
+                .GetAsync(iconUri, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode
+                || !string.Equals(response.RequestMessage?.RequestUri?.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || response.Content.Headers.ContentLength is > MaxIconBytes)
             {
                 return null;
             }
 
             // Bounded while streaming: the cap is enforced as bytes arrive rather than after buffering, so an oversized or
             // mislabelled body is refused before it can grow in memory.
-            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             var buffer = new byte[MaxIconBytes + 1];
             var read = 0;
             while (read < buffer.Length)
             {
-                var chunk = await stream.ReadAsync(buffer.AsMemory(read), ct).ConfigureAwait(false);
+                var chunk = await stream.ReadAsync(buffer.AsMemory(read), timeout.Token).ConfigureAwait(false);
                 if (chunk == 0)
                 {
                     break;
@@ -379,49 +630,44 @@ internal sealed class AcpInstaller
                 return null;
             }
 
-            await File.WriteAllBytesAsync(path, buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            await File.WriteAllBytesAsync(temporary, buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
+            File.Move(temporary, path, overwrite: true);
+            temporary = null;
             return path;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or TaskCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or NotSupportedException or OperationCanceledException && !ct.IsCancellationRequested)
         {
             return null;
+        }
+        finally
+        {
+            if (temporary is not null)
+            {
+                TryDeleteFile(temporary);
+            }
         }
     }
 
     /// <summary>The first executable named <paramref name="command"/> on PATH, or null.</summary>
-    internal static string? LocateOnPath(string command)
-    {
-        if (string.IsNullOrWhiteSpace(command))
-        {
-            return null;
-        }
-
-        if (Path.IsPathRooted(command) && File.Exists(command))
-        {
-            return command;
-        }
-
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        var extensions = OperatingSystem.IsWindows() ? new[] { string.Empty, ".cmd", ".exe", ".bat" } : new[] { string.Empty };
-        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (var extension in extensions)
-            {
-                var candidate = Path.Combine(directory.Trim(), command + extension);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        return null;
-    }
+    internal static string? LocateOnPath(string command) => AcpExecutable.LocateOnPath(command);
 
     private static string SafeSegment(string value)
     {
-        var cleaned = new string([.. value.Where(static c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_')]);
+        var cleaned = new string([.. value.Where(static c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_')]).Trim('.');
         return cleaned.Length == 0 ? "agent" : cleaned;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // An icon cache temp file is safe to leave for a later fetch to overwrite.
+        }
     }
 
     private static void TryDelete(string directory)

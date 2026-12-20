@@ -120,10 +120,11 @@ public sealed class AgentInstance
         WorkingDirectory = workingDirectory;
         Depth = depth;
         promptPrefix = prompt.StablePrefix;
-        Prompt = prompt;
+        this.prompt = prompt;
     }
 
     private readonly string promptPrefix;
+    private ComposedPrompt prompt;
     private string? stableSuffix;
 
     public string Id { get; }
@@ -155,7 +156,12 @@ public sealed class AgentInstance
 
     public int Depth { get; }
 
-    public ComposedPrompt Prompt { get; private set; }
+    /// <summary>The composed prompt prefix currently in force; published volatile so background compaction reads one whole value.</summary>
+    public ComposedPrompt Prompt
+    {
+        get => Volatile.Read(ref prompt);
+        private set => Volatile.Write(ref prompt, value);
+    }
 
     /// <summary>
     /// Replaces the changing stable-prefix suffix (see <see cref="AgentHostOptions.StableContext"/>) without rebuilding
@@ -573,14 +579,15 @@ public sealed class AgentInstance
         long seq,
         TokenUsage? usage = null,
         string? modelKey = null,
-        int injectedTokens = 0)
+        int injectedTokens = 0,
+        int? prefixTokens = null)
     {
         // Guarded: a delivery can append to an idle instance while a spawn reads its history to judge reuse, and the two
         // must not see each other's half-written list.
         lock (historyGate)
         {
             history.Add(new AgentMessage(message, seq, modelKey));
-            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, injectedTokens);
+            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, injectedTokens, prefixTokens);
         }
     }
 

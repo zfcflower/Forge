@@ -69,7 +69,7 @@ internal static class UpdatePackages
         if (name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ||
             name.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
         {
-            ExtractTarGz(packagePath, root);
+            ExtractTarGz(packagePath, root, limits);
             return;
         }
 
@@ -185,69 +185,96 @@ internal static class UpdatePackages
         }
     }
 
-    private static void ExtractTarGz(string packagePath, string root)
+    private static void ExtractTarGz(string packagePath, string root, UpdatePackageLimits limits)
     {
+        var archiveBytes = new FileInfo(packagePath).Length;
+        var maxExpanded = archiveBytes * limits.MaxCompressionRatio;
         using var file = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var gzip = new GZipStream(file, CompressionMode.Decompress);
         using var reader = new TarReader(gzip);
 
         var entries = 0;
         long total = 0;
-        while (reader.GetNextEntry() is { } entry)
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
         {
-            if (++entries > MaxEntryCount)
+            while (reader.GetNextEntry() is { } entry)
             {
-                throw new InvalidDataException($"the package has more than {MaxEntryCount} entries.");
-            }
-
-            if (entry.EntryType is TarEntryType.SymbolicLink or TarEntryType.HardLink or TarEntryType.CharacterDevice
-                or TarEntryType.BlockDevice or TarEntryType.Fifo)
-            {
-                throw new InvalidDataException("the package contains a link or device '" + entry.Name + "'.");
-            }
-
-            var relative = Normalize(entry.Name);
-            if (relative is null)
-            {
-                continue;
-            }
-
-            if (entry.Length > MaxEntryBytes)
-            {
-                throw new InvalidDataException("'" + entry.Name + "' is larger than the per-file limit.");
-            }
-
-            total += entry.Length;
-            if (total > MaxTotalBytes)
-            {
-                throw new InvalidDataException("the package expands past the total limit.");
-            }
-
-            var target = TargetPath(root, relative);
-            if (entry.EntryType is TarEntryType.Directory)
-            {
-                Directory.CreateDirectory(target);
-                continue;
-            }
-
-            if (entry.DataStream is null)
-            {
-                continue;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-            entry.DataStream.CopyTo(output);
-            output.Flush();
-
-            if (!OperatingSystem.IsWindows())
-            {
-                var mode = (int)entry.Mode & PermissionMask;
-                if (mode != 0)
+                if (++entries > limits.MaxEntryCount)
                 {
-                    File.SetUnixFileMode(target, (UnixFileMode)mode);
+                    throw new InvalidDataException($"the package has more than {limits.MaxEntryCount} entries.");
+                }
+
+                if (entry.EntryType is TarEntryType.SymbolicLink or TarEntryType.HardLink or TarEntryType.CharacterDevice
+                    or TarEntryType.BlockDevice or TarEntryType.Fifo)
+                {
+                    throw new InvalidDataException("the package contains a link or device '" + entry.Name + "'.");
+                }
+
+                var relative = Normalize(entry.Name);
+                if (relative is null)
+                {
+                    continue;
+                }
+
+                if (entry.Length > limits.MaxEntryBytes)
+                {
+                    throw new InvalidDataException("'" + entry.Name + "' is larger than the per-file limit.");
+                }
+
+                var target = TargetPath(root, relative);
+                if (entry.EntryType is TarEntryType.Directory)
+                {
+                    Directory.CreateDirectory(target);
+                    continue;
+                }
+
+                if (entry.DataStream is null)
+                {
+                    continue;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+                long written = 0;
+                int read;
+                while ((read = entry.DataStream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    written += read;
+                    total += read;
+                    if (written > limits.MaxEntryBytes)
+                    {
+                        throw new InvalidDataException("'" + entry.Name + "' is larger than the per-file limit.");
+                    }
+
+                    if (total > limits.MaxTotalBytes)
+                    {
+                        throw new InvalidDataException("the package expands past the total limit.");
+                    }
+
+                    if (total > maxExpanded)
+                    {
+                        throw new InvalidDataException("'" + entry.Name + "' expands past the compression-ratio limit.");
+                    }
+
+                    output.Write(buffer, 0, read);
+                }
+
+                output.Flush();
+
+                if (!OperatingSystem.IsWindows())
+                {
+                    var mode = (int)entry.Mode & PermissionMask;
+                    if (mode != 0)
+                    {
+                        File.SetUnixFileMode(target, (UnixFileMode)mode);
+                    }
                 }
             }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

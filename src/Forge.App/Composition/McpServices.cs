@@ -1,5 +1,5 @@
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.App.Approval;
 using Forge.App.Localization;
 using Forge.App.Notifications;

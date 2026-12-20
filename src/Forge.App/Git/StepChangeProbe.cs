@@ -15,9 +15,9 @@ namespace Forge.App.Git;
 /// <see cref="StepChangeState.Clean"/>: <c>git status</c> is empty, untracked files included (for an owned scope: empty over
 /// its own paths, so another session's work never counts). <see cref="StepChangeState.Dirty"/>: it is not; both carry the
 /// content fingerprint of what they looked at - only the session's own paths (<c>GitCli.SnapshotOwnedFingerprintAsync</c>,
-/// covering both existing files and deleted tracked paths) for an owned scope, or the whole worktree (<c>GitCli.SnapshotTreeAsync</c>)
-/// for an explicit root scope, so a commit or an edit elsewhere in the shared worktree never moves the fingerprint the reviewed
-/// verdict is bound to.
+/// covering both existing files and deleted tracked paths) for an owned scope, or the whole worktree under the shared
+/// <see cref="GitSnapshotPolicy.ForDirectory"/> policy for an explicit root scope, so a commit or an edit elsewhere in the
+/// shared worktree never moves the fingerprint the reviewed verdict is bound to.
 /// <see cref="StepChangeState.Unknown"/>: the worktree could not be resolved or git failed; the gate then refuses
 /// the step (fail closed). Expected failures are answers, never exceptions; only cancellation throws, and it propagates.</para>
 /// </summary>
@@ -107,7 +107,10 @@ internal sealed class GitStepChangeProbe : IStepChangeProbe
             {
                 tree = owned
                     ? await git.SnapshotOwnedFingerprintAsync(directory, paths, changes, ct).ConfigureAwait(false)
-                    : await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
+                    : await git.SnapshotTreeAsync(
+                        directory,
+                        GitSnapshotPolicy.ForDirectory(directory),
+                        ct).ConfigureAwait(false);
             }
             catch (Exception snapshotFailure) when (IsExpected(snapshotFailure))
             {

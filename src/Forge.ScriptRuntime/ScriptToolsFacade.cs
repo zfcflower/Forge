@@ -353,10 +353,13 @@ public sealed class ToolsFacade
     }
 
     /// <summary>
-    /// Dynamic, non-throwing tool call for any tool this run can call (MCP, plugin, or a built-in by name). The arguments
-    /// object is serialized with reflection, so a built-in is better called through <see cref="CallAsync{TRequest}"/>;
-    /// a name this script cannot call, or arguments that are not a serializable JSON object, come back as a failed
-    /// result. Omitting <paramref name="arguments"/> sends an empty object without touching the serializer.
+    /// Dynamic, non-throwing tool call by name, for the tools that have no request object: MCP server tools and plugin
+    /// tools. Every built-in has an <see cref="IScriptToolRequest"/> and is called with it through
+    /// <see cref="CallAsync{TRequest}"/>; a built-in's name is still accepted here (the host refuses nothing, the run_code
+    /// prompt forbids it), but the arguments are serialized with reflection and no parameter name is checked, so the
+    /// request object is the only compile-checked way to call one. A name this script cannot call, or arguments that are
+    /// not a serializable JSON object, come back as a failed result. Omitting <paramref name="arguments"/> sends an empty
+    /// object without touching the serializer.
     /// </summary>
     public ValueTask<ToolResult> CallAsync(string toolName, object? arguments = null, CancellationToken ct = default)
     {
@@ -407,12 +410,13 @@ public sealed class ToolsFacade
     /// <summary>
     /// Awaits a batch of tool calls. Every call in the batch has already started when its <see cref="ValueTask"/> was
     /// created (that is how an inner call starts), so awaiting the items one after another still runs them concurrently;
-    /// a ValueTask that was never started is the one case this awaits in turn. A failed item stays in the array as its
-    /// own <see cref="ToolResult"/>.
+    /// a ValueTask that was never started is the one case this awaits in turn. A failed item stays in the answer as its
+    /// own <see cref="ToolResult"/>. The batch is a list rather than an array so a script's <c>res.Count</c> is the count:
+    /// on an array that name binds to LINQ's method group and the script fails to compile.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
         Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
-    public ValueTask<ToolResult[]> WhenAll(params ValueTask<ToolResult>[] calls)
+    public ValueTask<IReadOnlyList<ToolResult>> WhenAll(params ValueTask<ToolResult>[] calls)
     {
         ArgumentNullException.ThrowIfNull(calls);
         var allCompleted = true;
@@ -433,7 +437,7 @@ public sealed class ToolsFacade
                 results[i] = calls[i].Result;
             }
 
-            return ValueTask.FromResult(results);
+            return ValueTask.FromResult<IReadOnlyList<ToolResult>>(results);
         }
 
         return AwaitAllArrayAsync(calls);
@@ -445,7 +449,7 @@ public sealed class ToolsFacade
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
         Justification = "Scripts reach this through the Tools instance property (ScriptGlobals.Tools).")]
-    public ValueTask<ToolResult[]> WhenAll(IEnumerable<ValueTask<ToolResult>> calls)
+    public ValueTask<IReadOnlyList<ToolResult>> WhenAll(IEnumerable<ValueTask<ToolResult>> calls)
     {
         ArgumentNullException.ThrowIfNull(calls);
         return WhenAll(calls is ValueTask<ToolResult>[] array ? array : [.. calls]);
@@ -455,7 +459,7 @@ public sealed class ToolsFacade
     /// run keeps its facade on purpose.</summary>
     internal void Release() => slots.Dispose();
 
-    private static async ValueTask<ToolResult[]> AwaitAllArrayAsync(ValueTask<ToolResult>[] calls)
+    private static async ValueTask<IReadOnlyList<ToolResult>> AwaitAllArrayAsync(ValueTask<ToolResult>[] calls)
     {
         var results = new ToolResult[calls.Length];
         for (var i = 0; i < calls.Length; i++)

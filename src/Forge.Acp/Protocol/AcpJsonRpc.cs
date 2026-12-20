@@ -73,6 +73,12 @@ internal sealed class AcpJsonRpcException(int code, string message, JsonElement?
 /// </summary>
 public sealed class AcpConnectionClosedException(string message, Exception? inner = null) : IOException(message, inner);
 
+/// <summary>
+/// The exception of a request the agent refused because the user must sign in first (<see cref="AcpErrorCodes.AuthRequired"/>).
+/// It is public so the App can report the sign-in methods without depending on the client's JSON-RPC error type.
+/// </summary>
+public sealed class AcpAuthenticationRequiredException(string message) : Exception(message);
+
 /// <summary>The JSON-RPC codes this client reads; the full set lives in the ACP schema.</summary>
 internal static class AcpErrorCodes
 {
@@ -81,4 +87,7 @@ internal static class AcpErrorCodes
 
     /// <summary>The parameters of the request are not valid (<c>-32602</c>).</summary>
     public const int InvalidParams = -32602;
+
+    /// <summary>The agent requires the client to authenticate first (<c>-32000</c>).</summary>
+    public const int AuthRequired = -32000;
 }

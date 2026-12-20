@@ -1,17 +1,16 @@
-using System.Text;
+using Forge.Core.Agents;
 
 namespace Forge.App.Agents;
 
 /// <summary>
-/// The title a session shows before anyone has named it. It keeps only what the first user message says about the task, and
-/// nothing else: no code, no URLs, no paths, no mention references - those carry credentials, absolute locations and other
-/// things that do not belong in a tab label, or in the notification and approval cards that repeat it.
+/// Session display labels: a stored title (kept up to <see cref="SessionTitleGenerator.MaxLength"/> characters) and the
+/// task-derived child labels are folded onto one line, stripped of edge punctuation and cut to one tab label.
 /// </summary>
 internal static class SessionTitles
 {
     /// <summary>
-    /// Longest name, in characters: one tab label (the strip's label is 180px wide, about two dozen characters), and the budget
-    /// both the derived placeholder and the model's own name are cut to.
+    /// Longest display label, in UTF-16 code units: one tab label (the strip's label is 180px wide, about two dozen
+    /// characters). Generated titles and task-derived child labels are cut to it for display only.
     /// </summary>
     internal const int MaxLength = 24;
 
@@ -23,16 +22,11 @@ internal static class SessionTitles
     private static readonly char[] SentenceBreaks = ['，', '。', '、', '：', '；', '！', '？', '（', '）', '「', '」', '“', '”',
         ',', ';', '!', '?', '(', ')', '[', ']', '"'];
 
-    /// <summary>The breaks as a cached scan set. Declared after <see cref="SentenceBreaks"/> because field initializers
-    /// run in textual order; <see cref="SentenceBreaks"/> also stays a char[] because Split needs one.</summary>
-    private static readonly System.Buffers.SearchValues<char> BreakChars = System.Buffers.SearchValues.Create(SentenceBreaks);
+    /// <summary>Clause breaks a long generated title may end at; a colon stays inside the title ("Bug: login loop" is one clause).</summary>
+    private static readonly char[] CutBreaks = ['，', '。', '、', '；', '！', '？', ',', ';', '!', '?'];
 
-    /// <summary>
-    /// The derived title for <paramref name="text"/>, or null when it says nothing usable (empty, only an attachment mention,
-    /// only code). Pure and cheap: it runs on the turn's own path before the first request.
-    /// </summary>
-    public static string? Derive(string? text) =>
-        DeriveWords(text) is { Length: > 0 } words ? Name(words) : null;
+    /// <summary>The cut breaks as a cached scan set.</summary>
+    private static readonly System.Buffers.SearchValues<char> BreakChars = System.Buffers.SearchValues.Create(CutBreaks);
 
     /// <summary>The meaningful words of the first usable line, before any tab-label cut.</summary>
     private static string? DeriveWords(string? text)
@@ -60,15 +54,14 @@ internal static class SessionTitles
         return joined.Length == 0 ? null : joined;
     }
 
-    /// <summary>Between a name the model wrote and the agent kind it belongs to: the name says the task, the kind says whose.</summary>
+    /// <summary>Between a task-derived label and the agent kind it belongs to: the label says the task, the kind says whose.</summary>
     internal const string KindSeparator = " · ";
 
     /// <summary>
-    /// The name a session shows for a line of text - the model's <c>set_title</c> argument, or the phrase derived from the
-    /// first message: folded onto one line, edges of punctuation shed, and cut to one tab label. With a non-empty
-    /// <paramref name="agentKind"/> the kind is appended after the name (a child or user-driven agent session keeps whose
-    /// name it is, still within <see cref="MaxLength"/> characters: the kind's room is reserved first, the name cut to the
-    /// rest). Null when there is nothing readable in it.
+    /// The name a session shows: folded onto one line, edges of punctuation shed, and cut to one tab label. With a
+    /// non-empty <paramref name="agentKind"/> the kind is appended after the name (a child or user-driven agent session
+    /// keeps whose name it is, still within <see cref="MaxLength"/> characters: the kind's room is reserved first, the name
+    /// cut to the rest). Null when there is nothing readable in it.
     /// </summary>
     public static string? Name(string? raw, string? agentKind = null)
     {
@@ -147,43 +140,49 @@ internal static class SessionTitles
     }
 
     /// <summary>
-    /// Cuts a long name to a label budget (at most <paramref name="maxLength"/> characters): at the first clause end it can
-    /// keep (a name that arrives as a sentence keeps the part that says what the task is - "修复登录跳转：src/… 里写错了" →
-    /// "修复登录跳转"), else at a word boundary, else hard, so the label never overflows its row. Callers pass a title
-    /// longer than the budget.
+    /// Cuts a long name to a label budget (at most <paramref name="maxLength"/> UTF-16 code units): at a word boundary
+    /// when the part before it still fits, otherwise hard at a code-point-safe boundary, so the label never overflows its row
+    /// or leaves half a surrogate pair. Callers pass a title longer than the budget.
     /// </summary>
     private static string Cut(string title, int maxLength)
     {
-        var clause = title.AsSpan().IndexOfAny(BreakChars);
-        if (clause is > 1 && clause <= maxLength)
+        var probe = title[..SafePrefix(title, maxLength + 1)];
+        var clause = probe.AsSpan().IndexOfAny(BreakChars);
+        if (clause > 1)
         {
-            return title[..clause].TrimEnd(Edges);
+            var trimmed = probe[..clause].TrimEnd(Edges);
+            if (trimmed.Length > 0)
+            {
+                return trimmed;
+            }
         }
 
-        var cut = title[..(maxLength + 1)];
-        var boundary = cut.LastIndexOf(' ');
-        var result = (boundary > 0 ? cut[..boundary] : title[..maxLength]).TrimEnd(Edges);
-        return result.Length == 0 ? title[..maxLength].TrimEnd(Edges) : result;
+        var boundary = probe.LastIndexOf(' ');
+        var hard = title[..SafePrefix(title, maxLength)];
+        var result = (boundary > 0 ? probe[..boundary] : hard).TrimEnd(Edges);
+        return result.Length == 0 ? hard.TrimEnd(Edges) : result;
+    }
+
+    /// <summary>The largest prefix length no longer than <paramref name="limit"/> UTF-16 code units without splitting a surrogate pair.</summary>
+    private static int SafePrefix(string text, int limit)
+    {
+        if (limit >= text.Length)
+        {
+            return text.Length;
+        }
+
+        if (limit <= 0)
+        {
+            return 0;
+        }
+
+        return char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
     }
 
     /// <summary>
-    /// The derived fallback label for a model-spawned child: the first meaningful words of its task, cut to one tab label
-    /// with its agent kind appended. Sub-agents never call <c>set_title</c>; their row is named from the task they were
-    /// handed, exactly as a root session derives its placeholder from the first user message.
+    /// The label for a model-spawned child: the first meaningful words of its task, cut to one tab label with its agent
+    /// kind appended. Sub-agent sessions skip automatic title generation; their row is named from the task they were handed.
     /// </summary>
     public static string? NameFromTask(string? task, string? agentKind = null) =>
         DeriveWords(task) is { Length: > 0 } words ? Name(words, agentKind) : null;
-
-    /// <summary>
-    /// The line a still-unnamed session appends to its requests as a dynamic suffix: the model cannot see whether the session
-    /// already has a name, so it is told once per session, and the line disappears on its own once a name is written. It is
-    /// the only place the naming guidance lives (how many words, what they should say): <c>SetTitleTool</c>'s definition is
-    /// neutral, so a session that already has a name is never asked to rename itself.
-    /// </summary>
-    public static string Nudge(string? currentTitle) =>
-        "Session title: this chat is still unnamed"
-        + (string.IsNullOrWhiteSpace(currentTitle)
-            ? string.Empty
-            : $" (placeholder: \"{currentTitle}\")")
-        + ". Call `set_title` once with a 3-6 word name in the user's language describing the outcome (the task's result, not a greeting); do not call it again once set or kept.";
 }

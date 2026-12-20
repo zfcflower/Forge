@@ -30,6 +30,21 @@ public sealed class TreeMenuTests
     }
 
     [Fact]
+    public void An_active_session_offers_full_history_fork_and_waits_while_busy()
+    {
+        var idle = new TreeRowState(TreeRowKind.ActiveSession) { SessionTitle = "active" };
+        Assert.Equal(
+            [TreeMenuKey.RenameSession, TreeMenuKey.ForkSession, TreeMenuKey.Archive],
+            Keys(idle));
+        Assert.True(Assert.Single(TreeMenu.Build(idle), static entry => entry.Key == TreeMenuKey.ForkSession).IsEnabled);
+
+        var busy = idle with { Busy = ["Running"] };
+        var fork = Assert.Single(TreeMenu.Build(busy), static entry => entry.Key == TreeMenuKey.ForkSession);
+        Assert.False(fork.IsEnabled);
+        Assert.NotNull(fork.Reason);
+    }
+
+    [Fact]
     public void A_removed_session_offers_restore_and_remove()
     {
         var keys = Keys(new TreeRowState(TreeRowKind.RemovedSession) { SessionTitle = "removed" });

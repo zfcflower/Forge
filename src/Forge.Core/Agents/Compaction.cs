@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 
@@ -29,11 +29,12 @@ internal sealed class SessionCompactionState
         TokenUsage? usage,
         DateTimeOffset at,
         string? modelKey,
-        int injectedTokens = 0)
+        int injectedTokens = 0,
+        int? prefixTokens = null)
     {
         lock (gate)
         {
-            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey, InjectedTokens: injectedTokens));
+            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey, InjectedTokens: injectedTokens, PrefixTokens: prefixTokens));
         }
     }
 
@@ -94,7 +95,8 @@ internal sealed record CompactionEntry(
     CompactionRecord? Compaction = null,
     string RecentText = "",
     string? ModelKey = null,
-    int InjectedTokens = 0)
+    int InjectedTokens = 0,
+    int? PrefixTokens = null)
 {
     public bool IsCompaction => Compaction is not null;
 }

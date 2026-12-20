@@ -345,10 +345,10 @@ internal sealed partial class MainWindowViewModel
         }
 
         string? reason = null;
-        var catalog = composition.Catalog;
+        var lifecycle = composition.SessionLifecycle;
         try
         {
-            if (!await BackgroundRead.RunAsync(token => catalog.ActivateAsync(current.Id, token), CancellationToken.None).ConfigureAwait(true))
+            if (!await BackgroundRead.RunAsync(token => lifecycle.ActivateAsync(current.Id, token), CancellationToken.None).ConfigureAwait(true))
             {
                 reason = RemovalStrings.LifecycleRemoveChanged;
             }
@@ -689,12 +689,12 @@ internal sealed partial class MainWindowViewModel
     /// <summary>The removed (Deleted) root sessions whose directory is <paramref name="target"/>'s, read after the click.</summary>
     private async Task<IReadOnlyList<SessionInfo>> RemovedRootsAtAsync(WorkspaceTarget target, CancellationToken ct)
     {
-        var catalog = composition.Catalog;
+        var lifecycle = composition.SessionLifecycle;
         var key = OccupancyKey.Compute(target.Directory, target.Directory);
         try
         {
             var history = await BackgroundRead.RunAsync(
-                    token => catalog.ListHistoryAsync(new SessionQuery { ProjectId = target.Project.Id }, token),
+                    token => lifecycle.ListHistoryAsync(new SessionQuery { ProjectId = target.Project.Id }, token),
                     ct)
                 .ConfigureAwait(true);
             return history

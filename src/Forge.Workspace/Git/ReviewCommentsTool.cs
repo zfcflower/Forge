@@ -33,7 +33,6 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "all");
         var all = GitToolJson.Boolean(arguments, "all", false);
         if (string.IsNullOrWhiteSpace(context.SessionId))
         {

@@ -21,10 +21,28 @@ internal sealed record TurnFileRestorePart(string RepositoryRoot, IReadOnlyList<
 internal sealed record TurnFileRestore(IReadOnlyList<TurnFileRestorePart> Parts);
 
 /// <summary>
-/// Records the tree hash before and after every main-session turn through <see cref="GitCli.SnapshotTreeAsync"/>, so a
-/// turn's changes are the diff between two trees. The snapshot uses a temporary index inside the workspace layer and
-/// therefore never touches the user's index, HEAD or stash. A directory that is not a git repository, or whose snapshot
-/// fails, is skipped with a diagnostic line instead of failing the turn.
+/// One repository's planned rewind: the restored paths, their current (pre-rewind) content tree for Undo and the
+/// pre-reverted-turns tree the rewind will restore. Both trees are path-scoped snapshots so they compare directly with a
+/// fresh <c>SnapshotPathsTreeAsync</c> of the worktree.
+/// </summary>
+internal sealed record TurnRewindPart(
+    string RepositoryRoot,
+    IReadOnlyList<string> Paths,
+    string OriginalTree,
+    string BaselineTree);
+
+/// <summary>A validated rewind plan ready to be written ahead and applied.</summary>
+internal sealed record TurnRewindPlan(IReadOnlyList<TurnRewindPart> Parts);
+
+/// <summary>
+/// Records the tree hash before and after every main-session turn through <see cref="GitCli.SnapshotTreeAsync(string, GitSnapshotPolicy, CancellationToken)"/>,
+/// so a turn's changes are the diff between two trees. Both sides use the session's shared
+/// <see cref="GitSnapshotPolicy.ForDirectory"/> policy, which confines untracked files to the session directory and leaves
+/// out untracked files over 2 MiB (tracked files stay repository-wide); every comparison against a checkpoint tree must
+/// use the same policy or an omitted file would look like a change. Paths omitted from snapshots are never part of a
+/// turn diff, so a rewind leaves them as they are rather than restoring or deleting them. The snapshot uses a temporary
+/// index inside the workspace layer and therefore never touches the user's index, HEAD or stash. A directory that is not
+/// a git repository, or whose snapshot fails, is skipped with a diagnostic line instead of failing the turn.
 /// </summary>
 internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWriteJournal
 {
@@ -236,12 +254,11 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
     }
 
     /// <summary>
-    /// Restores files changed by the session's turns from <paramref name="boundaryTurn"/> onward to their state before that
-    /// boundary turn, and returns what puts them back to their current state for Undo. Null when the session has no
-    /// checkpointed git turn at that boundary or those turns changed no files. The restore is rolled back and the exception
-    /// rethrown when it fails.
+    /// Plans the file restore of a rewind (feature #2): validates the divergence guard and snapshots the pre-rewind content
+    /// without touching the worktree, so the caller can persist a write-ahead row before applying it. Null when the session
+    /// has no checkpointed git turn at that boundary or those turns changed no files.
     /// </summary>
-    public async Task<TurnFileRestore?> RewindFilesAsync(
+    public async Task<TurnRewindPlan?> PlanRewindFilesAsync(
         string sessionId,
         int boundaryTurn,
         long boundarySeq,
@@ -292,7 +309,7 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
             }
         }
 
-        var staged = new List<(TurnFileRestorePart Part, string Baseline)>();
+        var parts = new List<TurnRewindPart>();
         foreach (var (root, turns) in groups)
         {
             turns.Sort(static (left, right) => left.Turn.CompareTo(right.Turn));
@@ -311,7 +328,11 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
                     }
                     else
                     {
-                        currentTree ??= await git.SnapshotTreeAsync(root, ct).ConfigureAwait(false);
+                        var directory = string.IsNullOrWhiteSpace(checkpoint.WorktreePath) ? root : checkpoint.WorktreePath;
+                        currentTree ??= await git.SnapshotTreeAsync(
+                            directory,
+                            GitSnapshotPolicy.ForDirectory(directory),
+                            ct).ConfigureAwait(false);
                         after = currentTree;
                     }
                 }
@@ -366,28 +387,34 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
                 }
             }
 
-            staged.Add((new TurnFileRestorePart(root, ordered, original), turns[0].TreeBefore));
+            var baseline = await git.SnapshotRevisionPathsTreeAsync(root, turns[0].TreeBefore, ordered, ct).ConfigureAwait(false);
+            parts.Add(new TurnRewindPart(root, ordered, original, baseline));
         }
 
-        if (staged.Count == 0)
-        {
-            return null;
-        }
+        return parts.Count == 0 ? null : new TurnRewindPlan(parts);
+    }
 
+    /// <summary>
+    /// Applies a planned rewind: restores each repository's paths to its baseline tree. A failed restore rolls the already
+    /// applied parts back to their pre-rewind content (the same rollback the single-step rewind always did) and rethrows.
+    /// </summary>
+    public async Task ApplyRewindPlanAsync(TurnRewindPlan plan, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
         var applied = 0;
         try
         {
-            for (; applied < staged.Count; applied++)
+            for (; applied < plan.Parts.Count; applied++)
             {
-                var (part, baseline) = staged[applied];
-                await git.RestoreTreePathsAsync(part.RepositoryRoot, baseline, part.Paths, ct).ConfigureAwait(false);
+                var part = plan.Parts[applied];
+                await git.RestoreTreePathsAsync(part.RepositoryRoot, part.BaselineTree, part.Paths, ct).ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            for (var index = 0; index <= applied && index < staged.Count; index++)
+            for (var index = 0; index <= applied && index < plan.Parts.Count; index++)
             {
-                var part = staged[index].Part;
+                var part = plan.Parts[index];
                 try
                 {
                     await git.RestoreTreePathsAsync(part.RepositoryRoot, part.OriginalTree, part.Paths, CancellationToken.None)
@@ -402,8 +429,73 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
             Report(true, "rewind restore failed: " + exception.Message);
             throw;
         }
+    }
 
-        return new TurnFileRestore([.. staged.Select(static item => item.Part)]);
+    /// <summary>
+    /// Restores one planned part's original content after a crash, skipping any path whose bytes match neither the
+    /// baseline nor the original snapshot (a user edit after the crash must not be clobbered). Returns the skipped warning
+    /// or null when every path was recovered.
+    /// </summary>
+    internal async Task<string?> RecoverRewindPartAsync(TurnRewindPart part, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        var currentTree = await git.SnapshotPathsTreeAsync(part.RepositoryRoot, part.Paths, ct).ConfigureAwait(false);
+        var divergedFromBaseline = await git.GetTreeDiffPathsAsync(part.RepositoryRoot, currentTree, part.BaselineTree, ct).ConfigureAwait(false);
+        if (divergedFromBaseline.Count == 0)
+        {
+            await git.RestoreTreePathsAsync(part.RepositoryRoot, part.OriginalTree, part.Paths, ct).ConfigureAwait(false);
+            return null;
+        }
+
+        var restore = new List<string>(part.Paths.Count);
+        var warnings = new List<string>();
+        foreach (var path in part.Paths)
+        {
+            var current = await git.SnapshotPathsTreeAsync(part.RepositoryRoot, [path], ct).ConfigureAwait(false);
+            var baseline = await git.SnapshotRevisionPathsTreeAsync(part.RepositoryRoot, part.BaselineTree, [path], ct).ConfigureAwait(false);
+            if (string.Equals(current, baseline, StringComparison.Ordinal))
+            {
+                restore.Add(path);
+                continue;
+            }
+
+            var original = await git.SnapshotRevisionPathsTreeAsync(part.RepositoryRoot, part.OriginalTree, [path], ct).ConfigureAwait(false);
+            if (!string.Equals(current, original, StringComparison.Ordinal))
+            {
+                warnings.Add(path);
+            }
+        }
+
+        if (restore.Count > 0)
+        {
+            await git.RestoreTreePathsAsync(part.RepositoryRoot, part.OriginalTree, restore, ct).ConfigureAwait(false);
+        }
+
+        return warnings.Count == 0
+            ? null
+            : "left files that changed after the rewind untouched: " + string.Join(", ", warnings);
+    }
+
+    /// <summary>
+    /// Restores files changed by the session's turns from <paramref name="boundaryTurn"/> onward to their state before that
+    /// boundary turn, and returns what puts them back to their current state for Undo. Null when the session has no
+    /// checkpointed git turn at that boundary or those turns changed no files. The restore is rolled back and the exception
+    /// rethrown when it fails.
+    /// </summary>
+    public async Task<TurnFileRestore?> RewindFilesAsync(
+        string sessionId,
+        int boundaryTurn,
+        long boundarySeq,
+        CancellationToken ct)
+    {
+        var plan = await PlanRewindFilesAsync(sessionId, boundaryTurn, boundarySeq, ct).ConfigureAwait(false);
+        if (plan is null)
+        {
+            return null;
+        }
+
+        await ApplyRewindPlanAsync(plan, ct).ConfigureAwait(false);
+        return new TurnFileRestore([.. plan.Parts.Select(static part => new TurnFileRestorePart(part.RepositoryRoot, part.Paths, part.OriginalTree))]);
     }
 
     /// <summary>Puts back the files a rewind changed, using the snapshot <see cref="RewindFilesAsync"/> answered.</summary>
@@ -411,6 +503,16 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
     {
         ArgumentNullException.ThrowIfNull(restore);
         foreach (var part in restore.Parts)
+        {
+            await git.RestoreTreePathsAsync(part.RepositoryRoot, part.OriginalTree, part.Paths, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Restores every planned part's pre-rewind content (the explicit Undo of a staged rewind).</summary>
+    public async Task RestoreRewindOriginalAsync(TurnRewindPlan plan, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        foreach (var part in plan.Parts)
         {
             await git.RestoreTreePathsAsync(part.RepositoryRoot, part.OriginalTree, part.Paths, ct).ConfigureAwait(false);
         }
@@ -425,7 +527,10 @@ internal sealed class TurnCheckpointService : ISubAgentCheckpoint, ISessionWrite
                 return (null, null);
             }
 
-            return (await git.SnapshotTreeAsync(workingDirectory, ct).ConfigureAwait(false), null);
+            return (await git.SnapshotTreeAsync(
+                workingDirectory,
+                GitSnapshotPolicy.ForDirectory(workingDirectory),
+                ct).ConfigureAwait(false), null);
         }
         catch (GitException exception)
         {

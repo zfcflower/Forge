@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Core.Providers;
 
 namespace Forge.Core.Agents;
@@ -457,6 +457,7 @@ public sealed partial class AgentLoop
     {
         var anchorIndex = LastMeasuredAssistantIndex(entries, model);
         var tailTokens = includeTail ? RequestTailTokens(instance) : 0;
+        var stablePrefix = instance.Prompt.StablePrefix;
         long direct = 0;
         var needsShaping = false;
         if (anchorIndex >= 0)
@@ -470,7 +471,7 @@ public sealed partial class AgentLoop
             if (!needsShaping)
             {
                 return new CompactionEstimate(
-                    MeasuredAnchorTokens(entries[anchorIndex]),
+                    MeasuredAnchorTokens(entries[anchorIndex], stablePrefix),
                     (int)Math.Min(int.MaxValue, direct + tailTokens));
             }
 
@@ -488,11 +489,11 @@ public sealed partial class AgentLoop
             }
 
             return new CompactionEstimate(
-                MeasuredAnchorTokens(entries[anchorIndex]),
+                MeasuredAnchorTokens(entries[anchorIndex], stablePrefix),
                 (int)Math.Min(int.MaxValue, estimated));
         }
 
-        direct = CompactionTokens.Count(instance.Prompt.StablePrefix);
+        direct = CompactionTokens.Count(stablePrefix);
         foreach (var definition in tools.Current().Definitions)
         {
             direct += CompactionTokens.EstimateTool(definition);
@@ -514,10 +515,16 @@ public sealed partial class AgentLoop
 
     /// <summary>
     /// The anchor's prompt and reply size, less the estimate of the request-time tail its measured prompt carried: that tail
-    /// is replaced by the next request's own, which the estimated half adds back.
+    /// is replaced by the next request's own, which the estimated half adds back. A stable-prefix change since the anchor
+    /// request is applied as the estimated token difference, so the measured anchor follows the prompt its next request
+    /// actually carries.
     /// </summary>
-    private static int MeasuredAnchorTokens(CompactionEntry anchor) =>
-        Math.Max(0, CompactionTokens.MeasuredTokens(anchor.Usage!) - anchor.InjectedTokens);
+    private static int MeasuredAnchorTokens(CompactionEntry anchor, string currentPrefix) =>
+        Math.Max(0, CompactionTokens.MeasuredTokens(anchor.Usage!.Value) - anchor.InjectedTokens
+                    + PrefixDelta(anchor, currentPrefix));
+
+    private static int PrefixDelta(CompactionEntry anchor, string currentPrefix) =>
+        anchor.PrefixTokens is { } recorded ? CompactionTokens.Count(currentPrefix) - recorded : 0;
 
     private static int EstimateEntry(CompactionEntry entry, ModelSettings model, string? credentialId, ref bool needsShaping)
     {
@@ -574,12 +581,16 @@ public sealed partial class AgentLoop
         ToolSelection tools,
         IReadOnlyList<CompactionEntry> entries,
         ModelSettings model,
-        int maxTokens) =>
-        new(
-            instance.Prompt.StablePrefix,
+        int maxTokens)
+    {
+        // One volatile read: a background summary sees the prefix it measured against or the new one, never a torn mix.
+        var prefix = instance.Prompt.StablePrefix;
+        return new(
+            prefix,
             tools.Current().Definitions,
             SessionProjection.ToMessages(entries, model, 0, CredentialIdFor(model)),
             maxTokens);
+    }
 
     private CompactionConversation ShapeConversation(
         AgentInstance instance,
@@ -804,8 +815,10 @@ public sealed partial class AgentLoop
         var estimate = givenEstimate ?? EstimatePrompt(instance, tools, entries);
         var ceiling = policy.Ceiling(instance.Definition.Model);
         var firstIndex = FirstMeasuredAssistantIndex(entries, instance.Definition.Model);
+        var currentPrefix = instance.Prompt.StablePrefix;
         var cycleStart = firstIndex >= 0
-            ? Math.Max(0, CompactionTokens.PromptTokens(entries[firstIndex].Usage!) - entries[firstIndex].InjectedTokens)
+            ? Math.Max(0, CompactionTokens.PromptTokens(entries[firstIndex].Usage!.Value) - entries[firstIndex].InjectedTokens
+                          + PrefixDelta(entries[firstIndex], currentPrefix))
             : 0;
         var window = idle is { } preparation
             ? await ComputeIdleWindowAsync(instance, entries, policy, preparation, ct).ConfigureAwait(false)
@@ -3146,7 +3159,8 @@ public sealed partial class AgentLoop
         ModelSettings model,
         bool includeTail = true)
     {
-        long total = CompactionTokens.Count(instance.Prompt.StablePrefix);
+        var stablePrefix = instance.Prompt.StablePrefix;
+        long total = CompactionTokens.Count(stablePrefix);
         foreach (var definition in tools.Current().Definitions)
         {
             total += CompactionTokens.EstimateTool(definition);

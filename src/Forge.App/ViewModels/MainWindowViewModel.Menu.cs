@@ -218,7 +218,7 @@ internal sealed partial class MainWindowViewModel
         try
         {
             // No row changed is not a failure: the workspace's sessions may record no branch (linked on a detached HEAD).
-            await Task.Run(() => catalog.RenameBranchAsync(target.Project.Id, directory, oldName, newName, CancellationToken.None))
+            await Task.Run(() => ((ISessionLifecycleStore)catalog).RenameBranchAsync(target.Project.Id, directory, oldName, newName, CancellationToken.None))
                 .ConfigureAwait(true);
             return null;
         }
@@ -336,7 +336,7 @@ internal sealed partial class MainWindowViewModel
         var catalog = composition.Catalog;
         var query = new SessionQuery { ProjectId = project.Id };
         var active = await catalog.QueryAsync(query, ct).ConfigureAwait(false);
-        var history = await catalog.ListHistoryAsync(query, ct).ConfigureAwait(false);
+        var history = await composition.SessionLifecycle.ListHistoryAsync(query, ct).ConfigureAwait(false);
         var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var session in active.Concat(history))
         {

@@ -28,7 +28,6 @@ internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "subject", "body");
         var subject = GitToolJson.RequiredString(arguments, "subject").Trim();
         var body = GitToolJson.String(arguments, "body");
 

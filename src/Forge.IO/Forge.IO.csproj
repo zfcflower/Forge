@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
     <!-- The captured-stream accounting (head + ring tail + the count it dropped) cannot be reproduced end to end: a process
          that writes past the cap never does it with the same bytes on three OSes. -->
     <InternalsVisibleTo Include="Forge.App.Tests" />

@@ -18,6 +18,7 @@ internal sealed partial class SessionWorkspaceViewModel
 {
     private readonly ISessionHistoryStore? historyStore;
     private readonly ISessionCatalog? sessionCatalog;
+    private readonly SessionRevertService? sessionReverts;
     private PendingRevert? pendingRevert;
     private bool forkInProgress;
     private bool revertInProgress;
@@ -28,7 +29,7 @@ internal sealed partial class SessionWorkspaceViewModel
     /// Opens a freshly forked session with its draft restored. Installed by the shell; a standalone view leaves it null and
     /// the fork still exists in the store.
     /// </summary>
-    internal Func<SessionInfo, ComposerPrompt, Task>? OpenForkedSession { get; set; }
+    internal Func<SessionInfo, ComposerPrompt?, Task>? OpenForkedSession { get; set; }
 
     /// <summary>A rewind is staged or being applied/undone: the shell treats the tab as busy.</summary>
     internal bool IsRewinding => revertInProgress || revertSettling || pendingRevert is not null;
@@ -41,8 +42,8 @@ internal sealed partial class SessionWorkspaceViewModel
         IReadOnlyList<ContentBlock> PreviousAttachments,
         IReadOnlyList<ComposerPrompt> PreviousQueued,
         bool PreviousQueuePaused,
-        TurnFileRestore? Files,
-        string ToastKey);
+        string ToastKey,
+        bool RemoteOwned = false);
 
     private void WireUserActions()
     {
@@ -52,7 +53,7 @@ internal sealed partial class SessionWorkspaceViewModel
             && Info.ParentSessionId is null && historyStore is not null && sessionCatalog is not null;
         Transcript.CanRevertMessage = _ =>
             !disposed && !isReadOnlyView && !revertInProgress && !revertSettling && runtime is not null
-            && Info.ParentSessionId is null && historyStore is not null;
+            && Info.ParentSessionId is null && historyStore is not null && sessionReverts is not null;
         Transcript.ForkMessage = ForkFromMessageAsync;
         Transcript.RevertMessage = RevertToMessageAsync;
         Transcript.RefreshUserActions();
@@ -93,15 +94,50 @@ internal sealed partial class SessionWorkspaceViewModel
         Composer.RestoreAttachments(prompt.Attachments);
     }
 
-    private async Task ForkFromMessageAsync(UserMessageViewModel message)
+    private Task ForkFromMessageAsync(UserMessageViewModel message)
     {
         if (disposed || forkInProgress || isReadOnlyView || runtime is null || message.Seq <= 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        if (historyStore is not { } history || sessionCatalog is not { } catalog
+        if (historyStore is null || sessionCatalog is null
             || Info.ParentSessionId is not null || !Transcript.ContainsUserMessage(message))
+        {
+            return Task.CompletedTask;
+        }
+
+        return ForkSessionCoreAsync(
+            message.Seq,
+            new ComposerPrompt(message.Text, message.Attachments),
+            $"fork from message {message.Seq}",
+            CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Forks the full stored conversation into a new session (#7). Only an idle active root session qualifies: a running
+    /// turn, compaction or a staged rewind would leave the copy disagreeing with the live state; pending inbox rows are
+    /// not part of the stored history, so a paused restart queue does not block it.
+    /// </summary>
+    internal Task ForkFullHistoryAsync(CancellationToken ct)
+    {
+        if (disposed || forkInProgress || isReadOnlyView || runtime is null || Info.ParentSessionId is not null
+            || Info.Status != SessionStatus.Active || HasActiveTurn || IsCompacting || IsRewinding)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (historyStore is null || sessionCatalog is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ForkSessionCoreAsync(long.MaxValue, draft: null, "full history fork", ct);
+    }
+
+    private async Task ForkSessionCoreAsync(long boundarySeq, ComposerPrompt? draft, string description, CancellationToken ct)
+    {
+        if (historyStore is not { } history || sessionCatalog is not { } catalog)
         {
             return;
         }
@@ -122,13 +158,15 @@ internal sealed partial class SessionWorkspaceViewModel
                 WorkingDirectory = Info.WorkingDirectory,
                 Model = model.Model is { Length: > 0 } ? model : null,
                 AgentKind = Info.AgentKind ?? Composer.ActiveAgentName,
+                ForkSessionId = SessionId,
+                ForkBoundarySeq = boundarySeq,
             };
             var created = await BackgroundRead
-                .RunAsync(token => catalog.CreateAsync(create, token), CancellationToken.None)
+                .RunAsync(token => catalog.CreateAsync(create, token), ct)
                 .ConfigureAwait(true);
             createdId = created.Id;
             var copied = await BackgroundRead
-                .RunAsync(token => history.CopyHistoryBeforeAsync(SessionId, created.Id, message.Seq, token), CancellationToken.None)
+                .RunAsync(token => history.CopyHistoryBeforeAsync(SessionId, created.Id, boundarySeq, token), ct)
                 .ConfigureAwait(true);
             if (!copied)
             {
@@ -136,7 +174,7 @@ internal sealed partial class SessionWorkspaceViewModel
             }
 
             var renamed = await BackgroundRead
-                .RunAsync(token => catalog.RenameAsync(created.Id, title, token), CancellationToken.None)
+                .RunAsync(token => catalog.RenameAsync(created.Id, title, token), ct)
                 .ConfigureAwait(true);
             if (!renamed)
             {
@@ -146,7 +184,7 @@ internal sealed partial class SessionWorkspaceViewModel
             var forked = created with { Title = title, TitleSource = SessionTitleSource.User };
             if (OpenForkedSession is { } open)
             {
-                await open(forked, new ComposerPrompt(message.Text, message.Attachments)).ConfigureAwait(true);
+                await open(forked, draft).ConfigureAwait(true);
             }
 
             opened = true;
@@ -158,7 +196,12 @@ internal sealed partial class SessionWorkspaceViewModel
                 await DiscardFailedForkAsync(catalog, createdId).ConfigureAwait(true);
             }
 
-            AppLogs.Fork.ZLogWarning($"fork from message {message.Seq} failed: {exception.Message}");
+            if (exception is OperationCanceledException)
+            {
+                throw;
+            }
+
+            AppLogs.Fork.ZLogWarning($"{description} failed: {exception.Message}");
             notifications?.Notify(
                 NotificationLevel.Error,
                 SessionStrings.SessionMessageForkFailedTitleText(),
@@ -177,10 +220,15 @@ internal sealed partial class SessionWorkspaceViewModel
 
     private static async Task DiscardFailedForkAsync(ISessionCatalog catalog, string sessionId)
     {
+        if (catalog is not ISessionLifecycleStore lifecycle)
+        {
+            return;
+        }
+
         try
         {
-            await catalog.SoftDeleteAsync([sessionId], CancellationToken.None).ConfigureAwait(false);
-            await catalog.PurgeAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+            await lifecycle.SoftDeleteAsync([sessionId], CancellationToken.None).ConfigureAwait(false);
+            await lifecycle.PurgeAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -190,7 +238,8 @@ internal sealed partial class SessionWorkspaceViewModel
 
     private async Task RevertToMessageAsync(UserMessageViewModel message)
     {
-        if (disposed || isReadOnlyView || revertInProgress || revertSettling || runtime is null || historyStore is null || message.Seq <= 0)
+        if (disposed || isReadOnlyView || revertInProgress || revertSettling || runtime is null || historyStore is null
+            || sessionReverts is null || message.Seq <= 0)
         {
             return;
         }
@@ -243,31 +292,24 @@ internal sealed partial class SessionWorkspaceViewModel
 
             queuePaused = false;
 
-            TurnFileRestore? files;
             try
             {
-                files = checkpoints is null
-                    ? null
-                    : await BackgroundRead.RunAsync(
-                            token => checkpoints.RewindFilesAsync(SessionId, message.Round ?? 0, message.Seq, token),
-                            CancellationToken.None)
-                        .ConfigureAwait(true);
+                await BackgroundRead.RunAsync(
+                        token => sessionReverts.StageAsync(SessionId, message.Seq, message.Round ?? 0, token),
+                        CancellationToken.None)
+                    .ConfigureAwait(true);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                // The worktree was put back (or never changed): return the waiting messages to the queue.
+                // The worktree was put back (or never changed) and the write-ahead row cleared: return the waiting messages.
                 RestoreQueuedForRevert(previousQueued, previousQueuePaused);
                 throw;
             }
 
             if (disposed)
             {
-                if (files is not null && checkpoints is not null)
-                {
-                    await BackgroundRead.RunAsync(token => checkpoints.RestoreFilesAsync(files, token), CancellationToken.None)
-                        .ConfigureAwait(true);
-                }
-
+                await BackgroundRead.RunAsync(token => sessionReverts.UndoAsync(SessionId, token), CancellationToken.None)
+                    .ConfigureAwait(true);
                 return;
             }
 
@@ -278,11 +320,8 @@ internal sealed partial class SessionWorkspaceViewModel
             {
                 try
                 {
-                    if (files is not null && checkpoints is not null)
-                    {
-                        await BackgroundRead.RunAsync(token => checkpoints.RestoreFilesAsync(files, token), CancellationToken.None)
-                            .ConfigureAwait(true);
-                    }
+                    await BackgroundRead.RunAsync(token => sessionReverts.UndoAsync(SessionId, token), CancellationToken.None)
+                        .ConfigureAwait(true);
                 }
                 finally
                 {
@@ -305,7 +344,6 @@ internal sealed partial class SessionWorkspaceViewModel
                 previousAttachments,
                 previousQueued,
                 previousQueuePaused,
-                files,
                 toastKey);
             var staged = pendingRevert;
             notifications?.Notify(
@@ -390,31 +428,29 @@ internal sealed partial class SessionWorkspaceViewModel
             return;
         }
 
-        if (revert.Files is { } files)
+        if (sessionReverts is null)
         {
-            if (checkpoints is null)
-            {
-                throw new InvalidOperationException("The file checkpoints for this rewind are not available.");
-            }
+            throw new InvalidOperationException("The staged rewind store is not available.");
+        }
 
-            await BackgroundRead.RunAsync(token => checkpoints.RestoreFilesAsync(files, token), CancellationToken.None)
-                .ConfigureAwait(true);
-            if (disposed || !ReferenceEquals(pendingRevert, revert))
-            {
-                return;
-            }
+        await BackgroundRead.RunAsync(token => sessionReverts.UndoAsync(SessionId, token), CancellationToken.None)
+            .ConfigureAwait(true);
+        if (disposed || !ReferenceEquals(pendingRevert, revert))
+        {
+            return;
         }
 
         RestorePendingRevertState(revert, dismissToast);
     }
 
     /// <summary>
-    /// Closing the tab discards a staged rewind (its store tail was never deleted): put the files it restored back so the
-    /// worktree matches the conversation that stays in the store.
+    /// Closing the tab discards a locally staged rewind (its store tail was never deleted): put the files it restored back
+    /// and clear the write-ahead row so the worktree matches the conversation that stays in the store. A rewind staged by
+    /// the remote API belongs to that caller, so closing the desktop tab leaves the staged row and files in place.
     /// </summary>
     private void RollbackPendingRevertFiles()
     {
-        if (revertSettling || pendingRevert is not { Files: { } files })
+        if (revertSettling || pendingRevert is not { } pending)
         {
             return;
         }
@@ -423,12 +459,18 @@ internal sealed partial class SessionWorkspaceViewModel
         pendingRevert = null;
         try
         {
-            if (checkpoints is null)
+            if (pending.RemoteOwned)
+            {
+                notifications?.Dismiss(pending.ToastKey);
+                return;
+            }
+
+            if (sessionReverts is null)
             {
                 return;
             }
 
-            checkpoints.RestoreFilesAsync(files, CancellationToken.None).GetAwaiter().GetResult();
+            sessionReverts.UndoAsync(SessionId, CancellationToken.None).GetAwaiter().GetResult();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -464,7 +506,9 @@ internal sealed partial class SessionWorkspaceViewModel
         reviewWithdrawn.Clear();
         foreach (var prompt in prompts)
         {
-            queued.Add(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir));
+            var message = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+            queued.Add(message);
+            TrackNewInboxMessage(message, prompt, SessionInboxDelivery.Queue);
         }
 
         queuePaused = paused;
@@ -486,10 +530,11 @@ internal sealed partial class SessionWorkspaceViewModel
         revertSettling = true;
         try
         {
-            if (historyStore is { } history)
+            await FlushInboxAsync().ConfigureAwait(true);
+            if (sessionReverts is { } reverts)
             {
                 var deleted = await BackgroundRead
-                    .RunAsync(token => history.DeleteFromAsync(SessionId, revert.FromSeq, revert.FromTurn, token), CancellationToken.None)
+                    .RunAsync(token => reverts.CommitAsync(SessionId, token), CancellationToken.None)
                     .ConfigureAwait(true);
                 if (!deleted)
                 {
@@ -521,6 +566,11 @@ internal sealed partial class SessionWorkspaceViewModel
         if (queued.Count == 0)
         {
             return;
+        }
+
+        foreach (var message in queued)
+        {
+            RemoveInboxForWithdrawn(message);
         }
 
         queued.Clear();

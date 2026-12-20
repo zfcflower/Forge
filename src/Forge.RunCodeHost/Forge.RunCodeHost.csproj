@@ -9,6 +9,7 @@
     <ProjectReference Include="..\Forge.WorkerHost\Forge.WorkerHost.csproj" />
     <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
     <ProjectReference Include="..\Forge.Script.Contracts\Forge.Script.Contracts.csproj" />
   </ItemGroup>
 </Project>

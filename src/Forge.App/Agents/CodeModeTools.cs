@@ -19,7 +19,7 @@ internal static class CodeModeTools
         StringComparer.Ordinal,
         [
             "run_code", "session_read", "session_search",
-            "ask_user", "todo", "set_title", "skill", "spawn_agent",
+            "ask_user", "todo", "skill", "spawn_agent",
             "subagent", "message_session", "wait", "cancel",
             "mcp_tool_search", "git_diff", "git_commit", "extension",
         ]);

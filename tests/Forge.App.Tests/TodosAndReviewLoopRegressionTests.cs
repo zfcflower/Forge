@@ -51,7 +51,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             new StubTool("read"),
             new StubTool(AskUserTool.Name),
             new StubTool(TodoTool.Name),
-            new StubTool(SetTitleTool.Name),
             new StubTool(GitToolNames.Commit),
             .. reviewTools,
         ]);

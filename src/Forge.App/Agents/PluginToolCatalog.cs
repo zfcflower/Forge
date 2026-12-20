@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.App.Approval;
 using Forge.PluginRuntime;
 using Forge.Worker.Contracts;

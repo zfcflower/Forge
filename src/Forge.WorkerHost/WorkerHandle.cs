@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO.Pipes;
 using System.Text.Json;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Worker.Contracts;
 
 namespace Forge.WorkerHost;

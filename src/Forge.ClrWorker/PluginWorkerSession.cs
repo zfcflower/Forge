@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Plugin.Sdk;
 using Forge.Worker.Contracts;
 

@@ -24,6 +24,57 @@ public sealed class VerificationPromptTests : IDisposable
     }
 
     [Fact]
+    public async Task DescribeUsage_uses_the_read_only_system_and_counts_the_stable_verification_contract()
+    {
+        var workspace = VerificationTestSupport.CreateWorkspace(root);
+        var engine = new VerificationEngine(Path.Combine(root, "usage-data"));
+        var policy = VerificationPolicy.Default;
+        var store = TempDirectories.Sessions(stores);
+        var provider = new EndTurnProvider();
+        var services = new AgentRuntimeServices(
+            ProviderFactory: _ => provider,
+            RunCode: null,
+            Store: store,
+            Catalog: store,
+            Todos: TempDirectories.Todos(stores),
+            Model: new ModelSettings("test-model"))
+        {
+            Verification = engine,
+            VerificationPolicy = _ => policy,
+        };
+        var created = await ((ISessionCatalog)store).CreateAsync(
+            new SessionCreate(workspace, "usage prompt"),
+            TestContext.Current.CancellationToken);
+        using var runtime = new SessionRuntime(services, created);
+        await runtime.RunTurnAsync("hello", [], static _ => { }, TestContext.Current.CancellationToken);
+
+        var rootUsage = runtime.DescribeUsage(AgentUsageScope.Root(null));
+        var contract = VerificationPrompt.Routing(policy, ContractPhase.Unlocked);
+        var rootRole = Assert.Single(rootUsage.Prompts, static row => row.Kind == PromptUsageKind.Role);
+        Assert.Equal(contract.Length, rootRole.Size.Chars);
+
+        var scoutUsage = runtime.DescribeUsage(new AgentUsageScope(BuiltInAgents.Scout, 1));
+        var scoutSystem = Assert.Single(scoutUsage.Prompts, static row => row.Kind == PromptUsageKind.System);
+        var readOnlySystem = PromptComposer.EffectiveSystem(BuiltInPrompts.System, PromptProfile.ReadOnly);
+        Assert.Equal(UsageSize.Of(readOnlySystem).Chars, scoutSystem.Size.Chars);
+        var scoutRole = Assert.Single(scoutUsage.Prompts, static row => row.Kind == PromptUsageKind.Role);
+        Assert.Equal(UsageSize.Of(BuiltInAgents.Scout.Prompt).Chars, scoutRole.Size.Chars);
+    }
+
+    private sealed class EndTurnProvider : IChatProvider
+    {
+        public string Id => "end-turn";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield return new MessageCompleted(ChatMessage.Assistant("done"), TokenUsage.Empty, StopReason.EndTurn);
+        }
+    }
+
+    [Fact]
     public async Task Stable_context_carries_mode_and_phase_only_for_agents_that_can_act_on_it()
     {
         var workspace = VerificationTestSupport.CreateWorkspace(root);

@@ -120,6 +120,13 @@ internal static class OrchestrationPrompt
             router |= string.Equals(skill.Name, RouterSkillName, StringComparison.OrdinalIgnoreCase);
             var line = new StringBuilder(64 + skill.Name.Length + skill.Description.Length);
             line.Append("- ").Append(skill.Name);
+            if (!string.Equals(skill.Id, skill.Name, StringComparison.Ordinal))
+            {
+                // The display name is the skill's to reword; the folder id is what the skill tool resolves and what two
+                // skills that display the same name apart. Shown only when it differs, so an ordinary skill's line is stable.
+                line.Append(" [id: ").Append(skill.Id).Append(']');
+            }
+
             if (skill.Description.Length > 0)
             {
                 line.Append(" — ").Append(skill.Description);

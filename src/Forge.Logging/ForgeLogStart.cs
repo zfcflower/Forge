@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ZLogger;
 using ZLogger.Providers;
 
-namespace Forge.Abstractions.Logging;
+namespace Forge.Logging;
 
 /// <summary>
 /// Installs the shared log file for one process: <c>&lt;data root&gt;/logs/forge-&lt;role&gt;-&lt;date&gt;_&lt;pid&gt;_&lt;n&gt;.log</c>, a plain-text
@@ -50,7 +50,7 @@ public static class ForgeLogStart
         var factory = TryCreateFactory(role, dataRoot, level);
         if (factory is null)
         {
-            return NoLogging.Instance;
+            return ForgeLog.NoOpDisposable.Instance;
         }
 
         var installed = ForgeLog.Use(factory);
@@ -319,15 +319,6 @@ public static class ForgeLogStart
         return session;
     }
 
-    private sealed class NoLogging : IDisposable
-    {
-        public static readonly NoLogging Instance = new();
-
-        public void Dispose()
-        {
-        }
-    }
-
     /// <summary>
     /// The factory installed by <see cref="StartDeferred"/>: before the first logger request it creates no sink,
     /// directory or retention thread; the first request builds the real rolling-file factory, writes the banner and then
@@ -348,6 +339,11 @@ public static class ForgeLogStart
         public ILogger CreateLogger(string categoryName)
         {
             ArgumentNullException.ThrowIfNull(categoryName);
+            if (Volatile.Read(ref phase) == PhaseReady)
+            {
+                return Volatile.Read(ref inner)!.CreateLogger(categoryName);
+            }
+
             lock (gate)
             {
                 return ResolveLocked().CreateLogger(categoryName);

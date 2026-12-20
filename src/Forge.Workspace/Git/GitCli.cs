@@ -577,19 +577,37 @@ public sealed partial class GitCli
 
     /// <summary>
     /// Writes the whole working tree (tracked and untracked files, honouring the repository's ignore rules) as a tree
-    /// object and returns its hash. The index git uses is a temporary file seeded with a copy of the real index, so the
-    /// snapshot never touches the user's index, HEAD, branch, refs or stash; the temporary file is always deleted.
-    /// Two snapshots of an unchanged tree produce the same hash.
+    /// object and returns its hash, using <see cref="GitSnapshotPolicy.Default"/> (untracked files over 2 MiB are left
+    /// out; pass <see cref="GitSnapshotPolicy.Unlimited"/> for an uncapped snapshot). The index git uses is a temporary
+    /// file seeded with a copy of the real index, so the snapshot never touches the user's index, HEAD, branch, refs or
+    /// stash; the temporary file is always deleted. Two snapshots of an unchanged tree produce the same hash.
     /// </summary>
-    public async Task<string> SnapshotTreeAsync(string workingDirectory, CancellationToken ct = default)
+    public Task<string> SnapshotTreeAsync(string workingDirectory, CancellationToken ct = default) =>
+        SnapshotTreeAsync(workingDirectory, GitSnapshotPolicy.Default, ct);
+
+    /// <summary>
+    /// Writes the tracked working tree repository-wide plus the untracked files <paramref name="policy"/> admits
+    /// (honouring the repository's ignore rules) as a tree object and returns its hash. Tracked modifications and
+    /// deletions are included regardless of size; untracked files outside
+    /// <see cref="GitSnapshotPolicy.ActivityDirectory"/> or larger than <see cref="GitSnapshotPolicy.MaxUntrackedFileBytes"/>
+    /// are never handed to <c>git add</c>, so they are neither hashed nor written to the object store. The index git uses
+    /// is a temporary file seeded with a copy of the real index, so the snapshot never touches the user's index, HEAD,
+    /// branch, refs or stash; the temporary file is always deleted. Two snapshots of an unchanged tree produce the same hash.
+    /// </summary>
+    public async Task<string> SnapshotTreeAsync(
+        string workingDirectory,
+        GitSnapshotPolicy policy,
+        CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ArgumentNullException.ThrowIfNull(policy);
         var root = await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false)
             ?? throw new GitException(
                 $"'{workingDirectory}' is not inside a git repository.",
                 Args("rev-parse", "--show-toplevel"),
                 1,
                 string.Empty);
+        var activityDirectory = NormalizeActivityDirectory(root, policy.ActivityDirectory);
 
         var index = await ResolveIndexPathAsync(root, ct).ConfigureAwait(false);
         var temporaryIndex = Path.Combine(
@@ -611,7 +629,27 @@ public sealed partial class GitCli
                 File.Copy(index, temporaryIndex, overwrite: true);
             }
 
-            await RunCheckedAsync(root, Args("add", "--all"), environment, ct).ConfigureAwait(false);
+            // Tracked content first, then only the untracked files the policy admits: an oversized or out-of-scope
+            // untracked file is never passed to git add, so it is neither hashed nor written to the object store.
+            await RunCheckedAsync(root, Args("add", "-u"), environment, ct).ConfigureAwait(false);
+            var untracked = await ListSnapshotUntrackedAsync(
+                root,
+                activityDirectory,
+                policy.MaxUntrackedFileBytes,
+                environment,
+                ct).ConfigureAwait(false);
+            if (untracked.Count > 0)
+            {
+                var add = Args("--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul");
+                var payload = string.Join("\0", untracked) + "\0";
+                var addResult = await RunCoreAsync(root, add, new GitRunOptions(), environment, ct, standardInput: payload)
+                    .ConfigureAwait(false);
+                if (!addResult.Success)
+                {
+                    throw Failure(addResult, add);
+                }
+            }
+
             var output = await RunCheckedAsync(root, Args("write-tree"), environment, ct).ConfigureAwait(false);
             var tree = output.Trim();
             if (tree.Length == 0)
@@ -626,6 +664,112 @@ public sealed partial class GitCli
             DeleteQuietly(temporaryIndex);
             DeleteQuietly(temporaryIndex + ".lock");
         }
+    }
+
+    private async Task<IReadOnlyList<string>> ListSnapshotUntrackedAsync(
+        string root,
+        string? activityDirectory,
+        long maxUntrackedFileBytes,
+        IReadOnlyDictionary<string, string> environment,
+        CancellationToken ct)
+    {
+        var arguments = Args("--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--full-name", "-z");
+        if (activityDirectory is not null)
+        {
+            arguments.Add("--");
+            arguments.Add(activityDirectory);
+        }
+
+        var output = await RunCheckedAsync(root, arguments, environment, ct).ConfigureAwait(false);
+        if (output.Length == 0)
+        {
+            return [];
+        }
+
+        var included = new List<string>();
+        foreach (var path in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (activityDirectory is not null && !IsWithinActivityDirectory(path, activityDirectory))
+            {
+                continue;
+            }
+
+            if (maxUntrackedFileBytes > 0 && IsUntrackedOverLimit(root, path, maxUntrackedFileBytes))
+            {
+                continue;
+            }
+
+            included.Add(path);
+        }
+
+        return included;
+    }
+
+    private static string? NormalizeActivityDirectory(string root, string? activityDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(activityDirectory))
+        {
+            return null;
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(Path.IsPathRooted(activityDirectory)
+                ? activityDirectory
+                : Path.Combine(root, activityDirectory));
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException(
+                $"'{activityDirectory}' is not a valid snapshot activity directory.",
+                nameof(activityDirectory),
+                exception);
+        }
+
+        var relative = Path.GetRelativePath(root, full);
+        if (relative == ".")
+        {
+            return null;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (Path.IsPathRooted(relative)
+            || relative == ".."
+            || relative.StartsWith(".." + Path.DirectorySeparatorChar, comparison)
+            || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, comparison))
+        {
+            throw new ArgumentException(
+                $"Snapshot activity directory '{activityDirectory}' is outside the repository root.",
+                nameof(activityDirectory));
+        }
+
+        return relative.Replace('\\', '/');
+    }
+
+    private static bool IsWithinActivityDirectory(string path, string activityDirectory)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path.Equals(activityDirectory, comparison)
+            || path.StartsWith(activityDirectory + "/", comparison);
+    }
+
+    private static bool IsUntrackedOverLimit(string root, string path, long maxUntrackedFileBytes)
+    {
+        var full = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+        if (Directory.Exists(full))
+        {
+            return false;
+        }
+
+        var info = new FileInfo(full);
+        if (!info.Exists)
+        {
+            // It vanished between the listing and the stat; there is nothing left to snapshot.
+            return true;
+        }
+
+        return info.Length > maxUntrackedFileBytes;
     }
 
     /// <summary>The unified diff between two tree hashes, as git prints it.</summary>

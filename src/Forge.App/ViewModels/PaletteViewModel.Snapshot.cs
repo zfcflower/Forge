@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.Services;
@@ -40,6 +41,7 @@ internal sealed partial class PaletteViewModel
         PaletteSource.Files => BuildFiles(limit),
         PaletteSource.Content => BuildContent(limit),
         PaletteSource.Sessions => BuildSessions(limit),
+        PaletteSource.History => BuildHistory(limit),
         PaletteSource.Commands => PaletteSources.Commands(host.Commands, effectiveQuery, limit),
         PaletteSource.Symbols => BuildSymbols(limit),
         _ => [],
@@ -92,6 +94,27 @@ internal sealed partial class PaletteViewModel
         return rows.Count == 0 && statusProblem.Length > 0
             ? [PaletteItem.Notice(PaletteSource.Sessions, statusProblem)]
             : rows;
+    }
+
+    private IReadOnlyList<PaletteItem> BuildHistory(int limit)
+    {
+        if (effectiveQuery.Length == 0)
+        {
+            return [];
+        }
+
+        if (historyProblem.Length > 0)
+        {
+            return [PaletteItem.Notice(PaletteSource.History, historyProblem)];
+        }
+
+        if (!string.Equals(historyQuery, effectiveQuery, StringComparison.Ordinal))
+        {
+            // The result on hand belongs to the previous query; keep the list empty until the new one lands.
+            return [];
+        }
+
+        return PaletteSources.History(historyResult, limit);
     }
 
     private IReadOnlyList<PaletteItem> BuildSymbols(int limit)
@@ -256,6 +279,10 @@ internal sealed partial class PaletteViewModel
                 isLoadingSnapshot = false;
                 ScheduleContentSearch();
                 break;
+            case PaletteSource.History:
+                isLoadingSnapshot = false;
+                ScheduleHistorySearch();
+                break;
             default:
                 isLoadingSnapshot = false;
                 Rebuild();
@@ -382,6 +409,73 @@ internal sealed partial class PaletteViewModel
             if (current)
             {
                 contentCts = null;
+                IsSearching = false;
+            }
+
+            cts.Dispose();
+            if (completed && current)
+            {
+                Rebuild();
+            }
+        }
+    }
+
+    /// <summary>Starts the debounced history search for the current query, cancelling the previous one.</summary>
+    private void ScheduleHistorySearch()
+    {
+        Cancel(ref historyCts);
+        if (effectiveQuery.Length == 0)
+        {
+            historyResult = new SessionSearchResult(Results: []);
+            historyQuery = string.Empty;
+            historyProblem = string.Empty;
+            IsSearching = false;
+            Rebuild();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        historyCts = cts;
+        IsSearching = true;
+        Rebuild();
+        _ = RunHistorySearchAsync(effectiveQuery, PaletteQuery.ClampLimit(preferences.PalettePerSourceLimit), cts);
+    }
+
+    private async Task RunHistorySearchAsync(string query, int limit, CancellationTokenSource cts)
+    {
+        var completed = false;
+        try
+        {
+            await Task.Delay(ContentDebounceMilliseconds, cts.Token).ConfigureAwait(true);
+            var result = await host.SearchHistoryAsync(query, limit, cts.Token).ConfigureAwait(true);
+            if (!cts.IsCancellationRequested)
+            {
+                historyResult = result;
+                historyQuery = query;
+                historyProblem = string.Empty;
+                completed = true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            LogUnexpected("history search", exception);
+            if (!cts.IsCancellationRequested)
+            {
+                historyResult = new SessionSearchResult(Results: []);
+                historyQuery = query;
+                historyProblem = PaletteStrings.PaletteNoticeHistoryFailed(exception.Message);
+                completed = true;
+            }
+        }
+        finally
+        {
+            var current = ReferenceEquals(historyCts, cts);
+            if (current)
+            {
+                historyCts = null;
                 IsSearching = false;
             }
 

@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Worker.Contracts;
 
 namespace Forge.WorkerHost;

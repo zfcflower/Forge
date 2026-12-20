@@ -10,12 +10,13 @@ copied verbatim, no upstream project is referenced, and no NuGet package was add
   (`AcpJsonRpcTransport`: request correlation with a timeout that cancels the request on the wire, one serialized write path,
   a single read loop handing notifications and server requests to the client), the client/process split (`AcpClient`,
   `AcpProcess`: protocol on stdout, a bounded stderr tail, the process tree killed on disposal), the
-  `$/cancel_request`/`session/cancel` handling and the `AcpSessionConfig` reading of `configOptions`. The code was rewritten
+  `$/cancel_request`/`session/cancel` handling, the `AcpSessionConfig` reading of `configOptions` and the shapes of
+  `AcpAuth`'s `authMethods` entries (`agent`, `terminal`, `env_var`, `_meta.terminal-auth`). The code was rewritten
   against Forge's own logging and `Forge.Abstractions` contracts; the byte-oriented line pump with the 32 MiB cap, the segment
   mapper (`Segments/AcpSegmentMapper.cs`), the resume/load/new fallback, the permission mapping and the registry document
   reader are Forge's.
 - What was **not** taken: the agent server (`AcpAgentServer`, `AcpAgentBase`), the installer/sandbox layer, the registry
-  catalogue and icon handling, the generated DTO surface, the MCP/auth/elicitation/provider and quota extensions, the
+  catalogue and icon handling, the generated DTO surface, the MCP/elicitation/provider and quota extensions, the
   native-CLI (Claude Agent SDK stream-json) provider and its hooks/MCP/session chains, and the CodeAlta plugin that turns an
   ACP agent into a provider.
 - Copyright notice:

@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Globalization;
 using System.Text;
-using Forge.Abstractions.Logging;
 
 namespace Forge.Abstractions;
 
@@ -17,6 +16,9 @@ public static class OutputSpill
     public const string SavedMarker = "full output saved to ";
     public const string SaveFailedMarker = "full output could not be saved: ";
 
+    /// <summary>Threshold above which <see cref="Preview"/> encodes only head/tail windows instead of the full text.</summary>
+    private const int WindowedPreviewMinBytes = 64 * 1024;
+
     /// <summary>
     /// Saves <paramref name="text"/> when it exceeds <paramref name="budget"/> in UTF-8 bytes or lines and returns the
     /// bounded head+tail view with the cut note; a text within the budget is returned unchanged. The byte and line limits
@@ -27,21 +29,27 @@ public static class OutputSpill
         string text,
         OutputBudget budget,
         IToolOutputStore? outputs,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<Exception>? onSaveFailure = null)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (!budget.Spills || !OutputText.Exceeds(text, budget.InlineBytes, budget.MaxLines))
+        if (!budget.Spills || text.Length == 0)
         {
             return text;
         }
 
         var totalBytes = OutputText.ByteCount(text);
-        var totalLines = OutputText.LineCount(text);
+        if (totalBytes <= budget.InlineBytes && (budget.MaxLines <= 0 || !OutputText.ExceedsLines(text.AsSpan(), budget.MaxLines)))
+        {
+            return text;
+        }
+
         var buffer = ArrayPool<byte>.Shared.Rent(totalBytes);
         try
         {
             var written = Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
-            var saved = await SaveAsync(outputs, buffer.AsMemory(0, written), ct).ConfigureAwait(false);
+            var totalLines = written == 0 ? 0 : buffer.AsSpan(0, written - 1).Count((byte)'\n') + 1;
+            var saved = await SaveAsync(outputs, buffer.AsMemory(0, written), onSaveFailure, ct).ConfigureAwait(false);
             return BuildPreview(buffer.AsSpan(0, written), budget.InlineBytes, budget.MaxLines, totalLines, saved);
         }
         finally
@@ -62,18 +70,29 @@ public static class OutputSpill
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(saved);
-        if (maxBytes <= 0 || !OutputText.Exceeds(text, maxBytes, maxLines))
+        if (maxBytes <= 0 || text.Length == 0)
         {
             return text;
         }
 
         var totalBytes = OutputText.ByteCount(text);
-        var totalLines = countLines ? OutputText.LineCount(text) : -1;
+        if (totalBytes <= maxBytes && (maxLines <= 0 || !OutputText.ExceedsLines(text.AsSpan(), maxLines)))
+        {
+            return text;
+        }
+
+        if (totalBytes > Math.Max(maxBytes * 2, WindowedPreviewMinBytes))
+        {
+            return BuildWindowedPreview(text, totalBytes, maxBytes, maxLines, countLines ? OutputText.LineCount(text) : -1, saved);
+        }
+
         var buffer = ArrayPool<byte>.Shared.Rent(totalBytes);
         try
         {
             var written = Encoding.UTF8.GetBytes(text.AsSpan(), buffer);
-            return BuildPreview(buffer.AsSpan(0, written), maxBytes, maxLines, totalLines, saved);
+            var span = buffer.AsSpan(0, written);
+            var totalLines = countLines ? (written == 0 ? 0 : span[..^1].Count((byte)'\n') + 1) : -1;
+            return BuildPreview(span, maxBytes, maxLines, totalLines, saved);
         }
         finally
         {
@@ -81,7 +100,60 @@ public static class OutputSpill
         }
     }
 
-    private static async Task<string> SaveAsync(IToolOutputStore? outputs, ReadOnlyMemory<byte> bytes, CancellationToken ct)
+    private static string BuildWindowedPreview(string text, int totalBytes, int maxBytes, int maxLines, int totalLines, string saved)
+    {
+        var headBudget = (maxBytes + 1) / 2;
+        var tailBudget = maxBytes / 2;
+        var headWindowLimit = headBudget + 8;
+        var tailWindowLimit = tailBudget + 8;
+
+        var span = text.AsSpan();
+        var headChars = OutputText.PrefixWithinBytes(span, headWindowLimit, out var headWindowBytes);
+        var tailCharStart = OutputText.SuffixStartWithinBytes(span, tailWindowLimit, out var tailWindowBytes);
+
+        var headBuffer = ArrayPool<byte>.Shared.Rent(headWindowBytes);
+        var tailBuffer = ArrayPool<byte>.Shared.Rent(tailWindowBytes);
+        try
+        {
+            var headWritten = Encoding.UTF8.GetBytes(span[..headChars], headBuffer);
+            var tailWritten = Encoding.UTF8.GetBytes(span[tailCharStart..], tailBuffer);
+            var headWindow = headBuffer.AsSpan(0, headWritten);
+            var tailWindow = tailBuffer.AsSpan(0, tailWritten);
+
+            var headSize = headBudget;
+            if (tailBudget > 0 && headSize < headWindow.Length)
+            {
+                var lineBreak = headWindow[headSize] == (byte)'\n'
+                    ? 1
+                    : headWindow[headSize] == (byte)'\r' && headSize + 1 < headWindow.Length && headWindow[headSize + 1] == (byte)'\n' ? 2 : 0;
+                if (lineBreak > 0 && tailBudget >= lineBreak)
+                {
+                    headSize += lineBreak;
+                    tailBudget -= lineBreak;
+                }
+            }
+
+            var start = StartEnd(headWindow, headSize, (maxLines + 1) / 2, whole: false);
+            var localTailStart = Math.Max(0, tailWindow.Length - tailBudget);
+            var localFrom = EndStart(tailWindow, localTailStart, maxLines / 2);
+            var endCutsLine = localFrom < tailWindow.Length && localFrom > 0 && tailWindow[localFrom - 1] != (byte)'\n';
+            var keptTailBytes = tailWindow.Length - localFrom;
+            var cut = Math.Max(0, totalBytes - start - keptTailBytes);
+
+            return FormatPreview(headWindow[..start], tailWindow[localFrom..], endCutsLine, cut, totalLines, saved);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(headBuffer);
+            ArrayPool<byte>.Shared.Return(tailBuffer);
+        }
+    }
+
+    private static async Task<string> SaveAsync(
+        IToolOutputStore? outputs,
+        ReadOnlyMemory<byte> bytes,
+        Action<Exception>? onSaveFailure,
+        CancellationToken ct)
     {
         if (outputs is null)
         {
@@ -96,7 +168,7 @@ public static class OutputSpill
         catch (Exception exception) when (exception is not OutOfMemoryException
             && !(exception is OperationCanceledException && ct.IsCancellationRequested))
         {
-            ForgeLog.Warn("tool-output", $"the full output could not be saved: {exception.Message}", exception);
+            onSaveFailure?.Invoke(exception);
             return SaveFailedMarker + Describe(exception);
         }
     }
@@ -104,22 +176,35 @@ public static class OutputSpill
     private static string Describe(Exception exception)
     {
         var message = exception.Message;
-        var newline = message.IndexOfAny(['\r', '\n']);
+        var newline = message.AsSpan().IndexOfAny('\r', '\n');
         return newline < 0 ? message : message[..newline];
     }
 
     private static string BuildPreview(ReadOnlySpan<byte> bytes, int maxBytes, int maxLines, int totalLines, string saved)
     {
         var ends = KeepEnds(bytes, maxBytes, maxLines);
-        var head = TrimOneTrailingNewline(Encoding.UTF8.GetString(bytes[..ends.Start]));
-        var tail = TrimOneTrailingNewline(Encoding.UTF8.GetString(bytes[ends.End..]));
-        var builder = new StringBuilder(head.Length + tail.Length + 128);
+        return FormatPreview(bytes[..ends.Start], bytes[ends.End..], ends.EndCutsLine, ends.Cut, totalLines, saved);
+    }
+
+    private static string FormatPreview(
+        ReadOnlySpan<byte> startBytes,
+        ReadOnlySpan<byte> endBytes,
+        bool endCutsLine,
+        int cut,
+        int totalLines,
+        string saved)
+    {
+        var trimmedHead = TrimOneTrailingNewline(startBytes);
+        var trimmedTail = TrimOneTrailingNewline(endBytes);
+        var head = trimmedHead.IsEmpty ? string.Empty : Encoding.UTF8.GetString(trimmedHead);
+        var tail = trimmedTail.IsEmpty ? string.Empty : Encoding.UTF8.GetString(trimmedTail);
+        var builder = new StringBuilder(head.Length + tail.Length + saved.Length + 64);
         if (head.Length > 0)
         {
             builder.Append(head).Append("\n\n");
         }
 
-        builder.Append(CutNote(bytes, ends, totalLines, saved));
+        AppendCutNote(builder, startBytes, endBytes, endCutsLine, cut, totalLines, saved);
         if (tail.Length > 0)
         {
             builder.Append("\n\n").Append(tail);
@@ -128,14 +213,14 @@ public static class OutputSpill
         return builder.ToString();
     }
 
-    private static string TrimOneTrailingNewline(string text)
+    private static ReadOnlySpan<byte> TrimOneTrailingNewline(ReadOnlySpan<byte> bytes)
     {
-        if (text.EndsWith('\n'))
+        if (!bytes.IsEmpty && bytes[^1] == (byte)'\n')
         {
-            return text.Length >= 2 && text[^2] == '\r' ? text[..^2] : text[..^1];
+            return bytes.Length >= 2 && bytes[^2] == (byte)'\r' ? bytes[..^2] : bytes[..^1];
         }
 
-        return text;
+        return bytes;
     }
 
     private readonly record struct Ends(int Start, int End, bool EndCutsLine, int Cut);
@@ -193,13 +278,13 @@ public static class OutputSpill
                     return bound;
                 }
 
-                var lineEnd = bound > 0 ? bytes[..bound].LastIndexOf((byte)'\n') + 1 : 0;
+                var lineEnd = bytes[..bound].LastIndexOf((byte)'\n') + 1;
                 if (lineEnd > bound / 2)
                 {
                     return lineEnd;
                 }
 
-                if (bound > 0 && bound < bytes.Length && bytes[bound - 1] == (byte)'\r' && bytes[bound] == (byte)'\n')
+                if (bound < bytes.Length && bytes[bound - 1] == (byte)'\r' && bytes[bound] == (byte)'\n')
                 {
                     return bound - 1;
                 }
@@ -285,48 +370,72 @@ public static class OutputSpill
         return null;
     }
 
-    private static string CutNote(ReadOnlySpan<byte> bytes, Ends ends, int totalLines, string saved)
+    private static void AppendCutNote(
+        StringBuilder builder,
+        ReadOnlySpan<byte> start,
+        ReadOnlySpan<byte> end,
+        bool endCutsLine,
+        int cut,
+        int totalLines,
+        string saved)
     {
-        var size = FormatSize(ends.Cut);
         if (totalLines < 0)
         {
-            return "[" + size + " cut; " + saved + "]";
+            builder.Append('[');
+            AppendSize(builder, cut);
+            builder.Append(" cut; ").Append(saved).Append(']');
+            return;
         }
 
-        var start = bytes[..ends.Start];
-        var end = bytes[ends.End..];
-        var first = NewlinesIn(start) + 1;
-        var endLines = NewlinesIn(end) + (end.Length > 0 && end[^1] != (byte)'\n' ? 1 : 0);
-        var last = totalLines - endLines + (ends.EndCutsLine ? 1 : 0);
-        var partly = (start.Length > 0 && start[^1] != (byte)'\n') || ends.EndCutsLine;
-        var range = first == last
-            ? "line " + first.ToString(CultureInfo.InvariantCulture)
-            : "lines " + first.ToString(CultureInfo.InvariantCulture) + "-" + last.ToString(CultureInfo.InvariantCulture);
-        return "[" + (partly ? "part of " : string.Empty) + range + " of "
-            + totalLines.ToString(CultureInfo.InvariantCulture) + " cut (" + size + "); " + saved + "]";
-    }
+        var first = start.Count((byte)'\n') + 1;
+        var endLines = end.Count((byte)'\n') + (end.Length > 0 && end[^1] != (byte)'\n' ? 1 : 0);
+        var last = totalLines - endLines + (endCutsLine ? 1 : 0);
+        var partly = (start.Length > 0 && start[^1] != (byte)'\n') || endCutsLine;
 
-    private static int NewlinesIn(ReadOnlySpan<byte> bytes)
-    {
-        var count = 0;
-        for (var index = bytes.IndexOf((byte)'\n'); index >= 0; index = bytes[(index + 1)..].IndexOf((byte)'\n') is var next and >= 0 ? index + 1 + next : -1)
+        builder.Append('[');
+        if (partly)
         {
-            count++;
+            builder.Append("part of ");
         }
 
-        return count;
+        if (first == last)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"line {first}");
+        }
+        else
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"lines {first}-{last}");
+        }
+
+        builder.Append(CultureInfo.InvariantCulture, $" of {totalLines} cut (");
+        AppendSize(builder, cut);
+        builder.Append("); ").Append(saved).Append(']');
     }
 
-    private static string FormatSize(int bytes)
+    private static void AppendSize(StringBuilder builder, int bytes)
     {
         var kb = bytes / 1024.0;
         if (kb < 1)
         {
-            return bytes == 1 ? "1 byte" : bytes.ToString(CultureInfo.InvariantCulture) + " bytes";
+            if (bytes == 1)
+            {
+                builder.Append("1 byte");
+            }
+            else
+            {
+                builder.Append(CultureInfo.InvariantCulture, $"{bytes} bytes");
+            }
+
+            return;
         }
 
-        return kb > 1024
-            ? (kb / 1024).ToString("0.0", CultureInfo.InvariantCulture) + " MB"
-            : Math.Floor(kb + 0.5).ToString("0", CultureInfo.InvariantCulture) + " KB";
+        if (kb > 1024)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"{kb / 1024:0.0} MB");
+        }
+        else
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"{Math.Floor(kb + 0.5):0} KB");
+        }
     }
 }

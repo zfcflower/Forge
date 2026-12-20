@@ -11,11 +11,13 @@ namespace Forge.Abstractions;
 /// </summary>
 public static class WorkspaceLayout
 {
+    private const string ContextFolderName = "context";
+
     /// <summary>The configuration directory (tracked by git).</summary>
     public const string ForgeDirectory = ".forge";
 
     /// <summary>Where deliverables go; ignored by git through its own <c>.gitignore</c>.</summary>
-    public const string ContextDirectory = ForgeDirectory + "/context";
+    public const string ContextDirectory = ForgeDirectory + "/" + ContextFolderName;
 
     /// <summary>Written deliverables: reports, reviews, long notes.</summary>
     public const string ReportsFolder = "reports";
@@ -44,7 +46,7 @@ public static class WorkspaceLayout
 
     /// <summary>The context folder's path below a workspace, in the segments the file system wants.</summary>
     public static string ContextPath(string workspaceRoot) =>
-        Path.Combine(workspaceRoot, ForgeDirectory, "context");
+        Path.Combine(workspaceRoot, ForgeDirectory, ContextFolderName);
 
     /// <summary>
     /// One session's own temporary folder: <c>&lt;workspace&gt;/.forge/context/_work/&lt;sessionId&gt;</c>. It is the workspace's
@@ -53,7 +55,7 @@ public static class WorkspaceLayout
     /// context folder's seeded <c>.gitignore</c> already covers it.
     /// </summary>
     public static string SessionScratchPath(string workspaceRoot, string sessionId) =>
-        Path.Combine(workspaceRoot, ForgeDirectory, "context", ScratchFolder, sessionId);
+        Path.Combine(workspaceRoot, ForgeDirectory, ContextFolderName, ScratchFolder, sessionId);
 
     /// <summary>
     /// The path the prompt shows for one subfolder (<c>.forge/context/reports</c>): always <c>/</c>-separated, because it is

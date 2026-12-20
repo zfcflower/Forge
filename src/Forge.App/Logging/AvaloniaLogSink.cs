@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Avalonia.Logging;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Microsoft.Extensions.Logging;
 
 namespace Forge.App.Logging;

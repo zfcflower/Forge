@@ -1,4 +1,4 @@
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Approval;
 using Forge.Worker.Contracts;
 

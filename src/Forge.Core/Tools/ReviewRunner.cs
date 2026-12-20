@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Core.Agents;
 
 namespace Forge.Core.Tools;
@@ -286,7 +286,7 @@ public sealed class ReviewRunner
         }
 
         builder.Append(". It runs in the background, so there is no verdict yet: its verdict, findings and guide arrive later as a ")
-            .Append("`<background-result kind=\"subagent\">` message in this conversation, and you can keep working meanwhile (subagent {\"action\":\"stop\",\"agentId\":\"")
+            .Append("`<background-result kind=\"subagent\">` message in this conversation. Advance other work of the task while it reads; when nothing else is left, end your turn instead of waiting - the report starts your next turn (subagent {\"action\":\"stop\",\"agentId\":\"")
             .Append(started.AgentId).Append("\"} ends it).");
         if (step is not null)
         {

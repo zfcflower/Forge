@@ -49,6 +49,9 @@ public sealed class WebFetchTool : ITool
     private const string Description =
         "Fetch an http(s) URL as readable text (HTML -> Markdown-like text; JSON/plain text as-is). Refuses binary content and loopback/private networks by default (unless enabled in Web tools settings). Large pages may be saved to a retained file and returned as a bounded preview.";
 
+    /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+    private static readonly ToolArguments DeclaredArguments = ToolArguments.FromSchema(SchemaJson);
+
     private readonly HttpClient http;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> resolve;
     private readonly WebFetchOptions options;
@@ -79,6 +82,16 @@ public sealed class WebFetchTool : ITool
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return Error("the arguments must be a JSON object.");
+            }
+
+            if (DeclaredArguments.UnknownProperty(doc.RootElement) is { } unknown)
+            {
+                return Error(unknown);
+            }
+
             urlText = doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
             if (doc.RootElement.TryGetProperty("maxBytes", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var mc))
             {

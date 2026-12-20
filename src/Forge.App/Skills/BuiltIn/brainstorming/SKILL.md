@@ -47,7 +47,7 @@ For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per in
 - Separate rounds: **product round first**, then **design round** — never mix "what should it do" with "which class owns it" in one call.
 - Batch related questions (1–4 per call); recommend the first option.
 - Already-stated requirements, edge cases, or design choices are pre-approved: record them in the task spec without re-asking. If the request settles both product and design, write the task spec and ask nothing.
-- If a question is skipped, decide and record it under `## Unconfirmed assumptions` with what would settle it. If dismissed, proceed on best judgment and state assumed choices.
+- If the questions are dismissed, proceed on best judgment and state assumed choices.
 
 ## Task spec (`.forge/context/_work/TASK-<slug>.md`)
 

@@ -444,9 +444,16 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             ChatRequest request,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
         {
-            onRequest(request);
+            if (!IsTitleRequest(request))
+            {
+                onRequest(request);
+            }
+
             await Task.CompletedTask;
             yield return new MessageCompleted(ChatMessage.Assistant("ok"), new TokenUsage(0, 0), StopReason.EndTurn);
         }
+
+        private static bool IsTitleRequest(ChatRequest request) =>
+            request.SystemPrompt.Contains("You name conversations", StringComparison.Ordinal);
     }
 }

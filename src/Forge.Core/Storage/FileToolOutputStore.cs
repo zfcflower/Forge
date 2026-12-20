@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Core.Storage;
 

@@ -1,3 +1,5 @@
+using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Xunit;
 using Forge.Abstractions;
@@ -180,24 +182,120 @@ public sealed class AcpCoreTests
         Assert.Equal("high", AcpThinking.ValueOf(ThinkingEffort.High));
     }
 
-    // only the Claude Code adapter is told about the data directory (CLAUDE_CONFIG_DIR)
-    [Fact]
-    public void The_data_directory_is_injected_as_claude_config_dir_only_for_claude_acp()
+    [Theory]
+    [InlineData("claude-acp", "CLAUDE_CONFIG_DIR")]
+    [InlineData("CLAUDE-ACP", "CLAUDE_CONFIG_DIR")]
+    [InlineData("codex-acp", "CODEX_HOME")]
+    [InlineData("gemini", "GEMINI_CLI_HOME")]
+    [InlineData("github-copilot-cli", "COPILOT_HOME")]
+    [InlineData("cursor", "CURSOR_CONFIG_DIR")]
+    public void A_known_agent_receives_its_config_directory_variable(string agentId, string variable)
     {
-        var claude = new AcpSessionOptions
+        var options = new AcpSessionOptions
+        {
+            Command = "unrelated-agent",
+            SessionId = "s1",
+            ProviderId = "p1",
+            WorkingDirectory = "/workspace",
+            DataDirectory = "/data/isolated",
+            AgentId = agentId,
+        };
+
+        var environment = AcpChannel.ChildEnvironment(options);
+
+        var pair = Assert.Single(environment);
+        Assert.Equal(variable, pair.Key);
+        Assert.Equal("/data/isolated", pair.Value);
+    }
+
+    [Theory]
+    [InlineData("/opt/agents/claude-agent-acp", "CLAUDE_CONFIG_DIR")]
+    [InlineData("/opt/agents/codex-acp.exe", "CODEX_HOME")]
+    [InlineData("/opt/agents/gemini", "GEMINI_CLI_HOME")]
+    [InlineData("/opt/agents/copilot.cmd", "COPILOT_HOME")]
+    [InlineData("/opt/agents/cursor-agent", "CURSOR_CONFIG_DIR")]
+    public void A_known_executable_basename_isolates_the_data_directory_when_the_agent_id_is_absent(string command, string variable)
+    {
+        var options = new AcpSessionOptions
+        {
+            Command = command,
+            SessionId = "s1",
+            ProviderId = "p1",
+            WorkingDirectory = "/workspace",
+            DataDirectory = "/data/isolated",
+        };
+
+        var environment = AcpChannel.ChildEnvironment(options);
+
+        var pair = Assert.Single(environment);
+        Assert.Equal(variable, pair.Key);
+        Assert.Equal("/data/isolated", pair.Value);
+    }
+
+    [Fact]
+    public void An_unknown_agent_gets_the_xdg_directories_under_its_data_directory()
+    {
+        var dataDirectory = Path.Combine("data", "isolated");
+        var options = new AcpSessionOptions
+        {
+            Command = "/opt/agents/goose",
+            SessionId = "s1",
+            ProviderId = "p1",
+            WorkingDirectory = "/workspace",
+            DataDirectory = dataDirectory,
+            AgentId = "goose",
+        };
+
+        var environment = AcpChannel.ChildEnvironment(options);
+
+        Assert.Equal(4, environment.Count);
+        Assert.Equal(Path.Combine(dataDirectory, "config"), environment["XDG_CONFIG_HOME"]);
+        Assert.Equal(Path.Combine(dataDirectory, "data"), environment["XDG_DATA_HOME"]);
+        Assert.Equal(Path.Combine(dataDirectory, "cache"), environment["XDG_CACHE_HOME"]);
+        Assert.Equal(Path.Combine(dataDirectory, "state"), environment["XDG_STATE_HOME"]);
+    }
+
+    [Fact]
+    public void An_explicit_agent_id_takes_precedence_over_the_executable_basename()
+    {
+        var options = new AcpSessionOptions
+        {
+            Command = "/opt/agents/claude-agent-acp",
+            SessionId = "s1",
+            ProviderId = "p1",
+            WorkingDirectory = "/workspace",
+            DataDirectory = Path.Combine("data", "isolated"),
+            AgentId = "goose",
+        };
+
+        var environment = AcpChannel.ChildEnvironment(options);
+
+        Assert.False(environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+        Assert.Equal(Path.Combine("data", "isolated", "config"), environment["XDG_CONFIG_HOME"]);
+    }
+
+    [Fact]
+    public void An_explicit_environment_is_kept_and_the_data_directory_variable_wins_as_before()
+    {
+        var options = new AcpSessionOptions
         {
             Command = "claude-agent-acp",
             SessionId = "s1",
             ProviderId = "p1",
             WorkingDirectory = "/workspace",
-            DataDirectory = "/data/claude-two",
+            DataDirectory = "/data/isolated",
             AgentId = AcpAgentIds.ClaudeCode,
+            Environment = new Dictionary<string, string?> { ["FOO"] = "bar", ["CLAUDE_CONFIG_DIR"] = "/explicit" },
         };
-        var other = claude with { AgentId = "gemini", ProviderId = "p2" };
 
-        Assert.Equal("/data/claude-two", AcpChannel.ChildEnvironment(claude)["CLAUDE_CONFIG_DIR"]);
-        Assert.False(AcpChannel.ChildEnvironment(other).ContainsKey("CLAUDE_CONFIG_DIR"));
-        Assert.False(AcpChannel.ChildEnvironment(claude with { DataDirectory = null }).ContainsKey("CLAUDE_CONFIG_DIR"));
+        var injected = AcpChannel.ChildEnvironment(options);
+        Assert.Equal("bar", injected["FOO"]);
+        Assert.Equal("/data/isolated", injected["CLAUDE_CONFIG_DIR"]);
+
+        var absent = AcpChannel.ChildEnvironment(options with { DataDirectory = null });
+        Assert.Equal(2, absent.Count);
+        Assert.Equal("bar", absent["FOO"]);
+        Assert.Equal("/explicit", absent["CLAUDE_CONFIG_DIR"]);
     }
 
     // an older local claude named through CLAUDE_CODE_EXECUTABLE is refused with its version and the requirement
@@ -211,9 +309,112 @@ public sealed class AcpCoreTests
         Assert.Equal(new Version(2, 1, 327), AcpProbe.MinimumClaudeCodeVersion);
     }
 
-    // the registry document is read tolerantly; a platform without a target is kept as installable nowhere
+    private const string ValidSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    private static readonly string OfficialBinaryMap = """
+        {"agents":[
+          {"id":"claude-acp","name":"Claude Agent","description":"d","version":"0.118.1","icon":"https://x/claude.svg",
+           "distribution":{
+             "binary":{
+               "windows-x86_64":{"archive":"https://x/claude-windows-x86_64.zip","sha256":"__SHA__","cmd":"./bin/claude.exe","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "windows-aarch64":{"archive":"https://x/claude-windows-aarch64.zip","sha256":"__SHA__","cmd":"./bin/claude.exe","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "linux-x86_64":{"archive":"https://x/claude-linux-x86_64.tar.gz","sha256":"__SHA__","cmd":"./bin/claude","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "linux-aarch64":{"archive":"https://x/claude-linux-aarch64.tar.gz","sha256":"__SHA__","cmd":"./bin/claude","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "linux-x86_64-musl":{"archive":"https://x/claude-linux-x86_64-musl.tar.gz","sha256":"__SHA__","cmd":"./bin/claude","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "linux-aarch64-musl":{"archive":"https://x/claude-linux-aarch64-musl.tar.gz","sha256":"__SHA__","cmd":"./bin/claude","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "darwin-x86_64":{"archive":"https://x/claude-darwin-x86_64.zip","sha256":"__SHA__","cmd":"./bin/claude","args":["--acp"],"env":{"CLAUDE_X":"1"}},
+               "darwin-aarch64":{"archive":"https://x/claude-darwin-aarch64.zip","sha256":"__SHA__","cmd":"./bin/claude","args":["--acp"],"env":{"CLAUDE_X":"1"}}
+             },
+             "npx":{"package":"@agentclientprotocol/claude-agent-acp@0.118.1"}
+           }},
+          {"id":"only-linux","name":"Only Linux","description":"d","version":"1.0","icon":null,
+           "distribution":{"binary":{"linux-x86_64":{"archive":"https://x/only-linux","sha256":"__SHA__","cmd":"./only-linux"}}}}
+        ]}
+        """.Replace("__SHA__", ValidSha, StringComparison.Ordinal);
+
+    // the official binary map keys are the registry target ids and each target carries archive/cmd/args/env
+    [Theory]
+    [InlineData("windows-x86_64", "https://x/claude-windows-x86_64.zip", "./bin/claude.exe")]
+    [InlineData("windows-aarch64", "https://x/claude-windows-aarch64.zip", "./bin/claude.exe")]
+    [InlineData("linux-x86_64", "https://x/claude-linux-x86_64.tar.gz", "./bin/claude")]
+    [InlineData("linux-aarch64", "https://x/claude-linux-aarch64.tar.gz", "./bin/claude")]
+    [InlineData("linux-x86_64-musl", "https://x/claude-linux-x86_64-musl.tar.gz", "./bin/claude")]
+    [InlineData("linux-aarch64-musl", "https://x/claude-linux-aarch64-musl.tar.gz", "./bin/claude")]
+    [InlineData("darwin-x86_64", "https://x/claude-darwin-x86_64.zip", "./bin/claude")]
+    [InlineData("darwin-aarch64", "https://x/claude-darwin-aarch64.zip", "./bin/claude")]
+    public void The_official_binary_map_selects_the_target_for_the_platform(string platform, string archive, string command)
+    {
+        var entries = AcpRegistryDocument.Parse(OfficialBinaryMap, platform).ToDictionary(entry => entry.Id);
+        var distribution = entries["claude-acp"].Distribution;
+        var binary = Assert.IsType<AcpBinaryTarget>(distribution.Binary);
+
+        Assert.Equal(AcpInstallKind.Binary, distribution.Kind);
+        Assert.Equal(platform, binary.Platform);
+        Assert.Equal(archive, binary.Url);
+        Assert.Equal(command, binary.Command);
+        Assert.Equal(ValidSha, binary.Sha256);
+        Assert.True(binary.IsVerified);
+        Assert.Equal(["--acp"], binary.Arguments);
+        Assert.Equal("1", binary.Environment["CLAUDE_X"]);
+    }
+
+    // npx and uvx keep the package before their extra arguments, and preserve declared env
     [Fact]
-    public void The_registry_document_parses_binary_npx_and_a_missing_platform()
+    public void The_registry_document_keeps_runner_packages_in_order_with_arguments_and_environment()
+    {
+        const string json = """
+            {"agents":[
+              {"id":"gemini","version":"1","distribution":{"npx":{"package":"@google/gemini-cli@1","args":["--acp"],"env":{"GEMINI_SANDBOX":"false"}}}},
+              {"id":"fast-agent","version":"1","distribution":{"uvx":{"package":"fast-agent-acp==1","args":["-x"],"env":{"FAST_AGENT_MODEL":"codexplan"}}}},
+              {"id":"codex-acp","version":"1","distribution":{"npx":{"package":"@agentclientprotocol/codex-acp@1"}}}
+            ]}
+            """;
+
+        var entries = AcpRegistryDocument.Parse(json, "linux-x86_64").ToDictionary(entry => entry.Id);
+
+        var gemini = entries["gemini"].Distribution;
+        Assert.Equal(AcpInstallKind.Npx, gemini.Kind);
+        Assert.Null(gemini.Binary);
+        var npx = Assert.IsType<AcpRunnerTarget>(gemini.Runner);
+        Assert.Equal(AcpInstallKind.Npx, npx.Kind);
+        Assert.Equal("npx", npx.Command);
+        Assert.Equal(["--yes", "@google/gemini-cli@1", "--acp"], npx.Arguments);
+        var geminiEnv = Assert.Single(npx.Environment);
+        Assert.Equal("GEMINI_SANDBOX", geminiEnv.Key);
+        Assert.Equal("false", geminiEnv.Value);
+
+        var fastAgent = entries["fast-agent"].Distribution;
+        Assert.Equal(AcpInstallKind.Uvx, fastAgent.Kind);
+        var uvx = Assert.IsType<AcpRunnerTarget>(fastAgent.Runner);
+        Assert.Equal(AcpInstallKind.Uvx, uvx.Kind);
+        Assert.Equal("uvx", uvx.Command);
+        Assert.Equal(["fast-agent-acp==1", "-x"], uvx.Arguments);
+        var uvxEnv = Assert.Single(uvx.Environment);
+        Assert.Equal("FAST_AGENT_MODEL", uvxEnv.Key);
+        Assert.Equal("codexplan", uvxEnv.Value);
+
+        var codex = Assert.IsType<AcpRunnerTarget>(entries["codex-acp"].Distribution.Runner);
+        Assert.Equal(["--yes", "@agentclientprotocol/codex-acp@1"], codex.Arguments);
+        Assert.Empty(codex.Environment);
+    }
+
+    [Fact]
+    public void An_entry_without_a_target_for_this_platform_is_kept_as_none()
+    {
+        var entries = AcpRegistryDocument.Parse(OfficialBinaryMap, "darwin-aarch64").ToDictionary(entry => entry.Id);
+        var missing = entries["only-linux"].Distribution;
+
+        Assert.Null(missing.Binary);
+        Assert.Null(missing.Runner);
+        Assert.Equal(AcpInstallKind.None, missing.Kind);
+
+        var linux = AcpRegistryDocument.Parse(OfficialBinaryMap, "linux-x86_64").Single(entry => entry.Id == "only-linux");
+        Assert.Equal("https://x/only-linux", Assert.IsType<AcpBinaryTarget>(linux.Distribution.Binary).Url);
+    }
+
+    // the legacy url/downloadUrl shape remains tolerated; a short SHA-256 is parsed but not verified
+    [Fact]
+    public void The_registry_document_tolerantly_parses_legacy_binary_and_runner_shapes()
     {
         const string json = """
             {"agents":[
@@ -227,13 +428,133 @@ public sealed class AcpCoreTests
         var linux = AcpRegistryDocument.Parse(json, "linux-x64").ToDictionary(entry => entry.Id);
         var windows = AcpRegistryDocument.Parse(json, "windows-x64").ToDictionary(entry => entry.Id);
 
+        var gemini = Assert.IsType<AcpBinaryTarget>(linux["gemini"].Distribution.Binary);
         Assert.Equal(AcpInstallKind.Binary, linux["gemini"].Distribution.Kind);
-        Assert.Equal("abcdef", linux["gemini"].Distribution.Target!.Sha256);
-        Assert.Equal(["--acp"], linux["gemini"].Distribution.Target!.Arguments);
-        Assert.Equal(AcpInstallKind.Npx, linux["copilot"].Distribution.Kind);
-        Assert.Equal("npx", linux["copilot"].Distribution.Command);
-        Assert.Contains("@x/copilot", linux["copilot"].Distribution.Arguments);
+        Assert.Equal("https://x/g.zip", gemini.Url);
+        Assert.Equal("abcdef", gemini.Sha256);
+        Assert.False(gemini.IsVerified);
+        Assert.Equal(["--acp"], gemini.Arguments);
+
+        var copilot = Assert.IsType<AcpRunnerTarget>(linux["copilot"].Distribution.Runner);
+        Assert.Equal(AcpInstallKind.Npx, copilot.Kind);
+        Assert.Equal("npx", copilot.Command);
+        Assert.Equal(["--yes", "@x/copilot"], copilot.Arguments);
+
+        Assert.Null(linux["claude-acp"].Distribution.Binary);
         Assert.Equal(AcpInstallKind.None, linux["claude-acp"].Distribution.Kind);
         Assert.Equal(AcpInstallKind.Binary, windows["claude-acp"].Distribution.Kind);
+        Assert.Equal("claude-agent-acp", Assert.IsType<AcpBinaryTarget>(windows["claude-acp"].Distribution.Binary).Command);
+    }
+
+    [Theory]
+    [InlineData(true, false, Architecture.X64, "win-x64", "windows-x86_64")]
+    [InlineData(true, false, Architecture.Arm64, "win-arm64", "windows-aarch64")]
+    [InlineData(false, true, Architecture.X64, "osx-x64", "darwin-x86_64")]
+    [InlineData(false, true, Architecture.Arm64, "osx-arm64", "darwin-aarch64")]
+    [InlineData(false, false, Architecture.X64, "linux-x64", "linux-x86_64")]
+    [InlineData(false, false, Architecture.Arm64, "linux-arm64", "linux-aarch64")]
+    [InlineData(false, false, Architecture.X64, "linux-musl-x64", "linux-x86_64-musl")]
+    [InlineData(false, false, Architecture.Arm64, "linux-musl-arm64", "linux-aarch64-musl")]
+    public void Platform_keys_match_the_official_registry_target_ids(
+        bool isWindows,
+        bool isMacOS,
+        Architecture architecture,
+        string runtimeIdentifier,
+        string expected)
+    {
+        Assert.Equal(expected, AcpRegistryDocument.PlatformOf(isWindows, isMacOS, architecture, runtimeIdentifier));
+    }
+
+    [Theory]
+    [InlineData("1.2.4", "1.2.3", true)]
+    [InlineData("1.2.10", "1.2.9", true)]
+    [InlineData("2.0.0", "1.9.9", true)]
+    [InlineData("1.2.3", "1.2.3", false)]
+    [InlineData("v1.2.3", "1.2.3", false)]
+    [InlineData("1.2.3", "1.3.0", false)]
+    [InlineData("1.2.3-beta.2", "1.2.3-beta.1", true)]
+    [InlineData("1.2.3-beta.1", "1.2.3-beta.2", false)]
+    [InlineData("2.0.0-beta.1", "2.0.0", false)]
+    [InlineData("2.0.0", "2.0.0-beta.1", true)]
+    [InlineData("1.2", "1.2.0", false)]
+    [InlineData("1.2.0", "1.2", false)]
+    [InlineData("build-2", "build-1", true)]
+    [InlineData("build-1", "build-2", false)]
+    [InlineData("", "1.2.3", false)]
+    [InlineData("1.2.3", null, true)]
+    [InlineData(null, "1.2.3", false)]
+    public void Version_comparison_orders_numeric_cores_prereleases_and_fallback_text_antisymmetrically(
+        string? candidate,
+        string? installed,
+        bool expected)
+    {
+        Assert.Equal(expected, AcpRegistryDocument.IsNewerVersion(candidate, installed));
+    }
+
+    [Fact]
+    public void Windows_command_lookup_prefers_executables_over_the_extensionless_npm_shim()
+    {
+        var root = Path.Combine("tools", "bin");
+        string[] extensions = [".exe", ".cmd", ".bat", ".com", string.Empty];
+        var cmd = Path.Combine(root, "npx.cmd");
+        var shim = Path.Combine(root, "npx");
+        var exe = Path.Combine(root, "npx.exe");
+
+        Assert.Equal(cmd, AcpExecutable.LocateOnPath("npx", root, extensions, candidate => candidate == cmd || candidate == shim));
+        Assert.Equal(exe, AcpExecutable.LocateOnPath("npx", root, extensions, candidate => candidate == exe || candidate == cmd || candidate == shim));
+        Assert.Equal(shim, AcpExecutable.LocateOnPath("npx", root, extensions, candidate => candidate == shim));
+    }
+
+    [Fact]
+    public async Task Registry_client_keeps_the_cached_copy_when_an_http_200_body_is_not_a_registry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = TempDirectories.Create("forge-acp-registry-");
+        try
+        {
+            var cache = Path.Combine(root, "registry.json");
+            const string valid = """{"agents":[{"id":"gemini","name":"Gemini","version":"1.0","distribution":{"npx":{"package":"@google/gemini-cli"}}}]}""";
+            await File.WriteAllTextAsync(cache, valid, ct);
+            File.SetLastWriteTimeUtc(cache, DateTime.UtcNow.AddHours(-7));
+            using var http = new HttpClient(new StubRegistryHttp("<html>captive portal</html>"));
+            var client = new AcpRegistryClient(http, cache);
+
+            var index = await client.ReadAsync(null, ct);
+
+            Assert.True(index.Stale);
+            var entry = Assert.Single(index.Entries);
+            Assert.Equal("gemini", entry.Id);
+            Assert.Equal(valid, await File.ReadAllTextAsync(cache, ct));
+        }
+        finally
+        {
+            TempDirectories.Delete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Registry_client_propagates_caller_cancellation_instead_of_returning_an_empty_index()
+    {
+        var root = TempDirectories.Create("forge-acp-registry-cancel-");
+        try
+        {
+            using var http = new HttpClient(new StubRegistryHttp("""{"agents":[]}"""));
+            var client = new AcpRegistryClient(http, Path.Combine(root, "registry.json"));
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.ReadAsync(null, cancelled.Token));
+            Assert.False(File.Exists(Path.Combine(root, "registry.json")));
+        }
+        finally
+        {
+            TempDirectories.Delete(root);
+        }
+    }
+
+    private sealed class StubRegistryHttp(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
     }
 }

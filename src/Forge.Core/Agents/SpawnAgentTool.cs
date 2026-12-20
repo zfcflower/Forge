@@ -368,8 +368,9 @@ public sealed class SpawnAgentTool : ITool
                 .Append(started.ChildSessionId)
                 .Append(resumed ? ", keeping prior context). It is still running, so there is no report yet: it arrives later as a " : "). It is still running, so there is no report yet: it arrives later as a ")
                 .Append("`<background-result kind=\"subagent\">` message in this conversation - at your next tool boundary, or in one more round if it lands ")
-                .Append("just as your turn would end - and you can keep working on non-overlapping tasks meanwhile. ")
-                .Append("If you spawned multiple sub-agents, each reports separately as it finishes — wait for all of them before integrating. ")
+                .Append("just as your turn would end. Keep advancing work that does not overlap it; ")
+                .Append("when nothing else is left, end your turn instead of waiting - the report starts your next turn. ")
+                .Append("Each child reports separately as it finishes; integrate only once every spawned id has reported. ")
                 .Append("While it runs you can control it with `subagent` (`action: \"steer\"`, `\"follow_up\"`, or `\"stop\"`), ")
                 .Append("using id '").Append(started.AgentId).Append("'.")
                 .ToString(),
@@ -552,7 +553,7 @@ public sealed class SpawnAgentTool : ITool
     {
         var builder = new StringBuilder(256);
         builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user`/`todo`).\n")
-            .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">` (a main session wakes when idle). Wait for all ids before integrating; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
+            .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">`; a report that lands once your turn ended starts a new turn. Keep advancing work that does not overlap the child, and end your turn when nothing else is left instead of polling. Integrate only once all ids have reported; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
             .Append("- Reuse: pass the child's agentId from your answer, or its sessionID from the report, as `resumeId` to continue an idle same-kind child (delta only); without `resumeId`, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
         foreach (var kind in kinds)
         {

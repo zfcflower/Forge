@@ -115,26 +115,20 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
     /// </summary>
     public bool IsDenied(string action)
     {
-        var effects = new HashSet<ToolPermissionEffect> { ToolPermissionEffect.Ask };
+        var actionSpan = action.AsSpan();
+        var mask = 1 << (int)ToolPermissionEffect.Ask;
         foreach (var rule in Rules)
         {
-            if (!WildcardMatch(action, rule.Action))
+            if (!WildcardMatch(actionSpan, rule.Action.AsSpan()))
             {
                 continue;
             }
 
-            if (IsUniversalPattern(rule.Resource))
-            {
-                effects.Clear();
-                effects.Add(rule.Effect);
-            }
-            else
-            {
-                effects.Add(rule.Effect);
-            }
+            var bit = 1 << (int)rule.Effect;
+            mask = IsUniversalPattern(rule.Resource.AsSpan()) ? bit : mask | bit;
         }
 
-        return effects.Count == 1 && effects.Contains(ToolPermissionEffect.Deny);
+        return mask == (1 << (int)ToolPermissionEffect.Deny);
     }
 
     public bool Equals(ToolPermissions? other)
@@ -173,7 +167,7 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
         return hash.ToHashCode();
     }
 
-    private static bool IsUniversalPattern(string pattern)
+    private static bool IsUniversalPattern(ReadOnlySpan<char> pattern)
     {
         // OpenCode's /^\*+(?: \*)?$/: one or more '*' optionally followed by " *".
         if (pattern.EndsWith(" *", StringComparison.Ordinal))
@@ -181,25 +175,22 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
             pattern = pattern[..^2];
         }
 
-        if (pattern.Length == 0)
-        {
-            return false;
-        }
-
-        foreach (var value in pattern)
-        {
-            if (value != '*')
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return !pattern.IsEmpty && pattern.IndexOfAnyExcept('*') < 0;
     }
 
     /// <summary>Case-sensitive glob match supporting <c>*</c> and <c>?</c> (OpenCode's wildcard rules).</summary>
-    private static bool WildcardMatch(string value, string pattern)
+    private static bool WildcardMatch(ReadOnlySpan<char> value, ReadOnlySpan<char> pattern)
     {
+        if (pattern is "*")
+        {
+            return true;
+        }
+
+        if (pattern.IndexOfAny('*', '?') < 0)
+        {
+            return value.SequenceEqual(pattern);
+        }
+
         var valueIndex = 0;
         var patternIndex = 0;
         var star = -1;

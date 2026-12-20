@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 
 namespace Forge.Abstractions;
@@ -13,7 +14,7 @@ namespace Forge.Abstractions;
 public static class CallScope
 {
     /// <summary>What makes an argument a pattern rather than a path.</summary>
-    private static readonly char[] Wildcards = ['*', '?', '[', '{'];
+    private static readonly SearchValues<char> Wildcards = SearchValues.Create("*?[{");
 
     /// <summary>The scope of a call from the path arguments it names (<c>path</c>, <c>from</c>, <c>to</c>, …).</summary>
     public static ToolCallScope Of(string workingDirectory, ToolCall call, params string[] pathNames)
@@ -39,23 +40,13 @@ public static class CallScope
     public static ToolCallScope OfCommand(string workingDirectory, ToolCall call)
     {
         ArgumentNullException.ThrowIfNull(call);
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson);
-        }
-        catch (JsonException)
+        if (!ToolScopes.TryParseObject(string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson, out var document))
         {
             return ToolCallScope.OutsideWorkspace;
         }
 
         using (document)
         {
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return ToolCallScope.OutsideWorkspace;
-            }
-
             var values = new List<string>(16);
             if (Text(document.RootElement, "workdir") is { Length: > 0 } workdir)
             {
@@ -76,7 +67,7 @@ public static class CallScope
 
     private static ToolCallScope Judge(string workingDirectory, IEnumerable<string> values, bool expandHome)
     {
-        if (string.IsNullOrWhiteSpace(workingDirectory))
+        if (!ToolScopes.TryNormalizeRoot(workingDirectory, out var normalizedRoot))
         {
             return ToolCallScope.OutsideWorkspace;
         }
@@ -103,7 +94,7 @@ public static class CallScope
                 }
             }
 
-            if (ToolScopes.NamesOutside(candidate, workingDirectory))
+            if (ToolScopes.NamesOutsideNormalized(candidate, workingDirectory, normalizedRoot))
             {
                 return ToolCallScope.OutsideWorkspace;
             }
@@ -123,23 +114,13 @@ public static class CallScope
             return [];
         }
 
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(json);
-        }
-        catch (JsonException)
+        if (!ToolScopes.TryParseObject(json, out var document))
         {
             return null;
         }
 
         using (document)
         {
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
             var values = new List<string>(2);
             foreach (var name in pathNames)
             {
@@ -183,7 +164,8 @@ public static class CallScope
     /// </summary>
     private static string LiteralPrefix(string pattern)
     {
-        var wildcard = pattern.AsSpan().IndexOfAny(Wildcards);
+        var span = pattern.AsSpan();
+        var wildcard = span.IndexOfAny(Wildcards);
         if (wildcard < 0)
         {
             return pattern;
@@ -194,7 +176,7 @@ public static class CallScope
             return string.Empty;
         }
 
-        var separator = pattern.LastIndexOfAny(['/', '\\'], wildcard - 1);
+        var separator = span[..wildcard].LastIndexOfAny('/', '\\');
         return separator < 0 ? pattern[..wildcard] : pattern[..separator];
     }
 }

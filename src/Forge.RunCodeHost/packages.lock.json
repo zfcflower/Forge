@@ -42,6 +42,9 @@
         }
       },
       "forge.abstractions": {
+        "type": "Project"
+      },
+      "forge.logging": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Logging": "[11.*, )",
@@ -58,6 +61,7 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Logging": "[0.0.3, )",
           "Forge.Worker.Contracts": "[0.0.3, )"
         }
       }

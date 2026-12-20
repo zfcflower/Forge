@@ -150,7 +150,7 @@ public static class MessageJson
 
     public static string? SerializeUsage(TokenUsage? usage)
     {
-        if (usage is null)
+        if (usage is not { } value)
         {
             return null;
         }
@@ -159,16 +159,16 @@ public static class MessageJson
         using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
         {
             writer.WriteStartObject();
-            writer.WriteNumber("input", usage.InputTokens);
-            writer.WriteNumber("output", usage.OutputTokens);
-            writer.WriteNumber("cache_read", usage.CacheReadTokens);
-            writer.WriteNumber("cache_write", usage.CacheWriteTokens);
+            writer.WriteNumber("input", value.InputTokens);
+            writer.WriteNumber("output", value.OutputTokens);
+            writer.WriteNumber("cache_read", value.CacheReadTokens);
+            writer.WriteNumber("cache_write", value.CacheWriteTokens);
             // Only written when there is something to write: every adapter but Anthropic's reports the fifth field as
             // zero, so their rows keep the exact bytes of the four-field format — a non-Anthropic session's persisted
             // messages cost nothing extra here.
-            if (usage.CacheWrite1hTokens > 0)
+            if (value.CacheWrite1hTokens > 0)
             {
-                writer.WriteNumber("cache_write_1h", usage.CacheWrite1hTokens);
+                writer.WriteNumber("cache_write_1h", value.CacheWrite1hTokens);
             }
 
             writer.WriteEndObject();

@@ -6,9 +6,7 @@ public sealed record AgentDefinition(
     string Description,
     string Prompt,
     ModelSettings Model,
-    ToolPermissions? Permissions = null)
-{
-}
+    ToolPermissions? Permissions = null);
 
 public abstract record AgentEvent(string AgentId);
 public sealed record AgentTextDelta(string AgentId, string Text) : AgentEvent(AgentId);
@@ -166,6 +164,34 @@ public sealed record CompactionHookResult(
     string? MetadataJson = null,
     long? KeepSeq = null);
 
+/// <summary>
+/// The title request a host-level title hook sees before the model call (OpenCode's <c>session.title</c> hook). The hook
+/// may edit <see cref="SystemPrompt"/>, <see cref="Messages"/> or <see cref="Model"/> (request options such as the output
+/// limit), return a <see cref="TitleHookResult"/> to supply the title without a model call, or return null to let the model
+/// name the session.
+/// </summary>
+public sealed class TitleHookRequest(
+    string sessionId,
+    bool regenerate,
+    ModelSettings model,
+    string systemPrompt,
+    IReadOnlyList<ChatMessage> messages)
+{
+    public string SessionId { get; } = sessionId;
+
+    /// <summary>True when an explicit regeneration asked for a different title from the conversation so far.</summary>
+    public bool Regenerate { get; } = regenerate;
+
+    public ModelSettings Model { get; set; } = model;
+
+    public string SystemPrompt { get; set; } = systemPrompt;
+
+    public IReadOnlyList<ChatMessage> Messages { get; set; } = messages;
+}
+
+/// <summary>A title supplied by a <see cref="TitleHookRequest"/> hook; no model call is made and no usage is recorded.</summary>
+public sealed record TitleHookResult(string Title);
+
 /// <summary>A non-overflow compaction failure a host-level retry policy may decide to retry.</summary>
 public sealed record CompactionRetryRequest(
     string SessionId,
@@ -198,8 +224,6 @@ public sealed record AgentBackgroundJobFinished(string AgentId, string JobId, st
 /// <param name="Thinking">The reasoning step the child runs with; null when nothing named one. The App prints it as the
 /// <c>provider/model:step</c> reference a round's model line and its round-end row show, so a live round and a replayed one
 /// (whose step comes from <c>turn_metrics</c>) read the same.</param>
-/// <param name="FirstTurn">True when the child's session holds no message yet at the moment the run starts (the store's
-/// <c>LastSeqAsync == 0</c>). Children never own a naming window; model-provided names come from the task at creation.</param>
 public sealed record AgentSubAgentStarted(
     string AgentId,
     string ChildId,
@@ -209,8 +233,7 @@ public sealed record AgentSubAgentStarted(
     string ChildSessionId,
     DateTimeOffset At,
     string? ProviderId = null,
-    ThinkingEffort? Thinking = null,
-    bool FirstTurn = false) : AgentEvent(AgentId)
+    ThinkingEffort? Thinking = null) : AgentEvent(AgentId)
 {
     /// <summary>
     /// The message the run starts from. A synthetic completion notice that resumes a child carries its kind, source and label so

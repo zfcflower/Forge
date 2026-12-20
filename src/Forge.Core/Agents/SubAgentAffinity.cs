@@ -98,7 +98,7 @@ internal static class SubAgentAffinity
 
     /// <summary>
     /// Strips harness-injected wrapper blocks (<c>&lt;forge-context&gt;</c> and <c>&lt;system-reminder&gt;</c>) before
-    /// extracting topic evidence so boilerplate like session-title nudges or receipt metadata cannot create false reuse matches.
+    /// extracting topic evidence so boilerplate like dynamic context or receipt metadata cannot create false reuse matches.
     /// </summary>
     internal static void AddHistoryText(ReadOnlySpan<char> text, AffinityEvidence evidence)
     {

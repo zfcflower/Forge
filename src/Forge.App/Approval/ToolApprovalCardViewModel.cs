@@ -87,6 +87,12 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 
     public string WorkingDirectory => request.WorkingDirectory;
 
+    internal string ArgumentsJson => request.ArgumentsJson;
+
+    internal bool OutsideWorkspace => request.OutsideWorkspace;
+
+    internal IReadOnlyList<string> OutsideDirectories => request.OutsideDirectories ?? [];
+
     /// <summary>True when the card carries what the tool's MCP server is; the whole server block binds to this.</summary>
     public bool HasMcpServer => mcpServer is not null;
 

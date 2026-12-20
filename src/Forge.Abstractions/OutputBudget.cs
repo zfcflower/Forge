@@ -28,6 +28,6 @@ public readonly record struct OutputBudget(int InlineBytes, int MaxLines)
             return new OutputBudget(0, DefaultMaxLines);
         }
 
-        return new OutputBudget(Math.Max(1, inlineBytes), maxLines > 0 ? maxLines : DefaultMaxLines);
+        return new OutputBudget(inlineBytes, maxLines > 0 ? maxLines : DefaultMaxLines);
     }
 }

@@ -70,11 +70,13 @@ public sealed partial class SqliteSessionStore
         }
 
         var limit = Math.Clamp(query.Limit ?? 5, 1, 20);
+        var offset = Math.Max(0, query.Offset ?? 0);
         var raw = HasFtsSyntax(folded) ? folded : fallback;
         List<RawHit> hits;
+        bool hasMore;
         try
         {
-            hits = await RunMatchAsync(connection, query, raw, limit, ct).ConfigureAwait(false);
+            (hits, hasMore) = await RunMatchAsync(connection, query, raw, limit, offset, ct).ConfigureAwait(false);
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode == 1)
         {
@@ -85,7 +87,7 @@ public sealed partial class SqliteSessionStore
 
             try
             {
-                hits = await RunMatchAsync(connection, query, fallback, limit, ct).ConfigureAwait(false);
+                (hits, hasMore) = await RunMatchAsync(connection, query, fallback, limit, offset, ct).ConfigureAwait(false);
             }
             catch (SqliteException retry) when (retry.SqliteErrorCode == 1)
             {
@@ -134,7 +136,7 @@ public sealed partial class SqliteSessionStore
                 {
                     messageId = hit.SourceType == "compaction"
                         ? SessionMessageIds.ForCompaction(seq)
-                        : SessionMessageIds.ForMessage(seq);
+                        : hit.MessageId ?? SessionMessageIds.ForMessage(seq);
                 }
 
                 matches.Add(new SessionSearchMatch(
@@ -147,24 +149,31 @@ public sealed partial class SqliteSessionStore
             results.Add(new SessionSearchHitSession(session, matches));
         }
 
-        return new SessionSearchResult(Results: results);
+        return new SessionSearchResult(Results: results, Next: hasMore ? offset + limit : null);
     }
 
-    private static async Task<List<RawHit>> RunMatchAsync(
+    private static async Task<(List<RawHit> Hits, bool HasMore)> RunMatchAsync(
         SqliteConnection connection,
         SessionSearchQuery query,
         string match,
         int limit,
+        int offset,
         CancellationToken ct)
     {
-        var sessionIds = await TopSessionsAsync(connection, query, match, limit, ct).ConfigureAwait(false);
+        var sessionIds = await TopSessionsAsync(connection, query, match, limit + 1, offset, ct).ConfigureAwait(false);
+        var hasMore = sessionIds.Count > limit;
+        if (hasMore)
+        {
+            sessionIds.RemoveAt(limit);
+        }
+
         var hits = new List<RawHit>(sessionIds.Count * 3);
         foreach (var sessionId in sessionIds)
         {
             hits.AddRange(await MatchSessionAsync(connection, sessionId, match, ct).ConfigureAwait(false));
         }
 
-        return hits;
+        return (hits, hasMore);
     }
 
     private static async Task<List<string>> TopSessionsAsync(
@@ -172,6 +181,7 @@ public sealed partial class SqliteSessionStore
         SessionSearchQuery query,
         string match,
         int limit,
+        int offset,
         CancellationToken ct)
     {
         await using var command = connection.CreateCommand();
@@ -189,10 +199,11 @@ public sealed partial class SqliteSessionStore
             FROM hits
             GROUP BY session_id
             ORDER BY score, session_id
-            LIMIT $limit
+            LIMIT $limit OFFSET $offset
             """;
         command.Parameters.AddWithValue("$match", match);
         command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue(name, value);
@@ -216,9 +227,12 @@ public sealed partial class SqliteSessionStore
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT d.source_id, d.session_id, d.source_type, d.seq, d.at, d.text, bm25(session_search) AS score
+            SELECT d.source_id, d.session_id, d.source_type, d.seq, d.at, d.text, bm25(session_search) AS score,
+                   m.message_id
             FROM session_search
             JOIN session_search_document d ON d.id = session_search.rowid
+            LEFT JOIN messages m ON d.source_type NOT IN ('title', 'compaction')
+                AND m.session_id = d.session_id AND m.seq = d.seq
             WHERE session_search MATCH $match AND d.session_id = $sessionId
             ORDER BY score, d.id
             LIMIT 3
@@ -237,7 +251,8 @@ public sealed partial class SqliteSessionStore
                 reader.IsDBNull(3) ? null : reader.GetInt64(3),
                 reader.GetString(4),
                 reader.GetString(5),
-                -reader.GetDouble(6)));
+                -reader.GetDouble(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
         }
 
         return hits;
@@ -315,9 +330,26 @@ public sealed partial class SqliteSessionStore
         SessionReadRow? anchor = null;
         if (!string.IsNullOrEmpty(query.MessageId))
         {
-            if (!SessionMessageIds.TryParse(query.MessageId, out var compaction, out var anchorSeq))
+            bool compaction;
+            long anchorSeq;
+            if (SessionMessageIds.TryParse(query.MessageId, out compaction, out anchorSeq))
             {
-                throw new SessionMessageNotFoundException(query.SessionId, query.MessageId);
+                // Legacy cursor form (m<seq>/c<seq>): still accepted for callers that predate stable message ids.
+            }
+            else
+            {
+                compaction = false;
+                await using var lookup = connection.CreateCommand();
+                lookup.CommandText = "SELECT seq FROM messages WHERE session_id = $id AND message_id = $messageId";
+                lookup.Parameters.AddWithValue("$id", query.SessionId);
+                lookup.Parameters.AddWithValue("$messageId", query.MessageId);
+                var found = await lookup.ExecuteScalarAsync(ct).ConfigureAwait(false);
+                if (found is null or DBNull)
+                {
+                    throw new SessionMessageNotFoundException(query.SessionId, query.MessageId);
+                }
+
+                anchorSeq = Convert.ToInt64(found, CultureInfo.InvariantCulture);
             }
 
             anchor = await ReadAnchorAsync(connection, query.SessionId, compaction, anchorSeq, query.Full, ct).ConfigureAwait(false)
@@ -381,8 +413,8 @@ public sealed partial class SqliteSessionStore
         CancellationToken ct)
     {
         var sql = compaction
-            ? "SELECT 'c', seq, 'compaction', NULL, usage_json, at, summary, error, provider, model, keep_seq, reason, status, native_json, input_id, error_type, input_delivery FROM session_compactions WHERE session_id = $id AND seq = $seq"
-            : "SELECT 'm', seq, role, content_json, usage_json, at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM messages WHERE session_id = $id AND seq = $seq";
+            ? "SELECT 'c', seq, 'compaction', NULL, usage_json, at, summary, error, provider, model, keep_seq, reason, status, native_json, input_id, error_type, input_delivery, NULL FROM session_compactions WHERE session_id = $id AND seq = $seq"
+            : "SELECT 'm', seq, role, content_json, usage_json, at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, message_id FROM messages WHERE session_id = $id AND seq = $seq";
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.AddWithValue("$id", sessionId);
@@ -411,13 +443,13 @@ public sealed partial class SqliteSessionStore
         // most two pages instead of materializing every row between the anchor and either end of the session.
         command.CommandText = $"""
             SELECT kind, seq, type, content_json, usage_json, at, summary, error, provider, model, keep_seq, reason, status,
-                   native_json, input_id, error_type, input_delivery
+                   native_json, input_id, error_type, input_delivery, message_id
             FROM (
                 SELECT * FROM (
                     SELECT 'm' AS kind, m.seq AS seq, m.role AS type, m.content_json AS content_json,
                            m.usage_json AS usage_json, m.at AS at, NULL AS summary, NULL AS error, NULL AS provider,
                            NULL AS model, NULL AS keep_seq, NULL AS reason, NULL AS status, NULL AS native_json,
-                           NULL AS input_id, NULL AS error_type, NULL AS input_delivery
+                           NULL AS input_id, NULL AS error_type, NULL AS input_delivery, m.message_id AS message_id
                     FROM messages m
                     WHERE m.session_id = $id AND {visible}{messageSeqFilter}
                     ORDER BY m.seq {order}
@@ -429,7 +461,7 @@ public sealed partial class SqliteSessionStore
                            c.usage_json AS usage_json, c.at AS at, c.summary AS summary, c.error AS error,
                            c.provider AS provider, c.model AS model, c.keep_seq AS keep_seq, c.reason AS reason,
                            c.status AS status, c.native_json AS native_json, c.input_id AS input_id,
-                           c.error_type AS error_type, c.input_delivery AS input_delivery
+                           c.error_type AS error_type, c.input_delivery AS input_delivery, NULL AS message_id
                     FROM session_compactions c
                     WHERE c.session_id = $id{compactionSeqFilter}
                     ORDER BY c.seq {order}
@@ -496,7 +528,10 @@ public sealed partial class SqliteSessionStore
             MessageKind.LocationSwitched => "location-switched",
             _ => type,
         };
-        return new SessionReadRow(SessionMessageIds.ForMessage(seq), rowType, at, Message: message, Seq: seq);
+        var messageId = reader.FieldCount > 17 && !reader.IsDBNull(17)
+            ? reader.GetString(17)
+            : SessionMessageIds.ForMessage(seq);
+        return new SessionReadRow(messageId, rowType, at, Message: message, Seq: seq);
     }
 
     private static string NormalizeDirectory(string directory)
@@ -769,5 +804,6 @@ public sealed partial class SqliteSessionStore
         long? Seq,
         string At,
         string Text,
-        double Score);
+        double Score,
+        string? MessageId);
 }

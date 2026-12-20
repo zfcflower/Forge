@@ -49,36 +49,57 @@ public static class SpecRuleTags
 
     public static bool TryParse(string? token, out SpecRuleTag tag)
     {
-        switch (token?.Trim().ToLowerInvariant())
+        var span = token.AsSpan().Trim();
+        if (span.Equals(Invariant, StringComparison.OrdinalIgnoreCase))
         {
-            case Invariant:
-                tag = SpecRuleTag.Invariant;
-                return true;
-            case FormalCsCheck:
-                tag = SpecRuleTag.FormalCsCheck;
-                return true;
-            case FormalCoyote:
-                tag = SpecRuleTag.FormalCoyote;
-                return true;
-            case FormalZ3:
-                tag = SpecRuleTag.FormalZ3;
-                return true;
-            case FormalDafny:
-                tag = SpecRuleTag.FormalDafny;
-                return true;
-            case E2E:
-                tag = SpecRuleTag.E2E;
-                return true;
-            case Unit:
-                tag = SpecRuleTag.Unit;
-                return true;
-            case Manual:
-                tag = SpecRuleTag.Manual;
-                return true;
-            default:
-                tag = default;
-                return false;
+            tag = SpecRuleTag.Invariant;
+            return true;
         }
+
+        if (span.Equals(FormalCsCheck, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.FormalCsCheck;
+            return true;
+        }
+
+        if (span.Equals(FormalCoyote, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.FormalCoyote;
+            return true;
+        }
+
+        if (span.Equals(FormalZ3, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.FormalZ3;
+            return true;
+        }
+
+        if (span.Equals(FormalDafny, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.FormalDafny;
+            return true;
+        }
+
+        if (span.Equals(E2E, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.E2E;
+            return true;
+        }
+
+        if (span.Equals(Unit, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.Unit;
+            return true;
+        }
+
+        if (span.Equals(Manual, StringComparison.OrdinalIgnoreCase))
+        {
+            tag = SpecRuleTag.Manual;
+            return true;
+        }
+
+        tag = default;
+        return false;
     }
 
     public static string Name(SpecRuleTag tag) => tag switch

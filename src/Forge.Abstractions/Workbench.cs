@@ -162,58 +162,56 @@ public interface ITodoStore
             ? AddAsync(request.SessionId, request.Title, request.Note, request.AfterId, ct)
             : throw new NotSupportedException("This todo store does not keep groups or item origins.");
 
-    /// <summary>The session's groups, ordered. A store without group support returns none.</summary>
-    Task<IReadOnlyList<TodoGroup>> ListGroupsAsync(string sessionId, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<TodoGroup>>([]);
+    Task<bool> RemoveAsync(string id, CancellationToken ct);
+
+    /// <summary>Reorders the item inside its own layer (its group, or the loose queue); the order is clamped to the layer.</summary>
+    Task<bool> MoveAsync(string id, int order, CancellationToken ct);
+}
+
+/// <summary>Group organization for per-session checklists (groups and promoting loose items into groups).</summary>
+public interface ITodoGroupStore
+{
+    /// <summary>The session's groups, ordered.</summary>
+    Task<IReadOnlyList<TodoGroup>> ListGroupsAsync(string sessionId, CancellationToken ct);
 
     /// <summary>
     /// The session's group with this title (trimmed, ordinal), or a new empty group appended after the existing ones.
     /// </summary>
-    Task<TodoGroup> FindOrCreateGroupAsync(string sessionId, string title, CancellationToken ct) =>
-        throw new NotSupportedException("This todo store does not keep groups.");
+    Task<TodoGroup> FindOrCreateGroupAsync(string sessionId, string title, CancellationToken ct);
 
     /// <summary>
     /// Turns a loose item into a group of its own: the group inherits the item's id and title (<paramref name="title"/> only
     /// when it should change), and the item leaves the queue. Returns null when the item does not exist (or is a step).
     /// </summary>
-    Task<TodoGroup?> PromoteAsync(string itemId, string? title, CancellationToken ct) =>
-        throw new NotSupportedException("This todo store does not promote loose items into groups.");
+    Task<TodoGroup?> PromoteAsync(string itemId, string? title, CancellationToken ct);
+}
 
-    Task<bool> RemoveAsync(string id, CancellationToken ct);
-
-    /// <summary>Reorders the item inside its own layer (its group, or the loose queue); the order is clamped to the layer.</summary>
-    Task<bool> MoveAsync(string id, int order, CancellationToken ct);
-
+/// <summary>Per-session plan summary, revision history, and user approval state.</summary>
+public interface IPlanStore
+{
     /// <summary>The session's plan summary, or null when none was written.</summary>
-    Task<PlanSummary?> GetPlanSummaryAsync(string sessionId, CancellationToken ct) => Task.FromResult<PlanSummary?>(null);
+    Task<PlanSummary?> GetPlanSummaryAsync(string sessionId, CancellationToken ct);
 
     /// <summary>
-    /// Replaces the session's plan summary and raises <see cref="Changed"/> with the session id. A store that keeps plan
+    /// Replaces the session's plan summary and raises <see cref="ITodoStore.Changed"/> with the session id. A store that keeps plan
     /// history also records the replaced text as a <see cref="PlanRevision"/> in the same write, unless the new text equals
     /// the stored one.
     /// </summary>
-    Task<PlanSummary> SetPlanSummaryAsync(string sessionId, string text, CancellationToken ct) =>
-        throw new NotSupportedException("This todo store does not keep plan summaries.");
+    Task<PlanSummary> SetPlanSummaryAsync(string sessionId, string text, CancellationToken ct);
 
-    /// <summary>
-    /// The session's replaced plan summaries, newest first, at most <paramref name="limit"/>. A store without plan history
-    /// returns none; the default body is that answer, so an existing implementation keeps working.
-    /// </summary>
-    Task<IReadOnlyList<PlanRevision>> ListPlanRevisionsAsync(string sessionId, int limit, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<PlanRevision>>([]);
+    /// <summary>The session's replaced plan summaries, newest first, at most <paramref name="limit"/>.</summary>
+    Task<IReadOnlyList<PlanRevision>> ListPlanRevisionsAsync(string sessionId, int limit, CancellationToken ct);
 
     /// <summary>
     /// Records the user's approval of the plan as they saw it: in one write transaction the store recomputes the current
     /// summary text hash and step fingerprint (<see cref="PlanApproval"/>), and only when both equal the expected ones does
-    /// it store them with the time and raise <see cref="Changed"/>. Returns false, writing nothing, when the session has no
+    /// it store them with the time and raise <see cref="ITodoStore.Changed"/>. Returns false, writing nothing, when the session has no
     /// summary or the plan changed since the user looked; the approval is never taken from a fresh read at click time.
     /// </summary>
-    Task<bool> SetPlanApprovalAsync(string sessionId, string expectedTextHash, string expectedStepsFingerprint, CancellationToken ct) =>
-        throw new NotSupportedException("This todo store does not keep plan approvals.");
+    Task<bool> SetPlanApprovalAsync(string sessionId, string expectedTextHash, string expectedStepsFingerprint, CancellationToken ct);
 
-    /// <summary>Removes the session's stored approval (a revoke or a rejection) and raises <see cref="Changed"/>, whether or not there was one.</summary>
-    Task ClearPlanApprovalAsync(string sessionId, CancellationToken ct) =>
-        throw new NotSupportedException("This todo store does not keep plan approvals.");
+    /// <summary>Removes the session's stored approval (a revoke or a rejection) and raises <see cref="ITodoStore.Changed"/>, whether or not there was one.</summary>
+    Task ClearPlanApprovalAsync(string sessionId, CancellationToken ct);
 }
 
 public enum StepCommitOutcome

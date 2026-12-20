@@ -27,7 +27,7 @@ public static class PromptProfiles
 {
     // A read-only agent may hold `shell` for builds, tests and reads: its write/edit/copy/move/delete tools are the
     // workspace-mutation capability (and the shell policy refuses those commands when the tools are not held), so the
-    // profile follows the write tools, not the command runner.
+    // profile follows the write tools, not the command runner. Mirrors the selected-tools overload below.
     private static readonly string[] MutatingActions =
     [
         "edit",
@@ -37,6 +37,12 @@ public static class PromptProfiles
         "move",
         "delete",
         "git_commit",
+        "git_branch",
+        "git_sync",
+        "extension",
+        "review_comment_resolve",
+        "message_session",
+        "todo",
         "spec_edit",
         VerificationToolNames.VerifySpecs,
         VerificationToolNames.RequestContractChange,
@@ -44,7 +50,9 @@ public static class PromptProfiles
 
     /// <summary>
     /// A definition whose policy denies every mutating action is read-only. An unrestricted definition (null permissions)
-    /// is the default coding agent; allow-lists narrow it to the actions they grant.
+    /// is the default coding agent; allow-lists narrow it to the actions they grant. This policy-only answer is the
+    /// fallback for callers without a host; a built host classifies its actual selected tools through the
+    /// <c>IReadOnlyList&lt;ITool&gt;</c> overload (which includes the session rules and runtime effects).
     /// </summary>
     public static PromptProfile Of(AgentDefinition? definition)
     {
@@ -64,8 +72,47 @@ public static class PromptProfiles
         return PromptProfile.ReadOnly;
     }
 
+    /// <summary>
+    /// The profile of one agent's actual selected tools: any write tool, verification contract tool or other external
+    /// effect is mutating. <c>shell</c> and <c>run_code</c> alone are containers whose write capability is gated by the
+    /// write tools the same selection holds, so a Reviewer or Scout holding them stays read-only.
+    /// </summary>
+    public static PromptProfile Of(IReadOnlyList<ITool> tools, IReadOnlyList<ITool> scripted)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        ArgumentNullException.ThrowIfNull(scripted);
+        foreach (var tool in tools)
+        {
+            if (IsMutating(tool))
+            {
+                return PromptProfile.Coding;
+            }
+        }
+
+        foreach (var tool in scripted)
+        {
+            if (IsMutating(tool))
+            {
+                return PromptProfile.Coding;
+            }
+        }
+
+        return PromptProfile.ReadOnly;
+    }
+
     /// <summary>Whether the agent can change the workspace or verify a contract, so it needs the verification contract.</summary>
     public static bool CanMutateWorkspace(AgentDefinition? definition) => Of(definition) == PromptProfile.Coding;
+
+    private static bool IsMutating(ITool tool)
+    {
+        if (tool.SideEffect == ToolSideEffect.ReadOnly)
+        {
+            return false;
+        }
+
+        var name = tool.Definition.Name;
+        return name is not ("shell" or "run_code");
+    }
 }
 
 /// <summary><see cref="StablePrefix"/> is byte-identical for identical inputs and is the cacheable part.</summary>

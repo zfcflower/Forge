@@ -143,6 +143,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     internal AsyncRelayCommand? CachedPairRemoteCommand { get; set; }
     internal AsyncRelayCommand? CachedRestoreCommand { get; set; }
     internal AsyncRelayCommand? CachedForkCommand { get; set; }
+    internal AsyncRelayCommand? CachedForkSessionCommand { get; set; }
     internal AsyncRelayCommand? CachedMergeBackCommand { get; set; }
     internal AsyncRelayCommand? CachedSyncCommand { get; set; }
     internal AsyncRelayCommand? CachedAbortMergeCommand { get; set; }
@@ -156,6 +157,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     private bool isActiveSession;
     private bool isActiveAgent;
     private string title = string.Empty;
+    private string fullTitle = string.Empty;
     private string subtitle = string.Empty;
     private string statusText = string.Empty;
     private AgentState agentState = AgentState.Ended;
@@ -274,7 +276,22 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
             // colour instead of the label's.
             return label;
         }
-        set => Set(ref title, value);
+        set => SetAndNotify(ref title, value, nameof(TitleTip));
+    }
+
+    /// <summary>The stored session title in full, shown in the row's tooltip when the label had to be shortened.</summary>
+    public string? TitleTip =>
+        Kind == TreeNodeKind.Session
+        && fullTitle.Length > 0
+        && !string.Equals(fullTitle, Title, StringComparison.Ordinal)
+            ? fullTitle
+            : null;
+
+    /// <summary>The row's stored title before display shortening; only session rows carry one.</summary>
+    public string FullTitle
+    {
+        get => fullTitle;
+        set => SetAndNotify(ref fullTitle, value, nameof(TitleTip));
     }
 
     /// <summary>
@@ -577,6 +594,9 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>"Parallel fork…" (a workspace row) or "parallel fork (inherit this session)…" (an active session row, 6.5).</summary>
     public ICommand? ForkCommand { get; private set; }
 
+    /// <summary>"Fork conversation" on an active root session row: copies the whole stored history into a new session.</summary>
+    public ICommand? ForkSessionCommand { get; private set; }
+
     /// <summary>"Merge back into &lt;source&gt;…" on a fork workspace row (6.6).</summary>
     public ICommand? MergeBackCommand { get; private set; }
 
@@ -687,6 +707,17 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
         OnPropertyChanged(nameof(RestoreCommand));
     }
 
+    public void SetForkSessionCommand(ICommand? command)
+    {
+        if (ReferenceEquals(ForkSessionCommand, command))
+        {
+            return;
+        }
+
+        ForkSessionCommand = command;
+        OnPropertyChanged(nameof(ForkSessionCommand));
+    }
+
     /// <summary>Replaces the lifecycle commands (6.5, 6.6) of a reused node; null hides the entry.</summary>
     public void SetLifecycleCommands(string? workspaceDirectory, ICommand? fork, ICommand? mergeBack, ICommand? sync, ICommand? abortMerge)
     {
@@ -736,6 +767,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
         (RevealCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (RemoveCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (ForkCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
+        (ForkSessionCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (MergeBackCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (SyncCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
         (AbortMergeCommand as AsyncRelayCommand)?.NotifyCanExecuteChanged();
@@ -1074,6 +1106,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// <summary>Runs the parallel fork dialog (6.5) for a source workspace with the given default context; set by the shell.</summary>
     public Func<ForkSource, CancellationToken, Task>? ForkWorkspace { get; set; }
 
+    /// <summary>Forks an active root session's full stored conversation into a new session; set by the shell.</summary>
+    public Func<string, CancellationToken, Task>? ForkSession { get; set; }
+
     /// <summary>Runs the merge-back / sync dialog (6.6) of a fork workspace; set by the shell.</summary>
     public Func<ForkRelation, MergeDirection, CancellationToken, Task>? MergeFork { get; set; }
 
@@ -1389,7 +1424,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             if (node.Kind == TreeNodeKind.Session
                 && string.Equals(node.SessionId, sessionId, StringComparison.Ordinal))
             {
-                node.Title = title;
+                node.FullTitle = title;
+                node.Title = SessionTitles.Name(title) ?? title;
             }
 
             if (node.Children.Count > 0)
@@ -2162,7 +2198,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         new(
             TreeNodeKind.Session,
             "session:" + session.Id,
-            session.Title,
+            SessionTitles.Name(session.Title) ?? session.Title,
             session.Status == SessionStatus.Active ? TextFormat.ShortStamp(session.LastActiveAt) : string.Empty,
             running.Contains(session.Id),
             project,
@@ -2201,12 +2237,10 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         List<TreeNodePlan>? plans = null;
         foreach (var child in children[parentSessionId])
         {
-            // A stored child's label is its historical model-written name when one exists, else the task/kind-derived name
-            // its live tab shows, and finally the kind alone when the task has nothing usable.
-            var title = child.TitleSource == SessionTitleSource.Agent
-                ? child.Title
-                : SessionTitles.NameFromTask(child.Task, child.AgentKind)
-                    ?? (string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind);
+            // A stored child's label is the task/kind-derived name its live tab shows, else the kind alone when the task has
+            // nothing usable.
+            var title = SessionTitles.NameFromTask(child.Task, child.AgentKind)
+                ?? (string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind);
             (plans ??= []).Add(new TreeNodePlan(
                 TreeNodeKind.SubAgent,
                 "agent:" + child.Id,
@@ -2468,6 +2502,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         node.CurrentPlan = plan;
         node.Update(plan.Title, plan.Subtitle, plan.IsRunning);
+        node.FullTitle = plan.Kind == TreeNodeKind.Session ? plan.Session?.Title ?? plan.Title : plan.Title;
         node.HistoryCount = plan.HistoryCount;
         node.IsArchived = plan.IsArchived;
         node.IsMainCheckout = plan.IsMainCheckout;
@@ -2479,7 +2514,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         // A session row (a root's or an agent session's) carries the mark while it has a reply the user has not seen: an
         // ended agent-session turn and a receipt another session delivered to a root raise the same one.
         node.IsUnread = plan.Kind is TreeNodeKind.Session
-                        && IsSessionUnread?.Invoke(plan.Session?.Id ?? string.Empty) == true;
+                        && (plan.Session?.Unread == true || IsSessionUnread?.Invoke(plan.Session?.Id ?? string.Empty) == true);
         // The question icon is the same kind of state: the shell's approval queue holds it, the row only draws it.
         node.HasQuestion = plan.Kind is TreeNodeKind.Session
                            && IsSessionQuestion?.Invoke(plan.Session?.Id ?? string.Empty) == true;
@@ -2730,6 +2765,19 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         node.SetLifecycleCommands(workspace, fork, mergeBack, sync, abort);
+        ICommand? forkSession = null;
+        var forkSessionHandler = ForkSession;
+        if (plan.Kind == TreeNodeKind.Session
+            && plan.Session is { Status: SessionStatus.Active, ParentSessionId: null }
+            && forkSessionHandler is not null)
+        {
+            forkSession = node.CachedForkSessionCommand ??= new AsyncRelayCommand(
+                ct => node.CurrentPlan?.Session is { } s ? forkSessionHandler(s.Id, ct) : Task.CompletedTask,
+                () => node.CurrentPlan is { Session: { Status: SessionStatus.Active, ParentSessionId: null } } && ForkSession is not null,
+                OnFailed);
+        }
+
+        node.SetForkSessionCommand(forkSession);
         node.IsConflicted = workspace is not null && IsWorkspaceConflicted?.Invoke(workspace) == true;
     }
 
@@ -2977,17 +3025,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         // QueryAsync never returns removed sessions; the history read adds them (with their sub-agent sessions), so the
         // tree can draw the removed-session and recycled-workspace rows (5.1).
         var live = await catalog.QueryAsync(new SessionQuery(), ct).ConfigureAwait(false);
-        IReadOnlyList<SessionInfo> history;
-        try
+        if (catalog is not ISessionLifecycleStore lifecycle)
         {
-            history = await catalog.ListHistoryAsync(new SessionQuery(), ct).ConfigureAwait(false);
-        }
-        catch (NotSupportedException)
-        {
-            // A catalog without the lifecycle history (an alternate implementation) has no removed sessions to draw; the real stores
-            // and their decorators all implement it.
             return live;
         }
+
+        var history = await lifecycle.ListHistoryAsync(new SessionQuery(), ct).ConfigureAwait(false);
 
         List<SessionInfo>? removed = null;
         for (var i = 0; i < history.Count; i++)

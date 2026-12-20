@@ -11,7 +11,9 @@ namespace Forge.App.Git;
 /// <para>Own paths come from the session's own turn checkpoints: every turn records the tree before and after it, so the
 /// files of that window are what the session changed (leaving pre-existing WIP in the worktree untouched). The turn still
 /// running has no after-tree yet, so it is measured against the worktree as it is now - otherwise the work of the very step
-/// being committed would be missing from its own commit. Both are whole-tree diffs, so a path another session wrote
+/// being committed would be missing from its own commit. Both checkpoints and that current-worktree comparison use the
+/// shared <see cref="GitSnapshotPolicy.ForDirectory"/> snapshot policy, so an omitted untracked file cannot look like a
+/// change. The diffs are whole-tree diffs, so a path another session wrote
 /// concurrently in the same window would count as this session's too; the sessions' write journals (the paths each
 /// session's own tool calls recorded in the same worktree, see <c>ITurnCheckpointStore.ListWrittenPathsAsync</c>) take
 /// those out - a path is kept only when no other session recorded it, or when this session's own subtree recorded it too
@@ -318,7 +320,10 @@ internal sealed class SessionCommitScopeSource(
                 var directory = CheckpointDirectory(latest, worktree);
                 if (!currentTrees.TryGetValue(directory, out var currentTree))
                 {
-                    currentTree = await git.SnapshotTreeAsync(directory, ct).ConfigureAwait(false);
+                    currentTree = await git.SnapshotTreeAsync(
+                        directory,
+                        GitSnapshotPolicy.ForDirectory(directory),
+                        ct).ConfigureAwait(false);
                     currentTrees[directory] = currentTree;
                 }
 

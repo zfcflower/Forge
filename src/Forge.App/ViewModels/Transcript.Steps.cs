@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Forge.App.Agents;
 using Forge.App.Localization;
@@ -907,7 +908,11 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         {
             using var document = JsonDocument.Parse(raw);
             using var buffer = new MemoryStream(raw.Length * 2);
-            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
+            {
+                Indented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            }))
             {
                 document.RootElement.WriteTo(writer);
             }

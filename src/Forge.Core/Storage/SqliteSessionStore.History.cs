@@ -174,6 +174,23 @@ public sealed partial class SqliteSessionStore
                 return false;
             }
 
+            // A fork target must be empty (feature #7): copying into a session that already has history would merge two
+            // conversations and can collide on primary keys, leaving a half-copied target behind.
+            await using (var probe = Command(
+                             connection,
+                             transaction,
+                             """
+                             SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = $target)
+                                 OR EXISTS(SELECT 1 FROM session_compactions WHERE session_id = $target)
+                             """))
+            {
+                probe.Parameters.AddWithValue("$target", targetSessionId);
+                if (Convert.ToInt64(await probe.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture) != 0)
+                {
+                    return false;
+                }
+            }
+
             var boundaryTurn = int.MaxValue;
             if (beforeSeq != long.MaxValue)
             {
@@ -184,8 +201,8 @@ public sealed partial class SqliteSessionStore
                              connection,
                              transaction,
                              """
-                             INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at)
-                             SELECT $target, seq, role, content_json, usage_json, model_key, injected_tokens, at
+                             INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at, message_id)
+                             SELECT $target, seq, role, content_json, usage_json, model_key, injected_tokens, at, message_id
                              FROM messages WHERE session_id = $source AND seq < $before
                              """))
             {
@@ -340,6 +357,34 @@ public sealed partial class SqliteSessionStore
                 checkpoints.Parameters.AddWithValue("$id", sessionId);
                 checkpoints.Parameters.AddWithValue("$turn", boundaryTurn);
                 await checkpoints.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            // Feature #3: a rewound session must not continue an ACP conversation from the removed tail, nor resurrect a
+            // delivered background-job receipt for a reverted turn. The whole session's jobs are cleared (the UI stops the
+            // running family before staging a rewind); todos/plans/usage/written paths/sub-agent children stay.
+            if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
+            {
+                await using var providers = Command(connection, transaction, "DELETE FROM provider_sessions WHERE session_id = $id");
+                providers.Parameters.AddWithValue("$id", sessionId);
+                await providers.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await using (var jobs = Command(
+                             connection,
+                             transaction,
+                             "DELETE FROM background_jobs WHERE owner_session_id = $id OR session_id = $id"))
+            {
+                jobs.Parameters.AddWithValue("$id", sessionId);
+                await jobs.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            // Pending queued inputs and the staged revert row belong to the removed suffix; the commit transaction clears
+            // the revert marker atomically with the tail so a crash cannot undo files after history was already cut (#2).
+            foreach (var table in new[] { "session_inbox", "session_reverts" })
+            {
+                await using var clear = Command(connection, transaction, $"DELETE FROM {table} WHERE session_id = $id");
+                clear.Parameters.AddWithValue("$id", sessionId);
+                await clear.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             return true;

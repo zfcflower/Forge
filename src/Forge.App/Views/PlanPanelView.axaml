@@ -171,6 +171,7 @@
                     CloseCommand="{Binding CloseCommand}"
                     HeaderTitle="{Binding [plan.title], Source={x:Static loc:Loc.Instance}}"
                     HeaderSubtitle="{Binding SessionTitle}"
+                    HeaderSubtitleTip="{Binding SessionTitleTip}"
                     MaxWidth="1120"
                     MaxHeight="760"
                     Margin="16"

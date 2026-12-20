@@ -1,7 +1,8 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Forge.Abstractions.Logging;
+namespace Forge.Logging;
 
 /// <summary>
 /// The one logging implementation the whole product shares: every process installs a sink once (<see cref="Start"/>),
@@ -16,7 +17,10 @@ namespace Forge.Abstractions.Logging;
 /// </summary>
 public static class ForgeLog
 {
+    private const int MaxCachedAreaLoggers = 512;
+
     private static readonly Lock Gate = new();
+    private static readonly ConcurrentDictionary<string, ILogger> AreaLoggers = new(StringComparer.Ordinal);
     private static ILoggerFactory current = NullLoggerFactory.Instance;
 
     /// <summary>The category of the logger <see cref="Scope"/> pushes through; no line is ever written under it.</summary>
@@ -58,7 +62,7 @@ public static class ForgeLog
     /// that fired there.
     /// </summary>
     public static void Report(string area, Exception error)
-        => Write(LogLevel.Error, string.IsNullOrWhiteSpace(area) ? InvalidArea : area, area, error);
+        => Write(LogLevel.Error, area, area, error);
 
     /// <summary>
     /// Installs <paramref name="factory"/> until the returned scope is disposed, then restores the previous one. The
@@ -105,12 +109,12 @@ public static class ForgeLog
         {
             // The push reaches whichever factory is installed at call time and lands on the scope stack that factory's own
             // loggers snapshot at write time, so any logger — not the one that pushed — sees it on the lines it writes.
-            return SessionScopes.BeginScope(new KeyValuePair<string, object?>(SessionScopeKey, sessionId)) ?? NoScope.Instance;
+            return SessionScopes.BeginScope(new KeyValuePair<string, object?>(SessionScopeKey, sessionId)) ?? NoOpDisposable.Instance;
         }
         catch (Exception)
         {
             // The same never-throws contract as Write: a broken factory must not turn a scope open into a caller failure.
-            return NoScope.Instance;
+            return NoOpDisposable.Instance;
         }
     }
 
@@ -122,7 +126,11 @@ public static class ForgeLog
         var category = string.IsNullOrWhiteSpace(area) ? InvalidArea : area;
         try
         {
-            var logger = Current.CreateLogger(category);
+            var logger = AreaLoggers.TryGetValue(category, out var cached)
+                ? cached
+                : AreaLoggers.Count < MaxCachedAreaLoggers
+                    ? AreaLoggers.GetOrAdd(category, static name => new ForwardingLogger(name))
+                    : Current.CreateLogger(category);
             if (!logger.IsEnabled(level))
             {
                 return;
@@ -159,11 +167,10 @@ public static class ForgeLog
         }
     }
 
-    /// <summary>What a scope degrades to when no sink can hold one (the default factory, or one that refused the push):
-    /// disposing it costs nothing and no line carries a session.</summary>
-    private sealed class NoScope : IDisposable
+    /// <summary>A shared no-op handle for disabled logging sinks and degraded scopes.</summary>
+    internal sealed class NoOpDisposable : IDisposable
     {
-        public static readonly NoScope Instance = new();
+        public static readonly NoOpDisposable Instance = new();
 
         public void Dispose()
         {

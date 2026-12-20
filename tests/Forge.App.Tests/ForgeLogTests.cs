@@ -1,4 +1,4 @@
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Microsoft.Extensions.Logging;
 using Xunit;
 

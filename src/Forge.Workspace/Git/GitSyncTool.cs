@@ -21,7 +21,6 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments, "operation", "onto", "remote", "setUpstream", "forceWithLease");
 
         var operation = GitToolJson.RequiredString(arguments, "operation");
         var directory = context.WorkingDirectory;

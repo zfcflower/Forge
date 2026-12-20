@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO.Pipes;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Worker.Contracts;
 
 namespace Forge.ClrWorker;

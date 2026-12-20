@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
     <ProjectReference Include="..\Forge.IO\Forge.IO.csproj" />
     <ProjectReference Include="..\Forge.Workspace\Forge.Workspace.csproj" />
   </ItemGroup>

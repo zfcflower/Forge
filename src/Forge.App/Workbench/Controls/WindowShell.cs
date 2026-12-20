@@ -96,6 +96,10 @@ internal sealed partial class WindowShell : TemplatedControl
     [GeneratedStyledProperty]
     public partial string? HeaderSubtitle { get; set; }
 
+    /// <summary>The tooltip of <see cref="HeaderSubtitle"/> when the stored text is longer than the shortened subtitle.</summary>
+    [GeneratedStyledProperty]
+    public partial string? HeaderSubtitleTip { get; set; }
+
     /// <summary>The window's own tools, right of the title and left of the caption buttons; the caller supplies the cluster.</summary>
     [GeneratedStyledProperty]
     public partial object? HeaderActions { get; set; }

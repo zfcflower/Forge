@@ -511,7 +511,7 @@ internal sealed class QuestionItemViewModel : NotifyingObject
 /// denial; a withdrawal (turn cancelled, session released, shutdown) completes it as <see cref="ApprovalCardDecision.Withdrawn"/>,
 /// which the handler reports as cancelled.
 /// </summary>
-internal sealed class UserQuestionCardViewModel : ApprovalCardViewModel
+internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel
 {
     private readonly string agentName;
     private UserQuestionResponse? response;

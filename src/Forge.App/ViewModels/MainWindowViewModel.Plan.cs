@@ -100,9 +100,10 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
             return null;
         }
 
+        var plans = todos as IPlanStore;
         var state = await BackgroundRead.RunAsync(
             async token => PlanApproval.Evaluate(
-                await todos.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false),
+                plans is not null ? await plans.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false) : null,
                 await todos.ListAsync(sessionId, token).ConfigureAwait(false)),
             ct).ConfigureAwait(true);
 
@@ -132,9 +133,10 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
             {
                 // The store reads run on the thread pool: forge.db is busy with the session store's writes, and the UI thread must not wait for it.
                 var todos = composition.Todos;
+                var plans = composition.Plans;
                 awaiting = await BackgroundRead.RunAsync(
                     async token => PlanApproval.Evaluate(
-                        await todos.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false),
+                        await plans.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false),
                         await todos.ListAsync(sessionId, token).ConfigureAwait(false)) == PlanApprovalState.Pending,
                     CancellationToken.None).ConfigureAwait(true);
             }
@@ -203,7 +205,7 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
 
     PlanPanelSession? IPlanPanelHost.PlanSession =>
         activeSession is { } session
-            ? new PlanPanelSession(session.SessionId, session.Title, session.IsReadOnlyView)
+            ? new PlanPanelSession(session.SessionId, session.Info.Title, session.IsReadOnlyView)
             : null;
 
     bool IPlanPanelHost.PlanApprovalRequired => composition.Preferences.PlanApprovalRequired;

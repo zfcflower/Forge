@@ -250,6 +250,74 @@ internal sealed class ApprovalQueue
                 return index < 0 ? null : items[index];
             });
 
+    /// <summary>Finds any pending card by id, approval cards and questions (shown or waiting) alike.</summary>
+    public Task<ApprovalCardViewModel?> FindAnyAsync(string id) =>
+        Dispatcher.InvokeAsync(
+            () =>
+            {
+                var index = IndexOf(id);
+                if (index >= 0)
+                {
+                    return items[index];
+                }
+
+                var questionIndex = IndexOfQuestion(id);
+                if (questionIndex >= 0)
+                {
+                    return questions[questionIndex];
+                }
+
+                foreach (var waiting in waitingQuestions)
+                {
+                    if (string.Equals(waiting.Id, id, StringComparison.Ordinal))
+                    {
+                        return waiting;
+                    }
+                }
+
+                return null;
+            });
+
+    /// <summary>Snapshot of every pending approval card and question card (shown and waiting) on the UI thread.</summary>
+    public Task<IReadOnlyList<ApprovalCardViewModel>> SnapshotAsync() =>
+        Dispatcher.InvokeAsync<IReadOnlyList<ApprovalCardViewModel>>(
+            () =>
+            {
+                var all = new List<ApprovalCardViewModel>(items.Count + questions.Count + waitingQuestions.Count);
+                all.AddRange(items);
+                all.AddRange(questions);
+                all.AddRange(waitingQuestions);
+                return all;
+            });
+
+    /// <summary>Withdraws every pending approval card of one session with <paramref name="outcome"/> (reject-all).</summary>
+    public Task<int> WithdrawApprovalsAsync(string sessionId, ApprovalCardOutcome? outcome = null) =>
+        Dispatcher.InvokeAsync(
+            () =>
+            {
+                var removed = 0;
+                for (var index = items.Count - 1; index >= 0; index--)
+                {
+                    if (!string.Equals(items[index].SessionId, sessionId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var card = items[index];
+                    items.RemoveAt(index);
+                    card.TryComplete(outcome ?? card.WithdrawnOutcome);
+                    card.Dispose();
+                    removed++;
+                }
+
+                if (removed > 0)
+                {
+                    RaiseChanged();
+                }
+
+                return removed;
+            });
+
     private bool HasShownQuestion(string sessionId)
     {
         foreach (var question in questions)

@@ -1,6 +1,6 @@
 using System.Buffers;
 using System.Threading.Channels;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.TerminalHost;
 

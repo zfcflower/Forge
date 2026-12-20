@@ -20,7 +20,6 @@ internal sealed class GitStatusTool(GitCli git) : GitToolBase(
         ToolContext context,
         CancellationToken ct)
     {
-        GitToolJson.EnsureObject(arguments);
         var directory = context.WorkingDirectory;
 
         var status = await Git.GetBranchStatusAsync(directory, ct).ConfigureAwait(false);

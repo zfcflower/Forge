@@ -235,7 +235,7 @@ internal static class TranscriptReplay
             }
         }
 
-        var usage = anchor.Usage!;
+        var usage = anchor.Usage!.Value;
         return (int)Math.Min(int.MaxValue, (long)usage.InputTokens + usage.OutputTokens);
     }
 

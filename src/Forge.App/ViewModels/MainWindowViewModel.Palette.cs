@@ -178,6 +178,14 @@ internal sealed partial class MainWindowViewModel : IPaletteHost
         return await Task.Run(() => GrepEngine.SearchAsync(request, ct), ct).ConfigureAwait(true);
     }
 
+    async Task<SessionSearchResult> IPaletteHost.SearchHistoryAsync(string query, int limit, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(query);
+        return await composition.Store.SearchSessionsAsync(
+            new SessionSearchQuery(query, Subagents: false, Limit: Math.Clamp(limit, 1, 100)),
+            ct).ConfigureAwait(true);
+    }
+
     async Task IPaletteHost.ActivateAsync(PaletteItem item, CancellationToken ct)
     {
         switch (item)

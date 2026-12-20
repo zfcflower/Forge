@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.App.Agents;
 using Forge.App.Providers;
 using Forge.App.Services;

@@ -13,7 +13,7 @@ namespace Forge.Core.Storage;
 /// whichever entry wrote it. <see cref="Changed"/> is raised after the commit, outside the writer lock, so a subscriber
 /// cannot deadlock the store or observe a row that is not durable yet.
 /// </summary>
-public sealed class SqliteTodoStore : ITodoStore, IAsyncDisposable, IDisposable
+public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, IAsyncDisposable, IDisposable
 {
     private const string InsertColumns =
         "id, session_id, title, status, note, order_index, updated_at, group_id, origin";

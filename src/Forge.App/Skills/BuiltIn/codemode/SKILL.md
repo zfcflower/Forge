@@ -12,7 +12,7 @@ description: >-
 `run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **tools not offered directly** (`copy`, `move`, `delete`, `spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`, MCP, plugins, review comments).
 
 Placement rule (OpenCode's `codemode` default: every tool is in the script catalog unless it opts out as direct-only):
-- **Direct** (also callable inside `run_code` for chains/batches): the ordinary file and shell tools (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`), `web_fetch`, `web_search`, the harness tools, root conversation tools, `git_diff`, `git_commit`, `extension`, and `mcp_tool_search`. Keep a single isolated call direct.
+- **Direct** (also callable inside `run_code` for chains/batches): the ordinary file and shell tools (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`), `web_fetch`, `web_search`, the harness tools, root conversation tools, `verify_specs`, `request_contract_change`, `git_diff`, `git_commit`, `extension`, and `mcp_tool_search`. Keep a single isolated call direct.
 - **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), all spec tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, MCP tools, plugin tools, and review-comment tools.
 
 ## Layer choice
@@ -30,21 +30,63 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 
 ## Script surface
 
-Callable: **only tools your agent holds AND on the script surface** (every workspace tool except the never-callable set below: file/shell writers and direct tools for chains, `repo_map`, code-intelligence, spec tools, web, git reads and branch/sync/fetch except `git_diff`/`git_commit`, `models`, review comments, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
+Callable: **only tools your agent holds AND on the script surface** — every tool your agent holds except the never-callable set below (harness tools, `run_code`, `mcp_tool_search`, `git_diff`, `git_commit`, `extension`); the direct-only tools stay callable inside a script for chains and batches. `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
+- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user`, `todo`, `skill`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
 - `mcp_tool_search`, `git_diff`, `git_commit`, and the `extension` tool.
 
 See `run_code`'s tool description for live limits. Quick notes:
 - **One call verb — `Tools.CallAsync`** (two overloads: a typed request, or `name` + args object). It returns `ValueTask<ToolResult>`; tool failures never throw — they come back as a `ToolResult` with `IsSuccess == false` and `Error` set (only cancellation / budget throws). **A `ToolResult` has exactly four members**: `IsSuccess` (bool), `Value` (the tool's text on success, null on failure), `Error` (the failure reason, non-null on failure), `ValueOrThrow()` (returns `Value`, or throws `ToolCallException` on failure) — read the text through `Value` or `ValueOrThrow()`, write `Value ?? fallback` when a default is wanted, and parse JSON text with `ParseJson<T>`.
-- **Built-in tools (27) — strongly typed, compile-checked, validated locally, no hand-written JSON**: `Tools.CallAsync(new <PascalCase>Request(...))`. The request type is `PascalCase(tool name) + "Request"` (`read` → `ReadRequest`, `spec_get` → `SpecGetRequest`, `patch` → `PatchRequest`), and its constructor parameters are that tool's schema property names in schema order — `Tools.Describe("read")` is the exact schema; e.g. `new ReadRequest("a.cs", offset: 1, limit: 50)`. `CopyRequest`/`MoveRequest`/`DeleteRequest` take `string` or `string[]`/`List<string>` for the paths. Requests exist for all 27 built-ins (file/shell 11, `repo_map`, `web_fetch`/`web_search`, `git_status`/`git_log`/`git_fetch`, the 5 code-intelligence tools, `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`).
-- **Dynamic / MCP / Plugin tools**: `var schema = Tools.Describe("tool_name");` (**sync, no `await`**) inspects the schema/args; `(await Tools.CallAsync("name", new { ... })).ValueOrThrow()` calls it (omit args for `{}`); JSON results via `var dto = ParseJson<MyDto>(raw);` (**sync, no `await`**).
-- **Parallel batches**: `await Tools.WhenAll(calls)` where every call is a `ValueTask<ToolResult>` from `Tools.CallAsync` (typed or dynamic) — `var res = await Tools.WhenAll(paths.Select(p => Tools.CallAsync(new ReadRequest(p))));` returns `ToolResult[]`, `res[i]` belongs to input `i`, and a failed item stays as its own `ToolResult` instead of dropping siblings (`ValueTask` works with `Tools.WhenAll`, never `Task.WhenAll` on tool calls). Start every call before awaiting the batch; `await` inside `foreach` is serial.
+- **Built-in tools — MUST be called with the request object** (strongly typed, compile-checked, validated locally, no hand-written JSON): `Tools.CallAsync(new <PascalCase>Request(...))`, never `name` + anonymous object. The request type is `PascalCase(tool name) + "Request"` (`read` → `ReadRequest`, `spec_get` → `SpecGetRequest`, `patch` → `PatchRequest`), and its constructor parameters are that tool's schema property names in schema order — `Tools.Describe("read")` is the exact schema, and `## Built-in request reference` below lists every signature. Required parameters come first with no default, optional ones after with theirs: `new ReadRequest("a.cs", offset: 1, limit: 50)`. C# types: `string` / `string?`, `int?`, `bool` (`bool?` where "not given" differs from false, e.g. `grep`'s `caseSensitive`, `git_sync`'s `setUpstream`), `IReadOnlyList<string>?`, and `StringOrArray` for a `string|string[]` parameter (`copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`). Every built-in has one — 34 request types (file/shell 11, `repo_map`, `web_fetch`/`web_search`, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, the 5 code-intelligence tools, the 5 spec tools, `models`, `verify_specs`, `request_contract_change`, `review_comments`, `review_comment_resolve`).
+- **MCP and plugin tools — the only tools without a request object**: `var schema = Tools.Describe("tool_name");` (**sync, no `await`**) inspects the schema/args; `(await Tools.CallAsync("name", new { ... })).ValueOrThrow()` calls it (omit args for `{}`); JSON results via `var dto = ParseJson<MyDto>(raw);` (**sync, no `await`**). Every built-in also refuses an argument its schema does not declare (`Unknown property 'x'; allowed properties: …`), so a misspelled optional parameter fails instead of silently taking its default.
+- **Parallel batches**: `await Tools.WhenAll(calls)` where every call is a `ValueTask<ToolResult>` from `Tools.CallAsync` (a request object, or dynamic for MCP/plugin) — `var res = await Tools.WhenAll(paths.Select(p => Tools.CallAsync(new ReadRequest(p))));` returns `IReadOnlyList<ToolResult>` (`res.Count`, `res[i]` belongs to input `i`), and a failed item stays as its own `ToolResult` instead of dropping siblings (`ValueTask` works with `Tools.WhenAll`, never `Task.WhenAll` on tool calls). Start every call before awaiting the batch; `await` inside `foreach` is serial.
 - **Sync members (plain values — never `await`, no `Async`/`Sync` suffix)**: `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)`, `T ParseJson<T>(s)` / `JsonElement ParseJson(s)`, `void Log(value)` / `void Log(ToolResult result)`, `ValueOrThrow`, `Cancellation.ThrowIfCancellationRequested()`.
 - **Top-level types**: `record`, `class`, `struct`, `interface`, `enum`, and `delegate` declarations are supported at top level in scripts (lifted into the script entry type), alongside tuples and anonymous types.
 - `Log(x)` appends one output block: a header fact naming it and then x. The header is `[--- log 3 · call #2: grep src ---]` when x is a `ToolResult` a numbered call returned (or the very string `r.Value` a numbered call returned — not a copy or concatenation) and `[--- log 3 · expression: hits.Count ---]` otherwise. Log the result (or a variable named after the call) when two similar results must stay apart. The body of a `ToolResult` is the tool's text on success and `Error: <reason>` on failure — never a structure dump. A logged sequence is read only up to a fixed item cap and the block then says `first N items · more not read` — `Log(huge)` never shows all of it, so log a count or `Take(n)`; the returned value is never cut this way. A script that returns nothing writes no `[--- result ---]` line at all — the logged blocks are the whole result.
 - Any run that invokes tools ends with a `[--- calls N total · M failed ---]` ledger and one `#k name · outcome · subject — detail` line per call: the calls that did not succeed come first (`failed`/`denied`/`refused`), then the successful ones, up to 50 lines, and the header gives the numbers that did not succeed. A call cut off by the run ending is listed too - it may have half-run.
+
+## Built-in request reference
+
+Every built-in tool's request struct, in tool-name order: the constructor is the tool's schema property names in schema order, required
+ones without a default. (A test keeps this table and the compiled structs in step — a new or renamed parameter fails until this table moves.)
+
+| tool | request | constructor (schema order) |
+|---|---|---|
+| `copy` | `CopyRequest` | `StringOrArray from, string to, bool overwrite = false` |
+| `delete` | `DeleteRequest` | `StringOrArray path, bool recursive = false, bool includeIgnored = false` |
+| `edit` | `EditRequest` | `string path, string oldString, string newString, bool replaceAll = false` |
+| `file_outline` | `FileOutlineRequest` | `string path` |
+| `find` | `FindRequest` | `string? glob = null, string? path = null, int? depth = null, int? totalBytes = null, bool includeIgnored = false` |
+| `find_references` | `FindReferencesRequest` | `string path, int line, string symbol, int? column = null` |
+| `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
+| `git_branch` | `GitBranchRequest` | `string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false` |
+| `git_fetch` | `GitFetchRequest` | `string? remote = null` |
+| `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
+| `git_status` | `GitStatusRequest` | none |
+| `git_sync` | `GitSyncRequest` | `string operation, string? onto = null, string? remote = null, bool? setUpstream = null, bool forceWithLease = false` |
+| `goto_definition` | `GotoDefinitionRequest` | `string path, int line, string symbol, int? column = null` |
+| `grep` | `GrepRequest` | `string pattern, string? path = null, string? glob = null, bool regex = false, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false` |
+| `hover` | `HoverRequest` | `string path, int line, string symbol, int? column = null` |
+| `ls` | `LsRequest` | `string? path = null, int? totalBytes = null, bool includeIgnored = false` |
+| `models` | `ModelsRequest` | `string? provider = null, string? model = null` |
+| `move` | `MoveRequest` | `StringOrArray from, string to, bool overwrite = false` |
+| `patch` | `PatchRequest` | `string patchText` |
+| `read` | `ReadRequest` | `string path, int? offset = null, int? limit = null, int? column = null` |
+| `repo_map` | `RepoMapRequest` | `string? path = null, int? depth = null` |
+| `request_contract_change` | `RequestContractChangeRequest` | `string reason, IReadOnlyList<string>? rules = null` |
+| `review_comment_resolve` | `ReviewCommentResolveRequest` | `int commentId, string verdict, string? note = null` |
+| `review_comments` | `ReviewCommentsRequest` | `bool all = false` |
+| `shell` | `ShellRequest` | `string command, int? timeoutSeconds = null, string? workdir = null, bool background = false` |
+| `spec_edit` | `SpecEditRequest` | `string action, string? id = null, string? path = null, string? type = null, string? title = null, string? status = null, string? parent = null, IReadOnlyList<string>? dependsOn = null, IReadOnlyList<string>? references = null, IReadOnlyList<string>? implements = null, IReadOnlyList<string>? tags = null, IReadOnlyDictionary<string, string>? set = null, IReadOnlyList<string>? remove = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? addList = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? removeList = null` |
+| `spec_get` | `SpecGetRequest` | `string? id = null, string? path = null, string? section = null` |
+| `spec_graph` | `SpecGraphRequest` | `string id, string? direction = null, string? edge = null, int? depth = null` |
+| `spec_search` | `SpecSearchRequest` | `StringOrArray? query = null, string? pattern = null, bool? regex = null, bool? ignoreCase = null, string? type = null, string? tag = null, string? parent = null, string? dependsOn = null, int? limit = null, int? offset = null` |
+| `spec_validate` | `SpecValidateRequest` | none |
+| `verify_specs` | `VerifySpecsRequest` | `string? action = null, IReadOnlyList<string>? rules = null, string? seed = null` |
+| `web_fetch` | `WebFetchRequest` | `string url, int? maxBytes = null` |
+| `web_search` | `WebSearchRequest` | `string query, int? limit = null` |
+| `write` | `WriteRequest` | `string path, string content, bool append = false` |
 
 ## Landmines
 

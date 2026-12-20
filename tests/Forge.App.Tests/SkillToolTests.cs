@@ -24,6 +24,15 @@ public sealed class SkillToolTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "SKILL.md"), $"---\nname: {name}\n{flag}description: d\n---\nbody of {name}\n");
     }
 
+    private void SkillIn(string folder, string name)
+    {
+        var path = Path.Combine(root, "ws", ".forge", "skills", folder);
+        Directory.CreateDirectory(path);
+        File.WriteAllText(
+            Path.Combine(path, "SKILL.md"),
+            $"---\nname: {name}\ndescription: {name} does a thing\n---\nbody of {name}\n");
+    }
+
     private SkillDiscovery Discover() =>
         SkillCatalog.Discover(SkillSources.Resolve(Path.Combine(root, "ws"), null, null, null));
 
@@ -89,6 +98,73 @@ public sealed class SkillToolTests : IDisposable
         Assert.True(wrongKind.IsError);
         Assert.Contains("not available to this agent kind", wrongKind.Content, StringComparison.Ordinal);
         Assert.Contains("No skill is available here", wrongKind.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_read_names_the_skill_folder_so_its_bundled_files_are_reachable()
+    {
+        Skill("triage");
+
+        var result = await CallAsync(Tool(Discover()), "triage", Root());
+
+        var folder = Path.Combine(root, "ws", ".forge", "skills", "triage");
+        Assert.False(result.IsError);
+        Assert.Contains($"skill folder: {folder}", result.Footer ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_skill_whose_display_name_differs_from_its_folder_is_read_by_either_and_shown_with_its_id()
+    {
+        SkillIn("ops", "Incident triage");
+        var discovery = Discover();
+        var tool = Tool(discovery);
+
+        var byId = await CallAsync(tool, "ops", Root());
+        Assert.False(byId.IsError);
+        Assert.Contains("body of Incident triage", byId.Content, StringComparison.Ordinal);
+        Assert.Contains($"skill folder: {Path.Combine(root, "ws", ".forge", "skills", "ops")}", byId.Footer ?? string.Empty, StringComparison.Ordinal);
+
+        // A display name that names exactly one skill still resolves: the id is the stable key, the name is convenience.
+        var byName = await CallAsync(tool, "Incident triage", Root());
+        Assert.False(byName.IsError);
+        Assert.Contains("body of Incident triage", byName.Content, StringComparison.Ordinal);
+
+        // The index carries the folder id beside a display name that differs, so the model can always address the skill.
+        var index = OrchestrationPrompt.SkillIndex(
+            new SkillSnapshot(discovery, SkillPreferences.Default, mainRoot: true).RootSkills);
+        Assert.Contains(
+            "- Incident triage [id: ops] — Incident triage does a thing",
+            index,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Two_skills_sharing_a_display_name_load_and_are_read_by_id_only()
+    {
+        SkillIn("alpha", "Triage");
+        SkillIn("beta", "Triage");
+        var discovery = Discover();
+        Assert.Equal(2, discovery.Skills.Count);
+        Assert.Empty(discovery.Shadowed);
+
+        var tool = Tool(discovery);
+        var alpha = await CallAsync(tool, "alpha", Root());
+        Assert.False(alpha.IsError);
+        Assert.Contains(
+            $"skill folder: {Path.Combine(root, "ws", ".forge", "skills", "alpha")}",
+            alpha.Footer ?? string.Empty,
+            StringComparison.Ordinal);
+        var beta = await CallAsync(tool, "beta", Root());
+        Assert.False(beta.IsError);
+        Assert.Contains(
+            $"skill folder: {Path.Combine(root, "ws", ".forge", "skills", "beta")}",
+            beta.Footer ?? string.Empty,
+            StringComparison.Ordinal);
+
+        // One shared display name cannot pick a skill: the refusal names the ids that can.
+        var shared = await CallAsync(tool, "Triage", Root());
+        Assert.True(shared.IsError);
+        Assert.Contains("belongs to 2 skills; call it by id: alpha, beta", shared.Content, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Forge.Abstractions;
+using Forge.Logging;
 
 namespace Forge.Core.Agents;
 
@@ -140,7 +141,12 @@ public static partial class SpillNote
         OutputBudget budget,
         IToolOutputStore? outputs,
         CancellationToken ct) =>
-        OutputSpill.SaveAndPreviewAsync(text, budget, outputs, ct);
+        OutputSpill.SaveAndPreviewAsync(
+            text,
+            budget,
+            outputs,
+            ct,
+            static exception => ForgeLog.Warn("tool-output", $"the full output could not be saved: {exception.Message}", exception));
 
     private static bool TryStripPartialSuffix(ReadOnlySpan<char> content, out int pathLength)
     {

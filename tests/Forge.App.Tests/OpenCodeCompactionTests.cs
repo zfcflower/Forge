@@ -674,6 +674,47 @@ public sealed class OpenCodeCompactionTests : IDisposable
         Assert.NotEmpty(await store.GetCompactionsAsync(row.Id, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task A_stable_suffix_change_is_counted_from_the_measured_anchor()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "suffix anchor", CancellationToken.None);
+        var suffix = "small";
+        // A 100k window compacts past its 84k ceiling: an 83k measured anchor stays under it, while a 10k-character
+        // suffix change (about 2.5k estimated tokens) must be added to the anchor before comparing.
+        var provider = new ScriptedProvider(request => IsCompactionRequest(request)
+            ? new ScriptedResponse("## Objective\n- suffix summary")
+            : new ScriptedResponse("answer", new TokenUsage(83_000, 0)));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            StableContext = _ => suffix,
+            Options = new AgentOptions
+            {
+                DefaultModel = new ModelSettings("model"),
+                Compaction = Policy(window: 100_000, background: false),
+            },
+        });
+        var root = await host.ResumeRootAsync(row.Id, directory, CancellationToken.None);
+        var ct = TestContext.Current.CancellationToken;
+        await Drain(host.RunAsync(root, "first question", ct));
+
+        Assert.DoesNotContain(provider.Requests, IsCompactionRequest);
+
+        suffix = new string('x', 10_000);
+        await Drain(host.RunAsync(root, "second question", ct));
+
+        var summary = Assert.Single(provider.Requests, IsCompactionRequest);
+        Assert.Contains("first question", MessageTexts(summary.Messages), StringComparison.Ordinal);
+        var record = Assert.Single(await store.GetCompactionsAsync(row.Id, CancellationToken.None));
+        Assert.Equal(CompactionStatus.Completed, record.Status);
+        Assert.Equal("## Objective\n- suffix summary", record.Summary);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

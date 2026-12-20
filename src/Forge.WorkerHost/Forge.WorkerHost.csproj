@@ -5,6 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Forge.App.Tests" />

@@ -4,7 +4,7 @@ using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Storage;
 
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Core.Agents;
 

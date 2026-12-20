@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 using Forge.Core.Tools;
 
 namespace Forge.Core.Agents;
@@ -34,6 +34,8 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         + "- Plan approval gate (if enabled): `list` opens with `plan approval is required`; write `planSummary` + steps and tell the user it awaits approval in the plan panel; do not start/reopen grouped steps until approved.";
 
     private readonly ITodoStore store;
+    private readonly ITodoGroupStore? groupStore;
+    private readonly IPlanStore? planStore;
     private readonly IStepCommitter? committer;
     private readonly StepGate? gate;
     private readonly Func<bool>? planApprovalRequired;
@@ -60,6 +62,8 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
+        groupStore = store as ITodoGroupStore;
+        planStore = store as IPlanStore;
         this.committer = committer;
         this.gate = gate;
         this.planApprovalRequired = planApprovalRequired;
@@ -184,7 +188,9 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
 
     private async ValueTask<ToolResult> ListAsync(string sessionId, int agentDepth, CancellationToken ct)
     {
-        var groups = await store.ListGroupsAsync(sessionId, ct).ConfigureAwait(false);
+        var groups = groupStore is not null
+            ? await groupStore.ListGroupsAsync(sessionId, ct).ConfigureAwait(false)
+            : [];
         var items = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
 
         var builder = new StringBuilder((items.Count + groups.Count) * 64);
@@ -289,7 +295,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         // so a refused add leaves no trace at all.
         if (intoGroup
             && string.IsNullOrWhiteSpace(text)
-            && await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null)
+            && (planStore is null || await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null))
         {
             return new ToolResult(
                 $"{Name} add into a group requires 'planSummary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
@@ -298,7 +304,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
 
         // The item's layer: a group found or created by title, or the session's loose queue when no group is given.
         TodoGroup? target = intoGroup
-            ? await store.FindOrCreateGroupAsync(sessionId, group!, ct).ConfigureAwait(false)
+            ? await RequireGroupStore().FindOrCreateGroupAsync(sessionId, group!, ct).ConfigureAwait(false)
             : null;
 
         // Summary first, item second: an add that then fails leaves "a summary and no step", which is harmless and lets the
@@ -306,7 +312,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         var summaryNote = string.Empty;
         if (!string.IsNullOrWhiteSpace(text))
         {
-            var summary = await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
+            var summary = await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
             summaryNote = $"\nPlan summary saved ({summary.Text.Length} characters).";
         }
 
@@ -338,7 +344,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return new ToolResult($"#{id} already is a step of a group; only a loose item of the queue can become a group.", IsError: true);
         }
 
-        var group = await store.PromoteAsync(id, title, ct).ConfigureAwait(false);
+        var group = await RequireGroupStore().PromoteAsync(id, title, ct).ConfigureAwait(false);
         if (group is null)
         {
             return new ToolResult($"No loose checklist item '#{id}' exists.", IsError: true);
@@ -430,7 +436,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         // Both gates passed: persist the plan summary update (if supplied) before writing the item.
         if (!string.IsNullOrWhiteSpace(text))
         {
-            await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
+            await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 
         // A step that starts gets the fingerprint of the worktree it starts from, once: the gate later tells "nothing changed"
@@ -486,7 +492,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return null;
         }
 
-        var summary = await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        var summary = planStore is not null ? await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) : null;
         return PlanApproval.Status(PlanApproval.Evaluate(summary, items));
     }
 
@@ -516,7 +522,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return null;
         }
 
-        var summary = await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        var summary = planStore is not null ? await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) : null;
         if (!string.IsNullOrWhiteSpace(newSummaryText))
         {
             // Match SqliteTodoStore.SetPlanSummaryAsync verbatim (no Trim): the simulated hash must equal the exact text that
@@ -652,7 +658,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
 
     private async ValueTask<ToolResult> PlanSummaryGetAsync(string sessionId, CancellationToken ct)
     {
-        var summary = await store.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false);
+        var summary = planStore is not null ? await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) : null;
         return summary is null
             ? new ToolResult("No plan summary has been written for this session yet.")
             : new ToolResult(summary.Text);
@@ -665,9 +671,15 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return new ToolResult($"{Name} requires a non-empty 'planSummary' for the plan summary.", IsError: true);
         }
 
-        var summary = await store.SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
+        var summary = await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
         return new ToolResult($"Plan summary saved ({summary.Text.Length} characters).");
     }
+
+    private ITodoGroupStore RequireGroupStore() =>
+        groupStore ?? throw new NotSupportedException("This todo store does not keep groups.");
+
+    private IPlanStore RequirePlanStore() =>
+        planStore ?? throw new NotSupportedException("This todo store does not keep plan summaries.");
 
     private async ValueTask<TodoItem?> FindAsync(string sessionId, string id, CancellationToken ct)
     {

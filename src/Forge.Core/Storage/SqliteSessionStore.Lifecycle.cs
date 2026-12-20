@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Logging;
 using Microsoft.Data.Sqlite;
 
 namespace Forge.Core.Storage;
@@ -202,6 +203,8 @@ public sealed partial class SqliteSessionStore
             LastActiveAt = now,
             ForkOfBranch = request.ForkOfBranch,
             ForkBaseSha = request.ForkBaseSha,
+            ForkSessionId = request.ForkSessionId,
+            ForkBoundarySeq = request.ForkBoundarySeq,
             LineageRootId = request.LineageRootId ?? id,
             Origin = request.Origin,
             AutomationId = request.AutomationId,
@@ -277,7 +280,8 @@ public sealed partial class SqliteSessionStore
         var sql = $"""
             INSERT INTO sessions ({InsertColumns})
             VALUES ($id, $ws, $title, $at, $project, $worktree, $branch, $parent, $kind, $task, 'Active', $active, $ticks, $key,
-                    $fork, $forkSha, $lineage, $origin, $automation, $automationRun, NULL, $model, $modelProvider, $modelEffort, $workingDirectory)
+                    $fork, $forkSha, $lineage, $origin, $automation, $automationRun, NULL, $model, $modelProvider, $modelEffort, $workingDirectory,
+                    $forkSession, $forkBoundary)
             """;
         await using var command = Command(connection, transaction, sql);
         command.Parameters.AddWithValue("$id", session.Id);
@@ -303,6 +307,8 @@ public sealed partial class SqliteSessionStore
         BindNullable(command, "$modelProvider", session.Model?.ProviderId);
         command.Parameters.AddWithValue("$modelEffort", session.Model is { } model ? (int)model.Thinking : DBNull.Value);
         BindNullable(command, "$workingDirectory", session.WorkingDirectory);
+        BindNullable(command, "$forkSession", session.ForkSessionId);
+        command.Parameters.AddWithValue("$forkBoundary", session.ForkBoundarySeq is { } boundary ? boundary : DBNull.Value);
         var changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         if (changed != 1)
         {
@@ -344,7 +350,7 @@ public sealed partial class SqliteSessionStore
         await using (var update = Command(
             connection,
             transaction,
-            "UPDATE sessions SET status = 'Active', deleted_at = NULL WHERE id = $id AND status IN ('Archived', 'Deleted')"))
+            "UPDATE sessions SET status = 'Active', deleted_at = NULL, archived_at = NULL WHERE id = $id AND status IN ('Archived', 'Deleted')"))
         {
             update.Parameters.AddWithValue("$id", sessionId);
             if (await update.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) != 1)
@@ -363,8 +369,9 @@ public sealed partial class SqliteSessionStore
         await using var children = Command(
             connection,
             transaction,
-            DescendantsCte + "\nUPDATE sessions SET status = 'Archived', deleted_at = NULL WHERE id IN (SELECT id FROM tree) AND status = 'Deleted'");
+            DescendantsCte + "\nUPDATE sessions SET status = 'Archived', deleted_at = NULL, archived_at = COALESCE(archived_at, $at) WHERE id IN (SELECT id FROM tree) AND status = 'Deleted'");
         children.Parameters.AddWithValue("$id", sessionId);
+        children.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow));
         await children.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
     private static async Task<int> SoftDeleteTreeAsync(SqliteConnection connection, SqliteTransaction transaction, string idsJson)
@@ -380,12 +387,21 @@ public sealed partial class SqliteSessionStore
             changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
-        // A deleted tree's ACP continuations end with it.
+        // A deleted tree's ACP continuations and pending inbox items end with it.
         await InvalidateProviderSessionsAsync(
             connection,
             transaction,
             TreeCte + "\nDELETE FROM provider_sessions WHERE session_id IN (SELECT id FROM tree)",
             command => command.Parameters.AddWithValue("$ids", idsJson)).ConfigureAwait(false);
+        await using (var inbox = Command(
+                         connection,
+                         transaction,
+                         TreeCte + "\nDELETE FROM session_inbox WHERE session_id IN (SELECT id FROM tree)"))
+        {
+            inbox.Parameters.AddWithValue("$ids", idsJson);
+            await inbox.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         return changed;
     }
 
@@ -445,42 +461,107 @@ public sealed partial class SqliteSessionStore
     }
 
     /// <summary>
-    /// The precedence write: <c>derived</c> only ever replaces the creation default, <c>agent</c> the default or a derived
-    /// placeholder, and the condition is part of the statement, so a rename that lands between a read and this write cannot
-    /// be overwritten by a stale "still unnamed" decision.
+    /// The precedence write: only a null source (creation default or legacy placeholder) is replaceable, and the condition
+    /// is part of the statement, so a rename or earlier generation that lands between a read and this write cannot be
+    /// overwritten by a stale "still unnamed" decision.
     /// </summary>
     private sealed class TryTitleOp(string title, string source, string sessionId, CancellationToken ct) : WriteOp<bool>(ct)
     {
         protected override async ValueTask<bool> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
-            var replaceable = source == SessionTitleSource.Agent
-                ? "(title_source IS NULL OR title_source = $replaced)"
-                : "title_source IS NULL";
-            var sql = $"UPDATE sessions SET title = $value, title_source = $source WHERE id = $id AND {replaceable}";
+            const string sql = "UPDATE sessions SET title = $value, title_source = $source WHERE id = $id AND title_source IS NULL";
             await using var command = Command(connection, transaction, sql);
             command.Parameters.AddWithValue("$value", title);
             command.Parameters.AddWithValue("$source", source);
-            command.Parameters.AddWithValue("$replaced", SessionTitleSource.Derived);
             command.Parameters.AddWithValue("$id", sessionId);
             return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
         }
     }
 
-    /// <summary>The raw status write; archiving or restoring ends any ACP continuation without touching other sessions.</summary>
+    /// <summary>
+    /// The guarded regeneration write: replaces the title only while its text and source are still the ones the
+    /// generation read, so a person's rename landing mid-flight wins. The new title is stamped as generated.
+    /// </summary>
+    private sealed class TryRegenerateTitleOp(
+        string title,
+        string sessionId,
+        string expectedTitle,
+        string? expectedSource,
+        CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            const string sql = """
+                UPDATE sessions SET title = $value, title_source = $source
+                WHERE id = $id AND title = $expected AND title_source IS $expectedSource
+                """;
+            await using var command = Command(connection, transaction, sql);
+            command.Parameters.AddWithValue("$value", title);
+            command.Parameters.AddWithValue("$source", SessionTitleSource.Agent);
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$expected", expectedTitle);
+            command.Parameters.AddWithValue("$expectedSource", (object?)expectedSource ?? DBNull.Value);
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    /// <summary>
+    /// The status write: archiving cascades to descendants (#39), stamps/keeps <c>archived_at</c>, restores clear it, and
+    /// archiving or restoring ends the session's ACP continuation.
+    /// </summary>
     private sealed class SetStatusOp(string sessionId, SessionStatus status, CancellationToken ct) : WriteOp<bool>(ct)
     {
+        public override bool UsesSavepoint => true;
+
         protected override async ValueTask<bool> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
         {
-            var sql = status == SessionStatus.Deleted
-                ? "UPDATE sessions SET status = 'Deleted', deleted_at = COALESCE(deleted_at, $at) WHERE id = $id"
-                : "UPDATE sessions SET status = $status, deleted_at = NULL WHERE id = $id";
-            await using var command = Command(connection, transaction, sql);
-            command.Parameters.AddWithValue("$id", sessionId);
-            command.Parameters.AddWithValue("$status", StatusName(status));
-            command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow));
-            var changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+            _ = sequences;
+            var now = StorageDb.FormatTimestamp(DateTimeOffset.UtcNow);
+            int changed;
+            if (status == SessionStatus.Archived)
+            {
+                // Archiving a root takes its Active/Archived descendants with it; a Deleted descendant stays Deleted.
+                await using var command = Command(
+                    connection,
+                    transaction,
+                    """
+                    WITH RECURSIVE tree(id) AS (
+                        SELECT $id
+                        UNION
+                        SELECT s.id FROM sessions s JOIN tree t ON s.parent_session_id = t.id)
+                    UPDATE sessions
+                    SET status = 'Archived', archived_at = COALESCE(archived_at, $at), deleted_at = NULL
+                    WHERE id IN (SELECT id FROM tree) AND status <> 'Deleted'
+                    """);
+                command.Parameters.AddWithValue("$id", sessionId);
+                command.Parameters.AddWithValue("$at", now);
+                changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            else if (status == SessionStatus.Deleted)
+            {
+                await using var command = Command(
+                    connection,
+                    transaction,
+                    "UPDATE sessions SET status = 'Deleted', deleted_at = COALESCE(deleted_at, $at) WHERE id = $id");
+                command.Parameters.AddWithValue("$id", sessionId);
+                command.Parameters.AddWithValue("$at", now);
+                changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await using var command = Command(
+                    connection,
+                    transaction,
+                    "UPDATE sessions SET status = 'Active', deleted_at = NULL, archived_at = NULL WHERE id = $id");
+                command.Parameters.AddWithValue("$id", sessionId);
+                changed = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
             await InvalidateProviderSessionAsync(connection, transaction, sessionId).ConfigureAwait(false);
-            return changed;
+            return changed > 0;
         }
     }
     private sealed class ActivateOp(string sessionId, CancellationToken ct) : WriteOp<bool>(ct)
@@ -502,6 +583,7 @@ public sealed partial class SqliteSessionStore
     private sealed class PurgeOp(SqliteSessionStore store, string sessionId, CancellationToken ct) : WriteOp<IReadOnlyList<string>>(ct)
     {
         private List<string> _purged = [];
+        private List<string> _mediaFiles = [];
 
         public override bool UsesSavepoint => true;
 
@@ -511,6 +593,7 @@ public sealed partial class SqliteSessionStore
             SeqAllocator sequences)
         {
             _purged = [];
+            _mediaFiles = [];
             await using (var status = Command(connection, transaction, "SELECT status FROM sessions WHERE id = $id"))
             {
                 status.Parameters.AddWithValue("$id", sessionId);
@@ -547,9 +630,41 @@ public sealed partial class SqliteSessionStore
             var json = JsonArray(ids);
             await DeleteSessionRowsAsync(connection, transaction, "messages", json).ConfigureAwait(false);
 
-            foreach (var table in new[] { "session_compactions", "todos", "todo_groups", "plan_summaries", "plan_summary_revisions", "turn_checkpoints" })
+            // Media bytes live outside the database (<data>/media/<id>); remember the ids so the files leave with their rows.
+            await using (var media = Command(
+                             connection,
+                             transaction,
+                             "SELECT id FROM media_blobs WHERE session_id IN (SELECT value FROM json_each($ids))"))
+            {
+                media.Parameters.AddWithValue("$ids", json);
+                await using var reader = await media.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    var mediaId = reader.GetString(0);
+                    if (IsSafeMediaId(mediaId))
+                    {
+                        _mediaFiles.Add(mediaId);
+                    }
+                }
+            }
+
+            foreach (var table in new[]
+                     {
+                         "session_compactions", "session_usage", "todos", "todo_groups", "plan_summaries", "plan_summary_revisions",
+                         "turn_checkpoints", "background_jobs", "session_inbox", "session_reverts", "session_reads",
+                         "api_inputs", "media_blobs", "remote_notifications", "typed_forms",
+                     })
             {
                 await DeleteSessionRowsAsync(connection, transaction, table, json).ConfigureAwait(false);
+            }
+
+            await using (var drafts = Command(
+                             connection,
+                             transaction,
+                             "DELETE FROM ui_state WHERE key IN (SELECT 'draft:' || value FROM json_each($ids))"))
+            {
+                drafts.Parameters.AddWithValue("$ids", json);
+                await drafts.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
             // turn_metrics rides the V1 build script without a ladder step (the no-backcompat stance), so a database from
@@ -595,7 +710,38 @@ public sealed partial class SqliteSessionStore
             {
                 store._lastSeq.TryRemove(id, out _);
             }
+
+            if (_mediaFiles.Count == 0)
+            {
+                return;
+            }
+
+            var dataDirectory = store._dataDirectory ?? Path.GetDirectoryName(store._databasePath);
+            if (string.IsNullOrEmpty(dataDirectory))
+            {
+                return;
+            }
+
+            var mediaDirectory = Path.Combine(dataDirectory, "media");
+            foreach (var id in _mediaFiles)
+            {
+                var path = Path.Combine(mediaDirectory, id);
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    ForgeLog.Warn("media", $"purged media blob '{id}' could not be removed: {exception.Message}", exception);
+                }
+            }
         }
+
+        private static bool IsSafeMediaId(string id) =>
+            id.Length > 255 ? false : id.All(static character => char.IsAsciiLetterOrDigit(character));
     }
 
     private sealed class HealOp(string candidatesJson, CancellationToken ct) : WriteOp<IReadOnlyList<string>>(ct)

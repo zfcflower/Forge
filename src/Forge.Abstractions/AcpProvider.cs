@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Forge.Abstractions;
 
 /// <summary>The built-in provider kinds whose name two projects must agree on.</summary>
@@ -20,8 +22,8 @@ public static class ProviderKinds
 /// <param name="Command">The executable to start, such as an absolute path under the data directory, <c>npx</c> or <c>uvx</c>.</param>
 /// <param name="Arguments">Arguments passed after the executable, e.g. <c>["--yes", "@agentclientprotocol/claude-agent-acp"]</c>.</param>
 /// <param name="Environment">Extra environment variables for the child process; an empty value removes one the parent had.</param>
-/// <param name="DataDirectory">The provider's own data directory; only an agent that knows it (<c>claude-acp</c>) is told about
-/// it through its environment variable. Null when the agent uses its default login/config root.</param>
+/// <param name="DataDirectory">The provider's own data directory; a known agent is told through its config variable and every
+/// other agent through the XDG base directories under it. Null when the agent uses its default login/config root.</param>
 /// <param name="AgentId">The ACP registry entry this provider was installed from; null for a hand-filled command.</param>
 /// <param name="AgentVersion">The installed version of <paramref name="AgentId"/>; null when unknown or hand-filled.</param>
 public sealed record AcpProviderConfig(
@@ -35,7 +37,7 @@ public sealed record AcpProviderConfig(
     public static AcpProviderConfig Empty { get; } = new(
         string.Empty,
         [],
-        new Dictionary<string, string?>(StringComparer.Ordinal),
+        FrozenDictionary<string, string?>.Empty,
         null,
         null,
         null);

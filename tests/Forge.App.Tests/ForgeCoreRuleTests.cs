@@ -288,6 +288,19 @@ public sealed class ForgeCoreRuleTests : IDisposable
             refused.Message,
             StringComparison.Ordinal);
 
+        using (var insertJob = direct.CreateCommand())
+        {
+            insertJob.CommandText =
+                "INSERT INTO background_jobs (id, session_id, owner_session_id, agent_id, kind, description, started_at) " +
+                "VALUES ('job-1', $id, $id, NULL, 'shell', 'probe', '2026-01-02T03:04:05.123456Z')";
+            insertJob.Parameters.AddWithValue("$id", row.Id);
+            var refusedJob = Assert.Throws<SqliteException>(() => insertJob.ExecuteNonQuery());
+            Assert.Contains(
+                "background_jobs.started_at must hold the canonical forge.db timestamp (yyyy-MM-ddTHH:mm:ss.fffffff+HH:mm)",
+                refusedJob.Message,
+                StringComparison.Ordinal);
+        }
+
         // And the read is strict: a six-fraction ISO text another tool once wrote is an error, not a near-enough instant.
         var unreadable = Assert.Throws<InvalidDataException>(
             () => StorageDb.ParseCanonicalTimestamp("2026-01-02T03:04:05.123456Z", "at", store.DatabasePath, "row"));

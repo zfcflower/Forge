@@ -1,237 +1,16 @@
 namespace Forge.Abstractions;
 
-/// <summary>
-/// Lifecycle of a stored session. <see cref="Deleted"/> is a soft delete: the row and its messages stay, the
-/// directory went to the system trash (when Forge owned it), and only a purge removes the row.
-/// </summary>
-public enum SessionStatus { Active, Archived, Deleted }
-
-    /// <summary>
-    /// The agent's working directory (a worktree, the repository root, or a general-area scratch folder); model-spawned
-    /// sub-agent sessions carry <see cref="ParentSessionId"/>.
-    /// </summary>
-public sealed record SessionInfo(string Id, string WorkspacePath, string Title, DateTimeOffset CreatedAt)
-{
-    public string? ProjectId { get; init; }
-
-    public string? WorktreePath { get; init; }
-
-    public string? Branch { get; init; }
-
-    /// <summary>
-    /// Working directory chosen for the session (<c>/cd</c>); null means <see cref="WorkspacePath"/>. The row keeps its
-    /// project, worktree and ownership fields, so the tree and removal flows still follow the original workspace.
-    /// </summary>
-    public string? WorkingDirectory { get; init; }
-
-    public string? ParentSessionId { get; init; }
-
-    /// <summary>Agent kind of a sub-agent session (e.g. "Explore"); null for a main session.</summary>
-    public string? AgentKind { get; init; }
-
-    /// <summary>Full task text of a sub-agent session; null for a main session.</summary>
-    public string? Task { get; init; }
-
-    /// <summary>The model selected for this session, persisted with the row; null falls back to the app default.</summary>
-    public ModelSettings? Model { get; init; }
-
-    public SessionStatus Status { get; init; } = SessionStatus.Active;
-
-    public DateTimeOffset LastActiveAt { get; init; }
-
-    /// <summary>When the session was soft-deleted; null unless <see cref="Status"/> is <see cref="SessionStatus.Deleted"/>.</summary>
-    public DateTimeOffset? DeletedAt { get; init; }
-
-    /// <summary>Branch this session's worktree was forked from (parallel fork); null for a session that is not a fork.</summary>
-    public string? ForkOfBranch { get; init; }
-
-    /// <summary>Commit the fork branch started from; set together with <see cref="ForkOfBranch"/>.</summary>
-    public string? ForkBaseSha { get; init; }
-
-    /// <summary>Root of the handover / fork lineage; a store returns the session's own id when none is recorded.</summary>
-    public string? LineageRootId { get; init; }
-
-    /// <summary>How the session's context began.</summary>
-    public SessionOrigin Origin { get; init; } = SessionOrigin.Cold;
-
-    /// <summary>Hash of the last composed stable prefix (system prompt + tool definitions); null until first computed.</summary>
-    public string? PrefixFingerprint { get; init; }
-
-    /// <summary>Automation that created this session; null for a session the user created.</summary>
-    public string? AutomationId { get; init; }
-
-    /// <summary>Run that created this session; set together with <see cref="AutomationId"/>.</summary>
-    public string? AutomationRunId { get; init; }
-
-    /// <summary>
-    /// Who named <see cref="Title"/>: null while it is still the creation default, <c>derived</c> for a placeholder the
-    /// host derived from the first message, <c>agent</c> for a name the model wrote, <c>user</c> for a name a person typed.
-    /// Only the first two may still be replaced (see <see cref="ISessionCatalog.TryTitleAsync"/>).
-    /// </summary>
-    public string? TitleSource { get; init; }
-}
-
-public sealed record SessionCreate(string WorkspacePath, string Title)
-{
-    public string? ProjectId { get; init; }
-
-    public string? WorktreePath { get; init; }
-
-    public string? Branch { get; init; }
-
-    /// <summary>Working directory chosen for the session (<c>/cd</c>); null means <see cref="WorkspacePath"/>.</summary>
-    public string? WorkingDirectory { get; init; }
-
-    public string? ParentSessionId { get; init; }
-
-    public string? AgentKind { get; init; }
-
-    public string? Task { get; init; }
-
-    /// <summary>The model selected for the new session; null uses the app default.</summary>
-    public ModelSettings? Model { get; init; }
-
-    /// <summary>Fork source branch; see <see cref="SessionInfo.ForkOfBranch"/>.</summary>
-    public string? ForkOfBranch { get; init; }
-
-    public string? ForkBaseSha { get; init; }
-
-    /// <summary>Lineage root to record; null = the new session's own id.</summary>
-    public string? LineageRootId { get; init; }
-
-    public SessionOrigin Origin { get; init; } = SessionOrigin.Cold;
-
-    /// <summary>See <see cref="SessionInfo.AutomationId"/>.</summary>
-    public string? AutomationId { get; init; }
-
-    public string? AutomationRunId { get; init; }
-}
-
-/// <summary>Filter for <see cref="ISessionCatalog.QueryAsync"/>; null members do not filter.</summary>
-public sealed record SessionQuery
-{
-    public string? ProjectId { get; init; }
-
-    public string? WorktreePath { get; init; }
-
-    public SessionStatus? Status { get; init; }
-
-    /// <summary>Null = any; empty string = main sessions only (no parent); otherwise children of that session.</summary>
-    public string? ParentSessionId { get; init; }
-
-    /// <summary>Exact workspace path; a value that is null does not filter.</summary>
-    public string? WorkspacePath { get; init; }
-}
-
-/// <summary>
-/// Session metadata beyond the message log: project/worktree binding, parent links, archive state and activity.
-/// Implemented by the same store as <see cref="ISessionStore"/>; results are ordered by <see cref="SessionInfo.LastActiveAt"/> descending.
-/// </summary>
-public interface ISessionCatalog
-{
-    Task<SessionInfo> CreateAsync(SessionCreate request, CancellationToken ct);
-
-    Task<IReadOnlyList<SessionInfo>> QueryAsync(SessionQuery query, CancellationToken ct);
-
-    Task<bool> SetStatusAsync(string sessionId, SessionStatus status, CancellationToken ct);
-
-    Task<bool> RenameAsync(string sessionId, string title, CancellationToken ct);
-
-    /// <summary>
-    /// Writes <paramref name="title"/> only while the session's title is still replaceable, and records
-    /// <paramref name="source"/> as who wrote it. Precedence: <c>derived</c> replaces the creation default, <c>agent</c>
-    /// replaces the default or a derived placeholder, and a title a person renamed (<see cref="RenameAsync"/>) is never
-    /// replaced. One conditional statement, so two writers cannot both think they were first. False = nothing was written.
-    /// </summary>
-    Task<bool> TryTitleAsync(string sessionId, string title, string source, CancellationToken ct);
-
-    Task TouchAsync(string sessionId, DateTimeOffset at, CancellationToken ct);
-
-    /// <summary>Persists the model selected for a session (provider, model and reasoning effort).</summary>
-    Task<bool> SetModelAsync(string sessionId, ModelSettings model, CancellationToken ct) =>
-        Task.FromResult(false);
-
-    /// <summary>Persists the agent kind the session's root agent runs. Null restores the default main agent.</summary>
-    Task<bool> SetAgentKindAsync(string sessionId, string? agentKind, CancellationToken ct) =>
-        Task.FromResult(false);
-
-    /// <summary>
-    /// Persists the session's working directory and appends the location-switched transcript message in one
-    /// transaction; null <paramref name="directory"/> returns it to the stored workspace path. False when the session
-    /// does not exist, leaving both unchanged.
-    /// </summary>
-    Task<bool> MoveWorkingDirectoryAsync(
-        string sessionId,
-        string? directory,
-        ChatMessage message,
-        CancellationToken ct) =>
-        Task.FromResult(false);
-
-    // ---- Session lifecycle. ----
-
-    /// <summary>
-    /// <see cref="SessionStatus.Archived"/> or <see cref="SessionStatus.Deleted"/> back into Active (the restore flow),
-    /// clearing <c>deleted_at</c>; a Deleted session's Deleted descendants become Archived (readable, not resumed). A
-    /// session that is already Active is left as it is. Returns false when the session does not exist.
-    /// </summary>
-    Task<bool> ActivateAsync(string sessionId, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(ActivateAsync));
-
-    /// <summary>Sets Deleted + <c>deleted_at</c> on the sessions and all their descendants in one transaction; returns how many rows changed.</summary>
-    Task<int> SoftDeleteAsync(IReadOnlyList<string> sessionIds, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(SoftDeleteAsync));
-
-    /// <summary>
-    /// Permanently deletes an Archived / Deleted session and its descendants: every <c>forge.db</c> row keyed by their
-    /// session id (messages, search rows, summaries, todos, todo groups, plan summaries, turn checkpoints, the session
-    /// rows), and <see cref="InvalidOperationException"/> when the session is still Active (archive it first). Returns the
-    /// purged ids (self first), so the caller can clean files kept outside the database.
-    /// </summary>
-    Task<IReadOnlyList<string>> PurgeAsync(string sessionId, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(PurgeAsync));
-
-    /// <summary>Archived and Deleted sessions matching <paramref name="query"/> (its <see cref="SessionQuery.Status"/> is ignored); newest activity first.</summary>
-    Task<IReadOnlyList<SessionInfo>> ListHistoryAsync(SessionQuery query, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(ListHistoryAsync));
-
-    /// <summary>
-    /// Startup self-heal (section 7.6): every Active/Archived root session whose directory
-    /// (<c>COALESCE(worktree_path, workspace_path)</c>) does not exist while its project root does becomes Deleted
-    /// (descendants too). Sessions without a registered project, or whose project root is missing, are skipped.
-    /// Writes one <see cref="StorageNoticeKinds.HealDeleted"/> notice when anything changed; returns the healed root ids.
-    /// </summary>
-    Task<IReadOnlyList<string>> HealMissingDirectoriesAsync(
-        Func<string, bool> directoryExists,
-        Func<string, bool> projectRootExists,
-        CancellationToken ct) =>
-        throw new NotSupportedException(nameof(HealMissingDirectoriesAsync));
-
-    /// <summary>Records the stable-prefix hash; writes only when it differs from the stored value. Returns true when written.</summary>
-    Task<bool> SetPrefixFingerprintAsync(string sessionId, string fingerprint, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(SetPrefixFingerprintAsync));
-
-    /// <summary>
-    /// Branch rename bookkeeping (section 7.8), one transaction: <c>branch</c> of every session of
-    /// <paramref name="projectId"/> whose worktree is <paramref name="worktreePath"/> (occupancy-key comparison), and
-    /// <c>fork_of_branch</c> of every session of the project that pointed at <paramref name="oldBranch"/>. Returns rows changed.
-    /// </summary>
-    Task<int> RenameBranchAsync(string projectId, string worktreePath, string oldBranch, string newBranch, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(RenameBranchAsync));
-
-    /// <summary>Unacknowledged storage notices, oldest first.</summary>
-    Task<IReadOnlyList<StorageNotice>> ReadNoticesAsync(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<StorageNotice>>([]);
-
-    Task AcknowledgeNoticesAsync(IReadOnlyList<long> noticeIds, CancellationToken ct) => Task.CompletedTask;
-}
-
 public sealed record StoredMessage(
     long Seq,
     ChatMessage Message,
     TokenUsage? Usage,
     DateTimeOffset At,
     string? ModelKey = null,
-    int InjectedTokens = 0);
+    int InjectedTokens = 0)
+{
+    /// <summary>Stable external message id independent of <see cref="Seq"/>; never reused after a committed rewind (#9).</summary>
+    public string MessageId { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// One page of a session's messages read from the end: the messages in order, and how many user messages precede the page -
@@ -277,69 +56,6 @@ public sealed record CompactionRecord(
     /// <summary>Opaque credential identity that produced a native window; another identity does not replay it.</summary>
     public string? CredentialId { get; init; }
 }
-
-/// <summary>One search over session titles, user/assistant text and completed compaction summaries.</summary>
-public sealed record SessionSearchQuery(
-    string? Query,
-    string? SessionId = null,
-    string? ProjectId = null,
-    string? Directory = null,
-    bool? Subagents = null,
-    int? Limit = null,
-    int? Offset = null);
-
-/// <summary>One indexed source of a matched session. <see cref="MessageId"/> is null for a title hit.</summary>
-public sealed record SessionSearchMatch(string? MessageId, string Type, DateTimeOffset At, string Text);
-
-/// <summary>A session matched by a search, with up to three source matches.</summary>
-public sealed record SessionSearchHitSession(SessionInfo Session, IReadOnlyList<SessionSearchMatch> Matches);
-
-/// <summary>Either a list of sessions or search results; <see cref="Next"/> is the offset of the next listed page.</summary>
-public sealed record SessionSearchResult(
-    IReadOnlyList<SessionSearchHitSession>? Results = null,
-    IReadOnlyList<SessionInfo>? Sessions = null,
-    int? Next = null);
-
-public sealed record SessionReadQuery(
-    string SessionId,
-    string? MessageId = null,
-    string Direction = "around",
-    int Limit = 7,
-    bool Full = false);
-
-/// <summary>One visible transcript row returned by a session read: a stored message or a compaction row.</summary>
-public sealed record SessionReadRow(
-    string MessageId,
-    string Type,
-    DateTimeOffset At,
-    ChatMessage? Message = null,
-    CompactionRecord? Compaction = null,
-    long Seq = 0);
-
-public sealed record SessionReadResult(
-    SessionInfo Session,
-    IReadOnlyList<SessionReadRow> Messages,
-    string? Older = null,
-    string? Newer = null);
-
-/// <summary>Cross-session full-text search and transcript paging (OpenCode's <c>opencode.session.search/read</c> backing service).</summary>
-public interface ISessionSearchStore
-{
-    Task<SessionSearchResult> SearchSessionsAsync(SessionSearchQuery query, CancellationToken ct);
-
-    /// <summary>Reads a page of visible rows; null when the session does not exist. Throws <see cref="SessionMessageNotFoundException"/> for a missing anchor.</summary>
-    Task<SessionReadResult?> ReadSessionPageAsync(SessionReadQuery query, CancellationToken ct);
-}
-
-public sealed class SessionMessageNotFoundException(string sessionId, string messageId)
-    : Exception($"Message {messageId} not found in session {sessionId}")
-{
-    public string SessionId { get; } = sessionId;
-
-    public string MessageId { get; } = messageId;
-}
-
-public sealed class SessionSearchUnavailableException(string message) : Exception(message);
 
 /// <summary>One tool and how many top-level calls the session made with it (see <c>ISessionStore.ToolCallsAsync</c>).</summary>
 public sealed record ToolCallCount(string Name, int Calls);
@@ -395,8 +111,7 @@ public interface ISessionStore
         var turnsBefore = 0L;
         for (var i = 0; i < from; i++)
         {
-            if (all[i].Message.Role == MessageRole.User
-                && all[i].Message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched))
+            if (IsTurnOpening(all[i]))
             {
                 turnsBefore++;
             }
@@ -428,8 +143,7 @@ public interface ISessionStore
         var inside = 0L;
         foreach (var message in page.Messages)
         {
-            if (message.Message.Role == MessageRole.User
-                && message.Message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched))
+            if (IsTurnOpening(message))
             {
                 inside++;
             }
@@ -437,6 +151,10 @@ public interface ISessionStore
 
         return page with { TurnsBefore = above - inside };
     }
+
+    private static bool IsTurnOpening(StoredMessage message) =>
+        message.Message.Role == MessageRole.User
+        && message.Message.Kind is not (MessageKind.Shell or MessageKind.LocationSwitched);
 
     /// <summary>Appends a running compaction row and returns its sequence number (shares the message sequence stream).</summary>
     Task<long> AppendCompactionAsync(string sessionId, CompactionRecord record, CancellationToken ct);
@@ -514,6 +232,10 @@ public interface ISessionStore
     /// </summary>
     Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ToolCallCount>>([]);
+
+    /// <summary>Resolves a stable external message id (#9) to its sequence number; null when no message carries it.</summary>
+    Task<long?> FindMessageSeqByExternalIdAsync(string sessionId, string messageId, CancellationToken ct) =>
+        Task.FromResult<long?>(null);
 }
 
 /// <summary>
@@ -535,89 +257,4 @@ public interface ISessionHistoryStore
     /// checkpoints of <paramref name="fromTurn"/> and later. False when the session does not exist.
     /// </summary>
     Task<bool> DeleteFromAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct);
-}
-
-/// <summary>
-/// What the next process needs to continue a spawned sub-agent: its id (<c>"worker-1"</c>, the word the model resumes it by),
-/// the kind it ran as, the model it started with, and when its last run ended. The session row already tells Core where and
-/// whose child it is; this is the half that lived only in the scheduler's memory (forge-core "子 Agent 复用").
-/// </summary>
-public sealed record SubAgentState(string SessionId, string AgentId, string Kind, ModelSettings Model, DateTimeOffset? FinishedAt)
-{
-    /// <summary>False for a child a <c>reuse: false</c> spawn created (an automation's): it is never continued.</summary>
-    public bool Reusable { get; init; } = true;
-}
-
-/// <summary>One restorable child: its state, where it ran, and how deep under the root it sits (a direct child is 1).</summary>
-public sealed record RestorableSubAgent(SubAgentState State, string WorkingDirectory, int Depth, string OwningSession);
-
-/// <summary>
-/// Where spawned sub-agents outlive the process that ran them. A store that does not implement it cannot restore them, which
-/// is what a test store or a script host looks like.
-/// </summary>
-public interface ISubAgentStateStore
-{
-    /// <summary>Inserts or replaces one child's state; called when the child is spawned and after every run ends.</summary>
-    Task SaveSubAgentStateAsync(SubAgentState state, CancellationToken ct = default);
-
-    /// <summary>Every spawned child below <paramref name="rootSessionId"/>, the descendants of its children included.</summary>
-    Task<IReadOnlyList<RestorableSubAgent>> LoadSubAgentStatesAsync(string rootSessionId, CancellationToken ct = default);
-
-    /// <summary>
-    /// The one spawned child below <paramref name="rootSessionId"/> whose agent id or child session id is
-    /// <paramref name="id"/>, matched without regard to case (a model types the id), or null when the tree holds none. The
-    /// single-row read behind an explicit <c>resumeId</c>: it needs the child it names, not the whole tree's rows.
-    /// </summary>
-    Task<RestorableSubAgent?> FindSubAgentStateAsync(
-        string rootSessionId,
-        string id,
-        CancellationToken ct = default);
-}
-
-/// <summary>
-/// One root session's ACP agent session state (<c>provider_sessions</c>): which provider served it,
-/// the agent's own session id, the directory and branch it was started in, and the agent's id and version. A continuation is
-/// valid only while all of them still match.
-/// </summary>
-public sealed record ProviderSession(
-    string SessionId,
-    string ProviderId,
-    string AgentSessionId,
-    string Cwd,
-    string? Branch,
-    string? AgentId,
-    string? AgentVersion,
-    DateTimeOffset UpdatedAt);
-
-/// <summary>
-/// Where an ACP provider remembers the agent session a root session is continuing. The table, its migration and its
-/// per-session cleanup belong to <c>Forge.Core</c>; <c>Forge.Acp</c> only reads and writes one row.
-/// </summary>
-public interface IProviderSessionStore
-{
-    /// <summary>The stored state of one Forge session, or null when it has none.</summary>
-    Task<ProviderSession?> GetAsync(string sessionId, CancellationToken ct = default);
-
-    /// <summary>Inserts or replaces the session's state.</summary>
-    Task SaveAsync(ProviderSession session, CancellationToken ct = default);
-
-    /// <summary>Drops the session's state (a continuation that can no longer be used is invalidated by deleting it).</summary>
-    Task DeleteAsync(string sessionId, CancellationToken ct = default);
-}
-
-/// <summary>
-/// Writes the complete text of a tool result that exceeded the inline budget to a retained file and returns its absolute
-/// path. The file lives outside the workspace under the app data directory and expires by retention; a failure to write is
-/// reported to the caller, which still returns the bounded head+tail preview with the failure in its cut note.
-/// </summary>
-public interface IToolOutputStore
-{
-    Task<string> SaveAsync(ReadOnlyMemory<byte> content, CancellationToken ct);
-
-    /// <summary>
-    /// Reserves a fresh absolute path under the store's directory (creating the directory and sweeping expired files) for a
-    /// tool that streams its complete output to disk while it runs. The file itself is created only when the stream overflows,
-    /// so a small result leaves no empty file behind; the same retention sweep removes it once it expires.
-    /// </summary>
-    string CreatePath();
 }

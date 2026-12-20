@@ -609,7 +609,7 @@ internal sealed class RemovalFlow(
         {
             var all = await AllSessionsAsync(session.ProjectId, ct).ConfigureAwait(false);
             plans = await PlanPurgeCleanupAsync(session, all, ct).ConfigureAwait(false);
-            purged = await catalog.PurgeAsync(session.Id, ct).ConfigureAwait(false);
+            purged = await ((ISessionLifecycleStore)catalog).PurgeAsync(session.Id, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -937,16 +937,12 @@ internal sealed class RemovalFlow(
     {
         var query = new SessionQuery { ProjectId = projectId };
         var live = await catalog.QueryAsync(query, ct).ConfigureAwait(false);
-        IReadOnlyList<SessionInfo> history;
-        try
+        if (catalog is not ISessionLifecycleStore lifecycle)
         {
-            history = await catalog.ListHistoryAsync(query, ct).ConfigureAwait(false);
-        }
-        catch (NotSupportedException)
-        {
-            // A catalog without the lifecycle history (an alternate implementation) has no removed sessions to add.
             return live;
         }
+
+        var history = await lifecycle.ListHistoryAsync(query, ct).ConfigureAwait(false);
 
         var removed = history.Where(static session => session.Status == SessionStatus.Deleted).ToArray();
         return removed.Length == 0 ? live : [.. live, .. removed];

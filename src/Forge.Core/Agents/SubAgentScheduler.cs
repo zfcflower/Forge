@@ -7,7 +7,7 @@ using Forge.Core.Prompts;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
 
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.Core.Agents;
 
@@ -922,6 +922,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>Whether a child instance holds any mutating tool beyond <c>run_code</c>; read-only children skip git snapshots.</summary>
     internal Func<AgentInstance, bool>? CanMutateWorkspace { get; set; }
+
+    /// <summary>Classifies one kind's prompt from the host's effective tool selection at the given depth.</summary>
+    internal Func<AgentDefinition, int, PromptProfile> PromptProfile { get; set; } =
+        static (definition, _) => PromptProfiles.Of(definition);
 
     /// <summary>
     /// Stops the background children spawned from <paramref name="parentSessionId"/> - every one of them when it is null, which is
@@ -2022,31 +2026,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         return ordered;
     }
 
-    /// <summary>
-    /// Whether this run opens the child's first turn: the same store fact the root asks before opening its naming window
-    /// (<see cref="ISessionStore.LastSeqAsync"/> == 0), read before the start event is emitted so the child's first request
-    /// already sees the window. A reused or resumed child holds messages and never gets a second naming turn; a user-driven
-    /// session's own tab decides whether its row may be named, so it always answers false here. A store that cannot answer
-    /// gets no window rather than a failed run: naming is an offer, the run is the work.
-    /// </summary>
-    private async ValueTask<bool> IsFirstTurnAsync(AgentInstance instance, CancellationToken ct)
-    {
-        if (store is null || instance.SessionId.Length == 0)
-        {
-            return false;
-        }
-
-        try
-        {
-            return await store.LastSeqAsync(instance.SessionId, ct).ConfigureAwait(false) == 0;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
-        {
-            ForgeLog.Warn("sub-agent", $"the first-turn state of child session '{instance.SessionId}' could not be read: {exception.Message}");
-            return false;
-        }
-    }
-
     private static SubAgentOutcome Refuse(string id, string reason, IAgentEventSink sink)
     {
         sink.Emit(new AgentFailed(id, reason));
@@ -2096,8 +2075,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     instance.SessionId,
                     DateTimeOffset.UtcNow,
                     instance.Definition.Model.ProviderId,
-                    instance.Definition.Model.Thinking,
-                    await IsFirstTurnAsync(instance, ct).ConfigureAwait(false))
+                    instance.Definition.Model.Thinking)
                 {
                     MessageKind = message.Kind,
                     Source = message.Source,
@@ -2440,7 +2418,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             sessionId,
             workingDirectory,
             depth,
-            composer.Compose(new PromptInput(layers, definition.Prompt, PromptProfiles.Of(definition))))
+            composer.Compose(new PromptInput(layers, definition.Prompt, PromptProfile(definition, depth))))
         {
             OwningSession = owningSession,
         };
@@ -2832,7 +2810,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 state.SessionId,
                 Path.GetFullPath(candidate.WorkingDirectory),
                 candidate.Depth,
-                composer.Compose(new PromptInput(layers, definition.Prompt, PromptProfiles.Of(definition))))
+                composer.Compose(new PromptInput(layers, definition.Prompt, PromptProfile(definition, candidate.Depth))))
             {
                 OwningSession = candidate.OwningSession,
             };

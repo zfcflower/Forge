@@ -46,7 +46,13 @@ internal static class ToolResultBlocks
             return only.Text;
         }
 
-        var builder = new StringBuilder();
+        var capacity = blocks.Count - 1;
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            capacity += blocks[index] is TextBlock text ? text.Text.Length : 32;
+        }
+
+        var builder = new StringBuilder(capacity);
         for (var index = 0; index < blocks.Count; index++)
         {
             if (index > 0)
@@ -85,7 +91,23 @@ internal static class ToolResultBlocks
             return only.Text;
         }
 
-        var builder = new StringBuilder();
+        var capacity = 0;
+        var textCount = 0;
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            if (blocks[index] is TextBlock text)
+            {
+                capacity += text.Text.Length;
+                textCount++;
+            }
+        }
+
+        if (textCount == 0)
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(capacity + textCount - 1);
         var written = false;
         for (var index = 0; index < blocks.Count; index++)
         {

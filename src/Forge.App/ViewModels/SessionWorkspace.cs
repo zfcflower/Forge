@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -169,15 +170,28 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Session catalog for persisting the selected model and agent kind; null in a standalone view.</summary>
     private readonly ISessionCatalog? catalog;
 
+    /// <summary>The ui_state store for the composer draft; null in a standalone view or test that does not persist drafts.</summary>
+    private readonly IUiStateStore? uiState;
+
     /// <summary>The selection waiting to be written with the session it belongs to, and whether a writer is already draining it.</summary>
     private readonly Lock selectionGate = new();
     private (ModelSettings Model, string? AgentKind, string SessionId)? pendingSelection;
     private bool savingSelection;
     private bool restoringComposer = true;
+    private bool restoringDraft;
     private Task? selectionSave;
+    private DispatcherTimer? draftSaveTimer;
+    private (string Key, string Text, IReadOnlyList<ContentBlock> Attachments)? pendingDraft;
+    private bool savingDraft;
+    private Task? draftSave;
+    private readonly Lock draftSaveGate = new();
 
     /// <summary>How long a closing tab waits for its last selection write: one upsert on the store's writer, like the layout save at shutdown.</summary>
     private static readonly TimeSpan SelectionFlushTimeout = TimeSpan.FromSeconds(2);
+
+    private const int DraftStateVersion = 1;
+    private static readonly TimeSpan DraftSaveDelay = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan DraftFlushTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// <summary>Tool calls the root agent started during this turn; incremented on the event thread, reset when the turn
@@ -221,10 +235,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     private readonly ConcurrentDictionary<string, int> toolCallsByName = new(StringComparer.Ordinal);
 
-
-    /// <summary>Requests of the naming turn that carried the naming line: incremented from the agent loop's thread, so the cap
-    /// holds without a lock. The window never reopens, so the counter never has to be reset.</summary>
-    private int namingRequests;
 
     /// <summary>The card of the turn now running (or just ended). The root's usage lands on the card the turn used, not on
     /// whatever <c>Transcript.Current</c> happens to be when the coalescer's Background flush arrives — a quick next
@@ -370,10 +380,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         HasUnread = false;
     }
 
-    /// <summary>Applies a title the tree store wrote (a rename or agent title), without echoing it back to the tree.</summary>
-    internal void ApplyStoredTitle(string title)
+    /// <summary>Applies a title written elsewhere with its source, without echoing it back to the tree.</summary>
+    internal void ApplyStoredTitle(string title, string? titleSource)
     {
-        Info = Info with { Title = title, TitleSource = SessionTitleSource.User };
+        Info = Info with { Title = title, TitleSource = titleSource ?? Info.TitleSource };
+        if (titleSource is not null)
+        {
+            runtime?.NoteNamed(titleSource, title);
+        }
+
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(TabTitle));
         TabTitleChanged?.Invoke(this, EventArgs.Empty);
@@ -404,15 +419,22 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Action? openSession = null,
         Func<IReadOnlyList<SessionMentionTarget>>? sessionMentions = null,
         Action<string>? saveAsInstruction = null,
-        ISessionCatalog? catalog = null)
+        ISessionCatalog? catalog = null,
+        IUiStateStore? uiState = null,
+        SessionRevertService? sessionReverts = null)
     {
         Info = session;
         this.runtime = runtime;
         isReadOnlyView = runtime is null;
         this.checkpoints = checkpoints;
         this.store = store;
+        this.uiState = uiState;
         historyStore = store as ISessionHistoryStore;
         sessionCatalog = catalog ?? store as ISessionCatalog;
+        this.sessionReverts = sessionReverts
+            ?? (historyStore is ISessionRevertStore revertStore
+                ? new SessionRevertService(revertStore, historyStore, checkpoints)
+                : null);
         this.notifications = notifications;
         this.subAgentOpened = subAgentOpened;
         this.openSession = openSession;
@@ -469,7 +491,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             agentDefaults: runtime?.AgentDefaults,
             // Every session tab is a main session and may pick any connected provider, ACP included.
             allowAcp: true);
-        Composer.AttachmentsChanged += RefreshCanSend;
+        Composer.AttachmentsChanged += OnComposerAttachmentsChanged;
         // A model, step or agent the user picks is the session's persisted selection whether or not a turn follows it.
         Composer.PropertyChanged += OnComposerSelectionChanged;
         Composer.RestoreAgentKind(session.AgentKind);
@@ -578,7 +600,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             notifications.Notify(
                 NotificationLevel.Info,
                 SessionStrings.SessionPromptsChangedTitleText(),
-                SessionStrings.SessionPromptsChangedBodyText(Info.Title),
+                SessionStrings.SessionPromptsChangedBodyText(Title),
                 "prompts-stale:" + Info.Id);
         }
     });
@@ -590,10 +612,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// under is the tree's business, and a composed "root › child" spent the whole 180px label on the root, so the one word
     /// that told two children of the same root apart was cut away. <see cref="AgentFullTitle"/> carries both for the tip.
     /// </summary>
-    public string Title => Info.Title;
+    public string Title => SessionTitles.Name(Info.Title) ?? Info.Title;
 
     /// <summary>The whole "root › child" label, for the tab's tooltip: the label itself shows only the child's name.</summary>
-    public string AgentFullTitle => Title;
+    public string AgentFullTitle => Info.Title;
 
     /// <summary>
     /// The tab's label. The session tab's marker is not part of it: the tab strip draws that one as a chat bubble icon for
@@ -685,36 +707,24 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public SessionInstrumentsViewModel Instruments { get; }
 
     /// <summary>
-    /// The trailing line one request carries: the naming nudge while the session that request
-    /// belongs to still has its naming window open, plus a line when another session is running in the same worktree. A
-    /// view answers for its own instance only - the root tab for the root, an agent-session tab for its own child; a
-    /// model-spawned child's naming line comes from the runtime itself (it has no tab), and no view adds the shared-worktree
-    /// line to a child's request. The naming cap keeps an ignoring model from being asked on every request of that turn.
+    /// The trailing line one request carries: a line when another session is running in the same worktree. Only this
+    /// view's own root turn answers it: a model-spawned child shares the worktree through its parent, and repeating the line
+    /// on every Reviewer/Scout request would only add noise to a read-only run.
     /// </summary>
     private string? DynamicContext(string agentId)
     {
-        var naming = NamingNudge(agentId);
-
-        // Only this view's own turn answers the shared-worktree line: a model-spawned child shares the worktree through its
-        // parent, and repeating the line on every Reviewer/Scout request would only add noise to a read-only run.
         if (!string.Equals(agentId, "root", StringComparison.Ordinal))
         {
-            return naming;
+            return null;
         }
 
         // Shared-worktree visibility: the model never sees the other tab, so the request says another session is running in
         // this same tree. Read live (once per request), not captured at turn start - a session that joined after this turn
         // began is exactly the one that surprises it.
         var sessionId = runtime?.SessionId;
-        var notice = sessionId is { Length: > 0 } id
+        return sessionId is { Length: > 0 } id
             ? WorktreeActivity.Notice(WorktreeKey(), id)
             : null;
-        if (notice is not null)
-        {
-            naming = naming is null ? notice : string.Concat(naming, "\n", notice);
-        }
-
-        return naming;
     }
 
     /// <summary>
@@ -726,21 +736,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime?.Session is { } session
             ? OccupancyKey.Compute(session.WorktreePath, session.WorkspacePath)
             : OccupancyKey.Compute(Info.WorktreePath, Info.WorkspacePath);
-
-    /// <summary>The one line that opens this session's naming window, while it is open (see <see cref="DynamicContext"/>).</summary>
-    private string? NamingNudge(string agentId)
-    {
-        if (automationTurn
-            || !string.Equals(agentId, "root", StringComparison.Ordinal)
-            || Info.TitleSource is not (null or SessionTitleSource.Derived)
-            || runtime?.CanName != true
-            || Interlocked.Increment(ref namingRequests) > 2)
-        {
-            return null;
-        }
-
-        return SessionTitles.Nudge(Info.TitleSource is null ? null : Info.Title);
-    }
 
     /// <summary>
     /// True for a session that is not the active session of its workspace: opened from history or the recycled rows, or
@@ -765,7 +760,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var taken = new ComposerCarry(
             draft,
             [.. queued.Select(static message => message.Prompt)],
-            Composer.TakeAttachments());
+            Composer.TakeAttachments())
+        {
+            InboxIds = DetachInboxBindingsForCarry(),
+        };
         queued.Clear();
         reviewWithdrawn.Clear();
         Draft = string.Empty;
@@ -787,9 +785,20 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         Composer.RestoreAttachments(state.DraftAttachments);
-        foreach (var prompt in state.Queued)
+        for (var index = 0; index < state.Queued.Count; index++)
         {
-            queued.Add(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir));
+            var prompt = state.Queued[index];
+            var message = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+            queued.Add(message);
+            var inboxId = state.InboxIds is { } ids && index < ids.Count ? ids[index] : null;
+            if (inboxId is not null)
+            {
+                RebindCarriedInbox(message, inboxId, SessionInboxDelivery.Queue);
+            }
+            else
+            {
+                TrackNewInboxMessage(message, prompt, SessionInboxDelivery.Queue);
+            }
         }
 
         if (state.Queued.Count > 0)
@@ -809,11 +818,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Children of a stored session for the read-only view, which has no runtime to ask; null means none.</summary>
     internal Func<string, CancellationToken, Task<IReadOnlyList<SessionInfo>>>? ChildQuery { get; init; }
 
-    /// <summary>
-    /// Hooks this view to the runtime it runs on: the per-instance trailing suffix (the naming line of this very session), the
-    /// title write, and the runtime's own notices. Called by the constructor and again whenever the tab changes hands
-    /// (<see cref="RehomeTo"/>) - the hooks go with the runtime, never with the tab.
-    /// </summary>
     private Task WaitForTurnIdleAsync() => turnIdle?.Task ?? Task.CompletedTask;
 
     private void AttachRuntime(SessionRuntime? runtime)
@@ -823,14 +827,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        // The suffix is per instance: the root tab answers for the root, an agent-session tab for its own child - the naming
-        // line, which is why a child can name itself. A model-spawned child is answered by the runtime's own fallback (its
-        // first-run window), so its requests never carry another session's line. It rides one request only and never enters
-        // the cached prefix.
+        // The suffix is per instance: the root tab answers for the root, an agent-session tab for its own child. It never
+        // enters the cached prefix.
         runtime.SetDynamicContext(this, DynamicContext);
         // The write finishes on a store thread and the model's own call runs on the agent's: the tab, the tree and the @
         // popup this lands in are all UI-owned collections.
         runtime.TitleNamed += OnTitleNamed;
+        runtime.TitleUsageRecorded += OnTitleUsageRecorded;
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
         runtime.CompactionChanged += OnRuntimeCompactionChanged;
         // A host picked up after its files already changed (a tab reopened onto a runtime that outlived it) is stale before
@@ -848,6 +851,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         runtime.ClearDynamicContext(this);
         runtime.TitleNamed -= OnTitleNamed;
+        runtime.TitleUsageRecorded -= OnTitleUsageRecorded;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
         runtime.CompactionChanged -= OnRuntimeCompactionChanged;
         // The funnel this tab registered from its runs: closed, read-only or taken over means no view to deliver to, and a
@@ -885,7 +889,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     public RelayCommand ToggleSubAgentsCommand { get; }
 
+    /// <summary>The tab label (title plus unread mark) changed; the shell updates the tab header alone.</summary>
     public event EventHandler? TabTitleChanged;
+
+    /// <summary>The session's own stored title or its source changed through this view; the shell retitles the tree and @ mentions.</summary>
+    public event EventHandler? TitleChanged;
 
     /// <summary>Raised after <c>/cd</c> persists and applies a new working directory, so the shell rebinds panels and terminals.</summary>
     internal event Action<SessionWorkspaceViewModel>? WorkspaceDirectoryChanged;
@@ -942,8 +950,298 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (Set(ref draft, value))
             {
                 RefreshCanSend();
+                ScheduleDraftSave();
             }
         }
+    }
+
+    /// <summary>The key one session's composer draft lives under in ui_state.</summary>
+    private static string DraftKeyOf(string sessionId) => "draft:" + sessionId;
+
+    /// <summary>A live tab of a real stored session: a draft/new session with no row yet has nothing to persist under.</summary>
+    private bool CanPersistDraft =>
+        uiState is not null && store is not null && runtime is not null && !isReadOnlyView && !disposed
+        && !string.IsNullOrWhiteSpace(SessionId);
+
+    private void OnComposerAttachmentsChanged()
+    {
+        RefreshCanSend();
+        ScheduleDraftSave();
+    }
+
+    private void ScheduleDraftSave()
+    {
+        if (restoringDraft || !CanPersistDraft)
+        {
+            return;
+        }
+
+        // An emptied composer clears its stored draft at once, so a sent message cannot come back as a draft after a restart.
+        if (string.IsNullOrWhiteSpace(draft) && !Composer.HasAttachments)
+        {
+            draftSaveTimer?.Stop();
+            QueueDraftSave();
+            return;
+        }
+
+        draftSaveTimer ??= CreateDraftSaveTimer();
+        draftSaveTimer.Stop();
+        draftSaveTimer.Start();
+    }
+
+    private DispatcherTimer CreateDraftSaveTimer()
+    {
+        var timer = new DispatcherTimer { Interval = DraftSaveDelay };
+        timer.Tick += OnDraftSaveTick;
+        return timer;
+    }
+
+    private void OnDraftSaveTick(object? sender, EventArgs e)
+    {
+        draftSaveTimer?.Stop();
+        QueueDraftSave();
+    }
+
+    private void QueueDraftSave()
+    {
+        if (uiState is not { } state || disposed || !CanPersistDraft)
+        {
+            return;
+        }
+
+        var work = (DraftKeyOf(SessionId), draft, SnapshotAttachments());
+        bool start;
+        lock (draftSaveGate)
+        {
+            pendingDraft = work;
+            start = !savingDraft;
+            if (start)
+            {
+                savingDraft = true;
+            }
+        }
+
+        if (start)
+        {
+            draftSave = SaveDraftLoopAsync(state);
+        }
+    }
+
+    private async Task SaveDraftLoopAsync(IUiStateStore state)
+    {
+        while (true)
+        {
+            (string Key, string Text, IReadOnlyList<ContentBlock> Attachments) work;
+            lock (draftSaveGate)
+            {
+                if (pendingDraft is not { } next)
+                {
+                    savingDraft = false;
+                    return;
+                }
+
+                work = next;
+                pendingDraft = null;
+            }
+
+            try
+            {
+                if (string.IsNullOrWhiteSpace(work.Text) && work.Attachments.Count == 0)
+                {
+                    await BackgroundRead
+                        .RunAsync(
+                            async token =>
+                            {
+                                await state.DeleteAsync(work.Key, token).ConfigureAwait(false);
+                            },
+                            CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await BackgroundRead
+                        .RunAsync(
+                            async token =>
+                            {
+                                var json = SerializeDraft(work.Text, work.Attachments);
+                                await state.PutAsync(work.Key, DraftStateVersion, json, token).ConfigureAwait(false);
+                            },
+                            CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.Session.ZLogWarning($"draft save failed for {work.Key}: {exception.Message}");
+            }
+        }
+    }
+
+    private IReadOnlyList<ContentBlock> SnapshotAttachments()
+    {
+        if (!Composer.HasAttachments)
+        {
+            return [];
+        }
+
+        var blocks = new List<ContentBlock>(Composer.Attachments.Count + Composer.Files.Count);
+        foreach (var image in Composer.Attachments)
+        {
+            blocks.Add(image.Block);
+        }
+
+        foreach (var file in Composer.Files)
+        {
+            blocks.Add(file.Block);
+        }
+
+        return blocks;
+    }
+
+    private static string SerializeDraft(string text, IReadOnlyList<ContentBlock> attachments)
+    {
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("text"u8, text);
+            if (attachments.Count > 0)
+            {
+                writer.WritePropertyName("attachments"u8);
+                MessageJson.WriteMessage(writer, new ChatMessage(MessageRole.User, attachments));
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static (string Text, IReadOnlyList<ContentBlock> Attachments)? ParseDraft(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var text = root.TryGetProperty("text"u8, out var textElement) && textElement.ValueKind == JsonValueKind.String
+            ? textElement.GetString() ?? string.Empty
+            : string.Empty;
+        IReadOnlyList<ContentBlock> attachments = [];
+        if (root.TryGetProperty("attachments"u8, out var attachmentsElement))
+        {
+            attachments = MessageJson.Deserialize(attachmentsElement.GetRawText()).Content;
+        }
+
+        return (text, attachments);
+    }
+
+    private async Task RestoreDraftAsync(CancellationToken ct)
+    {
+        if (!CanPersistDraft || uiState is not { } state)
+        {
+            return;
+        }
+
+        // A carried draft and its attachments from a role rebuild win over the stored copy.
+        if (!string.IsNullOrWhiteSpace(draft) || Composer.HasAttachments)
+        {
+            return;
+        }
+
+        var key = DraftKeyOf(SessionId);
+        UiStateEntry? entry;
+        try
+        {
+            entry = await BackgroundRead.RunAsync(token => state.GetAsync(key, token), ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
+        {
+            AppLogs.Session.ZLogWarning($"draft read failed for {key}: {exception.Message}");
+            return;
+        }
+
+        if (entry is not { Version: DraftStateVersion } stored
+            || disposed || isReadOnlyView || !string.IsNullOrWhiteSpace(draft) || Composer.HasAttachments)
+        {
+            return;
+        }
+
+        (string Text, IReadOnlyList<ContentBlock> Attachments)? restored;
+        try
+        {
+            restored = await BackgroundRead
+                .RunAsync(_ => Task.FromResult(ParseDraft(stored.Json)), ct)
+                .ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            AppLogs.Session.ZLogWarning($"ignoring stored draft {key}: {exception.Message}");
+            return;
+        }
+
+        if (disposed || restored is not { } value || (value.Text.Length == 0 && value.Attachments.Count == 0))
+        {
+            return;
+        }
+
+        restoringDraft = true;
+        try
+        {
+            if (value.Text.Length > 0)
+            {
+                Draft = value.Text;
+            }
+
+            if (value.Attachments.Count > 0)
+            {
+                Composer.RestoreAttachments(value.Attachments);
+            }
+        }
+        finally
+        {
+            restoringDraft = false;
+        }
+    }
+
+    /// <summary>Writes the current draft and waits out an in-flight save when the tab closes, best effort and bounded.</summary>
+    private void FlushDraft()
+    {
+        var timer = draftSaveTimer;
+        if (timer is { IsEnabled: true })
+        {
+            timer.Stop();
+            QueueDraftSave();
+        }
+
+        var save = draftSave;
+        if (save is not { IsCompleted: false })
+        {
+            return;
+        }
+
+        try
+        {
+            if (!save.Wait(DraftFlushTimeout))
+            {
+                AppLogs.Session.ZLogWarning($"draft flush timed out after {DraftFlushTimeout.TotalSeconds}s for {SessionId}");
+            }
+        }
+        catch (AggregateException exception)
+        {
+            // What Wait rethrows from a faulted writer; the writer itself already logged it.
+            AppLogs.Session.ZLogWarning($"draft flush skipped: {exception.InnerExceptions.Count} fault(s)");
+        }
+    }
+
+    /// <summary>Immediate save for a test that must not wait on the debounce timer; returns once the newest write has landed.</summary>
+    internal Task FlushDraftAsync()
+    {
+        draftSaveTimer?.Stop();
+        QueueDraftSave();
+        return draftSave ?? Task.CompletedTask;
     }
 
     public bool IsRunning
@@ -1146,45 +1444,57 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         RaiseRunningResources();
     }
 
-    /// <summary>A title the runtime wrote (a derived placeholder or the model's own name), applied on the UI thread.</summary>
+    /// <summary>
+    /// A title the runtime generated or regenerated, applied on the UI thread unless a newer write (a person's rename)
+    /// landed after it: the runtime's cached pair names the latest accepted write.
+    /// </summary>
     private void OnTitleNamed(string sessionId, string title, string source) =>
         Dispatcher.UIThread.Post(
             () =>
             {
-                // One runtime hosts the root and its user sessions: a view relabels only its own session (its child's id is
-                // known from the run's start event, before the write).
-                if (disposed)
+                if (disposed || !string.Equals(sessionId, SessionId, StringComparison.Ordinal))
                 {
                     return;
                 }
 
-                if (string.Equals(sessionId, SessionId, StringComparison.Ordinal))
+                if (runtime is not null
+                    && (!string.Equals(runtime.CurrentTitle, title, StringComparison.Ordinal)
+                        || !string.Equals(runtime.CurrentTitleSource, source, StringComparison.Ordinal)))
                 {
-                    Rename(title, source);
                     return;
                 }
 
-                // A model-spawned child's own name: its row, its tab and the tree all read the one display name, so the landed
-                // title goes to the child and the tree replans its agent rows around it.
-                var named = subAgents.FirstOrDefault(agent => string.Equals(agent.ChildSessionId, sessionId, StringComparison.Ordinal));
-                if (named is not null)
+                Rename(title, source);
+            });
+
+    /// <summary>A hidden title model call reported its tokens: the session's own usage adds them without a turn card.</summary>
+    private void OnTitleUsageRecorded(string sessionId, TokenUsage usage) =>
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (!disposed && string.Equals(sessionId, SessionId, StringComparison.Ordinal))
                 {
-                    named.NoteTitle(title);
-                    AgentTreeChanged?.Invoke();
+                    Instruments.AddTurn("root", usage);
                 }
             });
 
     public void Rename(string title, string? titleSource = null)
     {
-        Info = Info with { Title = title, TitleSource = titleSource ?? Info.TitleSource };
+        var source = titleSource ?? Info.TitleSource;
+        var changed = !string.Equals(Info.Title, title, StringComparison.Ordinal) || Info.TitleSource != source;
+        Info = Info with { Title = title, TitleSource = source };
         if (titleSource is not null)
         {
-            runtime?.NoteNamed(titleSource);
+            runtime?.NoteNamed(titleSource, title);
         }
 
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(TabTitle));
         TabTitleChanged?.Invoke(this, EventArgs.Empty);
+        if (changed)
+        {
+            TitleChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     /// <summary>
@@ -1430,10 +1740,26 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 await LoadToolCallCountsAsync(ct).ConfigureAwait(true);
             }
 
+            if (initial)
+            {
+                await HydrateInboxFromStoreAsync(ct).ConfigureAwait(true);
+            }
+
             var total = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions);
             historyPagesLoaded = 1;
             if (!historySeeded)
             {
+                if (store is ISessionUsageStore usageStore)
+                {
+                    var recorded = await BackgroundRead
+                        .RunAsync(token => usageStore.ListAsync(SessionId, token), ct)
+                        .ConfigureAwait(true);
+                    foreach (var row in recorded)
+                    {
+                        total += row.Usage;
+                    }
+                }
+
                 Instruments.SeedHistory(total, TranscriptReplay.LastMeasuredContextTokens(load.Page.Messages, load.Compactions));
                 historySeeded = true;
             }
@@ -1444,6 +1770,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (initial)
             {
                 await RestoreComposerSelectionAsync(load.Metrics, ct).ConfigureAwait(true);
+                await RestoreDraftAsync(ct).ConfigureAwait(true);
+                await AdoptStagedRevertAsync(ct).ConfigureAwait(true);
             }
 
             historyBeforeSeq = load.Page.Messages.Count > 0 ? load.Page.Messages[0].Seq : 1;
@@ -2590,7 +2918,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir), queued.Count);
+        var queuedMessage = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+        AddQueued(queuedMessage, queued.Count);
+        TrackNewInboxMessage(queuedMessage, prompt, SessionInboxDelivery.Queue);
         if (!isRunning)
         {
             ScheduleNext();
@@ -2682,6 +3012,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         AddQueued(message, queued.Count);
+        TrackNewInboxMessage(message, prompt, SessionInboxDelivery.Queue);
         if (!isRunning)
         {
             ScheduleNext();
@@ -2862,7 +3193,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (prompt.Skill is not null)
         {
             // A skill activation runs in its own turn; an interjection would lose the skill kind.
-            AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir), queued.Count);
+            var skillMessage = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+            AddQueued(skillMessage, queued.Count);
+            TrackNewInboxMessage(skillMessage, prompt, SessionInboxDelivery.Queue);
             if (!isRunning)
             {
                 ScheduleNext();
@@ -2885,9 +3218,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             ? live.TryInterject(prompt.Text, prompt.Attachments)
             : null;
         var front = queued.TakeWhile(message => message.IsInterjection).Count();
-        AddQueued(
-            new QueuedMessageViewModel(prompt, isInterjection: delivered is not null, WithdrawQueued, delivered, workspace: WorkDir),
-            delivered is not null ? front : 0);
+        var chip = new QueuedMessageViewModel(prompt, isInterjection: delivered is not null, WithdrawQueued, delivered, workspace: WorkDir);
+        AddQueued(chip, delivered is not null ? front : 0);
+        TrackNewInboxMessage(chip, prompt, SessionInboxDelivery.Steer);
         if (!isRunning)
         {
             ScheduleNext();
@@ -2909,7 +3242,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (!isRunning)
         {
             queuePaused = false;
-            AddQueued(new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
+            var redirectQueued = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+            AddQueued(redirectQueued, 0);
+            TrackNewInboxMessage(redirectQueued, prompt, SessionInboxDelivery.Queue);
             ScheduleNext();
             return;
         }
@@ -2949,6 +3284,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         queued.Remove(message);
         OnQueueChanged();
         NotifyWithdrawn(message);
+        RemoveInboxForWithdrawn(message);
 
         if (!string.IsNullOrWhiteSpace(message.Text))
         {
@@ -3017,6 +3353,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         RefreshCanSend();
         // The queue is one of this tab's busy sources: a delivery waiting for it looks again when it grows or drains.
         PulseIdle();
+        RemoteInboxChanged?.Invoke(SessionId);
     }
 
     /// <summary>Removes and returns the first queued (not interjected) message.</summary>
@@ -3029,6 +3366,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         queued.Remove(next);
+        MarkInboxDelivered(next);
         reviewWithdrawn.Remove(next);
         OnQueueChanged();
         return next.Prompt;
@@ -3042,29 +3380,48 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         if (!isRunning && !turnExecuting)
         {
-            // The undelivered interjections are this session's own inbox.
+            // The undelivered interjections are this session's own inbox. Chips ahead of them were already delivered but
+            // their UI event may still sit in the coalescer queue: they are marked delivered here too, so their inbox
+            // rows do not survive as pending duplicates when the next turn starts.
             IReadOnlyList<Interjection> undelivered = runtime?.TakeUndeliveredInterjections() ?? [];
-            foreach (var leftover in queued.Where(message => message.IsInterjection).ToList())
+            var leftoverChips = queued.Where(static message => message.IsInterjection).ToList();
+            foreach (var chip in leftoverChips)
             {
-                queued.Remove(leftover);
+                queued.Remove(chip);
             }
 
+            var nextChip = leftoverChips.Count - 1;
             for (var i = undelivered.Count - 1; i >= 0; i--)
             {
                 var leftover = undelivered[i];
-                queued.Insert(
-                    0,
-                    new QueuedMessageViewModel(
-                        new ComposerPrompt(leftover.Text, [.. leftover.Attachments])
-                        {
-                            // A receipt the turn never read is still a receipt: its next turn answers and cannot deliver back.
-                            Receipt = leftover.FromSessionId is not null,
-                            SyntheticSource = leftover.Kind == MessageKind.Synthetic ? leftover.Source ?? SyntheticSources.Background : null,
-                            SyntheticDescription = leftover.Description,
-                        },
-                        isInterjection: false,
-                        WithdrawQueued,
-                        workspace: WorkDir));
+                var prompt = new ComposerPrompt(leftover.Text, [.. leftover.Attachments])
+                {
+                    // A receipt the turn never read is still a receipt: its next turn answers and cannot deliver back.
+                    Receipt = leftover.FromSessionId is not null,
+                    SyntheticSource = leftover.Kind == MessageKind.Synthetic ? leftover.Source ?? SyntheticSources.Background : null,
+                    SyntheticDescription = leftover.Description,
+                };
+                var requeued = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+                queued.Insert(0, requeued);
+                string? leftoverId = null;
+                if (nextChip >= 0)
+                {
+                    leftoverId = DetachInboxBinding(leftoverChips[nextChip--]);
+                }
+
+                if (leftoverId is not null)
+                {
+                    RebindCarriedInbox(requeued, leftoverId, SessionInboxDelivery.Queue);
+                }
+                else
+                {
+                    TrackNewInboxMessage(requeued, prompt, SessionInboxDelivery.Queue);
+                }
+            }
+
+            for (var index = 0; index <= nextChip; index++)
+            {
+                MarkInboxDelivered(leftoverChips[index]);
             }
 
             OnQueueChanged();
@@ -3099,7 +3456,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // Something else started in between: the redirect waits in the queue like any other message.
             if (redirect is not null)
             {
-                AddQueued(new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir), 0);
+                var queuedRedirect = new QueuedMessageViewModel(redirect, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+                AddQueued(queuedRedirect, 0);
+                TrackNewInboxMessage(queuedRedirect, redirect, SessionInboxDelivery.Queue);
             }
 
             return;
@@ -3353,7 +3712,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     OnAgentEvent,
                     token,
                     // A receipt never names the session: its first line is the other session's answer, not this one's task.
-                    deriveTitle: !automationTurn && !prompt.Receipt,
+                    generateTitle: !automationTurn && !prompt.Receipt,
                     // The mention directive, this turn only: the model delivers the user's words to the sessions they
                     // pointed at and then stops, instead of answering for them. A delivered prompt carries the origin frame
                     // OpenCode puts in front of a message another session sent.
@@ -3821,6 +4180,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     internal void OnAgentEvent(AgentEvent value)
     {
+        RemoteAgentEventSink?.Invoke(SessionId, value);
         Interlocked.Exchange(ref lastActivityTicks, DateTimeOffset.UtcNow.UtcTicks);
         // The moment the agent produced the event, on its own thread: the UI thread's flush can lag the whole tool call, and
         // a step whose start and finish share one flush would otherwise measure zero.
@@ -4260,6 +4620,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             && FindInterjectionChip(queued, interjected.Text, attachments) is { } chip)
         {
             queued.Remove(chip);
+            MarkInboxDelivered(chip);
+            OnQueueChanged();
+        }
+        else if (interjected.Kind == MessageKind.Synthetic
+                 && FindInterjectionChip(queued, interjected.Text, attachments) is { } syntheticChip)
+        {
+            queued.Remove(syntheticChip);
+            MarkInboxDelivered(syntheticChip);
             OnQueueChanged();
         }
 
@@ -5177,6 +5545,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
+        FlushDraft();
+        draftSaveTimer?.Tick -= OnDraftSaveTick;
+        draftSaveTimer?.Stop();
+        draftSaveTimer = null;
         disposed = true;
         // A staged rewind is discarded with the tab: its files go back before the view stops observing the session.
         RollbackPendingRevertFiles();
@@ -5200,25 +5572,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         Composer.PropertyChanged -= OnComposerSelectionChanged;
+        Composer.AttachmentsChanged -= OnComposerAttachmentsChanged;
         // The last pick (or the restore that put it there) has to be on the session row before the tab, or FORGE, goes away.
         FlushComposerSelection();
 
         Composer.Dispose();
+        ReleaseInboxBindings();
         foreach (var message in queued.ToArray())
         {
             NotifyWithdrawn(message);
-            if (message.Receipt)
-            {
-                // The tab is closing with a receipt it never ran: the seam already answered "kept" when it queued this, so the
-                // shell writes the row a later reopen replays. Fired here and nowhere else - a tab that is only taken over keeps
-                // its queue, which is carried into the rebuilt live view, and writing it too would run the same receipt twice.
-                DroppedReceipt?.Invoke(SessionRuntime.UserMessage(message.Text, message.Attachments) with
-                {
-                    Kind = message.SyntheticSource is not null ? MessageKind.Synthetic : MessageKind.Standard,
-                    Source = message.SyntheticSource,
-                    Description = message.SyntheticDescription,
-                });
-            }
         }
         coalescer.Dispose();
         Transcript.ReleaseImages();
@@ -5401,16 +5763,11 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     public string TaskSummary => ToolRowViewModel.Compact(Task, 120);
 
     /// <summary>
-    /// The finished menu's row name: the sub-agent's own name - the same word its live tab was titled by, so a row the
-    /// retire moved into history can be matched back to the tab it came from - ahead of the task it ran. A row whose
-    /// task is empty is the name alone.
-    /// </summary>
-    /// <summary>
-    /// The label the finished menu shows: a task-derived name already carries the task, so only a historical model-written
-    /// name or an id/kind fallback appends the task summary for disambiguation.
+    /// The label the finished menu shows: a task-derived name already carries the task, so only an id/kind fallback
+    /// appends the task summary for disambiguation.
     /// </summary>
     public string HistoryName =>
-        Task.Length == 0 || writtenName.Length == 0 && derivedName is not null
+        Task.Length == 0 || derivedName is not null
             ? DisplayName
             : DisplayName + " · " + TaskSummary;
 
@@ -5448,43 +5805,12 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     public bool CanStop => status == SubAgentStatus.Running && !isStopRequested;
 
     /// <summary>
-    /// The name a model wrote for this child through the legacy <c>set_title</c> path, plus the derived fallback from its
-    /// task. Empty until either exists; new children are named by <see cref="DisplayName"/> from their task/kind.
-    /// </summary>
-    private string writtenName = string.Empty;
-
-    /// <summary>
-    /// Applies a name the model wrote for a restored historical child. The tab, the breadcrumb the tree row (through
-    /// <see cref="SnapshotOf"/>) and the finished menu all read <see cref="DisplayName"/>, so one write moves them together.
-    /// </summary>
-    internal void NoteTitle(string title)
-    {
-        if (string.Equals(writtenName, title, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        writtenName = title;
-        OnPropertyChanged(nameof(DisplayName));
-        OnPropertyChanged(nameof(TabTitle));
-        OnPropertyChanged(nameof(BreadcrumbName));
-        OnPropertyChanged(nameof(HistoryName));
-        OnPropertyChanged(nameof(HistoryToolTip));
-    }
-
-    /// <summary>
-    /// The name the tab and the breadcrumb share: a historical model-written name if one exists, else the label derived
-    /// from the task + kind, else the id Core issued.
+    /// The name the tab and the breadcrumb share: the label derived from the task + kind, else the id Core issued.
     /// </summary>
     public string DisplayName
     {
         get
         {
-            if (writtenName.Length > 0)
-            {
-                return writtenName;
-            }
-
             if (derivedName is not null)
             {
                 return derivedName;
@@ -5940,11 +6266,6 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
             FromStoredRow = true,
             Thinking = state?.Model.Thinking,
         };
-        // A name the model wrote before the restart is still this row's name: the store kept it with its source.
-        if (session.TitleSource == SessionTitleSource.Agent)
-        {
-            agent.NoteTitle(session.Title);
-        }
         var at = state?.FinishedAt ?? session.LastActiveAt;
         if (status is { } known)
         {

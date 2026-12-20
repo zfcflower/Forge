@@ -23,6 +23,7 @@ internal enum TreeMenuKey
     RemoveWorkspace,
     RestoreWorkspace,
     RenameSession,
+    ForkSession,
     Archive,
     RemoveSession,
     View,
@@ -270,7 +271,7 @@ internal static class TreeMenu
     {
         var block = WorkspaceBlock(row);
         var waits = block ?? BusyReason(row);
-        return [Gate(TreeMenuKey.RenameSession, block), Gate(TreeMenuKey.Archive, waits)];
+        return [Gate(TreeMenuKey.RenameSession, block), Gate(TreeMenuKey.ForkSession, waits), Gate(TreeMenuKey.Archive, waits)];
     }
     private static List<TreeMenuEntry> HistorySession(TreeRowState row)
     {
@@ -370,6 +371,7 @@ internal static class TreeMenu
         TreeMenuKey.RemoveWorkspace => RemovalStrings.LifecycleRemoveMenuWorkspace,
         TreeMenuKey.RestoreWorkspace => RemovalStrings.LifecycleRestoreMenuWorkspace,
         TreeMenuKey.RenameSession => ProjectStrings.ProjectRename,
+        TreeMenuKey.ForkSession => ProjectStrings.ProjectForkSession,
         TreeMenuKey.Archive => ProjectStrings.ProjectArchive,
         TreeMenuKey.RemoveSession => RemovalStrings.LifecycleRemoveMenuSession,
         TreeMenuKey.Restore => RemovalStrings.LifecycleRestoreMenuSession,

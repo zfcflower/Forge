@@ -206,84 +206,43 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
                 ? DeliverReceiptOnUiThreadAsync(initiatorSessionId, message, fromSessionId)
                 : Dispatcher.UIThread.InvokeAsync(() => DeliverReceiptOnUiThreadAsync(initiatorSessionId, message, fromSessionId));
 
-    /// <summary>The hand-over itself; UI thread only (<see cref="DeliverReceiptAsync"/> is its only caller).</summary>
+    /// <summary>
+    /// The hand-over itself; UI thread only. Receipts and sub-agent reports go through the persistent inbox (#41): the row
+    /// is written first and is the single source of truth, then a live tab takes it (at the running turn's next boundary or
+    /// as its next task). A tab that cannot take it leaves the row pending for the next open; a closing window still keeps
+    /// the row, so the messenger's "kept" answer stays true without a second message-row write.
+    /// </summary>
     private async Task<bool> DeliverReceiptOnUiThreadAsync(string initiatorSessionId, ChatMessage message, string? fromSessionId)
     {
-        if (!disposed && !closing)
-        {
-            await DeliverReceiptAsync(
-                    initiatorSessionId,
-                    message,
-                    fromSessionId,
-                    id => sessions.TryGetValue(id, out var open) ? open : null,
-                    FindOrOpenSessionForDeliveryAsync,
-                    _ => { },
-                    () => composition.Sessions.AppendAsync(
-                        initiatorSessionId,
-                        message,
-                        null,
-                        CancellationToken.None))
-                .ConfigureAwait(true);
-            return true;
-        }
-
-        // The window is closing: no view may take it, so the row is the only destination left.
-        await composition.Sessions.AppendAsync(initiatorSessionId, message, null, CancellationToken.None)
-            .ConfigureAwait(true);
-        return true;
-    }
-
-    /// <summary>
-    /// Where a receipt goes, in the order Core's contract names it: a running turn of the session's own tab takes it (opened
-    /// when it is not open), and the store row only when no tab can take it. Exactly one of the two happens - a receipt that
-    /// ran in a tab must not also leave a row, or the next reopen replays it a second time. <paramref name="find"/> and
-    /// <paramref name="findOrOpen"/> are the same look-then-open pair a delivered message uses, so a receipt and a delivery
-    /// never disagree about which sessions may be opened.
-    /// <para>Returns whether a tab took it; false means <paramref name="keepInStore"/> ran.</para>
-    /// </summary>
-    internal static async Task<bool> DeliverReceiptAsync(
-        string sessionId,
-        ChatMessage message,
-        string? fromSessionId,
-        Func<string, SessionWorkspaceViewModel?> find,
-        Func<string, Task<SessionWorkspaceViewModel?>> findOrOpen,
-        Action<SessionWorkspaceViewModel> delivered,
-        Func<Task> keepInStore)
-    {
-        ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(find);
-        ArgumentNullException.ThrowIfNull(findOrOpen);
-        ArgumentNullException.ThrowIfNull(delivered);
-        ArgumentNullException.ThrowIfNull(keepInStore);
-        var session = find(sessionId) ?? await findOrOpen(sessionId).ConfigureAwait(false);
-        if (session is not null
-            && (session.TryAcceptReply(message, fromSessionId) || session.TryQueueMessage(message, receipt: true)))
-        {
-            delivered(session);
-            return true;
-        }
-
-        await keepInStore().ConfigureAwait(false);
-        return false;
-    }
-
-    /// <summary>
-    /// A receipt that sat in its tab's queue and never ran because the tab is closing: the row a later reopen replays. The seam
-    /// answered "kept" when it queued the message, so this is the half that keeps that answer true.
-    /// </summary>
-    private void KeepQueuedReceipt(string sessionId, ChatMessage message) => _ = KeepQueuedReceiptAsync(sessionId, message);
-
-    private async Task KeepQueuedReceiptAsync(string sessionId, ChatMessage message)
-    {
+        var item = SessionWorkspaceViewModel.InboxItemFromMessage(
+            initiatorSessionId,
+            message,
+            SessionInboxDelivery.Steer,
+            receipt: true,
+            fromSessionId);
         try
         {
-            await composition.Sessions.AppendAsync(sessionId, message, null, CancellationToken.None)
-                .ConfigureAwait(false);
+            var stored = await composition.Store.EnqueueAsync(item, CancellationToken.None).ConfigureAwait(true);
+            item = stored.Item;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            AppLogs.Session.ZLogError($"session receipt for '{sessionId}' not stored after its tab closed: {exception.Message}");
+            AppLogs.Session.ZLogError($"session receipt for '{initiatorSessionId}' not stored in inbox: {exception.Message}");
+            return false;
         }
+
+        if (disposed || closing)
+        {
+            return true;
+        }
+
+        var session = await FindOrOpenSessionForDeliveryAsync(initiatorSessionId).ConfigureAwait(true);
+        if (session is not null)
+        {
+            session.AcceptRemoteInboxItem(item);
+        }
+
+        return true;
     }
 
     /// <summary>

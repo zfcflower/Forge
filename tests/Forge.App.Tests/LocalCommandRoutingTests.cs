@@ -444,6 +444,17 @@ public sealed class LocalCommandRoutingTests : IDisposable
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
+            if (request.SystemPrompt.Contains("You name conversations", StringComparison.Ordinal))
+            {
+                await Task.CompletedTask;
+                ct.ThrowIfCancellationRequested();
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("title")]),
+                    TokenUsage.Empty,
+                    StopReason.EndTurn);
+                yield break;
+            }
+
             Interlocked.Increment(ref calls);
             Entered.TrySetResult();
             if (release is not null)

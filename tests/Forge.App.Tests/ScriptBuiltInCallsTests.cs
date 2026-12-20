@@ -3,7 +3,10 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Providers;
+using Forge.App.Verification;
 using Forge.Core.Tools.Web;
+using Forge.Verification;
 using Forge.Editor.Languages;
 using Forge.Editor.Lsp;
 using Forge.RunCodeHost;
@@ -286,69 +289,92 @@ public sealed class ScriptBuiltInCallsTests
         using var http = new HttpClient();
         var webFetch = new WebFetchTool(http);
         var webSearch = new WebSearchTool(static () => null);
-        var git = new GitTools(new GitCli(), new GitToolSettings());
+        var gitCli = new GitCli();
+        var git = new GitTools(gitCli, new GitToolSettings());
         await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
         var codeTools = CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default);
         var specTools = new SpecTools();
-
-        IReadOnlyList<ITool> allBuiltIns =
-        [
-            .. fileTools.All,
-            fileTools.RepoMap,
-            webFetch,
-            webSearch,
-            git.Status,
-            git.Log,
-            git.Fetch,
-            .. codeTools,
-            .. specTools.All,
-        ];
-
-        var tools = RunCodeToolSurface
-            .Snapshot(allBuiltIns)
-            .ToDictionary(static entry => entry.Name, StringComparer.Ordinal);
-        var requestTypes = typeof(IScriptToolRequest).Assembly
-            .GetTypes()
-            .Where(static type => type.IsValueType && typeof(IScriptToolRequest).IsAssignableFrom(type))
-            .ToDictionary(
-                static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
-                StringComparer.Ordinal);
-
-        Assert.Equal(27, tools.Count);
-        Assert.Equal(27, requestTypes.Count);
-
-        var gaps = new List<string>();
-        foreach (var (name, tool) in tools)
+        var state = TempDirectories.Create("forge-request-parity-");
+        try
         {
-            using var schema = JsonDocument.Parse(tool.SchemaJson);
-            var properties = schema.RootElement.GetProperty("properties").EnumerateObject()
-                .Select(static property => property.Name)
-                .ToArray();
+            var verification = new VerificationEngine(Path.Combine(state, "verification"));
+            using var reviews = new ReviewStore(Path.Combine(state, "reviews"));
+            var models = new ModelsTool(static () => throw new InvalidOperationException("models is not called here"), null);
+            var verifySpecs = new VerifySpecsTool(verification, static _ => VerificationPolicy.Default, ApproveVerification);
+            var contractChange = new RequestContractChangeTool(verification, ApproveVerification);
 
-            if (!requestTypes.TryGetValue(name, out var requestType))
+            IReadOnlyList<ITool> allBuiltIns =
+            [
+                .. fileTools.All,
+                fileTools.RepoMap,
+                webFetch,
+                webSearch,
+                git.Status,
+                git.Log,
+                git.Fetch,
+                git.Branch,
+                git.Sync,
+                models,
+                verifySpecs,
+                contractChange,
+                .. ReviewCommentTools.Create(gitCli, reviews),
+                .. codeTools,
+                .. specTools.All,
+            ];
+
+            var tools = RunCodeToolSurface
+                .Snapshot(allBuiltIns)
+                .ToDictionary(static entry => entry.Name, StringComparer.Ordinal);
+            var requestTypes = typeof(IScriptToolRequest).Assembly
+                .GetTypes()
+                .Where(static type => type.IsValueType && typeof(IScriptToolRequest).IsAssignableFrom(type))
+                .ToDictionary(
+                    static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
+                    StringComparer.Ordinal);
+
+            Assert.Equal(34, tools.Count);
+            Assert.Equal(34, requestTypes.Count);
+
+            var gaps = new List<string>();
+            foreach (var (name, tool) in tools)
             {
-                gaps.Add($"{name}: no IScriptToolRequest struct");
-                continue;
+                using var schema = JsonDocument.Parse(tool.SchemaJson);
+                var properties = schema.RootElement.GetProperty("properties").EnumerateObject()
+                    .Select(static property => property.Name)
+                    .ToArray();
+
+                if (!requestTypes.TryGetValue(name, out var requestType))
+                {
+                    gaps.Add($"{name}: no IScriptToolRequest struct");
+                    continue;
+                }
+
+                var expectedName = ToPascalCase(name) + "Request";
+                if (!string.Equals(requestType.Name, expectedName, StringComparison.Ordinal))
+                {
+                    gaps.Add($"{name}: type name {requestType.Name} is not {expectedName}");
+                }
+
+                var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
+                var ctorParams = ctor.GetParameters().Select(static parameter => parameter.Name!).ToArray();
+                if (!ctorParams.SequenceEqual(properties, StringComparer.Ordinal))
+                {
+                    gaps.Add($"{requestType.Name}: ctor [{string.Join(", ", ctorParams)}] vs schema [{string.Join(", ", properties)}]");
+                }
             }
 
-            var expectedName = ToPascalCase(name) + "Request";
-            if (!string.Equals(requestType.Name, expectedName, StringComparison.Ordinal))
-            {
-                gaps.Add($"{name}: type name {requestType.Name} is not {expectedName}");
-            }
-
-            var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
-            var ctorParams = ctor.GetParameters().Select(static parameter => parameter.Name!).ToArray();
-            if (!ctorParams.SequenceEqual(properties, StringComparer.Ordinal))
-            {
-                gaps.Add($"{requestType.Name}: ctor [{string.Join(", ", ctorParams)}] vs schema [{string.Join(", ", properties)}]");
-            }
+            Assert.True(gaps.Count == 0, string.Join("; ", gaps));
         }
-
-        Assert.True(gaps.Count == 0, string.Join("; ", gaps));
+        finally
+        {
+            TempDirectories.Delete(state);
+        }
 
         static string ToPascalCase(string snake) =>
             string.Concat(snake.Split('_').Select(static part => char.ToUpperInvariant(part[0]) + part[1..]));
+
+        static ValueTask<bool> ApproveVerification(string toolName, string argumentsJson, CancellationToken ct) =>
+            ValueTask.FromResult(true);
     }
 
     [Fact]
@@ -398,6 +424,92 @@ public sealed class ScriptBuiltInCallsTests
                 ("spec_edit", """{"action":"update","id":"app","set":{"title":"App"},"addList":{"tags":["ui"]}}"""),
             ],
             host.Calls);
+    }
+
+    [Fact]
+    public async Task Git_models_verification_and_review_requests_serialize_their_schema_arguments()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var r1 = await Tools.CallAsync(new GitBranchRequest("create", name: "feat/x", startPoint: "HEAD"));
+            var r2 = await Tools.CallAsync(new GitBranchRequest("delete", name: "old", force: true));
+            var r3 = await Tools.CallAsync(new GitSyncRequest("push", remote: "origin", setUpstream: false, forceWithLease: true));
+            var r4 = await Tools.CallAsync(new GitSyncRequest("pull"));
+            var r5 = await Tools.CallAsync(new ModelsRequest(provider: "deepseek"));
+            var r6 = await Tools.CallAsync(new VerifySpecsRequest(action: "contract", rules: ["verification-1", "verification-2"]));
+            var r7 = await Tools.CallAsync(new RequestContractChangeRequest("rule wording", rules: ["verification-3"]));
+            var r8 = await Tools.CallAsync(new ReviewCommentsRequest(all: true));
+            var r9 = await Tools.CallAsync(new ReviewCommentResolveRequest(283, "push_back", note: "not a defect"));
+            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}";
+            """,
+            host,
+            [
+                Declared("git_branch"), Declared("git_sync"), Declared("models"), Declared("verify_specs"),
+                Declared("request_contract_change"), Declared("review_comments"), Declared("review_comment_resolve"),
+            ]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True|True", result.Content);
+        Assert.Equal(
+            [
+                ("git_branch", """{"operation":"create","name":"feat/x","startPoint":"HEAD"}"""),
+                ("git_branch", """{"operation":"delete","name":"old","force":true}"""),
+                ("git_sync", """{"operation":"push","remote":"origin","setUpstream":false,"forceWithLease":true}"""),
+                // `setUpstream` is left out when not given: the tool decides its default from the branch's upstream state.
+                ("git_sync", """{"operation":"pull"}"""),
+                ("models", """{"provider":"deepseek"}"""),
+                ("verify_specs", """{"action":"contract","rules":["verification-1","verification-2"]}"""),
+                ("request_contract_change", """{"reason":"rule wording","rules":["verification-3"]}"""),
+                ("review_comments", """{"all":true}"""),
+                ("review_comment_resolve", """{"commentId":283,"verdict":"push_back","note":"not a defect"}"""),
+            ],
+            host.Calls);
+    }
+
+    [Fact]
+    public async Task Git_models_verification_and_review_requests_validate_locally_without_calling_the_host()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var a = await Tools.CallAsync(new GitBranchRequest("bogus"));
+            var b = await Tools.CallAsync(new GitBranchRequest("create"));
+            var c = await Tools.CallAsync(new GitBranchRequest("set_upstream", name: "feat/x"));
+            var d = await Tools.CallAsync(new GitSyncRequest("bogus"));
+            var e = await Tools.CallAsync(new VerifySpecsRequest(action: "bogus"));
+            var f = await Tools.CallAsync(new VerifySpecsRequest(rules: ["ok", " "]));
+            var g = await Tools.CallAsync(new RequestContractChangeRequest("   "));
+            var h = await Tools.CallAsync(new ReviewCommentResolveRequest(0, "apply"));
+            var i = await Tools.CallAsync(new ReviewCommentResolveRequest(7, "bogus"));
+            var j = await Tools.CallAsync(new ReviewCommentResolveRequest(7, "push_back"));
+            var k = await Tools.CallAsync(new RequestContractChangeRequest("why", ["ok", " "]));
+            return string.Join("\n", new[] { a, b, c, d, e, f, g, h, i, j, k }.Select(r => r.IsSuccess + "|" + r.Error));
+            """,
+            host,
+            [
+                Declared("git_branch"), Declared("git_sync"), Declared("verify_specs"),
+                Declared("request_contract_change"), Declared("review_comment_resolve"),
+            ]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Empty(host.Calls);
+        Assert.Equal(
+            string.Join(
+                "\n",
+                "[--- result ---]",
+                "False|Unknown operation 'bogus'; use create, switch, set_upstream or delete.",
+                "False|'name' must be a non-empty string.",
+                "False|'upstream' must be a non-empty string.",
+                "False|Unknown operation 'bogus'; use pull, push, rebase, merge, continue or abort.",
+                "False|verify_specs: 'action' must be verify, contract or lock.",
+                "False|verify_specs: 'rules' must contain non-empty strings.",
+                "False|request_contract_change requires a non-empty 'reason'.",
+                "False|'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).",
+                "False|Unknown verdict 'bogus'; use apply, push_back or clarify.",
+                "False|push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
+                "False|request_contract_change: 'rules' must contain non-empty strings."),
+            result.Content);
     }
 
     [Fact]
@@ -472,13 +584,13 @@ public sealed class ScriptBuiltInCallsTests
             var paths = new[] { "a.cs", "b.cs" };
             var byParams = await Tools.WhenAll(Tools.CallAsync(new ReadRequest("a.cs")), Tools.CallAsync(new ReadRequest("b.cs")));
             var byEnumerable = await Tools.WhenAll(paths.Select(p => Tools.CallAsync(new ReadRequest(p))));
-            return $"{byParams[0].ValueOrThrow()}|{byParams[1].ValueOrThrow()}|{byEnumerable.Length}";
+            return $"{byParams[0].ValueOrThrow()}|{byParams[1].ValueOrThrow()}|{byParams.Count}|{byEnumerable.Count}";
             """,
             new PartialFailHost(),
             [Declared("read")]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[--- result ---]\nread ok|read ok|2", result.Content);
+        Assert.Equal("[--- result ---]\nread ok|read ok|2|2", result.Content);
     }
 
     private sealed class PartialFailHost : IHostFacade

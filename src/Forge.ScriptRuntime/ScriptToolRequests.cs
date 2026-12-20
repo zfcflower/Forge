@@ -277,6 +277,13 @@ internal static class BuiltInToolSlots
     internal const int SpecSearch = 24;
     internal const int SpecEdit = 25;
     internal const int Patch = 26;
+    internal const int GitBranch = 27;
+    internal const int GitSync = 28;
+    internal const int Models = 29;
+    internal const int VerifySpecs = 30;
+    internal const int RequestContractChange = 31;
+    internal const int ReviewComments = 32;
+    internal const int ReviewCommentResolve = 33;
 
     public static int GetSlot(string toolName) => toolName switch
     {
@@ -307,6 +314,13 @@ internal static class BuiltInToolSlots
         "spec_validate" => SpecValidate,
         "spec_edit" => SpecEdit,
         "patch" => Patch,
+        "git_branch" => GitBranch,
+        "git_sync" => GitSync,
+        "models" => Models,
+        "verify_specs" => VerifySpecs,
+        "request_contract_change" => RequestContractChange,
+        "review_comments" => ReviewComments,
+        "review_comment_resolve" => ReviewCommentResolve,
         _ => -1,
     };
 }
@@ -1279,5 +1293,283 @@ public readonly record struct SpecEditRequest(
         }
 
         writer.WriteEndObject();
+    }
+}
+public readonly record struct GitBranchRequest(
+    string operation,
+    string? name = null,
+    string? startPoint = null,
+    string? upstream = null,
+    bool force = false) : IScriptToolRequest
+{
+    public static string ToolName => "git_branch";
+    public static int BuiltInSlot => BuiltInToolSlots.GitBranch;
+    public string? Subject => name ?? operation;
+
+    public string? Validate()
+    {
+        if (operation is not ("create" or "switch" or "set_upstream" or "delete"))
+        {
+            return $"Unknown operation '{operation}'; use create, switch, set_upstream or delete.";
+        }
+
+        if ((operation is "create" or "switch" or "delete") && string.IsNullOrWhiteSpace(name))
+        {
+            return "'name' must be a non-empty string.";
+        }
+
+        return operation == "set_upstream" && string.IsNullOrWhiteSpace(upstream)
+            ? "'upstream' must be a non-empty string."
+            : null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("operation"u8, operation);
+        if (name is not null)
+        {
+            writer.WriteString("name"u8, name);
+        }
+
+        if (startPoint is not null)
+        {
+            writer.WriteString("startPoint"u8, startPoint);
+        }
+
+        if (upstream is not null)
+        {
+            writer.WriteString("upstream"u8, upstream);
+        }
+
+        if (force)
+        {
+            writer.WriteBoolean("force"u8, true);
+        }
+    }
+}
+
+public readonly record struct GitSyncRequest(
+    string operation,
+    string? onto = null,
+    string? remote = null,
+    bool? setUpstream = null,
+    bool forceWithLease = false) : IScriptToolRequest
+{
+    public static string ToolName => "git_sync";
+    public static int BuiltInSlot => BuiltInToolSlots.GitSync;
+    public string? Subject => operation;
+
+    public string? Validate() =>
+        operation is "pull" or "push" or "rebase" or "merge" or "continue" or "abort"
+            ? null
+            : $"Unknown operation '{operation}'; use pull, push, rebase, merge, continue or abort.";
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("operation"u8, operation);
+        if (onto is not null)
+        {
+            writer.WriteString("onto"u8, onto);
+        }
+
+        if (remote is not null)
+        {
+            writer.WriteString("remote"u8, remote);
+        }
+
+        // Left out when not given: the tool decides the default from the branch's upstream state.
+        if (setUpstream.HasValue)
+        {
+            writer.WriteBoolean("setUpstream"u8, setUpstream.Value);
+        }
+
+        if (forceWithLease)
+        {
+            writer.WriteBoolean("forceWithLease"u8, true);
+        }
+    }
+}
+
+public readonly record struct ModelsRequest(string? provider = null, string? model = null) : IScriptToolRequest
+{
+    public static string ToolName => "models";
+    public static int BuiltInSlot => BuiltInToolSlots.Models;
+    public string? Subject => provider ?? model;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (provider is not null)
+        {
+            writer.WriteString("provider"u8, provider);
+        }
+
+        if (model is not null)
+        {
+            writer.WriteString("model"u8, model);
+        }
+    }
+}
+
+public readonly record struct VerifySpecsRequest(
+    string? action = null,
+    IReadOnlyList<string>? rules = null,
+    string? seed = null) : IScriptToolRequest
+{
+    public static string ToolName => "verify_specs";
+    public static int BuiltInSlot => BuiltInToolSlots.VerifySpecs;
+    public string? Subject => action;
+
+    public string? Validate()
+    {
+        if (action is not null && action.Trim().ToLowerInvariant() is not ("verify" or "contract" or "lock"))
+        {
+            return "verify_specs: 'action' must be verify, contract or lock.";
+        }
+
+        if (rules is null)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(rules[i]))
+            {
+                return "verify_specs: 'rules' must contain non-empty strings.";
+            }
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (action is not null)
+        {
+            writer.WriteString("action"u8, action);
+        }
+
+        if (rules is not null)
+        {
+            writer.WriteStartArray("rules"u8);
+            for (var i = 0; i < rules.Count; i++)
+            {
+                writer.WriteStringValue(rules[i].Trim());
+            }
+
+            writer.WriteEndArray();
+        }
+
+        if (seed is not null)
+        {
+            writer.WriteString("seed"u8, seed);
+        }
+    }
+}
+
+public readonly record struct RequestContractChangeRequest(string reason, IReadOnlyList<string>? rules = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "request_contract_change";
+    public static int BuiltInSlot => BuiltInToolSlots.RequestContractChange;
+    public string? Subject => null;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return "request_contract_change requires a non-empty 'reason'.";
+        }
+
+        if (rules is null)
+        {
+            return null;
+        }
+
+        // Checked here, not only in the tool: WriteArguments trims each entry, so a null or blank one would leave
+        // Validate's answer as the only place that can still refuse it.
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(rules[i]))
+            {
+                return "request_contract_change: 'rules' must contain non-empty strings.";
+            }
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("reason"u8, reason.Trim());
+        if (rules is not null)
+        {
+            writer.WriteStartArray("rules"u8);
+            for (var i = 0; i < rules.Count; i++)
+            {
+                writer.WriteStringValue(rules[i].Trim());
+            }
+
+            writer.WriteEndArray();
+        }
+    }
+}
+
+public readonly record struct ReviewCommentsRequest(bool all = false) : IScriptToolRequest
+{
+    public static string ToolName => "review_comments";
+    public static int BuiltInSlot => BuiltInToolSlots.ReviewComments;
+    public string? Subject => null;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (all)
+        {
+            writer.WriteBoolean("all"u8, true);
+        }
+    }
+}
+
+public readonly record struct ReviewCommentResolveRequest(int commentId, string verdict, string? note = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "review_comment_resolve";
+    public static int BuiltInSlot => BuiltInToolSlots.ReviewCommentResolve;
+    public string? Subject => FormattableString.Invariant($"#{commentId}");
+
+    public string? Validate()
+    {
+        if (commentId <= 0)
+        {
+            return "'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).";
+        }
+
+        if (verdict is not ("apply" or "push_back" or "clarify"))
+        {
+            return $"Unknown verdict '{verdict}'; use apply, push_back or clarify.";
+        }
+
+        return verdict switch
+        {
+            "push_back" when string.IsNullOrWhiteSpace(note) =>
+                "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
+            "clarify" when string.IsNullOrWhiteSpace(note) =>
+                "clarify needs 'note' with your question: the reviewer reads it in the review panel, and without it there is nothing to answer.",
+            _ => null,
+        };
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteNumber("commentId"u8, commentId);
+        writer.WriteString("verdict"u8, verdict);
+        if (note is not null)
+        {
+            writer.WriteString("note"u8, note.Trim());
+        }
     }
 }

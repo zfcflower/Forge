@@ -61,5 +61,15 @@ public static class BuiltInCommands
         [],
         ArgumentHint: "<error, failing test or symptom>");
 
-    public static IReadOnlyList<BuiltInPromptTemplate> All { get; } = [Review, Explain, Tests, Fix];
+    public static BuiltInPromptTemplate Restate { get; } = new(
+        PromptTemplateKind.Command,
+        "restate",
+        "restate",
+        "Restate the user's goals and the problem they are trying to solve in your own words.",
+        """
+        Restate in your own words what you think the user's goals are and what problem they're trying to solve.
+        """,
+        []);
+
+    public static IReadOnlyList<BuiltInPromptTemplate> All { get; } = [Review, Explain, Tests, Fix, Restate];
 }

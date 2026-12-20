@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using Forge.Abstractions.Logging;
+using Forge.Logging;
 
 namespace Forge.App.Prerequisites;
 

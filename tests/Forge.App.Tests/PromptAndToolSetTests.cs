@@ -273,7 +273,7 @@ public sealed class PromptAndToolSetTests
         using var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
-            Tools = [new SetTitleTool((_, _, _) => ValueTask.FromResult<string?>(null))],
+            Tools = [],
             Agents = BuiltInAgents.All,
             Layers = new PromptLayers(BuiltInPrompts.System, "global conventions", "project conventions"),
         });
@@ -287,7 +287,6 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain(PromptComposer.ArtifactsHeading, request.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains("global conventions", request.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains("project conventions", request.SystemPrompt, StringComparison.Ordinal);
-        Assert.DoesNotContain(request.Tools, static tool => tool.Name == "set_title");
     }
 
     [Fact]

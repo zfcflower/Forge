@@ -107,7 +107,7 @@ public sealed class ResourceUsageTests
     public void Prompts_put_the_agents_own_role_after_the_shared_layers()
     {
         // The role row is the one layer the user's choice of agent kind decides, so it comes after the layers every agent
-        // shares; what the chat can draw is not a row at all - it is part of the system layer (SessionRuntime.Build).
+        // shares; the chat-rendering block rides the root's role but the resource window reports it with the system row.
         var layers = new PromptLayers("system text", null, "workspace rules");
         var role = new PromptUsageRow(PromptUsageKind.Role, UsageSize.Of("scout text"), Label: "Role · Scout");
 

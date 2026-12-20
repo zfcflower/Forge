@@ -113,6 +113,9 @@ public sealed class SpecTools
 
     private abstract class SpecToolBase(Func<string, SpecGraph> resolve, string name, string description, string schema, ToolSideEffect sideEffect) : ITool
     {
+        /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
+        private readonly ToolArguments declared = ToolArguments.FromSchema(schema);
+
         public ToolDefinition Definition { get; } = new(name, description, schema);
 
         public ToolSideEffect SideEffect { get; } = sideEffect;
@@ -134,6 +137,16 @@ public sealed class SpecTools
 
             using (document)
             {
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return new ToolResult($"{Definition.Name} arguments must be a JSON object.", IsError: true);
+                }
+
+                if (declared.UnknownProperty(document.RootElement) is { } unknown)
+                {
+                    return new ToolResult($"{Definition.Name}: {unknown}", IsError: true);
+                }
+
                 try
                 {
                     return await InvokeCoreAsync(document.RootElement, resolve(context.WorkingDirectory), ct).ConfigureAwait(false);

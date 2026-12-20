@@ -13,7 +13,8 @@ internal sealed record SkillInvocation(string Name, string Body, string Argument
 }
 
 /// <summary>
-/// <c>skill</c>: the whole <c>SKILL.md</c> of one discovered skill, by name. The composer's <c>/</c> picker inserts
+/// <c>skill</c>: the whole <c>SKILL.md</c> of one discovered skill, by name or folder id, plus the folder that owns it so
+/// the skill's bundled files are reachable. The composer's <c>/</c> picker inserts
 /// <c>/name</c> into the draft (sending it activates the skill as a skill message in the app), and the product's own skills
 /// are materialized outside the workspace, so this tool is the designed path by which a skill's text reaches the model
 /// when it asks for one itself (<c>read</c> would also open the file, but is not what the prompt points at).
@@ -31,10 +32,10 @@ internal sealed class SkillTool : ITool
     public const string Name = "skill";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"name":{"type":"string","description":"Skill name from the skill index or `/` picker."}},"required":["name"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"name":{"type":"string","description":"Skill name or id from the skill index or `/` picker."}},"required":["name"],"additionalProperties":false}""";
 
     private const string Description =
-        "Read a skill's full `SKILL.md` by name (from the prompt's skill index). Read before following and follow the text read, never from memory; unknown names list available skills.";
+        "Read a skill's full `SKILL.md` by name or id (from the prompt's skill index). Read before following and follow the text read, never from memory; unknown names list available skills.";
 
     private readonly Func<SkillSnapshot?> snapshot;
 
@@ -120,6 +121,12 @@ internal sealed class SkillTool : ITool
         // No cut of its own: the whole SKILL.md comes back and the loop saves anything over the session's inline budget to a
         // retained file whose path stays in the cut note. A private cut was the one place a result could be shortened with
         // nothing to read back - the model saw "truncated" and had no file to ask for.
-        return new ToolResult(text);
+        // The folder rides the footer rather than the text: a skill folder is the skill, its scripts and templates sit beside
+        // SKILL.md, and the footer survives the loop's spill of a long body.
+        var folder = System.IO.Path.GetDirectoryName(found.Path) ?? string.Empty;
+        return new ToolResult(text)
+        {
+            Footer = HarnessMarkers.Fact($"skill folder: {folder} · the skill's other files sit beside SKILL.md"),
+        };
     }
 }

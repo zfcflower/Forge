@@ -1117,7 +1117,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo, set_title, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search), conversation/harness tools and Forge contracts (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search), conversation/harness tools and Forge contracts (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -1207,10 +1207,10 @@
     <value>Could not write settings.json: {0}</value>
   </data>
   <data name="compaction.settings.summaryModel" feature="compaction" xml:space="preserve">
-    <value>Compaction summary model</value>
+    <value>Summary model</value>
   </data>
   <data name="compaction.settings.summaryModelHint" feature="compaction" xml:space="preserve">
-    <value>Model that writes compaction summaries. Leave unset to use the session's own model.</value>
+    <value>Model that writes compaction summaries and session titles. Leave unset to use the session's own model.</value>
   </data>
   <data name="compaction.settings.summaryModelInherit" feature="compaction" xml:space="preserve">
     <value>Use session model</value>
@@ -3621,7 +3621,7 @@ Try again once it is idle.</value>
     <value>The approvals database cannot be read</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
-    <value>Skills are read from the workspace's .forge/skills, the skill folders you added, ~/.forge/skills and the skills shipped with Forge (built-in, read-only); when two sources name the same skill the earlier one wins. A change applies to the next host build or to a prompt reload.</value>
+    <value>Skills are read from the workspace's .forge/skills, the skill folders you added, ~/.forge/skills and the skills shipped with Forge (built-in, read-only); when two sources hold the same skill folder the earlier one wins. A change applies to the next host build or to a prompt reload.</value>
   </data>
   <data name="settings.skills.empty" feature="instruments" xml:space="preserve">
     <value>No skills discovered</value>
@@ -4749,6 +4749,9 @@ Try again once it is idle.</value>
   <data name="palette.source.sessions" feature="palette" xml:space="preserve">
     <value>Sessions</value>
   </data>
+  <data name="palette.source.history" feature="palette" xml:space="preserve">
+    <value>History</value>
+  </data>
   <data name="palette.source.commands" feature="palette" xml:space="preserve">
     <value>Commands</value>
   </data>
@@ -4763,6 +4766,9 @@ Try again once it is idle.</value>
   </data>
   <data name="palette.placeholder.sessions" feature="palette" xml:space="preserve">
     <value>Search sessions by title, project or branch</value>
+  </data>
+  <data name="palette.placeholder.history" feature="palette" xml:space="preserve">
+    <value>Search all session messages</value>
   </data>
   <data name="palette.placeholder.commands" feature="palette" xml:space="preserve">
     <value>Type a command name</value>
@@ -4781,6 +4787,12 @@ Try again once it is idle.</value>
   </data>
   <data name="palette.empty.sessions" feature="palette" xml:space="preserve">
     <value>No matching sessions</value>
+  </data>
+  <data name="palette.empty.history" feature="palette" xml:space="preserve">
+    <value>No matching messages</value>
+  </data>
+  <data name="palette.empty.historyQuery" feature="palette" xml:space="preserve">
+    <value>Type the text to search for</value>
   </data>
   <data name="palette.empty.commands" feature="palette" xml:space="preserve">
     <value>No matching commands</value>
@@ -4805,6 +4817,9 @@ Try again once it is idle.</value>
   </data>
   <data name="palette.notice.sessionsFailed" feature="palette" xml:space="preserve">
     <value>Reading sessions failed: {0}</value>
+  </data>
+  <data name="palette.notice.historyFailed" feature="palette" xml:space="preserve">
+    <value>Searching sessions failed: {0}</value>
   </data>
   <data name="palette.status.searching" feature="palette" xml:space="preserve">
     <value>Searching…</value>
@@ -5395,6 +5410,9 @@ Try again once it is idle.</value>
   </data>
   <data name="project.archive" feature="project" xml:space="preserve">
     <value>Archive</value>
+  </data>
+  <data name="project.forkSession" feature="project" xml:space="preserve">
+    <value>Fork conversation</value>
   </data>
   <data name="project.reveal" feature="project" xml:space="preserve">
     <value>Reveal in Explorer</value>
@@ -6061,7 +6079,122 @@ Try again once it is idle.</value>
     <comment>{0} = agent or provider name, {1} = the error.</comment>
   </data>
   <data name="providers.acp.loginHint" feature="provider" xml:space="preserve">
-    <value>Sign in with the agent itself (for claude-acp: run `claude` in a terminal), then test again. Forge does not read or store its credentials.</value>
+    <value>Sign in with the agent using one of its methods, then test again. Forge keeps any environment credentials in its encrypted secret store.</value>
+  </data>
+  <data name="providers.acp.signIn" feature="provider" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="providers.acp.signingIn" feature="provider" xml:space="preserve">
+    <value>Signing in to {0}…</value>
+    <comment>{0} = provider display name.</comment>
+  </data>
+  <data name="providers.acp.runInTerminal" feature="provider" xml:space="preserve">
+    <value>Run in terminal</value>
+  </data>
+  <data name="providers.acp.terminalStarted" feature="provider" xml:space="preserve">
+    <value>Sign-in terminal started for {0}; probing again when it ends.</value>
+    <comment>{0} = provider display name.</comment>
+  </data>
+  <data name="providers.acp.terminalCommand" feature="provider" xml:space="preserve">
+    <value>Run this sign-in command in a terminal: {0}</value>
+    <comment>{0} = command line to copy.</comment>
+  </data>
+  <data name="providers.acp.terminalEnvironment" feature="provider" xml:space="preserve">
+    <value>Set these environment variables for the sign-in command: {0}</value>
+    <comment>{0} = KEY=VALUE pairs (non-secret overrides only).</comment>
+  </data>
+  <data name="providers.acp.saveCredentials" feature="provider" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="providers.acp.savingCredentials" feature="provider" xml:space="preserve">
+    <value>Saving credentials for {0}…</value>
+    <comment>{0} = provider display name.</comment>
+  </data>
+  <data name="providers.acp.authValueRequired" feature="provider" xml:space="preserve">
+    <value>Enter a value for {0}.</value>
+    <comment>{0} = variable label or name.</comment>
+  </data>
+  <data name="providers.acp.confirmUnverified" feature="provider" xml:space="preserve">
+    <value>Confirm unverified install (no SHA-256)</value>
+  </data>
+  <data name="providers.acp.confirmUnverifiedHint" feature="provider" xml:space="preserve">
+    <value>{0} has no SHA-256; click the button again to install it unverified.</value>
+    <comment>{0} = agent name.</comment>
+  </data>
+  <data name="providers.acp.searchPlaceholder" feature="provider" xml:space="preserve">
+    <value>Search agents</value>
+  </data>
+  <data name="providers.acp.noMatches" feature="provider" xml:space="preserve">
+    <value>No agents match the search.</value>
+  </data>
+  <data name="providers.acp.distBinary" feature="provider" xml:space="preserve">
+    <value>binary</value>
+  </data>
+  <data name="providers.acp.distNpx" feature="provider" xml:space="preserve">
+    <value>npx</value>
+  </data>
+  <data name="providers.acp.distUvx" feature="provider" xml:space="preserve">
+    <value>uvx</value>
+  </data>
+  <data name="providers.acp.distNoSha" feature="provider" xml:space="preserve">
+    <value>no SHA-256 (confirmation required)</value>
+  </data>
+  <data name="providers.acp.distRunnerMissing" feature="provider" xml:space="preserve">
+    <value>{0} not found on PATH</value>
+    <comment>{0} = runner command, such as npx or uvx.</comment>
+  </data>
+  <data name="providers.acp.distUnsupported" feature="provider" xml:space="preserve">
+    <value>unsupported archive format</value>
+  </data>
+  <data name="providers.acp.distNoTarget" feature="provider" xml:space="preserve">
+    <value>no target for this platform</value>
+  </data>
+  <data name="providers.acp.distNone" feature="provider" xml:space="preserve">
+    <value>unavailable</value>
+  </data>
+  <data name="providers.acp.versionUnknown" feature="provider" xml:space="preserve">
+    <value>unknown</value>
+  </data>
+  <data name="providers.acp.addAnother" feature="provider" xml:space="preserve">
+    <value>Add another</value>
+  </data>
+  <data name="providers.acp.addingAnother" feature="provider" xml:space="preserve">
+    <value>Adding another {0}…</value>
+    <comment>{0} = agent name.</comment>
+  </data>
+  <data name="providers.acp.addedAnotherProbing" feature="provider" xml:space="preserve">
+    <value>Added another {0} {1}; probing models…</value>
+    <comment>{0} = agent name, {1} = version.</comment>
+  </data>
+  <data name="providers.acp.updateAll" feature="provider" xml:space="preserve">
+    <value>Update all</value>
+  </data>
+  <data name="providers.acp.updating" feature="provider" xml:space="preserve">
+    <value>Updating {0} to {1}…</value>
+    <comment>{0} = agent name, {1} = version.</comment>
+  </data>
+  <data name="providers.acp.updateAllDone" feature="provider" xml:space="preserve">
+    <value>Updated {0} agents.</value>
+    <comment>{0} = number of updated agents.</comment>
+  </data>
+  <data name="providers.acp.updateAllSkipped" feature="provider" xml:space="preserve">
+    <value>Updated {0} agents; skipped unverified entries needing confirmation: {1}.</value>
+    <comment>{0} = number of updated agents, {1} = comma-separated agent names.</comment>
+  </data>
+  <data name="providers.acp.updateAllFailed" feature="provider" xml:space="preserve">
+    <value>Update all failed: {0}</value>
+    <comment>{0} = the error.</comment>
+  </data>
+  <data name="providers.acp.detected" feature="provider" xml:space="preserve">
+    <value>Detected: {0}</value>
+    <comment>{0} = the detected local command path.</comment>
+  </data>
+  <data name="providers.acp.useLocal" feature="provider" xml:space="preserve">
+    <value>Use local command</value>
+  </data>
+  <data name="providers.acp.usingLocal" feature="provider" xml:space="preserve">
+    <value>Using local {0}…</value>
+    <comment>{0} = agent name.</comment>
   </data>
   <data name="providers.acp.addByCommand" feature="provider" xml:space="preserve">
     <value>Add by command</value>
@@ -8585,7 +8718,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Already added</value>
   </data>
   <data name="skills.add.taken" feature="skills" xml:space="preserve">
-    <value>Same name as {0} (will not be added)</value>
+    <value>Same folder name as {0} (will not be added)</value>
   </data>
   <data name="skills.add.cancel" feature="skills" xml:space="preserve">
     <value>Cancel</value>

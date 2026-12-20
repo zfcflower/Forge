@@ -222,7 +222,11 @@ internal sealed record SessionMention(string SessionId, string Name, string Toke
 /// The unsent composer state a replacing view takes over ("continue"): the draft text, the queued messages and the
 /// attachments of the draft.
 /// </summary>
-internal sealed record ComposerCarry(string Draft, IReadOnlyList<ComposerPrompt> Queued, IReadOnlyList<ContentBlock> DraftAttachments);
+internal sealed record ComposerCarry(string Draft, IReadOnlyList<ComposerPrompt> Queued, IReadOnlyList<ContentBlock> DraftAttachments)
+{
+    /// <summary>Inbox row id of each queued prompt, position-aligned with <see cref="Queued"/>; null for a non-persisted item.</summary>
+    public IReadOnlyList<string?>? InboxIds { get; init; }
+}
 
 /// <summary>One row of the <c>/</c> or <c>@</c> picker.</summary>
 internal sealed class ComposerSuggestionItem : ObservableObject
