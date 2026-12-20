@@ -40,6 +40,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
     private readonly string executable;
     private readonly string? dataDirectory;
     private readonly long? gcHeapHardLimitBytes;
+    private readonly int maxConcurrent;
     private readonly int prewarmTarget;
     private readonly TimeSpan prewarmIdleTimeout;
     private readonly SemaphoreSlim slots;
@@ -48,6 +49,8 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
     private readonly Queue<WorkerHandle> ready = new();
     private readonly List<Prewarm> inflightPrewarms = [];
     private readonly List<WorkerHandle> activeHandles = [];
+    private readonly List<RetiringWorker> retiringWorkers = [];
+    private readonly HostCompileCache compileCache = new();
     private readonly ConcurrentDictionary<string, ToolDispatch> active = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource lifetime = new();
     private readonly Timer idleTimer;
@@ -79,6 +82,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         this.executable = executable;
         this.dataDirectory = dataDirectory;
         this.gcHeapHardLimitBytes = gcHeapHardLimitBytes;
+        this.maxConcurrent = maxConcurrent;
         this.prewarmTarget = prewarmTarget;
         this.prewarmIdleTimeout = prewarmIdleTimeout is { } idle && idle > TimeSpan.Zero
             ? idle
@@ -116,6 +120,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         var dispatch = new ToolDispatch(context, toolHandler);
         var accepted = false;
         var slotsHeld = false;
+        var retireInBackground = false;
         var handle = default(WorkerHandle);
         try
         {
@@ -133,7 +138,26 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
 
             using var hostDeadline = CancellationTokenSource.CreateLinkedTokenSource(runLifetime.Token);
             hostDeadline.CancelAfter(timeout + EscapeGraceMilliseconds);
-            var compile = await CompileScriptAsync(request, hostDeadline.Token).ConfigureAwait(false);
+
+            // Overlap blank script-worker startup with Roslyn compilation when the host compile cache misses.
+            var options = request.Options ?? new WorkerExecutionOptions();
+            var cacheKey = new CompileCacheKey(request.Code, options);
+            CompileScriptResponse compile;
+            if (options.CompilationCacheCapacity > 0 && compileCache.TryGet(cacheKey, out var cachedCompile))
+            {
+                compile = cachedCompile;
+            }
+            else
+            {
+                if (prewarmTarget > 0)
+                {
+                    Volatile.Write(ref used, 1);
+                    EnsurePrewarmed();
+                }
+
+                compile = await CompileScriptAsync(request.Code, options, cacheKey, hostDeadline.Token).ConfigureAwait(false);
+            }
+
             if (!compile.Ok)
             {
                 return new ScriptRunResult(true, compile.Error ?? "The script did not compile.");
@@ -179,6 +203,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                     WorkerJsonContext.Default.ExecuteScriptRequest,
                     WorkerJsonContext.Default.ExecuteScriptResponse,
                     hostDeadline.Token).ConfigureAwait(false);
+                retireInBackground = !response.RequiresTermination;
                 return new ScriptRunResult(response.IsError, response.Content, response.RequiresTermination);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -242,7 +267,10 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                     activeHandles.Remove(handle);
                 }
 
-                await handle.DisposeAsync().ConfigureAwait(false);
+                if (!retireInBackground || !TryRetireWorkerInBackground(handle))
+                {
+                    await handle.DisposeAsync().ConfigureAwait(false);
+                }
             }
 
             if (slotsHeld)
@@ -268,12 +296,16 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         }
     }
 
-    private async Task<CompileScriptResponse> CompileScriptAsync(ScriptRunRequest request, CancellationToken ct)
+    private async Task<CompileScriptResponse> CompileScriptAsync(
+        string code,
+        WorkerExecutionOptions options,
+        CompileCacheKey cacheKey,
+        CancellationToken ct)
     {
         var compileRequest = new CompileScriptRequest
         {
-            Code = request.Code,
-            Options = request.Options ?? new WorkerExecutionOptions(),
+            Code = code,
+            Options = options,
         };
         for (var attempt = 0; ; attempt++)
         {
@@ -288,13 +320,23 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             {
                 try
                 {
-                    return await handle.Channel.RequestWithCancellationGraceAsync<CompileScriptRequest, CompileScriptResponse>(
+                    var response = await handle.Channel.RequestWithCancellationGraceAsync<CompileScriptRequest, CompileScriptResponse>(
                         WorkerProtocol.OperationCompileScript,
                         compileRequest,
                         WorkerJsonContext.Default.CompileScriptRequest,
                         WorkerJsonContext.Default.CompileScriptResponse,
                         CompileCancellationGrace,
                         ct).ConfigureAwait(false);
+                    if (options.CompilationCacheCapacity > 0)
+                    {
+                        compileCache.Set(cacheKey, response, options.CompilationCacheCapacity);
+                    }
+                    else
+                    {
+                        compileCache.Clear();
+                    }
+
+                    return response;
                 }
                 catch (WorkerRequestCanceledException ex)
                 {
@@ -428,7 +470,38 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
 
     private async Task<WorkerHandle> AcquireAsync(CancellationToken ct)
     {
-        WorkerHandle? taken = null;
+        if (TryTakeReady(out var taken))
+        {
+            EnsurePrewarmed();
+            return taken;
+        }
+
+        // If a blank pre-warmed worker is already starting, wait for it instead of spawning a second cold process.
+        Task? pendingPrewarm = null;
+        lock (gate)
+        {
+            if (inflightPrewarms.Count > 0)
+            {
+                pendingPrewarm = inflightPrewarms[0].Task;
+            }
+        }
+
+        if (pendingPrewarm is not null)
+        {
+            await pendingPrewarm.WaitAsync(ct).ConfigureAwait(false);
+            if (TryTakeReady(out taken))
+            {
+                EnsurePrewarmed();
+                return taken;
+            }
+        }
+
+        return await StartScriptWorkerAsync(ct).ConfigureAwait(false);
+    }
+
+    private bool TryTakeReady(out WorkerHandle taken)
+    {
+        taken = null!;
         lock (gate)
         {
             while (ready.Count > 0)
@@ -437,19 +510,47 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                 if (!candidate.HasExited && !candidate.Channel.IsClosed)
                 {
                     taken = candidate;
-                    break;
+                    return true;
                 }
 
                 _ = candidate.DisposeAsync().AsTask();
             }
         }
 
-        if (taken is not null)
-        {
-            return taken;
-        }
+        return false;
+    }
 
-        return await StartScriptWorkerAsync(ct).ConfigureAwait(false);
+    private bool TryRetireWorkerInBackground(WorkerHandle handle)
+    {
+        var retiring = new RetiringWorker();
+        lock (gate)
+        {
+            if (Volatile.Read(ref disposed) != 0 || retiringWorkers.Count >= maxConcurrent)
+            {
+                return false;
+            }
+
+            retiringWorkers.Add(retiring);
+            retiring.Task = Task.Run(async () =>
+            {
+                try
+                {
+                    await handle.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn("worker.script.retire", "a completed script worker failed to stop cleanly", ex);
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        retiringWorkers.Remove(retiring);
+                    }
+                }
+            });
+            return true;
+        }
     }
 
     private async Task<WorkerHandle> StartScriptWorkerAsync(CancellationToken ct)
@@ -691,6 +792,80 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
+    private sealed class RetiringWorker
+    {
+        public Task Task { get; set; } = Task.CompletedTask;
+    }
+
+    private readonly record struct CompileCacheKey(string Code, WorkerExecutionOptions Options);
+
+    private sealed class HostCompileCache
+    {
+        private readonly Lock gate = new();
+        private readonly Dictionary<CompileCacheKey, LinkedListNode<Entry>> entries = new();
+        private readonly LinkedList<Entry> order = new();
+
+        public bool TryGet(CompileCacheKey key, out CompileScriptResponse value)
+        {
+            lock (gate)
+            {
+                if (entries.TryGetValue(key, out var node))
+                {
+                    order.Remove(node);
+                    order.AddFirst(node);
+                    value = node.Value.Value;
+                    return true;
+                }
+            }
+
+            value = default!;
+            return false;
+        }
+
+        public void Set(CompileCacheKey key, CompileScriptResponse value, int capacity)
+        {
+            lock (gate)
+            {
+                if (capacity <= 0)
+                {
+                    entries.Clear();
+                    order.Clear();
+                    return;
+                }
+
+                if (entries.TryGetValue(key, out var existing))
+                {
+                    existing.Value = new Entry(key, value);
+                    order.Remove(existing);
+                    order.AddFirst(existing);
+                }
+                else
+                {
+                    var node = new LinkedListNode<Entry>(new Entry(key, value));
+                    order.AddFirst(node);
+                    entries[key] = node;
+                }
+
+                while (entries.Count > capacity && order.Last is { } oldest)
+                {
+                    order.RemoveLast();
+                    entries.Remove(oldest.Value.Key);
+                }
+            }
+        }
+
+        public void Clear()
+        {
+            lock (gate)
+            {
+                entries.Clear();
+                order.Clear();
+            }
+        }
+
+        private readonly record struct Entry(CompileCacheKey Key, CompileScriptResponse Value);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
@@ -699,6 +874,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         }
 
         idleTimer.Dispose();
+        compileCache.Clear();
         lock (gate)
         {
             if (activeRuns > 0)
@@ -731,7 +907,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         Task[] tasks;
         lock (gate)
         {
-            tasks = [.. inflightPrewarms.Select(static prewarm => prewarm.Task)];
+            tasks = [.. inflightPrewarms.Select(static prewarm => prewarm.Task), .. retiringWorkers.Select(static worker => worker.Task)];
         }
 
         try

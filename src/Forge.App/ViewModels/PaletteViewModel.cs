@@ -384,7 +384,7 @@ internal sealed partial class PaletteViewModel : NotifyingObject, IDisposable
             // The activation runs after the palette closed, as a discarded task: an exception that escaped would be lost
             // as an unobserved task exception, so it is logged here instead (a navigation that fails to open its file or
             // session has nothing left on screen to report into).
-            AppLogs.Shell.ZLogWarning(exception, $"palette activation of a {item.Kind} row failed");
+            AppLogs.Shell.ZLogWarning(exception, $"palette activation of a {item.KindName} row failed");
         }
     }
 

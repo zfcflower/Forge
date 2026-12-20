@@ -84,7 +84,7 @@ internal static class HeapSettle
         if (level != MemoryPressureLevel.Normal)
         {
             AppLogs.Memory.ZLogInformation(
-                $"memory pressure {level} at {moment}: committed={Megabytes(info.TotalCommittedBytes)}MB"
+                $"memory pressure {MemoryGovernor.Name(level)} at {moment}: committed={Megabytes(info.TotalCommittedBytes)}MB"
                 + $" reclaimable={Megabytes(reclaimable)}MB caches=reclaimed");
         }
 

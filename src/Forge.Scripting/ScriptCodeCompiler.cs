@@ -67,6 +67,16 @@ public sealed class ScriptCodeCompiler
 
     private static readonly EmitOptions EmitOptions = new(debugInformationFormat: DebugInformationFormat.Embedded);
 
+    // Binding ScriptSurface.References once on a shared base compilation lets every uncached script inherit the
+    // already-initialized Roslyn ReferenceManager via WithAssemblyName/AddSyntaxTrees instead of re-binding 18
+    // assemblies per compile.
+    private static readonly Lazy<CSharpCompilation> BaseCompilation = new(() =>
+    {
+        var compilation = CSharpCompilation.Create("ForgeScriptBase", references: ScriptSurface.References, options: CompilationOptions);
+        _ = compilation.ObjectType;
+        return compilation;
+    });
+
     private readonly ScriptCompilationCache cache = new();
     private readonly ConcurrentDictionary<string, CompileFlight<ScriptCompilation>> inFlight = new(StringComparer.Ordinal);
     private int warmedUp;
@@ -186,16 +196,16 @@ public sealed class ScriptCodeCompiler
         ArgumentNullException.ThrowIfNull(code);
         ArgumentNullException.ThrowIfNull(options);
 
-        var builder = new Hashing.Builder();
+        using var builder = new Hashing.Builder();
         builder.Add(ScriptSurface.Fingerprint);
         builder.Add(code);
-        builder.Add(options.MaxScriptBytes.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxResultBytes.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxInnerResultBytes.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxDiagnosticBytes.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxDiagnosticCount.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.CompilationCacheCapacity.ToString(CultureInfo.InvariantCulture));
+        builder.Add(options.MaxScriptBytes);
+        builder.Add(options.MaxConcurrentToolCalls);
+        builder.Add(options.MaxResultBytes);
+        builder.Add(options.MaxInnerResultBytes);
+        builder.Add(options.MaxDiagnosticBytes);
+        builder.Add(options.MaxDiagnosticCount);
+        builder.Add(options.CompilationCacheCapacity);
         return builder.Finish();
     }
 
@@ -220,7 +230,7 @@ public sealed class ScriptCodeCompiler
         var scriptRoot = scanTree.GetRoot(ct);
         var source = ScriptSourceBuilder.Build(code, scriptRoot);
         var tree = ParseWrapper(source, ct);
-        var compilation = CSharpCompilation.Create(assemblyName, [tree], ScriptSurface.References, CompilationOptions);
+        var compilation = BaseCompilation.Value.WithAssemblyName(assemblyName).AddSyntaxTrees(tree);
 
         // A trailing statement expression is compiled once as a statement to bind it, and only a non-void type makes it
         // the script's result; ReplaceSyntaxTree reuses the already-bound metadata references instead of rebuilding them.
@@ -284,7 +294,7 @@ public sealed class ScriptCodeCompiler
         }
 
         var model = compilation.GetSemanticModel(tree);
-        var violations = ScriptSecurityAnalyzer.Analyze(model, options.MaxDiagnosticCount, ct);
+        var violations = ScriptSecurityAnalyzer.Analyze(model, options.MaxDiagnosticCount, scanTokens: false, ct);
         if (violations.Count > 0)
         {
             return Failed(ApiViolationText.Format(ViolationHeadline, violations, options.MaxDiagnosticBytes));

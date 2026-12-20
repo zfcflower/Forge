@@ -47,21 +47,53 @@ public readonly struct WorkerPayload
         }
     }
 
+    private static readonly JsonEncodedText RunIdProperty = JsonEncodedText.Encode("runId");
+    private static readonly JsonEncodedText ToolNameProperty = JsonEncodedText.Encode("toolName");
+    private static readonly JsonEncodedText ArgumentsProperty = JsonEncodedText.Encode("arguments");
+
+    [ThreadStatic]
+    private static Utf8JsonWriter? threadWriter;
+
+    private static Utf8JsonWriter AcquireWriter(IBufferWriter<byte> output)
+    {
+        var writer = threadWriter;
+        if (writer is null)
+        {
+            writer = new Utf8JsonWriter(output);
+            threadWriter = writer;
+        }
+        else
+        {
+            writer.Reset(output);
+        }
+
+        return writer;
+    }
+
+    private static void ReleaseWriter(Utf8JsonWriter writer) => writer.Reset(NullBufferWriter.Instance);
+
+    private static void DiscardWriter()
+    {
+        var writer = threadWriter;
+        threadWriter = null;
+        writer?.Dispose();
+    }
+
     public static WorkerPayload From<T>(T value, JsonTypeInfo<T> info)
     {
         ArgumentNullException.ThrowIfNull(info);
         var bufferWriter = new PooledBufferWriter(256);
         try
         {
-            using (var writer = new Utf8JsonWriter(bufferWriter))
-            {
-                JsonSerializer.Serialize(writer, value, info);
-            }
-
+            var writer = AcquireWriter(bufferWriter);
+            JsonSerializer.Serialize(writer, value, info);
+            writer.Flush();
+            ReleaseWriter(writer);
             return bufferWriter.TakePayload();
         }
         catch
         {
+            DiscardWriter();
             bufferWriter.Dispose();
             throw;
         }
@@ -72,32 +104,32 @@ public readonly struct WorkerPayload
     {
         ArgumentNullException.ThrowIfNull(runId);
         ArgumentNullException.ThrowIfNull(toolName);
-        var bufferWriter = new PooledBufferWriter(256);
+        var bufferWriter = new PooledBufferWriter(Math.Max(256, argumentsUtf8.Length + 96));
         try
         {
-            using (var writer = new Utf8JsonWriter(bufferWriter))
+            var writer = AcquireWriter(bufferWriter);
+            writer.WriteStartObject();
+            writer.WriteString(RunIdProperty, runId);
+            writer.WriteString(ToolNameProperty, toolName);
+            writer.WritePropertyName(ArgumentsProperty);
+            if (argumentsUtf8.IsEmpty)
             {
                 writer.WriteStartObject();
-                writer.WriteString("runId", runId);
-                writer.WriteString("toolName", toolName);
-                writer.WritePropertyName("arguments");
-                if (argumentsUtf8.IsEmpty)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteEndObject();
-                }
-                else
-                {
-                    writer.WriteRawValue(argumentsUtf8.Span, skipInputValidation: false);
-                }
-
                 writer.WriteEndObject();
             }
+            else
+            {
+                writer.WriteRawValue(argumentsUtf8.Span, skipInputValidation: false);
+            }
 
+            writer.WriteEndObject();
+            writer.Flush();
+            ReleaseWriter(writer);
             return bufferWriter.TakePayload();
         }
         catch
         {
+            DiscardWriter();
             bufferWriter.Dispose();
             throw;
         }
@@ -111,32 +143,45 @@ public readonly struct WorkerPayload
         var bufferWriter = new PooledBufferWriter(256);
         try
         {
-            using (var writer = new Utf8JsonWriter(bufferWriter))
+            var writer = AcquireWriter(bufferWriter);
+            writer.WriteStartObject();
+            writer.WriteString(RunIdProperty, runId);
+            writer.WriteString(ToolNameProperty, toolName);
+            writer.WritePropertyName(ArgumentsProperty);
+            if (arguments.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
             {
                 writer.WriteStartObject();
-                writer.WriteString("runId", runId);
-                writer.WriteString("toolName", toolName);
-                writer.WritePropertyName("arguments");
-                if (arguments.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteEndObject();
-                }
-                else
-                {
-                    arguments.WriteTo(writer);
-                }
-
                 writer.WriteEndObject();
             }
+            else
+            {
+                arguments.WriteTo(writer);
+            }
 
+            writer.WriteEndObject();
+            writer.Flush();
+            ReleaseWriter(writer);
             return bufferWriter.TakePayload();
         }
         catch
         {
+            DiscardWriter();
             bufferWriter.Dispose();
             throw;
         }
+    }
+
+    private sealed class NullBufferWriter : IBufferWriter<byte>
+    {
+        public static readonly NullBufferWriter Instance = new();
+
+        public void Advance(int count)
+        {
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0) => throw new NotSupportedException();
+
+        public Span<byte> GetSpan(int sizeHint = 0) => throw new NotSupportedException();
     }
 
     /// <summary>
@@ -173,13 +218,15 @@ public readonly struct WorkerPayload
                     throw new WorkerProtocolException("The 'host.tool_call' payload has an invalid property token.");
                 }
 
-                var property = reader.GetString();
+                var isRunId = reader.ValueTextEquals("runId"u8);
+                var isToolName = !isRunId && reader.ValueTextEquals("toolName"u8);
+                var isArguments = !isRunId && !isToolName && reader.ValueTextEquals("arguments"u8);
                 if (!reader.Read())
                 {
                     throw new WorkerProtocolException("The 'host.tool_call' payload ends after a property name.");
                 }
 
-                if (string.Equals(property, "runId", StringComparison.Ordinal))
+                if (isRunId)
                 {
                     if (reader.TokenType != JsonTokenType.String)
                     {
@@ -188,7 +235,7 @@ public readonly struct WorkerPayload
 
                     runId = reader.GetString() ?? string.Empty;
                 }
-                else if (string.Equals(property, "toolName", StringComparison.Ordinal))
+                else if (isToolName)
                 {
                     if (reader.TokenType != JsonTokenType.String)
                     {
@@ -197,7 +244,7 @@ public readonly struct WorkerPayload
 
                     toolName = reader.GetString() ?? string.Empty;
                 }
-                else if (string.Equals(property, "arguments", StringComparison.Ordinal))
+                else if (isArguments)
                 {
                     if (reader.TokenType == JsonTokenType.String)
                     {

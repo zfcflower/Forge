@@ -106,6 +106,59 @@ public static class RunCodeToolSurface
         return declarations;
     }
 
+    /// <summary>
+    /// Single-pass variant for the hot path: builds the ordinal-sorted declarations directly from a live registry
+    /// without allocating or sorting an intermediate <see cref="RunCodeToolEntry"/> list.
+    /// </summary>
+    public static WorkerToolDeclaration[] Declarations(IReadOnlyList<ITool> tools, ToolContext context)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        ArgumentNullException.ThrowIfNull(context);
+        var held = context.Tools;
+        if (held is null || tools.Count == 0)
+        {
+            return [];
+        }
+
+        var buffer = new List<WorkerToolDeclaration>(tools.Count);
+        foreach (var tool in tools)
+        {
+            if (tool is RunCodeTool)
+            {
+                continue;
+            }
+
+            var definition = tool.Definition;
+            if (string.Equals(definition.Name, RunCodeTool.Name, StringComparison.Ordinal) ||
+                !IsHeld(definition.Name, held))
+            {
+                continue;
+            }
+
+            buffer.Add(new WorkerToolDeclaration
+            {
+                Name = definition.Name,
+                Description = definition.Description ?? string.Empty,
+                InputSchemaJson = string.IsNullOrWhiteSpace(definition.InputSchemaJson) ? "{}" : definition.InputSchemaJson,
+                SideEffect = tool.SideEffect switch
+                {
+                    ToolSideEffect.ReadOnly => 0,
+                    ToolSideEffect.Write => 1,
+                    _ => 2,
+                },
+            });
+        }
+
+        if (buffer.Count == 0)
+        {
+            return [];
+        }
+
+        var declarations = buffer.ToArray();
+        Array.Sort(declarations, static (left, right) => string.CompareOrdinal(left.Name, right.Name));
+        return declarations;
+    }
+
     private static bool Callable(RunCodeToolEntry entry, IToolRegistry? held) => IsHeld(entry.Name, held);
 
     /// <summary>

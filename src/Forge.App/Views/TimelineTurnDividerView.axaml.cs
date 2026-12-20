@@ -14,7 +14,7 @@ public partial class TimelineTurnDividerView : UserControl
         DividerRoot.AddHandler(ToolTip.ToolTipOpeningEvent, OnToolTipOpening);
     }
 
-    private void OnToolTipOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void OnToolTipOpening(object? sender, Avalonia.Interactivity.CancelRoutedEventArgs e)
     {
         if (DataContext is ViewModels.TurnDividerViewModel divider)
         {

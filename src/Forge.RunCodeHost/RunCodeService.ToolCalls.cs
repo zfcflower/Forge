@@ -63,13 +63,16 @@ public sealed partial class RunCodeService
         var scope = sideEffect == ToolSideEffect.ReadOnly
             ? ToolCallScope.InsideWorkspace
             : ToolScopes.Of(tool, toolCall, run.Context.WorkingDirectory);
-        var guardRequest = new ToolGuardRequest(
-            call.ToolName,
-            argumentsJson,
-            sideEffect,
-            run.Context.WorkingDirectory,
-            run.Context.SessionId,
-            run.Context.AgentDepth);
+        var guard = toolGuard;
+        var guardRequest = guard is not null
+            ? new ToolGuardRequest(
+                call.ToolName,
+                argumentsJson,
+                sideEffect,
+                run.Context.WorkingDirectory,
+                run.Context.SessionId,
+                run.Context.AgentDepth)
+            : null;
         var approval = approvalPath;
         if (approval is null)
         {
@@ -116,9 +119,9 @@ public sealed partial class RunCodeService
                     return Record(run, call.ToolName, argumentsJson, number, EndedRunRefusal, InnerCallOutcome.Refused);
                 }
 
-                if (toolGuard is { } guard)
+                if (guard is not null)
                 {
-                    var inspected = await guard.BeforeCallAsync(guardRequest, token).ConfigureAwait(false);
+                    var inspected = await guard.BeforeCallAsync(guardRequest!, token).ConfigureAwait(false);
                     if (!inspected.Allow)
                     {
                         return Record(
@@ -245,9 +248,9 @@ public sealed partial class RunCodeService
 
                 var content = result.Content ?? string.Empty;
                 var isError = result.IsError;
-                if (toolGuard is { } afterGuard)
+                if (guard is not null)
                 {
-                    var inspectedAfter = await afterGuard.AfterCallAsync(guardRequest, token).ConfigureAwait(false);
+                    var inspectedAfter = await guard.AfterCallAsync(guardRequest!, token).ConfigureAwait(false);
                     if (!inspectedAfter.Allow)
                     {
                         var reason = inspectedAfter.Reason ?? "The verification guard rejected this tool call.";

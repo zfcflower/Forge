@@ -24,13 +24,7 @@ public sealed class RunLedger
     private int refused;
 
     /// <summary>Takes the next number in this run, counting from 1, when the call arrives.</summary>
-    public int Reserve()
-    {
-        lock (gate)
-        {
-            return ++total;
-        }
-    }
+    public int Reserve() => Interlocked.Increment(ref total);
 
     /// <summary>Records one call and answers the number it was given within this run, counting from 1.</summary>
     public int Add(InnerToolCall call)
@@ -81,7 +75,7 @@ public sealed class RunLedger
         {
             failures = [.. notOk];
             successes = [.. ok];
-            count = total;
+            count = Volatile.Read(ref total);
             fails = failed;
             denials = denied;
             refusals = refused;

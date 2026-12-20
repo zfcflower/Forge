@@ -78,7 +78,7 @@ public sealed class RunCodeTool : ITool
             return new ToolResult(argumentError, IsError: true);
         }
 
-        var declarations = RunCodeToolSurface.Declarations(RunCodeToolSurface.Snapshot(registry.Tools), context);
+        var declarations = RunCodeToolSurface.Declarations(registry.Tools, context);
         if (background)
         {
             if (context.BackgroundJobs is null)

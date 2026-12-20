@@ -37,6 +37,18 @@ internal sealed record PaletteItem
 
     public required PaletteItemKind Kind { get; init; }
 
+    /// <summary>Compile-time literal name for structured logging; avoids ZLogger's reflection-backed enum cache under NativeAOT.</summary>
+    public string KindName => Kind switch
+    {
+        PaletteItemKind.File => "File",
+        PaletteItemKind.ContentLine => "ContentLine",
+        PaletteItemKind.Session => "Session",
+        PaletteItemKind.Command => "Command",
+        PaletteItemKind.Symbol => "Symbol",
+        PaletteItemKind.Notice => "Notice",
+        _ => "Unknown",
+    };
+
     /// <summary>The primary line: a workspace-relative path, a command title, a session title or a symbol name.</summary>
     public required string Title { get; init; }
 

@@ -69,34 +69,72 @@ internal static class Hashing
         }
     }
 
-    public sealed class Builder
+    public ref struct Builder
     {
-        private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private IncrementalHash? hash;
+        private byte[]? buffer;
 
-        private byte[] buffer = new byte[256];
-
-        public void Add(string field)
+        public Builder()
         {
-            var required = Encoding.UTF8.GetMaxByteCount(field.Length) + 4;
-            if (buffer.Length < required)
+            hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            buffer = ArrayPool<byte>.Shared.Rent(256);
+        }
+
+        public void Add(string field) => Add(field.AsSpan());
+
+        public void Add(int value)
+        {
+            Span<char> chars = stackalloc char[16];
+            if (!value.TryFormat(chars, out var written, provider: System.Globalization.CultureInfo.InvariantCulture))
             {
-                Array.Resize(ref buffer, required);
+                Add(value.ToString(System.Globalization.CultureInfo.InvariantCulture).AsSpan());
+                return;
             }
 
-            BinaryPrimitives.WriteInt32LittleEndian(buffer, field.Length);
-            var written = Encoding.UTF8.GetBytes(field.AsSpan(), buffer.AsSpan(4));
-            hash.AppendData(buffer, 0, written + 4);
+            Add(chars[..written]);
+        }
+
+        public void Add(scoped ReadOnlySpan<char> field)
+        {
+            var required = Encoding.UTF8.GetMaxByteCount(field.Length) + 4;
+            var current = buffer!;
+            if (current.Length < required)
+            {
+                var grown = ArrayPool<byte>.Shared.Rent(required);
+                ArrayPool<byte>.Shared.Return(current);
+                buffer = current = grown;
+            }
+
+            BinaryPrimitives.WriteInt32LittleEndian(current, field.Length);
+            var written = Encoding.UTF8.GetBytes(field, current.AsSpan(4));
+            hash!.AppendData(current, 0, written + 4);
         }
 
         public string Finish()
         {
             try
             {
-                return Convert.ToHexStringLower(hash.GetHashAndReset());
+                Span<byte> digest = stackalloc byte[32];
+                hash!.GetHashAndReset(digest);
+                return Convert.ToHexStringLower(digest);
             }
             finally
             {
-                hash.Dispose();
+                Dispose();
+            }
+        }
+
+        public void Dispose()
+        {
+            var ownedHash = hash;
+            hash = null;
+            ownedHash?.Dispose();
+
+            var ownedBuffer = buffer;
+            buffer = null;
+            if (ownedBuffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(ownedBuffer);
             }
         }
     }

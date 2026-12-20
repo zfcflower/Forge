@@ -39,6 +39,15 @@ internal static class MemoryGovernor
                 ? MemoryPressureLevel.Elevated
                 : MemoryPressureLevel.Normal;
 
+    /// <summary>Compile-time literal name for structured logging; avoids ZLogger's reflection-backed enum cache under NativeAOT.</summary>
+    internal static string Name(MemoryPressureLevel level) => level switch
+    {
+        MemoryPressureLevel.Normal => "Normal",
+        MemoryPressureLevel.Elevated => "Elevated",
+        MemoryPressureLevel.High => "High",
+        _ => "Unknown",
+    };
+
     /// <summary>
     /// Whether a compacting collection is justified: the measured-session rule, or the smaller pressure rule while the
     /// heap is above the high limit. Both still require a full collection since the previous look and respect the

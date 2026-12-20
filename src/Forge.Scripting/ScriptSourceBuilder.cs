@@ -31,6 +31,23 @@ internal static class ScriptSourceBuilder
     /// <summary>The generated method the script body lives in.</summary>
     private const string ScriptMethodName = "RunScriptAsync";
 
+    private static readonly string DefaultImportsHeader = BuildDefaultImportsHeader();
+
+    private static string BuildDefaultImportsHeader()
+    {
+        var sb = new StringBuilder(512);
+        foreach (var import in ScriptSurface.Imports)
+        {
+            sb.Append("using ").Append(import).Append(";\n");
+        }
+
+        // The script imports both Forge.Scripting.Tools and Forge.Plugin.Sdk, and a script may import another namespace
+        // carrying a ToolResult (Forge.Abstractions); pin the script-facing one so an explicit `ToolResult r = ...` binds
+        // to the call result instead of failing as ambiguous.
+        sb.Append("using ToolResult = global::Forge.Scripting.Tools.ToolResult;\n");
+        return sb.ToString();
+    }
+
     /// <summary>Builds the wrapper source for <paramref name="code"/>; <paramref name="scriptRoot"/> is the user code
     /// parsed as script, used to lift the script's own using directives and to find one trailing expression.
     /// <paramref name="returnStatementExpression"/> is set once the semantic model has shown the trailing statement
@@ -48,15 +65,7 @@ internal static class ScriptSourceBuilder
         var (expression, statementExpression) = TrailingExpression(scriptRoot);
 
         var builder = new StringBuilder(code.Length + 1536);
-        foreach (var import in ScriptSurface.Imports)
-        {
-            builder.Append("using ").Append(import).Append(";\n");
-        }
-
-        // The script imports both Forge.Scripting.Tools and Forge.Plugin.Sdk, and a script may import another namespace
-        // carrying a ToolResult (Forge.Abstractions); pin the script-facing one so an explicit `ToolResult r = ...` binds
-        // to the call result instead of failing as ambiguous.
-        builder.Append("using ToolResult = global::Forge.Scripting.Tools.ToolResult;\n");
+        builder.Append(DefaultImportsHeader);
 
         if (usings.Length > 0)
         {

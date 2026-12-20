@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -49,8 +50,8 @@ internal static class ScriptSecurityAnalyzer
         "Microsoft",
     ];
 
-    /// <summary>A null array bans the type outright; otherwise it lists the only members a script may touch.</summary>
-    private static readonly Dictionary<string, string[]?> RestrictedTypes = new(StringComparer.Ordinal)
+    /// <summary>A null set bans the type outright; otherwise it lists the only members a script may touch.</summary>
+    private static readonly FrozenDictionary<string, FrozenSet<string>?> RestrictedTypes = new Dictionary<string, FrozenSet<string>?>(StringComparer.Ordinal)
     {
         ["System.Environment"] = null,
         ["System.AppContext"] = null,
@@ -66,15 +67,15 @@ internal static class ScriptSecurityAnalyzer
         ["System.RuntimeFieldHandle"] = null,
         ["System.RuntimeMethodHandle"] = null,
         ["System.RuntimeTypeHandle"] = null,
-        ["System.Type"] = ["Name", "FullName", "Namespace", "ToString", "Equals", "GetHashCode"],
-        ["System.Reflection.MemberInfo"] = ["Name", "FullName", "Namespace", "ToString", "Equals", "GetHashCode"],
-        ["System.Delegate"] = ["Invoke", "Equals", "GetHashCode", "ToString"],
-        ["System.MulticastDelegate"] = ["Invoke", "Equals", "GetHashCode", "ToString"],
+        ["System.Type"] = FrozenSet.Create(StringComparer.Ordinal, "Name", "FullName", "Namespace", "ToString", "Equals", "GetHashCode"),
+        ["System.Reflection.MemberInfo"] = FrozenSet.Create(StringComparer.Ordinal, "Name", "FullName", "Namespace", "ToString", "Equals", "GetHashCode"),
+        ["System.Delegate"] = FrozenSet.Create(StringComparer.Ordinal, "Invoke", "Equals", "GetHashCode", "ToString"),
+        ["System.MulticastDelegate"] = FrozenSet.Create(StringComparer.Ordinal, "Invoke", "Equals", "GetHashCode", "ToString"),
 
         // System.Diagnostics stays banned (Process, Debugger, StackTrace, etc.), while Stopwatch provides pure
         // monotonic timing without touching processes or the environment.
-        ["System.Diagnostics.Stopwatch"] =
-        [
+        ["System.Diagnostics.Stopwatch"] = FrozenSet.Create(
+            StringComparer.Ordinal,
             ".ctor",
             "Elapsed",
             "ElapsedMilliseconds",
@@ -91,15 +92,14 @@ internal static class ScriptSecurityAnalyzer
             "Start",
             "StartNew",
             "Stop",
-            "ToString",
-        ],
+            "ToString"),
 
         // System.IO stays a banned namespace, but a path is also just a string: these members only split and join text, so
         // a script can name a file without gaining any file access. Everything that reads the file system or the
         // environment (GetFullPath, GetTempPath, GetRandomFileName) stays out, and File/Directory/FileInfo stay banned by
         // namespace.
-        ["System.IO.Path"] =
-        [
+        ["System.IO.Path"] = FrozenSet.Create(
+            StringComparer.Ordinal,
             "ChangeExtension",
             "Combine",
             "GetDirectoryName",
@@ -107,8 +107,7 @@ internal static class ScriptSecurityAnalyzer
             "GetFileName",
             "GetFileNameWithoutExtension",
             "GetRelativePath",
-            "HasExtension",
-        ],
+            "HasExtension"),
 
         ["System.Threading.Thread"] = null,
         ["System.Threading.ThreadPool"] = null,
@@ -120,19 +119,18 @@ internal static class ScriptSecurityAnalyzer
         ["System.Threading.EventWaitHandle"] = null,
         ["System.Threading.Tasks.TaskFactory"] = null,
         ["System.Threading.Tasks.TaskScheduler"] = null,
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>
     /// The compiler assembly is referenced so its types are nameable and refused by the semantic walk instead of silently
     /// disappearing: only the three script-facing types in Forge.ScriptRuntime may be bound; everything else in the
     /// <c>Forge.Scripting</c> namespace is treated as a banned API.
     /// </summary>
-    private static readonly HashSet<string> ScriptSurfaceTypes = new(StringComparer.Ordinal)
-    {
+    private static readonly FrozenSet<string> ScriptSurfaceTypes = FrozenSet.Create(
+        StringComparer.Ordinal,
         "Forge.Scripting.ScriptGlobals",
         "Forge.Scripting.ToolsFacade",
-        "Forge.Scripting.ToolCallException",
-    };
+        "Forge.Scripting.ToolCallException");
 
     /// <summary>
     /// Syntax-only pass; runs before compilation so <c>#r</c>/<c>#load</c>, <c>unsafe</c> and <c>typeof</c> are refused
@@ -177,7 +175,10 @@ internal static class ScriptSecurityAnalyzer
     }
 
     public static List<ApiViolation> Analyze(SemanticModel model, int maxViolations, CancellationToken ct) =>
-        new Walker(model, maxViolations, ct).Run();
+        Analyze(model, maxViolations, scanTokens: true, ct);
+
+    public static List<ApiViolation> Analyze(SemanticModel model, int maxViolations, bool scanTokens, CancellationToken ct) =>
+        new Walker(model, maxViolations, scanTokens, ct).Run();
 
     private static void Add(List<ApiViolation> violations, Location location, string description) =>
         violations.Add(At(location, description));
@@ -193,27 +194,35 @@ internal static class ScriptSecurityAnalyzer
         };
     }
 
-    private sealed class Walker(SemanticModel model, int maxViolations, CancellationToken ct)
+    private sealed class Walker(SemanticModel model, int maxViolations, bool scanTokens, CancellationToken ct)
     {
         private readonly List<ApiViolation> violations = new(4);
         private readonly List<(string Api, int Index)> reportedApis = new(4);
         private readonly HashSet<string> messages = new(StringComparer.Ordinal);
         private readonly Dictionary<INamedTypeSymbol, string> fullNames = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<INamespaceSymbol, (string Name, bool IsBanned)> namespaces = new(SymbolEqualityComparer.Default);
+        private readonly HashSet<INamedTypeSymbol> safeTypes = new(SymbolEqualityComparer.Default);
 
         public List<ApiViolation> Run()
         {
             var root = model.SyntaxTree.GetRoot(ct);
-            foreach (var token in root.DescendantTokens())
+            if (scanTokens)
             {
-                ct.ThrowIfCancellationRequested();
-                if (token.IsKind(SyntaxKind.UnsafeKeyword))
+                foreach (var token in root.DescendantTokens())
                 {
-                    ReportMessage(token.GetLocation(), "unsafe code is not allowed");
-                    break;
+                    ct.ThrowIfCancellationRequested();
+                    if (token.IsKind(SyntaxKind.UnsafeKeyword))
+                    {
+                        ReportMessage(token.GetLocation(), "unsafe code is not allowed");
+                        break;
+                    }
                 }
             }
 
-            foreach (var node in root.DescendantNodesAndSelf())
+            // A using directive names nothing it could reach on its own: binding a type or member is what gives access,
+            // and every such binding is still inspected. Skipping the directive subtree is what makes `using System.IO;`
+            // compile while the only System.IO members a script may then touch are the ones in RestrictedTypes.
+            foreach (var node in root.DescendantNodesAndSelf(static node => node is not UsingDirectiveSyntax))
             {
                 ct.ThrowIfCancellationRequested();
                 if (violations.Count >= maxViolations)
@@ -221,17 +230,14 @@ internal static class ScriptSecurityAnalyzer
                     break;
                 }
 
-                if (RejectBySyntax(node) is { } text)
+                if (node is UsingDirectiveSyntax)
                 {
-                    ReportMessage(node.GetLocation(), text);
                     continue;
                 }
 
-                // A using directive names nothing it could reach on its own: binding a type or member is what gives access,
-                // and every such binding is still inspected. Skipping the directive is what makes `using System.IO;`
-                // compile while the only System.IO members a script may then touch are the ones in RestrictedTypes.
-                if (node.FirstAncestorOrSelf<UsingDirectiveSyntax>() is not null)
+                if (RejectBySyntax(node) is { } text)
                 {
+                    ReportMessage(node.GetLocation(), text);
                     continue;
                 }
 
@@ -297,27 +303,32 @@ internal static class ScriptSecurityAnalyzer
                     Report(location, type.ToDisplayString());
                     return;
                 case INamedTypeSymbol named when named.TypeKind != TypeKind.Error:
-                    var full = FullName(named);
-                    if (RestrictedRule(named, memberName: null) is { } restriction)
+                    if (!safeTypes.Contains(named))
                     {
-                        if (restriction)
+                        var full = FullName(named);
+                        if (RestrictedRule(named, memberName: null) is { } restriction)
                         {
-                            Report(location, full);
+                            if (restriction)
+                            {
+                                Report(location, full);
+                            }
+
+                            return;
                         }
 
-                        return;
-                    }
+                        if (IsBannedScriptingType(named))
+                        {
+                            Report(location, full);
+                            return;
+                        }
 
-                    if (IsBannedScriptingType(named))
-                    {
-                        Report(location, full);
-                        return;
-                    }
+                        if (GetNamespaceInfo(named).IsBanned)
+                        {
+                            Report(location, full);
+                            return;
+                        }
 
-                    if (IsBannedNamespace(NamespaceOf(named)))
-                    {
-                        Report(location, full);
-                        return;
+                        safeTypes.Add(named);
                     }
 
                     foreach (var argument in named.TypeArguments)
@@ -341,6 +352,11 @@ internal static class ScriptSecurityAnalyzer
                 return;
             }
 
+            if (safeTypes.Contains(owner))
+            {
+                return;
+            }
+
             var ownerFull = FullName(owner);
             var display = member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? ownerFull : ownerFull + "." + name;
             if (RestrictedRule(owner, name) is { } restriction)
@@ -359,10 +375,13 @@ internal static class ScriptSecurityAnalyzer
                 return;
             }
 
-            if (IsBannedNamespace(NamespaceOf(owner)))
+            if (GetNamespaceInfo(owner).IsBanned)
             {
                 Report(location, display);
+                return;
             }
+
+            safeTypes.Add(owner);
         }
 
         /// <summary>True when the restricted type bans this use, false when it is allowed, null when no rule applies.</summary>
@@ -381,16 +400,34 @@ internal static class ScriptSecurityAnalyzer
                 }
 
                 // An allowed-list entry still lets a script name the type; only members outside the list are banned.
-                return memberName is not null &&
-                       !Array.Exists(allowed, candidate => string.Equals(candidate, memberName, StringComparison.Ordinal));
+                return memberName is not null && !allowed.Contains(memberName);
             }
 
             return null;
         }
 
         private bool IsBannedScriptingType(INamedTypeSymbol type) =>
-            NamespaceOf(type).Equals("Forge.Scripting", StringComparison.Ordinal) &&
+            GetNamespaceInfo(type).Name.Equals("Forge.Scripting", StringComparison.Ordinal) &&
             !ScriptSurfaceTypes.Contains(FullName(type));
+
+        private (string Name, bool IsBanned) GetNamespaceInfo(INamedTypeSymbol type)
+        {
+            var ns = type.ContainingNamespace;
+            if (ns is null || ns.IsGlobalNamespace)
+            {
+                return (string.Empty, false);
+            }
+
+            if (namespaces.TryGetValue(ns, out var cached))
+            {
+                return cached;
+            }
+
+            var name = ns.ToDisplayString();
+            var info = (name, IsBannedNamespace(name));
+            namespaces[ns] = info;
+            return info;
+        }
 
         private string FullName(INamedTypeSymbol type)
         {
@@ -399,7 +436,14 @@ internal static class ScriptSecurityAnalyzer
                 return cached;
             }
 
-            var computed = ComputeFullName(type);
+            var name = type.Name;
+            for (var current = type.ContainingType; current is not null; current = current.ContainingType)
+            {
+                name = current.Name + "." + name;
+            }
+
+            var ns = GetNamespaceInfo(type).Name;
+            var computed = ns.Length == 0 ? name : ns + "." + name;
             fullNames[type] = computed;
             return computed;
         }
@@ -458,9 +502,6 @@ internal static class ScriptSecurityAnalyzer
         _ => false,
     };
 
-    private static string NamespaceOf(INamedTypeSymbol type) =>
-        type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty;
-
     private static bool IsBannedNamespace(string? name)
     {
         if (string.IsNullOrEmpty(name))
@@ -483,18 +524,6 @@ internal static class ScriptSecurityAnalyzer
         }
 
         return false;
-    }
-
-    private static string ComputeFullName(INamedTypeSymbol type)
-    {
-        var name = type.Name;
-        for (var current = type.ContainingType; current is not null; current = current.ContainingType)
-        {
-            name = current.Name + "." + name;
-        }
-
-        var ns = NamespaceOf(type);
-        return ns.Length == 0 ? name : ns + "." + name;
     }
 }
 

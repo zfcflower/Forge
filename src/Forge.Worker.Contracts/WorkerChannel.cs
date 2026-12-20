@@ -45,16 +45,24 @@ public sealed class WorkerChannel : IAsyncDisposable
 {
     private const int FramePrefixBytes = 8;
     private const int MaxHeaderBytes = 64 * 1024;
+    private const int ReadBufferSize = 8 * 1024;
+    private const int CoalescePayloadThreshold = 32 * 1024;
+    private const int MaxRetainedWriteBufferBytes = 64 * 1024;
 
     private readonly Stream stream;
     private readonly bool ownsStream;
+    private readonly bool isPipeStream;
     private readonly WorkerChannelOptions options;
     private readonly CancellationTokenSource lifetime = new();
     private readonly TaskCompletionSource<Exception?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim writeGate = new(1, 1);
     private readonly ConcurrentDictionary<long, PendingRequest> pending = new();
     private readonly ConcurrentDictionary<long, CancellationTokenSource> inboundCancellations = new();
-    private readonly byte[] framePrefix = new byte[FramePrefixBytes];
+    private readonly byte[] readBuffer = new byte[ReadBufferSize];
+    private int readOffset;
+    private int readCount;
+    private ArrayBufferWriter<byte>? writeBuffer;
+    private Utf8JsonWriter? writeJsonWriter;
     private Func<string, WorkerPayload, CancellationToken, Task<WorkerPayload>>? handler;
     private Action<Exception>? errorSink;
     private Action<Exception?>? closed;
@@ -69,6 +77,7 @@ public sealed class WorkerChannel : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(stream);
         this.stream = stream;
         this.ownsStream = ownsStream;
+        isPipeStream = stream is System.IO.Pipes.PipeStream;
         this.options = options ?? new WorkerChannelOptions();
         if (this.options.MaxFrameBytes <= 0)
         {
@@ -284,16 +293,38 @@ public sealed class WorkerChannel : IAsyncDisposable
 
     private async Task SendFrameAsync(WorkerEnvelope header, WorkerPayload payload, CancellationToken ct)
     {
-        var frame = new PooledBufferWriter(192);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            frame.Advance(FramePrefixBytes);
-            using (var headerWriter = new Utf8JsonWriter(frame))
+            var buffer = writeBuffer;
+            if (buffer is null || buffer.Capacity > MaxRetainedWriteBufferBytes)
             {
-                JsonSerializer.Serialize(headerWriter, header, WorkerJsonContext.Default.WorkerEnvelope);
+                buffer = new ArrayBufferWriter<byte>(512);
+                writeBuffer = buffer;
+            }
+            else
+            {
+                buffer.ResetWrittenCount();
             }
 
-            var headerLength = frame.WrittenLength - FramePrefixBytes;
+            var prefixSpan = buffer.GetSpan(FramePrefixBytes);
+            buffer.Advance(FramePrefixBytes);
+
+            var headerWriter = writeJsonWriter;
+            if (headerWriter is null)
+            {
+                headerWriter = new Utf8JsonWriter(buffer);
+                writeJsonWriter = headerWriter;
+            }
+            else
+            {
+                headerWriter.Reset(buffer);
+            }
+
+            JsonSerializer.Serialize(headerWriter, header, WorkerJsonContext.Default.WorkerEnvelope);
+            headerWriter.Flush();
+
+            var headerLength = buffer.WrittenCount - FramePrefixBytes;
             var payloadLength = payload.Bytes.Length;
             var frameLength = (long)headerLength + payloadLength;
             if (headerLength > MaxHeaderBytes || frameLength > options.MaxFrameBytes)
@@ -302,41 +333,92 @@ public sealed class WorkerChannel : IAsyncDisposable
                     $"The outbound '{header.Type}' frame is {frameLength} bytes (header {headerLength}); the limit is {options.MaxFrameBytes}.");
             }
 
-            frame.PatchInt32(0, headerLength);
-            frame.PatchInt32(4, payloadLength);
-            await writeGate.WaitAsync(ct).ConfigureAwait(false);
-            try
+            var coalesce = payloadLength > 0 && payloadLength <= CoalescePayloadThreshold;
+            if (coalesce)
             {
-                await stream.WriteAsync(frame.WrittenMemory, ct).ConfigureAwait(false);
-                if (!payload.IsEmpty)
-                {
-                    await stream.WriteAsync(payload.Bytes, ct).ConfigureAwait(false);
-                }
-
-                await stream.FlushAsync(ct).ConfigureAwait(false);
+                var target = buffer.GetSpan(payloadLength);
+                payload.Bytes.Span.CopyTo(target);
+                buffer.Advance(payloadLength);
             }
-            finally
+
+            // Patch the 8-byte prefix directly in the backing array (WrittenMemory may have reallocated during writes).
+            var writtenMemory = buffer.WrittenMemory;
+            if (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(writtenMemory, out var segment) && segment.Array is { } backing)
             {
-                writeGate.Release();
+                BinaryPrimitives.WriteInt32LittleEndian(backing.AsSpan(segment.Offset, 4), headerLength);
+                BinaryPrimitives.WriteInt32LittleEndian(backing.AsSpan(segment.Offset + 4, 4), payloadLength);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(prefixSpan[..4], headerLength);
+                BinaryPrimitives.WriteInt32LittleEndian(prefixSpan[4..8], payloadLength);
+            }
+
+            await stream.WriteAsync(writtenMemory, ct).ConfigureAwait(false);
+            if (payloadLength > 0 && !coalesce)
+            {
+                await stream.WriteAsync(payload.Bytes, ct).ConfigureAwait(false);
+            }
+
+            if (!isPipeStream)
+            {
+                await stream.FlushAsync(ct).ConfigureAwait(false);
             }
         }
         finally
         {
-            frame.Dispose();
+            writeGate.Release();
         }
+    }
+
+    private async ValueTask<bool> ReadAtLeastAsync(int needed, bool allowCleanEof, CancellationToken ct)
+    {
+        if (readCount >= needed)
+        {
+            return true;
+        }
+
+        if (readOffset > 0)
+        {
+            if (readCount > 0)
+            {
+                Buffer.BlockCopy(readBuffer, readOffset, readBuffer, 0, readCount);
+            }
+
+            readOffset = 0;
+        }
+
+        while (readCount < needed)
+        {
+            var n = await stream.ReadAsync(readBuffer.AsMemory(readCount, readBuffer.Length - readCount), ct).ConfigureAwait(false);
+            if (n == 0)
+            {
+                if (allowCleanEof && readCount == 0)
+                {
+                    return false;
+                }
+
+                throw new EndOfStreamException();
+            }
+
+            readCount += n;
+        }
+
+        return true;
     }
 
     private async Task<ReceivedFrame?> ReadFrameAsync(CancellationToken ct)
     {
-        var first = await stream.ReadAsync(framePrefix.AsMemory(0, 1), ct).ConfigureAwait(false);
-        if (first == 0)
+        if (!await ReadAtLeastAsync(FramePrefixBytes, allowCleanEof: true, ct).ConfigureAwait(false))
         {
             return null;
         }
 
-        await stream.ReadExactlyAsync(framePrefix.AsMemory(1), ct).ConfigureAwait(false);
-        var headerLength = BinaryPrimitives.ReadInt32LittleEndian(framePrefix.AsSpan(0, 4));
-        var payloadLength = BinaryPrimitives.ReadInt32LittleEndian(framePrefix.AsSpan(4, 4));
+        var headerLength = BinaryPrimitives.ReadInt32LittleEndian(readBuffer.AsSpan(readOffset, 4));
+        var payloadLength = BinaryPrimitives.ReadInt32LittleEndian(readBuffer.AsSpan(readOffset + 4, 4));
+        readOffset += FramePrefixBytes;
+        readCount -= FramePrefixBytes;
+
         if (headerLength <= 0 || headerLength > MaxHeaderBytes || payloadLength < 0 ||
             (long)headerLength + payloadLength > options.MaxFrameBytes)
         {
@@ -345,23 +427,56 @@ public sealed class WorkerChannel : IAsyncDisposable
         }
 
         WorkerEnvelope header;
-        var headerBuffer = ArrayPool<byte>.Shared.Rent(headerLength);
-        try
+        if (headerLength <= readBuffer.Length)
         {
-            await stream.ReadExactlyAsync(headerBuffer.AsMemory(0, headerLength), ct).ConfigureAwait(false);
+            await ReadAtLeastAsync(headerLength, allowCleanEof: false, ct).ConfigureAwait(false);
             try
             {
-                header = JsonSerializer.Deserialize(headerBuffer.AsSpan(0, headerLength), WorkerJsonContext.Default.WorkerEnvelope)
+                header = JsonSerializer.Deserialize(readBuffer.AsSpan(readOffset, headerLength), WorkerJsonContext.Default.WorkerEnvelope)
                     ?? throw new WorkerProtocolException("The worker envelope is null.");
             }
             catch (JsonException exception)
             {
                 throw new WorkerProtocolException($"Invalid worker envelope: {exception.Message}", exception);
             }
+            finally
+            {
+                readOffset += headerLength;
+                readCount -= headerLength;
+            }
         }
-        finally
+        else
         {
-            ArrayPool<byte>.Shared.Return(headerBuffer);
+            var headerBuffer = ArrayPool<byte>.Shared.Rent(headerLength);
+            try
+            {
+                var copied = Math.Min(readCount, headerLength);
+                if (copied > 0)
+                {
+                    Buffer.BlockCopy(readBuffer, readOffset, headerBuffer, 0, copied);
+                    readOffset += copied;
+                    readCount -= copied;
+                }
+
+                if (copied < headerLength)
+                {
+                    await stream.ReadExactlyAsync(headerBuffer.AsMemory(copied, headerLength - copied), ct).ConfigureAwait(false);
+                }
+
+                try
+                {
+                    header = JsonSerializer.Deserialize(headerBuffer.AsSpan(0, headerLength), WorkerJsonContext.Default.WorkerEnvelope)
+                        ?? throw new WorkerProtocolException("The worker envelope is null.");
+                }
+                catch (JsonException exception)
+                {
+                    throw new WorkerProtocolException($"Invalid worker envelope: {exception.Message}", exception);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(headerBuffer);
+            }
         }
 
         WorkerPayload payload = default;
@@ -370,7 +485,19 @@ public sealed class WorkerChannel : IAsyncDisposable
             var payloadBuffer = ArrayPool<byte>.Shared.Rent(payloadLength);
             try
             {
-                await stream.ReadExactlyAsync(payloadBuffer.AsMemory(0, payloadLength), ct).ConfigureAwait(false);
+                var copied = Math.Min(readCount, payloadLength);
+                if (copied > 0)
+                {
+                    Buffer.BlockCopy(readBuffer, readOffset, payloadBuffer, 0, copied);
+                    readOffset += copied;
+                    readCount -= copied;
+                }
+
+                if (copied < payloadLength)
+                {
+                    await stream.ReadExactlyAsync(payloadBuffer.AsMemory(copied, payloadLength - copied), ct).ConfigureAwait(false);
+                }
+
                 payload = WorkerPayload.Owned(payloadBuffer, payloadLength);
             }
             catch
@@ -637,6 +764,18 @@ public sealed class WorkerChannel : IAsyncDisposable
         }
 
         CompleteClosed(null);
+        await writeGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            writeJsonWriter?.Dispose();
+            writeJsonWriter = null;
+            writeBuffer = null;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+
         writeGate.Dispose();
         lifetime.Dispose();
     }

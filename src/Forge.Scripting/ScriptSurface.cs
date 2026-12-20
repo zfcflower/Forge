@@ -105,7 +105,7 @@ internal static class ScriptSurface
 
     private static string ComputeFingerprint()
     {
-        var builder = new Hashing.Builder();
+        using var builder = new Hashing.Builder();
         builder.Add(SurfaceVersion);
         builder.Add(FilePath);
         builder.Add(DefaultImports.Length.ToString(CultureInfo.InvariantCulture));
