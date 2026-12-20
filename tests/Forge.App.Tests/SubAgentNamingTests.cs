@@ -7,19 +7,18 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Every agent names itself - root, user-driven session and model-spawned child alike hold <c>set_title</c>, and the name
-/// it writes moves the tab, the breadcrumb, the tree row and the finished menu. Only <c>ask_user</c> stays off a
-/// model-spawned child's tool surface.
+/// A sub-agent row is named from the task it was handed plus its kind unless a historical model-written name exists; it
+/// never receives <c>set_title</c>, and only the default main root session spends a model call naming itself.
 /// </summary>
 public sealed class SubAgentNamingTests
 {
     private static readonly DateTimeOffset At = new(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void The_name_the_model_wrote_moves_every_readout_of_the_child()
+    public void The_task_derived_name_and_a_historical_model_name_move_every_readout_of_the_child()
     {
         var agent = Agent();
-        Assert.Equal("Worker-1", agent.DisplayName);
+        Assert.Equal("task · Worker", agent.DisplayName);
 
         agent.NoteTitle("梳理登录跳转");
 
@@ -33,7 +32,7 @@ public sealed class SubAgentNamingTests
     }
 
     [Fact]
-    public void Every_agent_holds_set_title_even_when_its_definition_names_its_tools()
+    public void Only_the_unrestricted_root_keeps_set_title_children_never_do()
     {
         var registry = new ToolRegistry(
         [
@@ -42,19 +41,19 @@ public sealed class SubAgentNamingTests
             new NamedTool("ask_user"),
         ]);
 
-        var root = registry.Select(permissions: null, model: null, canSpawn: true);
+        var root = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: true);
         var rootListed = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: true, isRoot: true);
         var childAll = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: false);
         var childExplicit = registry.Select(ToolPermissions.FromAllowList(["read", "set_title"]), model: null, canSpawn: true, isRoot: false);
         var childThatCannotSpawn = registry.Select(ToolPermissions.FromAllowList(["read", "set_title"]), model: null, canSpawn: false, isRoot: false);
 
-        // A definition's list narrows the work, never the name the agent reports under: set_title is allow-list-proof for
-        // every agent, the one that cannot spawn included, while ask_user still needs the root conversation.
+        // The default main agent is unrestricted and keeps set_title; an allow-list that omits it does not get it forced
+        // back, and no child ever holds it even when its own list names it.
         Assert.Equal(["ask_user", "read", "set_title"], Names(root));
-        Assert.Equal(["ask_user", "read", "set_title"], Names(rootListed));
-        Assert.Equal(["read", "set_title"], Names(childAll));
-        Assert.Equal(["read", "set_title"], Names(childExplicit));
-        Assert.Equal(["read", "set_title"], Names(childThatCannotSpawn));
+        Assert.Equal(["ask_user", "read"], Names(rootListed));
+        Assert.Equal(["read"], Names(childAll));
+        Assert.Equal(["read"], Names(childExplicit));
+        Assert.Equal(["read"], Names(childThatCannotSpawn));
     }
 
     private static IReadOnlyList<string> Names(ToolRegistry registry) =>
@@ -72,7 +71,7 @@ public sealed class SubAgentNamingTests
     }
 
     [Fact]
-    public void A_stored_child_row_keeps_the_name_its_model_wrote_and_its_kind_before_that()
+    public void A_stored_child_row_keeps_the_name_its_model_wrote_and_derives_it_from_its_task_otherwise()
     {
         const string WorkerKind = "Worker";
         var named = StoredChild(WorkerKind, "梳理登录跳转", SessionTitleSource.Agent);
@@ -84,9 +83,9 @@ public sealed class SubAgentNamingTests
             "root",
             []);
 
-        // A name the model wrote outlives the live id that prompted it; a row it never named stays the kind alone.
+        // A name the model wrote outlives the live id that prompted it; a row it never named derives its label from the task.
         Assert.Equal("梳理登录跳转", rows[0].Title);
-        Assert.Equal(WorkerKind, rows[1].Title);
+        Assert.Equal("task · Worker", rows[1].Title);
         Assert.All(rows, row => Assert.Equal(TreeNodeKind.SubAgent, row.Kind));
     }
 

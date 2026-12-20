@@ -1,10 +1,10 @@
-using Forge.Abstractions;
 using Forge.App.Review;
 using Forge.Core.Tools;
 using Forge.Workspace;
 using CoreBlockingFinding = Forge.Core.Tools.BlockingReviewFinding;
 using CoreFinding = Forge.Core.Tools.NewReviewFinding;
 using CoreGuide = Forge.Core.Tools.ReviewGuide;
+using CoreRecordedFinding = Forge.Core.Tools.RecordedReviewFinding;
 using CoreSeverity = Forge.Core.Tools.ReviewFindingSeverity;
 using StoredFinding = Forge.Workspace.NewReviewFinding;
 using StoredSeverity = Forge.Workspace.ReviewSeverity;
@@ -12,17 +12,16 @@ using StoredSeverity = Forge.Workspace.ReviewSeverity;
 namespace Forge.App.Git;
 
 /// <summary>
-/// The product side of Core's two review-finding seams: the step completion gate asks this what a step still has open
+/// The product side of Core's review-finding seams: the step completion gate asks this what a step still has open
 /// (<see cref="IReviewFindings"/>) and the review pipeline hands it the reviewer's structured findings to store
 /// (<see cref="IReviewFindingWriter"/>). Both answer over the same <see cref="ReviewStore"/> the review panel and the two
 /// review overlays read, so a finding the reviewer reported is the very comment a person resolves in the panel, and the
 /// gate stops naming it the moment that row is closed - one row, one answer, no second copy to keep in step.
-/// <para>Core has no database and no session store, so the workspace a finding is filed under is read from the session row.
-/// That is the directory the session's review comments are filed under everywhere else (the panel's query, the overlays'
-/// <see cref="NewReviewComment.WorkspacePath"/> and the scope check <c>review_comment_resolve</c> performs against the
-/// calling session's working directory), which is why it is taken from there rather than guessed.</para>
+/// <para>The workspace comes from the review itself (the worktree the reviewer read), the same directory the panel, the
+/// overlays and the resolve tool compare against; it is never guessed from a stored session row, whose original workspace
+/// is not the session's current working directory once the user switched directories.</para>
 /// </summary>
-internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessions) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
+internal sealed class ReviewFindingSeam(ReviewStore reviews) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
 {
     /// <summary>
     /// The step's open blocking and major findings, mapped onto Core's record. <see cref="ReviewComment.IsBlocking"/> is
@@ -42,32 +41,49 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
     }
 
     /// <summary>
-    /// Stores one review's findings as review comments of the session (authored by the reviewer, already sent). A finding
-    /// whose position can be confirmed in the worktree (a real file, a line inside it) is a line comment with a text anchor;
-    /// one without a path, without a line, or whose path/line does not exist there is stored as a review-level comment with
-    /// the same body and severity, so it still shows in the panel and still gates the step.
+    /// Stores one review's findings as review comments of the session (authored by the reviewer, already sent) in the
+    /// worktree the review read. A finding whose position can be confirmed there (a real file, a line inside it) is a line
+    /// comment with a text anchor; one without a path, without a line, or whose path/line does not exist there is stored as a
+    /// review-level comment with the same body. Step-bound findings keep their severity and gate the step; branch-review
+    /// findings are stored as notes. Returns each finding with the comment id and the location actually stored.
     /// </summary>
-    public async Task RecordAsync(string sessionId, string stepId, IReadOnlyList<CoreFinding> findings, CancellationToken ct)
+    public async Task<IReadOnlyList<CoreRecordedFinding>> RecordAsync(
+        string sessionId,
+        string? stepId,
+        string workedDirectory,
+        IReadOnlyList<CoreFinding> findings,
+        CancellationToken ct)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workedDirectory);
         ArgumentNullException.ThrowIfNull(findings);
         if (findings.Count == 0)
         {
-            return;
+            return [];
         }
 
-        var workspace = await WorkspaceOfAsync(sessionId, ct).ConfigureAwait(false);
         var stored = new List<StoredFinding>(findings.Count);
         foreach (var finding in findings)
         {
-            stored.Add(await ToStoredAsync(workspace, stepId, finding, ct).ConfigureAwait(false));
+            stored.Add(await ToStoredAsync(workedDirectory, stepId, finding, ct).ConfigureAwait(false));
         }
 
-        await reviews.AddFindingsAsync(workspace, sessionId, stepId, stored, ct).ConfigureAwait(false);
+        var rows = await reviews.AddFindingsAsync(workedDirectory, sessionId, stepId, stored, ct).ConfigureAwait(false);
+        var recorded = new CoreRecordedFinding[rows.Count];
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            recorded[index] = row.IsReviewLevel
+                ? new CoreRecordedFinding(row.Id, null, null, null, SeverityFromStore(row.Severity), row.Body)
+                : new CoreRecordedFinding(row.Id, row.FilePath, row.NewLineStart, row.NewLineEnd, SeverityFromStore(row.Severity), row.Body);
+        }
+
+        return recorded;
     }
 
     private const long MaxFindingFileBytes = 2 * 1024 * 1024;
 
-    private static async Task<StoredFinding> ToStoredAsync(string workspace, string stepId, CoreFinding finding, CancellationToken ct)
+    private static async Task<StoredFinding> ToStoredAsync(string workspace, string? stepId, CoreFinding finding, CancellationToken ct)
     {
         var severity = SeverityToStore(finding.Severity);
         // Normalized the way every other path in the review store is: a model that writes `src\A.cs` or `./src/a.cs` would
@@ -189,24 +205,6 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
         return reviews.SaveGuideAsync(workedDirectory, sessionId, stepId, stored, headCommit, ct);
     }
 
-    /// <summary>
-    /// The directory the session's review comments are filed under, from its stored row: the same value the review panel
-    /// queries with (<c>SessionWorkspaceViewModel.WorkDir</c>). A session with no row has no scope to file under, and that is
-    /// reported as a failure - the review pipeline turns it into the one sentence saying the findings were not recorded,
-    /// which is truer than writing them where the panel would never look for them.
-    /// </summary>
-    private async Task<string> WorkspaceOfAsync(string sessionId, CancellationToken ct)
-    {
-        var session = await sessions.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-        if (session is null || string.IsNullOrWhiteSpace(session.WorkspacePath))
-        {
-            throw new InvalidOperationException(
-                $"Session '{sessionId}' has no stored row, so the findings it just reported have no workspace to belong to.");
-        }
-
-        return session.WorkspacePath;
-    }
-
     /// <summary>Repo-relative, forward slashes, no leading <c>./</c>: the spelling the diff and the review marks use.</summary>
     private static string NormalizePath(string path)
     {
@@ -229,5 +227,13 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ISessionStore sessi
         CoreSeverity.Major => StoredSeverity.Major,
         CoreSeverity.Minor => StoredSeverity.Minor,
         _ => StoredSeverity.Note,
+    };
+
+    private static CoreSeverity SeverityFromStore(StoredSeverity severity) => severity switch
+    {
+        StoredSeverity.Blocking => CoreSeverity.Blocking,
+        StoredSeverity.Major => CoreSeverity.Major,
+        StoredSeverity.Minor => CoreSeverity.Minor,
+        _ => CoreSeverity.Note,
     };
 }

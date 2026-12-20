@@ -1,6 +1,5 @@
 using Forge.Abstractions;
 using Forge.App.Git;
-using Forge.Core.Storage;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -33,14 +32,13 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         Directory.CreateDirectory(Path.Combine(workspace, "src"));
         await File.WriteAllTextAsync(Path.Combine(workspace, "src", "A.cs"), "one\ntwo\nthree", ct);
         var data = Path.Combine(root, "data");
-        await using var sessions = new SqliteSessionStore(data);
-        var session = await sessions.CreateAsync(new SessionCreate(workspace, "root") { ProjectId = "p1" }, ct);
         using var reviews = new ReviewStore(data);
-        var seam = new ReviewFindingSeam(reviews, sessions);
+        var seam = new ReviewFindingSeam(reviews);
 
         await seam.RecordAsync(
-            session.Id,
+            "s1",
             "step-1",
+            workspace,
             [
                 new CoreFinding("src/A.cs", 2, 2, CoreSeverity.Blocking, "line finding"),
                 new CoreFinding("src/A.cs", 99, null, CoreSeverity.Blocking, "past the end"),
@@ -53,7 +51,7 @@ public sealed class ReviewFindingRecordingTests : IDisposable
             ct);
 
         var comments = await reviews.QueryAsync(
-            new ReviewQuery { WorkspacePath = workspace, SessionId = session.Id, Limit = 100 },
+            new ReviewQuery { WorkspacePath = workspace, SessionId = "s1", Limit = 100 },
             ct);
         var byBody = comments.ToDictionary(static comment => comment.Body, StringComparer.Ordinal);
         Assert.Equal(7, byBody.Count);
@@ -96,11 +94,59 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         }
 
         // Blocking and major findings gate the step whichever kind they were stored as; review-level ones included.
-        var blocking = await reviews.OpenBlockingAsync(session.Id, "step-1", ct);
+        var blocking = await reviews.OpenBlockingAsync("s1", "step-1", ct);
         var blockingIds = blocking.Select(static comment => comment.Id).ToHashSet();
         Assert.Equal(
             ["escapes", "line finding", "missing file", "past the end"],
             comments.Where(comment => blockingIds.Contains(comment.Id)).Select(static comment => comment.Body).Order(StringComparer.Ordinal));
         Assert.Contains(comments, comment => blockingIds.Contains(comment.Id) && comment.Kind == ReviewCommentKind.Review);
+    }
+
+    [Fact]
+    public async Task Findings_are_filed_under_the_worked_directory_and_branch_findings_are_notes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var original = Path.Combine(root, "original");
+        var worked = Path.Combine(root, "worked");
+        Directory.CreateDirectory(Path.Combine(worked, "src"));
+        await File.WriteAllTextAsync(Path.Combine(worked, "src", "A.cs"), "one\ntwo\nthree", ct);
+        using var reviews = new ReviewStore(Path.Combine(root, "data"));
+        var seam = new ReviewFindingSeam(reviews);
+
+        var recorded = await seam.RecordAsync(
+            "s1",
+            "step-1",
+            worked,
+            [new CoreFinding("src/A.cs", 2, null, CoreSeverity.Major, "step finding")],
+            ct);
+        var stepFinding = Assert.Single(recorded);
+        Assert.Equal("src/A.cs", stepFinding.Path);
+        Assert.Equal(2, stepFinding.StartLine);
+        Assert.Equal(2, stepFinding.EndLine);
+        Assert.Equal(CoreSeverity.Major, stepFinding.Severity);
+
+        var workedComments = await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = worked, SessionId = "s1", Limit = 100 },
+            ct);
+        Assert.Equal("step finding", Assert.Single(workedComments).Body);
+        Assert.Empty(await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = original, SessionId = "s1", Limit = 100 },
+            ct));
+
+        var branch = await seam.RecordAsync(
+            "s1",
+            null,
+            worked,
+            [new CoreFinding("src/A.cs", 2, null, CoreSeverity.Blocking, "branch finding")],
+            ct);
+        var branchRecorded = Assert.Single(branch);
+        Assert.Equal(CoreSeverity.Note, branchRecorded.Severity);
+        var branchComment = (await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = worked, SessionId = "s1", Limit = 100 },
+            ct)).Single(static comment => comment.Body == "branch finding");
+        Assert.Null(branchComment.StepId);
+        Assert.Equal(ReviewSeverity.Note, branchComment.Severity);
+        Assert.Equal(ReviewAuthor.Reviewer, branchComment.Author);
+        Assert.Equal(stepFinding.Id, Assert.Single(await reviews.OpenBlockingAsync("s1", "step-1", ct)).Id);
     }
 }

@@ -119,8 +119,12 @@ public sealed class AgentInstance
         SessionId = sessionId;
         WorkingDirectory = workingDirectory;
         Depth = depth;
+        promptPrefix = prompt.StablePrefix;
         Prompt = prompt;
     }
+
+    private readonly string promptPrefix;
+    private string? stableSuffix;
 
     public string Id { get; }
 
@@ -151,7 +155,24 @@ public sealed class AgentInstance
 
     public int Depth { get; }
 
-    public ComposedPrompt Prompt { get; }
+    public ComposedPrompt Prompt { get; private set; }
+
+    /// <summary>
+    /// Replaces the changing stable-prefix suffix (see <see cref="AgentHostOptions.StableContext"/>) without rebuilding
+    /// the base prompt; the composed prefix is replaced only when the text actually changes, so the cached bytes stay
+    /// identical across an ordinary tool loop.
+    /// </summary>
+    internal void SetStableSuffix(string? suffix)
+    {
+        if (ReferenceEquals(stableSuffix, suffix) || string.Equals(stableSuffix, suffix, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        stableSuffix = suffix;
+        Prompt = new ComposedPrompt(
+            suffix is { Length: > 0 } ? promptPrefix + "\n\n" + suffix : promptPrefix);
+    }
 
     public TokenUsage Usage
     {
@@ -793,6 +814,9 @@ internal sealed class PromptCacheState
 
     /// <summary>Tool registry the fingerprint was last computed for; the same reference means the same definitions.</summary>
     public object? FingerprintTools { get; set; }
+
+    /// <summary>Composed prompt instance the fingerprint was last computed for; a stable-context change replaces it.</summary>
+    public object? FingerprintPrompt { get; set; }
 
     public string? Fingerprint { get; set; }
 

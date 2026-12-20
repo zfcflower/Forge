@@ -144,7 +144,7 @@ public static class Program
             return UsageError;
         }
 
-        using var logging = ForgeLogStart.Start("worker", HostDataDirectory.Resolve(options.DataDirectory));
+        using var logging = ForgeLogStart.StartDeferred("worker", HostDataDirectory.Resolve(options.DataDirectory));
         ForgeLogStart.CaptureCrashes(logging);
 
         try

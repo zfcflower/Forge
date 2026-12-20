@@ -286,6 +286,43 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Contains("NOT settled", delivery.Report, StringComparison.Ordinal);
         Assert.Contains("1 earlier finding", delivery.Report, StringComparison.Ordinal);
         Assert.Contains("still open", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("Open findings still to resolve:", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("- [#41] src/A.cs:2", delivery.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unreadable_open_findings_store_blocks_the_approval()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var conclusions = new RecordingConclusions();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            conclusions: conclusions,
+            ledger: ledger,
+            changeProbe: new FixedProbe("T1"),
+            openFindings: new ThrowingFindings("reviews.db is offline"));
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Looks fine.\",\"findings\":[]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Null(ledger.Find(Session, step.Id));
+        Assert.Equal(ReviewConclusionOutcome.ApproveBlocked, Assert.Single(conclusions.Recorded).Outcome);
+        Assert.Contains("NOT settled", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("could not be read (reviews.db is offline)", delivery.Report, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -341,22 +378,26 @@ public sealed class ReviewBackgroundTests : IDisposable
             ledger: new StepReviewLedger(),
             changeProbe: new FixedProbe("T1"),
             findingWriter: writer);
-        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        scheduler.BackgroundReports = _ =>
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
         {
-            reported.TrySetResult();
+            reported.TrySetResult(report);
             return ValueTask.CompletedTask;
         };
 
         await Review(Tool(scheduler, runner), step.Id, ct);
-        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[{\"body\":\"no location at all\"}]}\n```");
-        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"body\":\"no location at all\"}]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         var finding = Assert.Single(writer.Recorded);
         Assert.Null(finding.Path);
         Assert.Null(finding.StartLine);
         Assert.Equal(ReviewFindingSeverity.Major, finding.Severity);
         Assert.Equal("no location at all", finding.Body);
+        Assert.Equal(step.Id, writer.StepId);
+        Assert.Equal("wd", writer.WorkedDirectory);
+        Assert.Contains("findings:\n- [#401] major review-level — no location at all", delivery.Report, StringComparison.Ordinal);
+        Assert.DoesNotContain("```json", delivery.Report, StringComparison.Ordinal);
     }
 
     private sealed class OpenFindings(params BlockingReviewFinding[] open) : IReviewFindings
@@ -365,14 +406,40 @@ public sealed class ReviewBackgroundTests : IDisposable
             Task.FromResult<IReadOnlyList<BlockingReviewFinding>>(open);
     }
 
+    private sealed class ThrowingFindings(string message) : IReviewFindings
+    {
+        public Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct) =>
+            throw new InvalidOperationException(message);
+    }
+
     private sealed class RecordingFindingWriter : IReviewFindingWriter
     {
         public List<NewReviewFinding> Recorded { get; } = [];
 
-        public Task RecordAsync(string sessionId, string stepId, IReadOnlyList<NewReviewFinding> findings, CancellationToken ct)
+        public string? StepId { get; private set; }
+
+        public string? WorkedDirectory { get; private set; }
+
+        public Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
+            string sessionId,
+            string? stepId,
+            string workedDirectory,
+            IReadOnlyList<NewReviewFinding> findings,
+            CancellationToken ct)
         {
+            StepId = stepId;
+            WorkedDirectory = workedDirectory;
             Recorded.AddRange(findings);
-            return Task.CompletedTask;
+            IReadOnlyList<RecordedReviewFinding> stored = findings
+                .Select((finding, index) => new RecordedReviewFinding(
+                    401 + index,
+                    finding.Path,
+                    finding.StartLine,
+                    finding.EndLine,
+                    finding.Severity,
+                    finding.Body))
+                .ToArray();
+            return Task.FromResult(stored);
         }
     }
 

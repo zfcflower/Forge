@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ZLogger;
 using ZLogger.Providers;
 
@@ -11,8 +12,8 @@ namespace Forge.Abstractions.Logging;
 /// <summary>
 /// Installs the shared log file for one process: <c>&lt;data root&gt;/logs/forge-&lt;role&gt;-&lt;date&gt;_&lt;pid&gt;_&lt;n&gt;.log</c>, a plain-text
 /// line per event, identical folding of repeated lines, the <see cref="Trace"/> bridge and the startup banner. Every
-/// process that runs product code calls this once before doing anything else; the libraries only depend on
-/// <see cref="ForgeLog"/>, so the writer lives in exactly one place.
+/// process that runs product code calls this (or <see cref="StartDeferred"/> for a short-lived worker) once before
+/// doing anything else; the libraries only depend on <see cref="ForgeLog"/>, so the writer lives in exactly one place.
 /// <para>An unwritable log directory must never stop the product from starting: <see cref="Start"/> returns a no-op
 /// handle and the process runs without a file, which is also what a test host gets when it installs its own factory.</para>
 /// </summary>
@@ -45,12 +46,44 @@ public static class ForgeLogStart
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
-        var directory = Path.Combine(dataRoot, LogsDirectoryName);
         var level = ParseLevel(Environment.GetEnvironmentVariable(LevelVariable));
-        ILoggerFactory file;
+        var factory = TryCreateFactory(role, dataRoot, level);
+        if (factory is null)
+        {
+            return NoLogging.Instance;
+        }
+
+        var installed = ForgeLog.Use(factory);
+        var bridge = new TraceBridge();
+        Trace.Listeners.Add(bridge);
+        WriteBanner(factory, role, dataRoot, workspace, level);
+        StartPrune(Path.Combine(dataRoot, LogsDirectoryName));
+        return new Teardown(factory, installed, bridge);
+    }
+
+    /// <summary>
+    /// Installs the same rolling-file sink as <see cref="Start"/> but creates it only when a logger is first requested
+    /// (the first log write, scope or level check). Short-lived workers that never touch logging do not open a file,
+    /// create a log directory or start the retention thread; the first logger (including a crash report) still
+    /// initializes the real sink, writes the banner first and flushes on disposal.
+    /// </summary>
+    public static IDisposable StartDeferred(string role, string dataRoot, string? workspace = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+        var factory = new DeferredLoggerFactory(role, dataRoot, workspace);
+        var installed = ForgeLog.Use(factory);
+        var bridge = new TraceBridge();
+        Trace.Listeners.Add(bridge);
+        return new Teardown(factory, installed, bridge);
+    }
+
+    private static ILoggerFactory? TryCreateFactory(string role, string dataRoot, LogLevel level)
+    {
+        var directory = Path.Combine(dataRoot, LogsDirectoryName);
         try
         {
-            file = LoggerFactory.Create(builder => builder
+            var file = LoggerFactory.Create(builder => builder
                 .SetMinimumLevel(level)
                 .AddZLoggerRollingFile(options =>
                 {
@@ -65,21 +98,14 @@ public static class ForgeLogStart
                     options.IncludeScopes = true;
                     options.UsePlainTextFormatter(ConfigureFormatter);
                 }));
+            return new DeduplicatingLoggerFactory(file, DedupeWindow, TimeProvider.System);
         }
         catch (Exception)
         {
             // An unwritable data root (a file named "logs", ACLs, a locked file) must not stop the process from starting:
             // run without a log file rather than without a window.
-            return NoLogging.Instance;
+            return null;
         }
-
-        var factory = new DeduplicatingLoggerFactory(file, DedupeWindow, TimeProvider.System);
-        var installed = ForgeLog.Use(factory);
-        var bridge = new TraceBridge();
-        Trace.Listeners.Add(bridge);
-        WriteBanner(role, dataRoot, workspace, level);
-        StartPrune(directory);
-        return new Teardown(factory, installed, bridge);
     }
 
     /// <summary>
@@ -201,11 +227,27 @@ public static class ForgeLogStart
     /// thing no other line carries. It follows <c>FORGE_LOG_LEVEL</c> like every other line, so a process started at
     /// Warning has no banner by design.
     /// </summary>
-    private static void WriteBanner(string role, string dataRoot, string? workspace, LogLevel level)
-        => ForgeLog.Info(StartupCategory, string.Create(
-            CultureInfo.InvariantCulture,
-            $"forge {Version()} role={role} pid={Environment.ProcessId} data={dataRoot} workspace={workspace ?? "-"} " +
-            $"level={level} runtime={Environment.Version} os={RuntimeInformation.OSDescription}"));
+    private static void WriteBanner(ILoggerFactory factory, string role, string dataRoot, string? workspace, LogLevel level)
+    {
+        try
+        {
+            var logger = factory.CreateLogger(StartupCategory);
+            if (!logger.IsEnabled(LogLevel.Information))
+            {
+                return;
+            }
+
+            var message = string.Create(
+                CultureInfo.InvariantCulture,
+                $"forge {Version()} role={role} pid={Environment.ProcessId} data={dataRoot} workspace={workspace ?? "-"} " +
+                $"level={level} runtime={Environment.Version} os={RuntimeInformation.OSDescription}");
+            logger.Log(LogLevel.Information, default, message, null, static (text, _) => text);
+        }
+        catch (Exception)
+        {
+            // The banner is diagnostics: a sink or formatter failure must never stop the process from starting.
+        }
+    }
 
     /// <summary>
     /// The build's own version string. The informational version is the one the build declares (`Directory.Build.props`'s
@@ -283,6 +325,112 @@ public static class ForgeLogStart
 
         public void Dispose()
         {
+        }
+    }
+
+    /// <summary>
+    /// The factory installed by <see cref="StartDeferred"/>: before the first logger request it creates no sink,
+    /// directory or retention thread; the first request builds the real rolling-file factory, writes the banner and then
+    /// uses the logger. Every transition happens under the lock, and a re-entrant request during initialization gets a
+    /// null logger rather than creating a second sink.
+    /// </summary>
+    private sealed class DeferredLoggerFactory(string role, string dataRoot, string? workspace) : ILoggerFactory
+    {
+        private const int PhaseUninitialized = 0;
+        private const int PhaseInitializing = 1;
+        private const int PhaseReady = 2;
+
+        private readonly Lock gate = new();
+        private ILoggerFactory? inner;
+        private int phase;
+        private int disposed;
+
+        public ILogger CreateLogger(string categoryName)
+        {
+            ArgumentNullException.ThrowIfNull(categoryName);
+            lock (gate)
+            {
+                return ResolveLocked().CreateLogger(categoryName);
+            }
+        }
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+            ArgumentNullException.ThrowIfNull(provider);
+            lock (gate)
+            {
+                ResolveLocked().AddProvider(provider);
+            }
+        }
+
+        private ILoggerFactory ResolveLocked()
+        {
+            if (Volatile.Read(ref phase) == PhaseReady)
+            {
+                return Volatile.Read(ref inner)!;
+            }
+
+            if (Volatile.Read(ref phase) == PhaseInitializing)
+            {
+                return NullLoggerFactory.Instance;
+            }
+
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                return PublishLocked(NullLoggerFactory.Instance);
+            }
+
+            Volatile.Write(ref phase, PhaseInitializing);
+            ILoggerFactory? created = null;
+            try
+            {
+                var level = ParseLevel(Environment.GetEnvironmentVariable(LevelVariable));
+                created = TryCreateFactory(role, dataRoot, level);
+                if (created is null)
+                {
+                    return PublishLocked(NullLoggerFactory.Instance);
+                }
+
+                WriteBanner(created, role, dataRoot, workspace, level);
+                StartPrune(Path.Combine(dataRoot, LogsDirectoryName));
+                var resolved = created;
+                created = null;
+                return PublishLocked(resolved);
+            }
+            catch (Exception)
+            {
+                // A logging sink must never make its caller fail; dispose a partially created sink and degrade to no-op.
+                created?.Dispose();
+                return PublishLocked(NullLoggerFactory.Instance);
+            }
+        }
+
+        private ILoggerFactory PublishLocked(ILoggerFactory factory)
+        {
+            Volatile.Write(ref inner, factory);
+            Volatile.Write(ref phase, PhaseReady);
+            return factory;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return;
+            }
+
+            ILoggerFactory? current;
+            lock (gate)
+            {
+                current = Volatile.Read(ref inner);
+                Volatile.Write(ref inner, NullLoggerFactory.Instance);
+                Volatile.Write(ref phase, PhaseReady);
+            }
+
+            if (current is not null && !ReferenceEquals(current, NullLoggerFactory.Instance))
+            {
+                current.Dispose();
+            }
         }
     }
 

@@ -466,6 +466,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <summary>The orchestration block of the host being built; empty when the default orchestration is off or has no router.</summary>
     private string orchestration = string.Empty;
 
+    /// <summary>What the chat can draw, appended to the root agent's role text (never a child's) so only user-facing replies carry it.</summary>
+    private string chatRendering = string.Empty;
+
     /// <summary>
     /// Whether the read-only spec tools are offered to this host: decided once per host build (the tool definitions are bytes
     /// of the cached prefix), true when the orchestration is on or the workspace already holds specs with an id.
@@ -574,8 +577,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>
     /// The trailing line each request carries, keyed by agent id: the view that answers for an instance installs its own
-    /// provider (the root tab for the root, an agent-session tab for its child), so a sub-agent never gets the root's suffix
-    /// and an agent session is remembered as unnamed just like its root. Null - the list is empty - appends nothing.
+    /// provider (the root tab for the root, an agent-session tab for its child), so a sub-agent never gets the root's suffix.
+    /// Null - the list is empty - appends nothing.
     /// </summary>
     private readonly List<(object Owner, Func<string, string?> Text)> dynamicContexts = [];
 
@@ -587,23 +590,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private string? titleSource;
 
     /// <summary>
-    /// The session ids whose turn may still name them: only the turn that starts the session's first user message, so each
-    /// session is named once and a reopened one never again. Keyed by session id because one runtime hosts a root and the
-    /// user-driven sessions under it - the model of a child names that child, never the root.
+    /// The session ids whose turn may still name them: only the main root session's first turn can be named, and only
+    /// that interactive session gets the naming cue. Agent-session tabs and model-spawned children derive their names
+    /// from their task instead of spending a model turn on <c>set_title</c>.
     /// </summary>
     private readonly HashSet<string> namingWindows = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// The agent kind of each running child session, by session id: the name a child's model writes carries the kind after
-    /// it (<c>SessionTitles.Name</c>), the same kind its row and tab already show.
-    /// </summary>
-    private readonly Dictionary<string, string> sessionKinds = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// Naming nudges already sent for each open child window, by session id: the same two-request cap the root's own tab
-    /// keeps, spent only while the window is open and dropped when it closes.
-    /// </summary>
-    private readonly Dictionary<string, int> childNamingNudges = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The name a session is now called, which session it was, and who wrote it (<c>derived</c> placeholder or <c>agent</c>),
@@ -705,7 +696,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             if (!disposed)
             {
                 namingWindows.Add(sessionId);
-                childNamingNudges.Remove(sessionId);
             }
         }
     }
@@ -716,7 +706,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         lock (gate)
         {
             namingWindows.Remove(sessionId);
-            childNamingNudges.Remove(sessionId);
         }
     }
 
@@ -744,105 +733,75 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// The trailing text one request carries: the dynamic verification routing block (when this workspace has an active
-    /// verification surface), every registered provider's line in registration order, or the naming line a model-spawned
-    /// child's own open window owes it (its tab does not exist to answer). The block never enters the static prefix, so a
-    /// mode or phase switch does not invalidate cached prompt bytes.
+    /// The trailing text one request carries: only the lines the registered views add (the root's naming cue while its
+    /// first turn is open, the shared-worktree notice, or an agent-session tab's own line). Verification routing lives
+    /// in the stable prompt prefix of agents that can use it, never in this per-request tail.
     /// </summary>
     internal string? DynamicContext(string agentId)
     {
-        var parts = new List<string>(4);
-        if (!string.IsNullOrWhiteSpace(WorkingDirectory)
-            && services.Verification is { } verification
-            && services.VerificationPolicy is { } policySource
-            && verification.IsActive(WorkingDirectory))
-        {
-            parts.Add(VerificationPrompt.Routing(
-                policySource(WorkingDirectory),
-                verification.StateFor(WorkingDirectory).Phase));
-        }
-
         (object Owner, Func<string, string?> Text)[] snapshot;
         lock (gate)
         {
             snapshot = [.. dynamicContexts];
         }
 
-        var providerAnswered = false;
+        var parts = new List<string>(snapshot.Length);
         foreach (var entry in snapshot)
         {
             if (entry.Text(agentId) is { Length: > 0 } line)
             {
                 parts.Add(line);
-                providerAnswered = true;
             }
-        }
-
-        if (!providerAnswered && ChildNamingNudge(agentId) is { Length: > 0 } childLine)
-        {
-            parts.Add(childLine);
         }
 
         return parts.Count == 0 ? null : string.Join("\n", parts);
     }
 
     /// <summary>
-    /// The naming line a model-spawned child's request carries while its first run holds the window: the same cue the root
-    /// and a user-driven session get, capped at two requests per run. A user-driven session's own tab answers for its
-    /// instance, so only model-spawned children (the ones with no tab of their own) come here.
+    /// The stable verification contract appended to the prompt prefix of agents that can act on it: the main root,
+    /// mutating agent kinds, and Reviewer (which gets the read-only coverage-check block for the same mode and phase). It
+    /// changes only when the workspace contract mode, freeze setting or phase changes, so the ordinary tool loop keeps a
+    /// byte-identical cached prefix and no per-request tail or carrier message.
     /// </summary>
-    private string? ChildNamingNudge(string agentId)
+    internal string? StableContext(AgentInstance instance)
     {
-        lock (gate)
+        var directory = instance.WorkingDirectory;
+        if (string.IsNullOrWhiteSpace(directory)
+            || services.Verification is not { } verification
+            || services.VerificationPolicy is not { } policySource
+            || !verification.IsActive(directory))
         {
-            if (!childSessions.TryGetValue(agentId, out var sessionId)
-                || !namingWindows.Contains(sessionId))
-            {
-                return null;
-            }
-
-            var sent = childNamingNudges.GetValueOrDefault(sessionId);
-            if (sent >= 2)
-            {
-                return null;
-            }
-
-            childNamingNudges[sessionId] = sent + 1;
+            return null;
         }
 
-        return SessionTitles.Nudge(null);
+        var reviewer = string.Equals(instance.Definition.Name, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase);
+        if (!reviewer && !PromptProfiles.CanMutateWorkspace(instance.Definition))
+        {
+            return null;
+        }
+
+        var policy = policySource(directory);
+        var phase = verification.StateFor(directory).Phase;
+        return reviewer
+            ? VerificationPrompt.ReviewRouting(policy, phase)
+            : VerificationPrompt.Routing(policy, phase);
     }
 
     /// <summary>
-    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label (with the agent kind appended when the
-    /// session has one) and written only for a session whose naming window is open - its first turn, and only while nobody
-    /// else named it (the store decides that). Null when nothing was written.
+    /// The <c>set_title</c> seam: the name the model asked for, cut to one tab label and written only for the main root
+    /// session whose first turn is still open - and only while nobody else named it (the store decides that). Null when
+    /// nothing was written.
     /// </summary>
     private async ValueTask<string?> NameSessionAsync(string sessionId, string title, CancellationToken ct)
     {
-        if (!CanNameSession(sessionId) || SessionTitles.Name(title, KindOf(sessionId)) is not { } name)
+        if (!string.Equals(sessionId, SessionId, StringComparison.Ordinal)
+            || !CanNameSession(sessionId)
+            || SessionTitles.Name(title) is not { } name)
         {
             return null;
         }
 
         return await TryWriteTitleAsync(sessionId, name, SessionTitleSource.Agent, ct).ConfigureAwait(false) ? name : null;
-    }
-
-    /// <summary>
-    /// The agent kind a session is named after, or null for a root session that is no kind of agent: a running child's kind
-    /// comes from its start event (user-driven sessions and model-spawned children alike), the root's from its own row.
-    /// </summary>
-    private string? KindOf(string sessionId)
-    {
-        lock (gate)
-        {
-            if (sessionKinds.TryGetValue(sessionId, out var kind))
-            {
-                return kind;
-            }
-        }
-
-        return string.Equals(sessionId, SessionId, StringComparison.Ordinal) ? CurrentAgentKind : null;
     }
 
     /// <summary>The kind the root runs now: the active kind definition's name, else null for the default main agent.</summary>
@@ -877,16 +836,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         var applied = await services.Catalog.TryTitleAsync(sessionId, title, source, ct).ConfigureAwait(false);
         if (applied)
         {
-            // The runtime's own copy tracks the root's title only: a child's name is read back from the store when its tab is
-            // rebuilt, and the placeholder is never derived for a child.
             if (string.Equals(sessionId, SessionId, StringComparison.Ordinal))
             {
                 Volatile.Write(ref titleSource, source);
             }
 
             // A name that landed settles the window: the remaining requests of the same turn are not asked again (the store
-            // would refuse them anyway, but the nudge would still ride every request up to the cap). A child's approval and
-            // question cards carry the same name, so the runtime's own registry follows it here.
+            // would refuse them anyway, but the nudge would still ride every request up to the cap).
             CloseNamingWindow(sessionId);
             TitleNamed?.Invoke(sessionId, title, source);
         }
@@ -1014,11 +970,14 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // carries the session it belongs to as a column of its own.
         using var turnScope = ForgeLog.Scope(SessionId);
 
-        // set_title has one window: the turn that starts this session's first user message. The store says whether that turn
-        // ever started, asked again every turn so a first turn that never wrote a message (cancelled, or failed before the
-        // user turn landed) leaves the window open - and a session reopened after it already holds a message is neither named
-        // nor nudged again. An automation turn never opens the window: the automation named the session.
+        // set_title has one window: the first turn of the default main root session. A model-spawned child names
+        // itself from its task/kind, and an agent-session tab has a kind-specific role that should not spend a model
+        // turn on naming. The store says whether that first turn ever wrote a message, asked again every turn so a
+        // first turn that never wrote a message (cancelled, or failed before the user turn landed) leaves the window
+        // open - and a session reopened after it already holds a message is neither named nor nudged again. An
+        // automation turn never opens the window: the automation named the session.
         if (deriveTitle
+            && Volatile.Read(ref currentAgentKind) is null
             && IsReplaceableTitle
             && await services.Store.LastSeqAsync(SessionId, ct).ConfigureAwait(false) == 0)
         {
@@ -1535,28 +1494,35 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
               Equals(left.Permissions, right.Permissions);
 
     /// <summary>
-    /// The root definition with the orchestration block appended to its role text. Only the root gets it: a sub-agent is
-    /// handed one scoped task by its parent and must not route or interview. The decoration is applied on the way into
-    /// the host, never stored in <see cref="rootDefinition"/>, so <see cref="SameDefinition"/> keeps comparing what the
-    /// user chose and a decorated root does not look changed on every turn.
-    /// <para>Nothing about what the chat can draw belongs here: that text is a constant of the host and rides
-    /// <see cref="PromptLayers.System"/>, which every agent of the tree reads.</para>
+    /// The root definition with the chat-rendering block and orchestration block appended to its role text. Only the root
+    /// gets them: a sub-agent is handed one scoped task by its parent and must not route, interview or speak as the chat's
+    /// user-facing renderer. The decoration is applied on the way into the host, never stored in
+    /// <see cref="rootDefinition"/>, so <see cref="SameDefinition"/> keeps comparing what the user chose and a decorated
+    /// root does not look changed on every turn.
     /// </summary>
     private AgentDefinition? WithOrchestration(AgentDefinition? definition)
     {
+        var prompt = definition?.Prompt ?? string.Empty;
         // The orchestration block points at the skill tool, so it needs an agent that can call it.
-        if (orchestration.Length == 0 || !OrchestrationPrompt.CanLoadSkills(definition))
+        if (orchestration.Length > 0 && OrchestrationPrompt.CanLoadSkills(definition))
+        {
+            prompt = prompt.Length == 0 ? orchestration : prompt + "\n\n" + orchestration;
+        }
+
+        if (chatRendering.Length > 0)
+        {
+            prompt = prompt.Length == 0 ? chatRendering : prompt + "\n\n" + chatRendering;
+        }
+
+        if (prompt.Length == 0)
         {
             return definition;
         }
 
-        // The same agent AgentHost.CreateRoot would build by default, with the block as its role text.
+        // The same agent AgentHost.CreateRoot would build by default, with the blocks as its role text.
         return definition is null
-            ? new AgentDefinition("Root", "Main coding agent.", orchestration, Volatile.Read(ref selectedRootModel))
-            : definition with
-            {
-                Prompt = definition.Prompt.Length == 0 ? orchestration : definition.Prompt + "\n\n" + orchestration,
-            };
+            ? new AgentDefinition("Root", "Main coding agent.", prompt, Volatile.Read(ref selectedRootModel))
+            : definition with { Prompt = prompt };
     }
 
     /// <summary>
@@ -1938,20 +1904,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     }
 
                     childSessions[started.ChildId] = started.ChildSessionId;
-                    if (!string.IsNullOrWhiteSpace(started.Kind))
-                    {
-                        sessionKinds[started.ChildSessionId] = started.Kind;
-                    }
-
                     router?.Register(started.ChildSessionId, this);
-                    // A model-spawned child names itself by the same rule as the root: only a run that starts the child's
-                    // first turn opens the window (Core read LastSeqAsync == 0 before this event), so a reused child's
-                    // later run never gets a second naming chance. A user-driven session's tab decides for its own row.
-                    if (started.FirstTurn)
-                    {
-                        namingWindows.Add(started.ChildSessionId);
-                        childNamingNudges.Remove(started.ChildSessionId);
-                    }
                 }
 
                 break;
@@ -1965,10 +1918,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     }
 
                     router?.Unregister(sessionId, this);
-                    sessionKinds.Remove(sessionId);
-                    // The run that held the child's naming window ended: whatever became of it, the next run does not get one.
-                    namingWindows.Remove(sessionId);
-                    childNamingNudges.Remove(sessionId);
                 }
 
                 break;
@@ -2629,17 +2578,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         var subAgents = CurrentSubAgentLimits();
         var userDirectory = AgentRuntimeServices.UserDirectory();
         // One read gives both the text and the file it came from, so a layer's row can never link another layer's path.
-        // What the chat can draw (diagrams, images, file links) rides the system slot rather than a per-agent role: every agent
-        // of every session kind reads the same bytes, so a sub-agent needs no plumbing of its own. Like every other layer it is a
-        // snapshot per host, so a preference reaches the next build and never mutates a running turn's prefix.
+        // What the chat can draw rides the root's role (WithOrchestration), never the shared system layer, so sub-agents do
+        // not pay for user-facing rendering instructions. Like every other layer it is a snapshot per host, so a
+        // preference reaches the next build and never mutates a running turn's prefix.
         var resolved = LayerSources.ResolveWithFiles(systemSlot, userDirectory, workingDirectory);
-        var rendering = ChatRenderingPrompt.Build();
-        var layers = rendering.Length == 0
-            ? resolved.Layers
-            : resolved.Layers with
-            {
-                System = string.IsNullOrWhiteSpace(resolved.Layers.System) ? rendering : resolved.Layers.System + "\n\n" + rendering,
-            };
+        chatRendering = ChatRenderingPrompt.Build();
+        var layers = resolved.Layers;
         Volatile.Write(ref builtLayers, layers);
         Volatile.Write(ref promptFiles, new PromptSourceFiles(
             systemFile,
@@ -2718,6 +2662,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 ModelFallback = services.ModelFallback,
                 // The shell's per-request line: never part of the cached prefix or the history.
                 DynamicContext = DynamicContext,
+                // Stable verification routing for agents that can change or verify the workspace; refreshed only when
+                // the contract state changes so the ordinary tool loop keeps its cached prefix.
+                StableContext = StableContext,
                 ToolGuard = services.ToolGuard,
                 CompletionGate = services.CompletionGate,
                 // set_title: the tool exists in every host this runtime builds, so the tool segment stays byte-stable.
@@ -2996,7 +2943,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <para>The tool surface is <see cref="AgentHost.SelectTools"/> - the same selection the next request runs - so a tool the
     /// agent does not hold (another kind's, a switched-off one, an extension tool below the root) is never counted, and a tool it
     /// reaches only inside <c>run_code</c> is listed with a zero size. The prompt rows follow the same rule: the rendering block
-    /// belongs to the root's role alone (<see cref="WithOrchestration"/>), and each agent gets the skill index its own role carries
+    /// is carried by the root's role (displayed with the system row), and each agent gets the skill index its own role carries
     /// - the root's with its routing tail, a kind's bare index (<see cref="Skills.SkillSnapshot.Decorate"/>) - sized apart from the
     /// role text it was appended to.</para>
     /// <para>The catalog those tools are named by is <see cref="ToolCatalog.Describe"/> - the settings page's own list - so the
@@ -3042,8 +2989,21 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         var skillRows = root
             ? OrchestrationPrompt.CanLoadSkills(definition) ? Volatile.Read(ref orchestrationBreakdown) : null
             : kindIndex;
+        // The chat-rendering block now belongs to the root's role; report it with the system row so the resource table
+        // still accounts for its bytes.
+        var layers = Volatile.Read(ref builtLayers);
+        if (scope.Depth == 0 && chatRendering.Length > 0)
+        {
+            layers = layers is null
+                ? new PromptLayers(chatRendering, null, null)
+                : layers with
+                {
+                    System = string.IsNullOrWhiteSpace(layers.System) ? chatRendering : layers.System + "\n\n" + chatRendering,
+                };
+        }
+
         return new ResourceUsage(groups, servers, ResourceUsageBuilder.Prompts(
-            Volatile.Read(ref builtLayers),
+            layers,
             skillRows,
             Volatile.Read(ref promptFiles),
             role));

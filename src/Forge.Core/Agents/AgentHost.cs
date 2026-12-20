@@ -198,6 +198,13 @@ public sealed record AgentHostOptions
     public Func<string, string?>? DynamicContext { get; init; }
 
     /// <summary>
+    /// Text that belongs in the stable cached prompt prefix but can change between requests (the active verification
+    /// contract mode and phase). The loop checks it before each request and recomposes the instance prefix only when the
+    /// text changes, so an ordinary tool loop keeps one byte-identical prefix and no per-request tail carrier.
+    /// </summary>
+    public Func<AgentInstance, string?>? StableContext { get; init; }
+
+    /// <summary>
     /// Registers the retrieval tools whose backing store is available: <c>session_search</c> and <c>session_read</c> need a
     /// store implementing <see cref="ISessionSearchStore"/>.
     /// </summary>
@@ -205,11 +212,9 @@ public sealed record AgentHostOptions
 
     /// <summary>
     /// Writes a name the model asked for through <c>set_title</c> and answers the name the session now shows - the host cuts
-    /// it to one tab label - or null when a person, an earlier call or the session's first turn already settled it. The session
-    /// id is the one the calling instance's <c>ToolContext</c> names - its own session, never the host's root - so a session
-    /// that hangs under another one can still be named, and a model-spawned child names itself only while its first run's
-    /// window is open. Null - the default - does not offer the tool at all, which is what a host without a session store wants:
-    /// the call would have nowhere to land.
+    /// it to one tab label - or null when a person, an earlier call or the session's first turn already settled it. Only the
+    /// main root session is offered the naming tool; agent-session tabs and model-spawned children derive their names from
+    /// their task/kind and never spend a turn on it. Null - the default - does not offer the tool at all.
     /// </summary>
     public Func<string, string, CancellationToken, ValueTask<string?>>? RenameSession { get; init; }
 
@@ -430,7 +435,8 @@ public sealed class AgentHost : IDisposable
             options.SessionWrites,
             options.ModelFallback,
             options.ToolGuard,
-            options.CompletionGate));
+            options.CompletionGate,
+            options.StableContext));
         scheduler.Runner = loop.RunAsync;
         scheduler.HasOutstandingBackgroundWork = backgroundJobs.HasOutstanding;
         loop.HasOutstandingBackground = sessionId =>
@@ -1055,7 +1061,7 @@ public sealed class AgentHost : IDisposable
             sessionId,
             directory,
             0,
-            ComposePrompt(RoleWithDelegation(kind, 0)))
+            ComposePrompt(RoleWithDelegation(kind, 0), kind))
         {
             OwningSession = sessionId,
         };
@@ -1078,7 +1084,8 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>The prompt of one agent of this tree: the host's layers and role, through the host's own composer.</summary>
-    private ComposedPrompt ComposePrompt(string? role) => composer.Compose(new PromptInput(layers, role));
+    private ComposedPrompt ComposePrompt(string? role, AgentDefinition definition) =>
+        composer.Compose(new PromptInput(layers, role, PromptProfiles.Of(definition)));
 
     /// <summary>
     /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root when <c>spawn_agent</c> is in its selected

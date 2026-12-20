@@ -65,8 +65,8 @@ public sealed class SpawnAgentTool : ITool
         "\n\nModel override (this spawn only): `model`/`provider`/`thinking` per `models`; incompatible with `resumeId`.";
 
     private const string ReviewHelp =
-        "\n\nReviewer (`kind: \"Reviewer\"`): review pipeline (never a bare child); without `review` it reviews branch + uncommitted tree with `task` as intent. "
-        + "`review.stepId` reviews a checklist step (its commit, else branch + tree, or delta since prior review); without `paths` it binds the verdict to the current worktree for `todo done` (approve + real `verification` + zero open blocking/major findings). "
+        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child); without `review` it reviews the branch + uncommitted tree with `task` as intent. "
+        + "`review.stepId` reviews that checklist step and binds its verdict to the worktree for `todo done` unless `paths` is given; `review.base`/`review.paths`/`review.focus` narrow a branch review. "
         + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
 
     private readonly SubAgentScheduler scheduler;
@@ -551,9 +551,9 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (no prior conversation unless reused/resumed; no `ask_user`/`todo`).\n")
-            .Append("- Returns immediately; each child reports separately via a `<background-result kind=\"subagent\">` message (a main session wakes when idle). Wait for every spawned id before integrating; steer, follow up on or stop running children with `subagent` (`action: \"steer\"|\"follow_up\"|\"stop\"`).\n")
-            .Append("- Reuse: pass the child's agentId from your `spawn_agent` answer, or its sessionID from the `<background-result>` report, as `resumeId` to continue an eligible idle same-kind child (delta only); without `resumeId`, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child. A report arrives as `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">`.\n\nKinds:\n");
+        builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user`/`todo`).\n")
+            .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">` (a main session wakes when idle). Wait for all ids before integrating; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
+            .Append("- Reuse: pass the child's agentId from your answer, or its sessionID from the report, as `resumeId` to continue an idle same-kind child (delta only); without `resumeId`, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

@@ -2548,20 +2548,8 @@ Try again once it is idle.</value>
   <data name="home.workspace.after" feature="home" xml:space="preserve">
     <value> to build a feature more safely.</value>
   </data>
-  <data name="home.tests.title" feature="home" xml:space="preserve">
-    <value>Write effective tests</value>
-  </data>
-  <data name="home.tests.before" feature="home" xml:space="preserve">
-    <value>Find the key behaviors the tests of </value>
-  </data>
-  <data name="home.tests.after" feature="home" xml:space="preserve">
-    <value> miss, confirm each gap, and add tests that catch regressions.</value>
-  </data>
   <data name="home.spec.prompt" feature="home" xml:space="preserve">
     <value>This project has no spec yet. First ask me about its goals, users and key requirements, then draft the project's spec from them.</value>
-  </data>
-  <data name="home.tests.prompt" feature="home" xml:space="preserve">
-    <value>Write effective tests for this project: find the key behaviors the tests miss, confirm each gap, then add tests that catch regressions.</value>
   </data>
   <data name="session.images.remove" feature="image" xml:space="preserve">
     <value>Remove image</value>

@@ -8,6 +8,7 @@ namespace Forge.Core.Tools;
 public sealed record ReviewBrief(
     string Intent,
     string? StepTitle = null,
+    string? StepNote = null,
     string? StepSummary = null,
     string? StepVerification = null,
     string? Focus = null);
@@ -68,8 +69,17 @@ public static class ReviewPackageText
             builder.Append("Checklist step: ");
             AppendClamped(builder, brief.StepTitle, cap.FieldChars);
             builder.Append('\n');
+            AppendField(builder, "Step note: ", brief.StepNote, cap.FieldChars);
             AppendField(builder, "What the step changed: ", brief.StepSummary, cap.FieldChars);
-            AppendField(builder, "How it was verified: ", brief.StepVerification, cap.FieldChars);
+            if (!string.IsNullOrWhiteSpace(brief.StepVerification))
+            {
+                AppendField(builder, "Worker's verification claim (verify it, don't trust it): ", brief.StepVerification, cap.FieldChars);
+            }
+            else
+            {
+                builder.Append("Worker reported NO verification — weigh that in your review.\n");
+            }
+
             builder.Append('\n');
         }
 

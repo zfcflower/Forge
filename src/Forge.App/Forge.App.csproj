@@ -86,6 +86,6 @@
     </PropertyGroup>
     <!-- The worker is published self-contained for the app RID but is not part of the app's restore graph (its lock
          files cover the plain solution restore); keep its RID-specific restore out of the committed lock files. -->
-    <MSBuild Projects="..\Forge.ClrWorker\Forge.ClrWorker.csproj" Targets="Restore;Publish" BuildInParallel="false" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(_ClrWorkerRid);SelfContained=true;PublishAot=false;PublishSingleFile=false;PublishTrimmed=false;PublishReadyToRun=false;RestorePackagesWithLockFile=false;NuGetLockFilePath=$(_ClrWorkerLockFile);PublishDir=$(_ClrWorkerPublishDir)" />
+    <MSBuild Projects="..\Forge.ClrWorker\Forge.ClrWorker.csproj" Targets="Restore;Publish" BuildInParallel="false" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(_ClrWorkerRid);SelfContained=true;PublishAot=false;PublishSingleFile=false;PublishTrimmed=false;PublishReadyToRun=true;RestorePackagesWithLockFile=false;NuGetLockFilePath=$(_ClrWorkerLockFile);PublishDir=$(_ClrWorkerPublishDir)" />
   </Target>
 </Project>

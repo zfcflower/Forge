@@ -38,10 +38,10 @@ public sealed class SubAgentHistoryListTests
         Assert.Equal([latest, lived, replayed], menu.Items.ToArray());
         Assert.True(latest.WasLiveTab);
         Assert.False(replayed.WasLiveTab);
-        // The name rule the live tab uses: the id Core issued it, ahead of the task it ran.
-        Assert.Equal("Worker-2 · Find the login regression.", lived.HistoryName);
-        // A replayed row has no live id to show; its kind names it.
-        Assert.Equal("Recon · Check CI cache.", replayed.HistoryName);
+        // The name rule the live tab uses: the task-derived label already carries the task, with no repeated summary.
+        Assert.Equal("Find the login · Worker", lived.HistoryName);
+        // A replayed row with no model-written title derives the same task+kind label.
+        Assert.Equal("Check CI cache · Recon", replayed.HistoryName);
 
         // The row renders as it does in the app: the flyout's own popup needs a top level that hosts popups, so the
         // menu content is hosted directly, the same way the row's hit-area test lays it out.
@@ -68,12 +68,12 @@ public sealed class SubAgentHistoryListTests
 
         // The newest row is the lived one that ended last, and its dot wears the shell's live tint - even though the
         // same dot also carries the completed-fate class, the live tint is the one the styles let win.
-        Assert.Equal("Worker-3 · Draft the fix.", RowText(rows[0]).Text);
+        Assert.Equal("Draft the fix · Worker", RowText(rows[0]).Text);
         Assert.Same(Brush(window, "BrandActionBrush"), RowDot(rows[0]).Fill);
         Assert.Same(Brush(window, "BrandActionBrush"), RowDot(rows[1]).Fill);
 
         // A replayed row keeps the colour of its recorded fate: completed, green - history, not a live tab that closed.
-        Assert.Equal("Recon · Check CI cache.", RowText(rows[2]).Text);
+        Assert.Equal("Check CI cache · Recon", RowText(rows[2]).Text);
         Assert.Same(Brush(window, "StatusSuccessBrush"), RowDot(rows[2]).Fill);
 
         // The live tint buries the fate colour, so a lived row's hover carries the fate's words under the task; a

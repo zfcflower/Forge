@@ -31,7 +31,11 @@ internal static class SessionTitles
     /// The derived title for <paramref name="text"/>, or null when it says nothing usable (empty, only an attachment mention,
     /// only code). Pure and cheap: it runs on the turn's own path before the first request.
     /// </summary>
-    public static string? Derive(string? text)
+    public static string? Derive(string? text) =>
+        DeriveWords(text) is { Length: > 0 } words ? Name(words) : null;
+
+    /// <summary>The meaningful words of the first usable line, before any tab-label cut.</summary>
+    private static string? DeriveWords(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -52,7 +56,8 @@ internal static class SessionTitles
             .Select(static word => word.Trim(Edges))
             .Where(static word => word.Length > 0);
 
-        return Name(string.Join(' ', kept));
+        var joined = string.Join(' ', kept);
+        return joined.Length == 0 ? null : joined;
     }
 
     /// <summary>Between a name the model wrote and the agent kind it belongs to: the name says the task, the kind says whose.</summary>
@@ -160,6 +165,14 @@ internal static class SessionTitles
         var result = (boundary > 0 ? cut[..boundary] : title[..maxLength]).TrimEnd(Edges);
         return result.Length == 0 ? title[..maxLength].TrimEnd(Edges) : result;
     }
+
+    /// <summary>
+    /// The derived fallback label for a model-spawned child: the first meaningful words of its task, cut to one tab label
+    /// with its agent kind appended. Sub-agents never call <c>set_title</c>; their row is named from the task they were
+    /// handed, exactly as a root session derives its placeholder from the first user message.
+    /// </summary>
+    public static string? NameFromTask(string? task, string? agentKind = null) =>
+        DeriveWords(task) is { Length: > 0 } words ? Name(words, agentKind) : null;
 
     /// <summary>
     /// The line a still-unnamed session appends to its requests as a dynamic suffix: the model cannot see whether the session

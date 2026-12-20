@@ -80,20 +80,19 @@ public class SubAgentDividerTests
     }
 
     [Fact]
-    public void The_tab_is_titled_by_the_speakable_id_and_the_stored_row_by_its_kind()
+    public void The_tab_is_titled_from_its_task_and_kind_and_the_stored_row_from_its_kind_when_the_task_is_gone()
     {
-        // A live child's id already says what it is (Core's kind-prefixed counter): the tab and the breadcrumb show it
-        // alone - no state prefix in front of the name; the tab icon carries live/history - and the task rides on the
-        // hover instead of the title.
+        // A live child's tab and breadcrumb show the task-derived label with its kind, bounded to one line; no state prefix
+        // sits in front of the name (the tab icon carries live/history), and the full task stays on the hover.
         var live = new SubAgentViewModel("session", "Worker-3", "child", "Worker", "go fix the failing test", "m", null);
-        Assert.Equal("Worker-3", live.TabTitle);
-        Assert.Equal("Worker-3", live.BreadcrumbName);
+        Assert.Equal("go fix the · Worker", live.TabTitle);
+        Assert.Equal("go fix the · Worker", live.BreadcrumbName);
 
-        // A kind Core had to sanitize lost its name in the id, so the kind rides along in the kind·id form.
-        var sanitized = new SubAgentViewModel("session", "---3", "child", "调研员", "调研一下", "m", null);
-        Assert.Equal("调研员 · ---3", sanitized.TabTitle);
+        // A kind with a non-ASCII name is kept verbatim after the separator.
+        var localized = new SubAgentViewModel("session", "---3", "child", "调研员", "调研一下", "m", null);
+        Assert.Equal("调研一下 · 调研员", localized.TabTitle);
 
-        // A stored row's live id died with the process that issued it and can never be resumed: the kind alone.
+        // A stored row without a task derives nothing and falls back to its kind alone.
         var stored = SubAgentViewModel.FromStored(
             "session",
             new SessionInfo("0797eb65a875498ca08a16aa10ee5aa8", @"C:\w", "t", DateTimeOffset.UnixEpoch)

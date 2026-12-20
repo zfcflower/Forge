@@ -5332,6 +5332,7 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         this.parentTitle = parentTitle ?? string.Empty;
         this.backToParent = backToParent;
         Task = task;
+        derivedName = SessionTitles.NameFromTask(task, kind.Length == 0 ? null : kind);
         this.model = model;
         this.stopRequested = stopRequested;
         Transcript = new TranscriptViewModel(collapseOlderTurns: true);
@@ -5394,6 +5395,9 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     /// </summary>
     internal ThinkingEffort? Thinking { get; set; }
 
+    /// <summary>The task-derived label with its kind, cached because it is read on every roster refresh.</summary>
+    private readonly string? derivedName;
+
     public string TaskSummary => ToolRowViewModel.Compact(Task, 120);
 
     /// <summary>
@@ -5401,7 +5405,14 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     /// retire moved into history can be matched back to the tab it came from - ahead of the task it ran. A row whose
     /// task is empty is the name alone.
     /// </summary>
-    public string HistoryName => Task.Length == 0 ? DisplayName : DisplayName + " · " + TaskSummary;
+    /// <summary>
+    /// The label the finished menu shows: a task-derived name already carries the task, so only a historical model-written
+    /// name or an id/kind fallback appends the task summary for disambiguation.
+    /// </summary>
+    public string HistoryName =>
+        Task.Length == 0 || writtenName.Length == 0 && derivedName is not null
+            ? DisplayName
+            : DisplayName + " · " + TaskSummary;
 
     /// <summary>
     /// The finished menu's row hover: the whole task, and - for a row that was a live tab of this app run, whose dot
@@ -5437,13 +5448,13 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     public bool CanStop => status == SubAgentStatus.Running && !isStopRequested;
 
     /// <summary>
-    /// The name this child's model wrote through <c>set_title</c>; empty until it does. A child names itself exactly like a
-    /// session does - in its own first run, once - and the name rides every readout the row has.
+    /// The name a model wrote for this child through the legacy <c>set_title</c> path, plus the derived fallback from its
+    /// task. Empty until either exists; new children are named by <see cref="DisplayName"/> from their task/kind.
     /// </summary>
     private string writtenName = string.Empty;
 
     /// <summary>
-    /// Applies a name the model wrote for this child. The tab, the breadcrumb, the tree row (through
+    /// Applies a name the model wrote for a restored historical child. The tab, the breadcrumb the tree row (through
     /// <see cref="SnapshotOf"/>) and the finished menu all read <see cref="DisplayName"/>, so one write moves them together.
     /// </summary>
     internal void NoteTitle(string title)
@@ -5462,11 +5473,8 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>
-    /// The name the tab and the breadcrumb share: the model's own name once it wrote one, else the id Core issued
-    /// ("Worker-3") - which already says what it is and stays the word the model resumes it by, with the task text on the
-    /// hover. A kind Core had to sanitize lost its name in the id, so the kind rides along in the kind·id form. A stored row's
-    /// live id died with the process that issued it and can never be resumed again: showing it would be a number that means
-    /// nothing, so the kind alone names it.
+    /// The name the tab and the breadcrumb share: a historical model-written name if one exists, else the label derived
+    /// from the task + kind, else the id Core issued.
     /// </summary>
     public string DisplayName
     {
@@ -5475,6 +5483,11 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
             if (writtenName.Length > 0)
             {
                 return writtenName;
+            }
+
+            if (derivedName is not null)
+            {
+                return derivedName;
             }
 
             // A row replayed from the store now carries the agent id the store kept, so it is named exactly like the tab it
@@ -5913,7 +5926,7 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
             state?.AgentId ?? session.Id,
             session.Id,
             session.AgentKind ?? string.Empty,
-            session.Task ?? session.Title,
+            session.Task ?? string.Empty,
             state?.Model.Model ?? string.Empty,
             stopRequested: null,
             parentAgentId,

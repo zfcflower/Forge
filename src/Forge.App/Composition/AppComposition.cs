@@ -929,10 +929,10 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.ReviewConclusions = new ReviewConclusionStore(reviewStore);
         runtimeServices.StepReviewStore = new StepReviewLedgerStore(reviewStore);
         // One adapter for both finding seams: the gate reads the step's open blocking rows and the review pipeline stores the
-        // reviewer's findings as the same rows a person resolves in the review panel. The session row names the workspace they
-        // are filed under (Core has no session store). A General session gets neither - SessionRuntime.BuildHost clears both
-        // with gitToolsOn, like Reviews and StepChanges.
-        var reviewFindings = new ReviewFindingSeam(reviewStore, sessions);
+        // reviewer's findings as the same rows a person resolves in the review panel. The review's own working directory names
+        // the workspace they are filed under, so a session that switched directories still finds them in its panel. A General
+        // session gets neither - SessionRuntime.BuildHost clears both with gitToolsOn, like Reviews and StepChanges.
+        var reviewFindings = new ReviewFindingSeam(reviewStore);
         runtimeServices.ReviewFindings = reviewFindings;
         runtimeServices.ReviewFindingWriter = reviewFindings;
         runtimeServices.ReviewGuideWriter = reviewFindings;

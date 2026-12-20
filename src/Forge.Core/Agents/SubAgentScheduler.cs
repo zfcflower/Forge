@@ -2440,7 +2440,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             sessionId,
             workingDirectory,
             depth,
-            composer.Compose(new PromptInput(layers, definition.Prompt)))
+            composer.Compose(new PromptInput(layers, definition.Prompt, PromptProfiles.Of(definition))))
         {
             OwningSession = owningSession,
         };
@@ -2832,7 +2832,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 state.SessionId,
                 Path.GetFullPath(candidate.WorkingDirectory),
                 candidate.Depth,
-                composer.Compose(new PromptInput(layers, definition.Prompt)))
+                composer.Compose(new PromptInput(layers, definition.Prompt, PromptProfiles.Of(definition))))
             {
                 OwningSession = candidate.OwningSession,
             };

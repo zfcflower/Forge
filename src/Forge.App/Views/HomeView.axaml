@@ -7,7 +7,7 @@
              x:Class="Forge.App.Views.HomeView"
              x:DataType="vm:HomeViewModel">
   <UserControl.Styles>
-    <!-- One card shape for all four: a pressable tile with its own template, so Fluent's button states (and its
+    <!-- One card shape for all three: a pressable tile with its own template, so Fluent's button states (and its
          ButtonBackground* keys) never reach it. Grey cards rest on CardMutedBrush, the mint ones on the brand tint. -->
     <Style Selector="Button.home-card">
       <Setter Property="Background" Value="{DynamicResource CardMutedBrush}" />
@@ -107,8 +107,8 @@
 
       <Border Height="1" Background="{DynamicResource DividerSubtleBrush}" />
 
-      <!-- One row: as many columns as cards on show, each card as wide as a quarter of the full row. The row stretches up to
-           that width and no further, and a stretched element capped by MaxWidth is centred. -->
+      <!-- One row: as many columns as cards on show, each card at the fixed card width. The row stretches up to that width
+           and no further, and a stretched element capped by MaxWidth is centred. -->
       <UniformGrid Rows="1"
                    Columns="{Binding CardCount}"
                    ColumnSpacing="12"
@@ -142,17 +142,6 @@
             <wc:FluentIcon Data="{StaticResource IconBranch}" />
             <TextBlock Grid.Row="1" Classes="home-card-title" Text="{Binding [home.workspace.title], Source={x:Static loc:Loc.Instance}}" />
             <TextBlock Grid.Row="2" Classes="home-card-body"><Run Text="{Binding [home.workspace.before], Source={x:Static loc:Loc.Instance}}" /><Run Classes="home-card-name" Text="{Binding ProjectName}" /><Run Text="{Binding [home.workspace.after], Source={x:Static loc:Loc.Instance}}" /></TextBlock>
-          </Grid>
-        </Button>
-
-        <Button Classes="home-card tint"
-                IsVisible="{Binding HasProject}"
-                Command="{Binding TestsCommand}"
-                AutomationProperties.AutomationId="home-tests">
-          <Grid RowDefinitions="Auto,*,Auto">
-            <wc:FluentIcon Data="{StaticResource IconShieldCheck}" />
-            <TextBlock Grid.Row="1" Classes="home-card-title" Text="{Binding [home.tests.title], Source={x:Static loc:Loc.Instance}}" />
-            <TextBlock Grid.Row="2" Classes="home-card-body"><Run Text="{Binding [home.tests.before], Source={x:Static loc:Loc.Instance}}" /><Run Classes="home-card-name" Text="{Binding ProjectName}" /><Run Text="{Binding [home.tests.after], Source={x:Static loc:Loc.Instance}}" /></TextBlock>
           </Grid>
         </Button>
       </UniformGrid>

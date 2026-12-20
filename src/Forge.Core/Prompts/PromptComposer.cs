@@ -20,6 +20,7 @@ public sealed class PromptComposer : IPromptComposer
     public const string RoleHeading = "# Role";
 
     private const int PrefixKeyBytes = 16;
+    private static readonly string DefaultSystem = TextNormalizer.Normalize(BuiltInPrompts.System);
 
     public ComposedPrompt Compose(PromptInput input)
     {
@@ -28,8 +29,12 @@ public sealed class PromptComposer : IPromptComposer
         var layers = input.Layers;
 
         var builder = new StringBuilder(2048);
-        AppendSection(builder, SystemHeading, SystemLayer(layers.System));
-        AppendSection(builder, ArtifactsHeading, BuiltInPrompts.Artifacts);
+        AppendSection(builder, SystemHeading, SystemLayer(layers.System, input.Profile));
+        if (input.Profile == PromptProfile.Coding)
+        {
+            AppendSection(builder, ArtifactsHeading, BuiltInPrompts.Artifacts);
+        }
+
         AppendLayer(builder, GlobalAgentHeading, layers.GlobalAgent);
         AppendLayer(builder, ProjectAgentHeading, layers.ProjectAgent);
         AppendLayer(builder, RoleHeading, input.AgentRole);
@@ -37,7 +42,7 @@ public sealed class PromptComposer : IPromptComposer
     }
 
     public ComposedPrompt Compose(PromptLayers layers, string? agentRole = null) =>
-        Compose(new PromptInput(layers, agentRole));
+        Compose(new PromptInput(layers, agentRole, PromptProfile.Coding));
 
     /// <summary>Cache key for a composed prompt; depends only on <see cref="ComposedPrompt.StablePrefix"/>.</summary>
     public static string PrefixKey(ComposedPrompt prompt)
@@ -62,12 +67,20 @@ public sealed class PromptComposer : IPromptComposer
     /// <summary>
     /// The system layer is <see cref="PromptLayers.System"/> as given: the effective <c>system</c> slot, which already is
     /// the built-in text, a replacement, or the built-in with appended text. Blank falls back to
-    /// <see cref="BuiltInPrompts.System"/> so a prompt never goes out without one.
+    /// <see cref="BuiltInPrompts.System"/> for a coding agent or <see cref="BuiltInPrompts.ReadOnlySystem"/> for a
+    /// read-only one. A customized system slot is kept verbatim for both profiles.
     /// </summary>
-    private static string SystemLayer(string? systemText)
+    private static string SystemLayer(string? systemText, PromptProfile profile)
     {
         var text = TextNormalizer.Normalize(systemText);
-        return text.Length == 0 ? TextNormalizer.Normalize(BuiltInPrompts.System) : text;
+        if (text.Length == 0)
+        {
+            text = DefaultSystem;
+        }
+
+        return profile == PromptProfile.ReadOnly && string.Equals(text, DefaultSystem, StringComparison.Ordinal)
+            ? TextNormalizer.Normalize(BuiltInPrompts.ReadOnlySystem)
+            : text;
     }
 
     private static void AppendLayer(StringBuilder builder, string heading, string? text)

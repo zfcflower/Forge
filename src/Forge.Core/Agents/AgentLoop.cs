@@ -28,7 +28,8 @@ public sealed record AgentLoopServices(
     ISessionWriteJournal? SessionWrites = null,
     Func<AgentDefinition, ModelSettings?>? ModelFallback = null,
     IToolGuard? ToolGuard = null,
-    ITurnCompletionGate? CompletionGate = null);
+    ITurnCompletionGate? CompletionGate = null,
+    Func<AgentInstance, string?>? StableContext = null);
 
 /// <summary>
 /// Usage of the first model request an instance made in this process, with how its session's context began. It answers
@@ -318,6 +319,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // ahead of the ordinary prompt sequence.
             if (!providerOwned)
             {
+                RefreshStableContext(instance);
                 _ = DynamicText(instance);
                 await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
                 await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
@@ -1139,15 +1141,28 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// <c>prefix_fingerprint</c> of what this request sends ahead of the messages. Recomputed only when the run's tool
     /// registry is a different instance (a published tool change); written back only when the value changed, best effort.
     /// </summary>
+    /// <summary>
+    /// Refreshes the changing stable-prefix suffix from the host before a request is built: a verification contract that
+    /// changes phase mid-turn rewrites the prefix once, and otherwise this is a no-op that leaves the cached bytes alone.
+    /// </summary>
+    private void RefreshStableContext(AgentInstance instance)
+    {
+        if (services.StableContext is { } stableContext)
+        {
+            instance.SetStableSuffix(stableContext(instance));
+        }
+    }
+
     private async ValueTask RecordFingerprintAsync(AgentInstance instance, ToolRegistry registry, CancellationToken ct)
     {
         var state = instance.CacheState;
-        if (ReferenceEquals(state.FingerprintTools, registry))
+        if (ReferenceEquals(state.FingerprintTools, registry) && ReferenceEquals(state.FingerprintPrompt, instance.Prompt))
         {
             return;
         }
 
         state.FingerprintTools = registry;
+        state.FingerprintPrompt = instance.Prompt;
         var fingerprint = PromptFingerprint.Compute(instance.Prompt.StablePrefix, registry.Definitions);
         if (string.Equals(state.Fingerprint, fingerprint, StringComparison.Ordinal))
         {

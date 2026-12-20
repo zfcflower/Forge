@@ -155,11 +155,11 @@ public sealed class SubAgentRosterTests : IDisposable
         await reopened.LoadHistoryAsync(CancellationToken.None);
         Pump();
 
-        // Inside the window the row is a live tab again, not a line in the history menu: named by the id its parent can
-        // hand the next task to, titled by what the store remembered, and still reusable.
+        // Inside the window the row is a live tab again, not a line in the history menu: named from its task and kind, and
+        // still reusable.
         var docked = Assert.Single(reopened.SubAgents);
         Assert.Empty(reopened.Finished);
-        Assert.Equal("Worker-1", docked.DisplayName);
+        Assert.Equal("Fix the badge · Worker", docked.DisplayName);
         Assert.Equal("test-model", docked.Model);
         Assert.Equal(startedAt.AddMinutes(1), docked.FinishedAt);
         Assert.False(docked.IsReadOnly);

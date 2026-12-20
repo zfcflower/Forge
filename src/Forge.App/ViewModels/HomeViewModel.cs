@@ -4,8 +4,8 @@ using ICommand = System.Windows.Input.ICommand;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The home page: what the main group shows while it has no tab. "Add project" is always offered; the three project cards
-/// follow the current project - the repository of the session that was active last, or of the project row clicked last
+/// The home page: what the main group shows while it has no tab. "Add project" is always offered; the project cards follow
+/// the current project - the repository of the session that was active last, or of the project row clicked last
 /// (<see cref="Follow"/>) - and the spec card only while that project has no spec. The project and its spec count are read
 /// again whenever the page comes on screen (<see cref="SetShown"/>), so a spec written in the meantime takes its card away.
 /// </summary>
@@ -23,7 +23,6 @@ internal sealed class HomeViewModel : ObservableObject
         ICommand addProject,
         Func<ProjectInfo, CancellationToken, Task> newWorkspace,
         Func<ProjectInfo, CancellationToken, Task> startSpec,
-        Func<ProjectInfo, CancellationToken, Task> startTests,
         Func<CancellationToken, Task<IReadOnlyList<ProjectInfo>>> listProjects,
         Func<string, CancellationToken, Task<bool>> hasSpec,
         Action<Exception> onError)
@@ -33,7 +32,6 @@ internal sealed class HomeViewModel : ObservableObject
         AddProjectCommand = addProject;
         NewWorkspaceCommand = ProjectCommand(newWorkspace, onError);
         SpecCommand = ProjectCommand(startSpec, onError);
-        TestsCommand = ProjectCommand(startTests, onError);
     }
 
     public ICommand AddProjectCommand { get; }
@@ -42,8 +40,6 @@ internal sealed class HomeViewModel : ObservableObject
 
     public ICommand SpecCommand { get; }
 
-    public ICommand TestsCommand { get; }
-
     public bool HasProject => project is not null;
 
     public string ProjectName => project?.Name ?? string.Empty;
@@ -51,7 +47,7 @@ internal sealed class HomeViewModel : ObservableObject
     public bool ShowSpec => showSpec;
 
     /// <summary>How many cards are on show: one row of them, so the view lays out this many columns.</summary>
-    public int CardCount => project is null ? 1 : showSpec ? 4 : 3;
+    public int CardCount => project is null ? 1 : showSpec ? 3 : 2;
 
     /// <summary>The project the cards act on changed (a session became active, a project row was clicked).</summary>
     public void Follow(string projectIdValue)

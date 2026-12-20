@@ -44,7 +44,8 @@ public sealed class ZLoggerAotGuardTests
                 global using global::System.Threading.Tasks;
                 """,
                 parseOptions,
-                "GlobalUsings.g.cs"),
+                "GlobalUsings.g.cs",
+                cancellationToken: TestContext.Current.CancellationToken),
         };
         var filesWithZLog = new List<(string RelativePath, SyntaxTree Tree)>();
 
@@ -58,7 +59,7 @@ public sealed class ZLoggerAotGuardTests
             }
 
             var text = File.ReadAllText(path, Encoding.UTF8);
-            var tree = CSharpSyntaxTree.ParseText(text, parseOptions, path);
+            var tree = CSharpSyntaxTree.ParseText(text, parseOptions, path, cancellationToken: TestContext.Current.CancellationToken);
             trees.Add(tree);
             if (text.Contains("ZLog", StringComparison.Ordinal))
             {
@@ -87,7 +88,7 @@ public sealed class ZLoggerAotGuardTests
         foreach (var (relative, tree) in filesWithZLog)
         {
             var model = compilation.GetSemanticModel(tree);
-            var root = tree.GetRoot();
+            var root = tree.GetRoot(TestContext.Current.CancellationToken);
             foreach (var invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
                 var methodName = invocation.Expression switch
@@ -104,7 +105,7 @@ public sealed class ZLoggerAotGuardTests
 
                 foreach (var interpolation in invocation.ArgumentList.DescendantNodes().OfType<InterpolationSyntax>())
                 {
-                    var type = UnwrapNullable(model.GetTypeInfo(interpolation.Expression).Type);
+                    var type = UnwrapNullable(model.GetTypeInfo(interpolation.Expression, TestContext.Current.CancellationToken).Type);
                     if (type?.TypeKind == TypeKind.Enum)
                     {
                         var line = interpolation.GetLocation().GetLineSpan().StartLinePosition.Line + 1;

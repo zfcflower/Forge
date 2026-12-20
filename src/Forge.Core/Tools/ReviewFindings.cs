@@ -95,9 +95,23 @@ public interface IReviewFindings
 /// One reviewer finding to store, shaped for the store rather than for the parser: what the review panel shows as a comment
 /// written by the reviewer (<c>author=reviewer</c>) and what <see cref="IReviewFindings"/> reads back for the gate. The app
 /// writer decides whether the finding has a valid location in the worktree (a line finding with an anchor) or becomes a
-/// review-level comment (no path, no line); either way it is stored and gates its step.
+/// review-level comment (no path, no line). A step-bound finding can gate its step; a branch-level finding is stored as a
+/// note for the panel and gates no step.
 /// </summary>
 public sealed record NewReviewFinding(
+    string? Path,
+    int? StartLine,
+    int? EndLine,
+    ReviewFindingSeverity Severity,
+    string Body);
+
+/// <summary>
+/// One finding as the store kept it: the review comment id the caller answers with <c>review_comment_resolve</c>, and the
+/// location and severity actually stored (a finding whose worktree location could not be confirmed comes back without a
+/// path/line as a review-level comment).
+/// </summary>
+public sealed record RecordedReviewFinding(
+    long Id,
     string? Path,
     int? StartLine,
     int? EndLine,
@@ -113,12 +127,22 @@ public sealed record NewReviewFinding(
 /// </summary>
 public interface IReviewFindingWriter
 {
-    /// <summary>Stores one review's findings under the step it was asked about; an empty list stores nothing.</summary>
+    /// <summary>
+    /// Stores one review's findings under the step it was asked about (or as branch-level notes when
+    /// <paramref name="stepId"/> is null) in <paramref name="workedDirectory"/>; an empty list stores nothing. Returns
+    /// the stored findings in input order.
+    /// </summary>
     /// <param name="sessionId">The session whose review reported them.</param>
-    /// <param name="stepId">The checklist step the review covered.</param>
+    /// <param name="stepId">The checklist step the review covered, or null for a branch review.</param>
+    /// <param name="workedDirectory">The worktree the review read, which is the workspace the findings belong to.</param>
     /// <param name="findings">The findings, in the order the reviewer wrote them.</param>
     /// <param name="ct">Cancels the write.</param>
-    Task RecordAsync(string sessionId, string stepId, IReadOnlyList<NewReviewFinding> findings, CancellationToken ct);
+    Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
+        string sessionId,
+        string? stepId,
+        string workedDirectory,
+        IReadOnlyList<NewReviewFinding> findings,
+        CancellationToken ct);
 }
 
 /// <summary>

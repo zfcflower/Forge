@@ -13,13 +13,17 @@ public enum ReviewVerdict
 }
 
 /// <summary>
-/// The text half of a review report: the verdict head line, the next-step instruction the caller must follow, and the clamp of
-/// the reviewer's raw text. The verdict itself comes from <see cref="ReviewReportParser"/>.
+/// The text half of a review report: the verdict head line, the next-step instruction the caller must follow, concrete
+/// finding lines carrying the review-comment ids the caller resolves, and the clamp of the reviewer's raw text. The verdict
+/// itself comes from <see cref="ReviewReportParser"/>.
 /// </summary>
 public static class ReviewReportText
 {
-    /// <summary>Cap on the reviewer's text in the tool result; past this it did not follow its format.</summary>
+    /// <summary>Cap on the reviewer's text in an unstructured report; past this it did not follow its format.</summary>
     public const int MaxReviewChars = 8_000;
+
+    /// <summary>How many open findings an approval-blocked report lists before counting the rest.</summary>
+    private const int MaxListedOpenFindings = 5;
 
     /// <summary>First line of the tool result: "verdict: approve" / "verdict: request changes" / "verdict: unstructured".</summary>
     public static string VerdictLine(ReviewVerdict verdict) => verdict switch
@@ -38,48 +42,143 @@ public static class ReviewReportText
     /// step is NOT settled: the verdict is approval, but the verdict was not recorded until the findings are closed and the
     /// step is reviewed again.
     /// </param>
-    public static string NextStep(ReviewVerdict verdict, ReviewFixPolicy? policy = null, int round = 0, int blockedByOpenFindings = 0)
+    /// <param name="openFindingsError">Why the open findings of the approving report could not be read, when that read failed.</param>
+    /// <param name="stepReview">True for a step review, false for a branch review.</param>
+    public static string NextStep(
+        ReviewVerdict verdict,
+        ReviewFixPolicy? policy,
+        int round,
+        int blockedByOpenFindings,
+        string? openFindingsError,
+        bool stepReview)
     {
         if (verdict == ReviewVerdict.Approve)
         {
+            if (!string.IsNullOrWhiteSpace(openFindingsError))
+            {
+                return "Review verdict: approve, but the " + (stepReview ? "step" : "branch")
+                    + " is NOT settled: its open review findings could not be read (" + openFindingsError.Trim()
+                    + "). Repair the review store (reviews.db), then request this " + (stepReview ? "step" : "branch")
+                    + "'s review again with spawn_agent (kind \"Reviewer\" and the same review request)."
+                    + (stepReview ? " Do not mark the step done while its open findings are unknown." : string.Empty);
+            }
+
             if (blockedByOpenFindings > 0)
             {
                 var count = blockedByOpenFindings.ToString(CultureInfo.InvariantCulture);
                 return "Review verdict: approve, but the step is NOT settled: " + count
                     + (blockedByOpenFindings == 1 ? " earlier finding on this step is" : " earlier findings on this step are")
-                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (verdict \"apply\"), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any blocking or major finding is open.";
+                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments; verdict \"apply\"), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any blocking or major finding is open.";
             }
 
-            return "Nothing blocking was found. State in the step's verification (or in your reply) what was reviewed and that the review approved.";
+            return stepReview
+                ? "Nothing blocking was found. State in the step's verification (or in your reply) what was reviewed and that the review approved."
+                : "Nothing blocking was found. State in your reply what was reviewed and that the review approved.";
         }
 
         if (verdict == ReviewVerdict.RequestChanges && policy is { } fix)
         {
             if (!fix.AutoFix)
             {
-                return "Do not fix these findings on your own. Report them to the user, with the verdict, and wait for their decision; do not start another review until they ask for it. Do not report the step as done.";
+                return "Do not fix these findings on your own. Report them to the user, with the verdict, and wait for their decision; do not start another review until they ask for it."
+                    + (stepReview ? " Do not report the step as done." : string.Empty);
             }
 
             if (round > 0 && round >= Math.Max(1, fix.MaxRounds))
             {
-                return $"This was review round {round}, the limit of {Math.Max(1, fix.MaxRounds)} automatic rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user how to proceed. Do not report the step as done.";
+                return $"This was review round {round}, the limit of {Math.Max(1, fix.MaxRounds)} automatic rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user how to proceed."
+                    + (stepReview ? " Do not report the step as done." : string.Empty);
             }
 
-            if (verdict == ReviewVerdict.RequestChanges)
-            {
-                return "Fix all blocking and major findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve, then review the change set again with spawn_agent (kind Reviewer and the same review request)"
-                    + (round > 0 ? $" (round {round} of {Math.Max(1, fix.MaxRounds)} used)" : string.Empty)
-                    + ". Do not report the step as done while any blocking or major finding stands.";
-            }
+            return (stepReview
+                    ? "Fix all blocking and major findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request)"
+                    : "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request)")
+                + (round > 0 ? $" (round {round} of {Math.Max(1, fix.MaxRounds)} used)" : string.Empty)
+                + (stepReview
+                    ? ". Do not report the step as done while any blocking or major finding stands."
+                    : ". Branch-review findings are recorded as notes and do not gate a step.");
         }
 
         return verdict switch
         {
-            ReviewVerdict.RequestChanges =>
-                "Fix the blocking and major findings in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve, then review the change set again with spawn_agent (kind Reviewer and the same review request). Do not report the step as done while any blocking or major finding stands.",
+            ReviewVerdict.RequestChanges => stepReview
+                ? "Fix the blocking and major findings in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request). Do not report the step as done while any blocking or major finding stands."
+                : "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request). Branch-review findings are recorded as notes and do not gate a step.",
             _ =>
                 "The reviewer returned no valid report block, so this review has no verdict and is not an approval: ask for another review of the same change set before relying on it.",
         };
+    }
+
+    /// <summary>One finding line for the caller's report, carrying the review-comment id when the store kept one.</summary>
+    public static string FindingLine(
+        long? commentId,
+        string? path,
+        int? startLine,
+        int? endLine,
+        ReviewFindingSeverity severity,
+        string body)
+    {
+        var id = commentId is { } value
+            ? "[#" + value.ToString(CultureInfo.InvariantCulture) + "] "
+            : "(not recorded) ";
+        var weight = severity switch
+        {
+            ReviewFindingSeverity.Blocking => "blocking",
+            ReviewFindingSeverity.Major => "major",
+            ReviewFindingSeverity.Minor => "minor",
+            _ => "note",
+        };
+        return "- " + id + weight + " " + Location(path, startLine, endLine) + " — " + body.ReplaceLineEndings(" ");
+    }
+
+    /// <summary>One line naming an open finding that still holds the step back: review comment id and location.</summary>
+    public static string OpenFindingLine(BlockingReviewFinding finding)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+        return "- [#" + finding.Id.ToString(CultureInfo.InvariantCulture) + "] "
+            + Location(finding.Path, finding.StartLine, finding.EndLine);
+    }
+
+    /// <summary>The open findings an approving report still has to see closed, capped and honest about the rest.</summary>
+    public static string OpenFindingsBlock(IReadOnlyList<BlockingReviewFinding> open)
+    {
+        ArgumentNullException.ThrowIfNull(open);
+        var builder = new StringBuilder(96 + Math.Min(open.Count, MaxListedOpenFindings) * 40);
+        builder.Append("Open findings still to resolve:");
+        var listed = Math.Min(open.Count, MaxListedOpenFindings);
+        for (var index = 0; index < listed; index++)
+        {
+            builder.Append('\n').Append(OpenFindingLine(open[index]));
+        }
+
+        if (open.Count > listed)
+        {
+            builder.Append("\n... and ")
+                .Append((open.Count - listed).ToString(CultureInfo.InvariantCulture))
+                .Append(" more in review_comments");
+        }
+
+        return builder.ToString();
+    }
+
+    private static string Location(string? path, int? startLine, int? endLine)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return "review-level";
+        }
+
+        var text = path.Trim();
+        if (startLine is { } start)
+        {
+            text += ":" + start.ToString(CultureInfo.InvariantCulture);
+            if (endLine is { } end && end != start)
+            {
+                text += "-" + end.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        return text;
     }
 
     /// <summary>The reviewer's text, capped at <see cref="MaxReviewChars"/> on a line boundary, with a note when it was cut.</summary>

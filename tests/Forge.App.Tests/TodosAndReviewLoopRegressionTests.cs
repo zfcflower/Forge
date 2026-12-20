@@ -251,8 +251,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var reviews = new ReviewStore(dir);
-        await using var sessions = new SqliteSessionStore(Path.Combine(dir, "sessions"));
-        var seam = new ReviewFindingSeam(reviews, sessions);
+        var seam = new ReviewFindingSeam(reviews);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new ReviewRunner(
@@ -264,7 +263,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var run = await runner.RunAsync(
             new ReviewRunRequest
             {
-                Brief = new ReviewBrief("Review branch changes", null, null, null, null),
+                Brief = new ReviewBrief("Review branch changes", null, null, null, null, null),
                 ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session },
                 Step = null,
                 BindToTree = false,
@@ -289,6 +288,62 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Equal("Adds unified review routing.", guide!.Guide.Summary);
         Assert.Equal("deadbeef1234", guide.HeadCommit);
         Assert.Equal("src/App.cs", Assert.Single(guide.Guide.ReadingOrder).Path);
+    }
+
+    [Fact]
+    public async Task Branch_review_records_findings_as_panel_notes_and_does_not_word_the_report_as_a_step()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(Path.Combine(dir, "src"));
+        await File.WriteAllTextAsync(Path.Combine(dir, "src", "App.cs"), "class App {}", ct);
+        var reviews = new ReviewStore(dir);
+        var seam = new ReviewFindingSeam(reviews);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var runner = new ReviewRunner(
+            scheduler,
+            new FixedChangeSets("deadbeef1234", "src/App.cs"),
+            todos: null,
+            findingWriter: seam,
+            guideWriter: seam);
+
+        var run = await runner.RunAsync(
+            new ReviewRunRequest
+            {
+                Brief = new ReviewBrief("Review branch changes"),
+                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = dir, SessionId = Session },
+                Step = null,
+                BindToTree = false,
+                Context = new ToolContext(Session, dir),
+                ParentAgentId = "main",
+                Sink = NoOpAgentEventSink.Instance,
+            },
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Started, run.Status);
+        reply.SetResult(
+            """
+            ```json
+            {"verdict":"request_changes","summary":"Branch has a defect.","findings":[{"severity":"major","path":"src/App.cs","startLine":1,"body":"Fix the branch defect."}]}
+            ```
+            """);
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        var comment = Assert.Single(await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = dir, SessionId = Session, Limit = 100 },
+            ct));
+        Assert.Null(comment.StepId);
+        Assert.Equal(ReviewSeverity.Note, comment.Severity);
+        Assert.Equal(ReviewAuthor.Reviewer, comment.Author);
+        Assert.Contains($"findings:\n- [#{comment.Id}] note src/App.cs:1 — Fix the branch defect.", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("Branch-review findings are recorded as notes and do not gate a step.", delivery.Report, StringComparison.Ordinal);
+        Assert.DoesNotContain("Do not report the step", delivery.Report, StringComparison.Ordinal);
     }
 
     // M1 regression — ChangesViewModel subscribes to ReviewStore.Changed, loads guide on session attach, and clears on switch.

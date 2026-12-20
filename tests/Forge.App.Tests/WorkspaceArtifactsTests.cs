@@ -170,6 +170,24 @@ public sealed class WorkspaceArtifactsTests : IDisposable
     }
 
     [Fact]
+    public void The_read_only_profile_uses_the_compact_system_and_skips_artifacts_but_keeps_agent_layers()
+    {
+        var prefix = new PromptComposer()
+            .Compose(new PromptInput(
+                new PromptLayers(BuiltInPrompts.System, "global text", "project text"),
+                BuiltInAgents.Scout.Prompt,
+                PromptProfiles.Of(BuiltInAgents.Scout)))
+            .StablePrefix;
+
+        Assert.Contains(BuiltInPrompts.ReadOnlySystem, prefix, StringComparison.Ordinal);
+        Assert.DoesNotContain(BuiltInPrompts.System, prefix, StringComparison.Ordinal);
+        Assert.DoesNotContain(PromptComposer.ArtifactsHeading, prefix, StringComparison.Ordinal);
+        Assert.Contains("global text", prefix, StringComparison.Ordinal);
+        Assert.Contains("project text", prefix, StringComparison.Ordinal);
+        Assert.Contains(BuiltInAgents.Scout.Prompt, prefix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_artifacts_section_does_not_restate_the_ground_rules()
     {
         // The section exists to say where output goes; the rules it must not repeat live in BuiltInPrompts.System and would

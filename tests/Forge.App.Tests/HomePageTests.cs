@@ -18,8 +18,8 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The home page: the main group shows it exactly while it has no tab, and its cards follow the current project - "add
-/// project" always, the three project cards only for a repository project, the spec card only while that project has no
-/// spec. A card under the pointer changes its own fill only.
+/// project" always, the spec and new-workspace cards only for a repository project, the spec card only while that project
+/// has no spec. A card under the pointer changes its own fill only.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class HomePageTests
@@ -58,17 +58,17 @@ public sealed class HomePageTests
         // No session has been active yet: only "add project".
         Assert.Equal(["home-add-project"], VisibleCards(chrome));
 
-        // A repository project without a spec: all four.
+        // A repository project without a spec: all three.
         home.Follow(Repository.Id);
         await home.ReadAsync();
         SharedUi.Settle(window);
-        Assert.Equal(["home-add-project", "home-spec", "home-new-workspace", "home-tests"], VisibleCards(chrome));
+        Assert.Equal(["home-add-project", "home-spec", "home-new-workspace"], VisibleCards(chrome));
 
         // A spec was written meanwhile: the next read takes the spec card away.
         hasSpec = true;
         await home.ReadAsync();
         SharedUi.Settle(window);
-        Assert.Equal(["home-add-project", "home-new-workspace", "home-tests"], VisibleCards(chrome));
+        Assert.Equal(["home-add-project", "home-new-workspace"], VisibleCards(chrome));
 
         // A general chat's project is not a project the cards can act on.
         home.Follow(General.Id);
@@ -199,7 +199,6 @@ public sealed class HomePageTests
     private static HomeViewModel NewHome(Func<bool> hasSpec) =>
         new(
             new RelayCommand(static () => { }),
-            static (_, _) => Task.CompletedTask,
             static (_, _) => Task.CompletedTask,
             static (_, _) => Task.CompletedTask,
             static _ => Task.FromResult<IReadOnlyList<ProjectInfo>>([Repository, General]),

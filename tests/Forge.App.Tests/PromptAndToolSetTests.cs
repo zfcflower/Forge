@@ -68,6 +68,27 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain("read/ls/find/grep", BuiltInPrompts.System, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void The_reviewer_holds_shell_for_evidence_but_stays_a_read_only_profile()
+    {
+        Assert.False(BuiltInAgents.Reviewer.Permissions!.IsDenied("shell"));
+        Assert.False(BuiltInAgents.Reviewer.Permissions.IsDenied("git_log"));
+        Assert.False(BuiltInAgents.Reviewer.Permissions.IsDenied("git_status"));
+        Assert.Equal(PromptProfile.ReadOnly, PromptProfiles.Of(BuiltInAgents.Reviewer));
+    }
+
+    [Fact]
+    public void The_reviewer_prompt_names_the_verification_modes_and_layer_projects()
+    {
+        Assert.Contains("Hybrid mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("Formal+E2E mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("UnitTests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("FormalTests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("E2ETests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("tests/Forge.Verification.UnitTests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("tests/Forge.Verification.E2ETests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("Scout")]
     [InlineData("Plan")]
@@ -212,6 +233,63 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledRoot.Prompt.StablePrefix, StringComparison.Ordinal);
         _ = ct;
     }
+
+    [Fact]
+    public async Task A_changing_stable_context_recomposes_the_prefix_only_after_it_changes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var suffix = "contract-v1";
+        var provider = new CapturingProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            StableContext = _ => suffix,
+        });
+        var root = host.CreateRoot("session-stable-context", Directory.GetCurrentDirectory());
+
+        await foreach (var _ in host.RunAsync(root, "first", ct))
+        {
+        }
+
+        suffix = "contract-v2";
+        await foreach (var _ in host.RunAsync(root, "second", ct))
+        {
+        }
+
+        Assert.Equal(2, provider.Requests.Count);
+        Assert.Contains("contract-v1", provider.Requests[0].SystemPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("contract-v2", provider.Requests[0].SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("contract-v2", provider.Requests[1].SystemPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("contract-v1", provider.Requests[1].SystemPrompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_spawned_read_only_child_uses_the_compact_system_and_skips_artifacts_while_keeping_agents_layers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new CapturingProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new SetTitleTool((_, _, _) => ValueTask.FromResult<string?>(null))],
+            Agents = BuiltInAgents.All,
+            Layers = new PromptLayers(BuiltInPrompts.System, "global conventions", "project conventions"),
+        });
+        var root = host.CreateRoot("session-readonly-child", Directory.GetCurrentDirectory());
+
+        var outcome = await host.SpawnChildAsync(root, "Scout", "Inspect the prompt", new CapturingSink(), ct);
+
+        Assert.False(outcome.IsError, outcome.Text);
+        var request = Assert.Single(provider.Requests);
+        Assert.Contains(BuiltInPrompts.ReadOnlySystem, request.SystemPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(PromptComposer.ArtifactsHeading, request.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("global conventions", request.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("project conventions", request.SystemPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(request.Tools, static tool => tool.Name == "set_title");
+    }
+
     [Fact]
     public void Scout_prompt_never_names_absent_spec_tools_and_todo_never_invites_bypassing_plan_approval()
     {

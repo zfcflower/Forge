@@ -199,8 +199,7 @@ public sealed record AgentBackgroundJobFinished(string AgentId, string JobId, st
 /// <c>provider/model:step</c> reference a round's model line and its round-end row show, so a live round and a replayed one
 /// (whose step comes from <c>turn_metrics</c>) read the same.</param>
 /// <param name="FirstTurn">True when the child's session holds no message yet at the moment the run starts (the store's
-/// <c>LastSeqAsync == 0</c>) - the one run in which the child may name itself, like the root's first turn. False for a
-/// reused or resumed child, and for a user-driven session (its own tab decides whether that row may be named).</param>
+/// <c>LastSeqAsync == 0</c>). Children never own a naming window; model-provided names come from the task at creation.</param>
 public sealed record AgentSubAgentStarted(
     string AgentId,
     string ChildId,

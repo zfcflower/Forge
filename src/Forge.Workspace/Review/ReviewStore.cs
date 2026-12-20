@@ -1019,19 +1019,19 @@ public sealed partial class ReviewStore : IDisposable
     /// <summary>
     /// Stores a reviewer's findings as review comments of their own — the same rows as the user's comments, authored by the
     /// reviewer and already sent (a reviewer writes no drafts) — in one transaction, and returns the inserted rows in the
-    /// order given. A finding that names its own step keeps it, otherwise the batch's step is stored. An empty batch writes
-    /// nothing and announces nothing.
+    /// order given. A finding that names its own step keeps it, otherwise the batch's step is stored. A finding with no step
+    /// (a branch review) is branch-level and, like every branch-level comment, stored as a <see cref="ReviewSeverity.Note"/>.
+    /// An empty batch writes nothing and announces nothing.
     /// </summary>
     public async Task<IReadOnlyList<ReviewComment>> AddFindingsAsync(
         string workspacePath,
         string sessionId,
-        string stepId,
+        string? stepId,
         IReadOnlyList<NewReviewFinding> findings,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
         ArgumentNullException.ThrowIfNull(findings);
         if (findings.Count == 0)
         {
@@ -1098,8 +1098,9 @@ public sealed partial class ReviewStore : IDisposable
             anchor.Value = reviewLevel || finding.Anchor is null
                 ? DBNull.Value
                 : JsonSerializer.Serialize(finding.Anchor, WorkspaceJsonContext.Default.DiffAnchor);
-            severity.Value = (int)finding.Severity;
-            step.Value = finding.StepId is { } own ? own : stepId;
+            var findingStep = string.IsNullOrWhiteSpace(finding.StepId) ? stepId : finding.StepId;
+            severity.Value = (int)(string.IsNullOrWhiteSpace(findingStep) ? ReviewSeverity.Note : finding.Severity);
+            step.Value = string.IsNullOrWhiteSpace(findingStep) ? DBNull.Value : findingStep;
             kind.Value = (int)finding.Kind;
             ids.Add(Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture));
         }

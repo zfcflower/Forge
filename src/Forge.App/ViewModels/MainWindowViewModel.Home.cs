@@ -9,12 +9,11 @@ namespace Forge.App.ViewModels;
 
 /// <summary>
 /// The home page's wiring: what the main group shows while it has no tab (<see cref="HomeViewModel"/>), the project it
-/// follows, and the two flow cards, which open a new root session and start its workflow at once.
+/// follows, and the flow card, which opens a new root session and starts its workflow at once.
 /// </summary>
 internal sealed partial class MainWindowViewModel
 {
     private const string SpecWorkflow = "brainstorming";
-    private const string TestsWorkflow = "hardening-tests";
 
     public HomeViewModel Home { get; }
 
@@ -23,7 +22,6 @@ internal sealed partial class MainWindowViewModel
             AddProjectCommand,
             (project, ct) => Projects.NewWorkspaceAsync(project, ct),
             (project, ct) => StartHomeFlowAsync(project, SpecWorkflow, HomeStrings.HomeSpecPrompt, ct),
-            (project, ct) => StartHomeFlowAsync(project, TestsWorkflow, HomeStrings.HomeTestsPrompt, ct),
             ct => composition.Projects.ListAsync(ct),
             async (root, ct) => (await new SpecGraph(root).ListAllAsync(ct).ConfigureAwait(false)).Count > 0,
             OnCommandFailed);

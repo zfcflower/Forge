@@ -14,7 +14,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
     "Answer a sent local review comment of this session: `apply` resolves after fixing code; `push_back` (requires `note`) marks `disputed` and stays open while user decides (cannot be re-answered; dismissed if accepted, reopened if rejected); `clarify` (requires `note`) marks awaiting answer (can be re-answered later). " +
     "Refuses drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` is refused. Later answers replace earlier ones.",
     """
-    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of fix, disagreement reason, or question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
+    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id: the number in `[#N]` from the review report, or an id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of fix, disagreement reason, or question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
@@ -56,7 +56,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         var idText = id.ToString(CultureInfo.InvariantCulture);
         if (comment is null || !string.Equals(comment.SessionId, context.SessionId, StringComparison.Ordinal))
         {
-            return new ToolResult($"There is no local review comment {idText}. Copy the id from review_comments.", IsError: true);
+            return new ToolResult($"There is no local review comment {idText}. Use the number in [#N] from the review report or copy the id from review_comments.", IsError: true);
         }
 
         if (!WorkspacePaths.Equals(comment.WorkspacePath, context.WorkingDirectory))
@@ -174,7 +174,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
             || !value.TryGetInt64(out var id)
             || id <= 0)
         {
-            throw new ArgumentException("'commentId' must be a positive integer (the id from review_comments).");
+            throw new ArgumentException("'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).");
         }
 
         return id;

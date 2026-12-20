@@ -103,6 +103,29 @@ public sealed class ReviewFindingsParseTests
     }
 
     [Fact]
+    public void The_verdict_must_agree_with_the_finding_severities()
+    {
+        Assert.False(ReviewReportParser.TryParse(
+            "```json\n{\"verdict\":\"approve\",\"findings\":[{\"severity\":\"major\",\"body\":\"still wrong\"}]}\n```",
+            out _, out var approveMajor));
+        Assert.Contains("approving report may carry only minor or note findings", approveMajor);
+
+        Assert.False(ReviewReportParser.TryParse(
+            "```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"minor\",\"body\":\"a nit\"}]}\n```",
+            out _, out var changesMinor));
+        Assert.Contains("without any blocking or major finding", changesMinor);
+
+        const string ApproveMinor = """
+            ```json
+            {"verdict":"approve","summary":"A nit only.","findings":[{"severity":"minor","body":"could be shorter"},{"severity":"note","body":"observation"}]}
+            ```
+            """;
+        Assert.True(ReviewReportParser.TryParse(ApproveMinor, out var minorReport, out var error), error);
+        Assert.Equal(ReviewVerdict.Approve, minorReport.Verdict);
+        Assert.Equal(2, minorReport.Findings.Count);
+    }
+
+    [Fact]
     public void One_malformed_finding_fails_the_whole_block()
     {
         Assert.False(ReviewReportParser.TryParse("""

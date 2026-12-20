@@ -125,6 +125,10 @@ public sealed class ShellPolicyTests : IDisposable
     [Theory]
     [InlineData("sed -i s/a/b/ file.txt")]
     [InlineData("echo hi | tee out.txt")]
+    [InlineData("cp -r src build")]
+    [InlineData("mv a.txt b.txt dir")]
+    [InlineData("rm -rf build")]
+    [InlineData("Remove-Item x -Recurse")]
     [InlineData("git commit -m x")]
     [InlineData("gh pr merge 12")]
     [InlineData("gh api repos/o/r/pulls/1/merge -X PUT")]
@@ -175,6 +179,21 @@ public sealed class ShellPolicyTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
+    }
+
+    [Fact]
+    public async Task A_read_only_agent_can_run_checks_with_shell_but_cannot_use_file_operations()
+    {
+        string[] reviewerTools = ["read", "grep", "find", "ls", "repo_map", "git_diff", "shell"];
+        var (check, checkRunner) = await RunAsync("dotnet test --no-build", reviewerTools);
+        Assert.False(check.IsError, check.Content);
+        Assert.Single(checkRunner.Requests);
+
+        var (delete, deleteRunner) = await RunAsync("rm -rf build", reviewerTools);
+        Assert.True(delete.IsError, delete.Content);
+        Assert.Empty(deleteRunner.Requests);
+        Assert.Contains("'rm'", delete.Content, StringComparison.Ordinal);
+        Assert.Contains("'delete'", delete.Content, StringComparison.Ordinal);
     }
 
     [Theory]

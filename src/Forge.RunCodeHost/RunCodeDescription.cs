@@ -188,15 +188,15 @@ public static class RunCodeDescription
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(execution);
-        var text = new StringBuilder(1280);
-        text.Append("Run a C# 15/.NET 11 top-level script (`await`/`var`/`return`; last expression is the result) in an isolated sandbox: no direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; supports LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri` and local types.\n")
-            .Append("Use for multi-call chains (loops, filtering, aggregates, edit-then-build) or for tools not offered directly (`spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `copy`/`move`/`delete`, `models`, MCP, plugins, review comments); direct tools (`read`, `write`, `edit`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `patch`, `git_diff`) can still be called inside a script for chains. Call `Tools.Names` first when unsure what this agent holds. Full API, landmines and recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
+        var text = new StringBuilder(1600);
+        text.Append("Run a C# 15/.NET 11 top-level script in an isolated sandbox (`await`/`var`/`return`; last expression is the result; no direct file/network/process/reflection/`Environment`/`Console`/`Thread`/unsafe/`#r`/`#load`; LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, local types).\n")
+            .Append("Use for multi-call chains or non-direct tools (e.g. `spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `copy`/`move`/`delete`, `models`, MCP, plugins, review comments); direct tools still work inside scripts for chains. Call `Tools.Names` first when unsure what this agent holds. Full API/landmines/recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
             .Append("Async API (must `await`; only `Tools.CallAsync` and `Tools.WhenAll` need `await`):\n")
             .Append("- `Tools.CallAsync(new <PascalCase>Request(...))`: built-in tools; request type = PascalCase(tool) + `Request`, constructor args = schema names in order (`ReadRequest(\"a.cs\", offset: 1, limit: 50)`; `copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`); callability is checked at call time (`Tools.Names` is authoritative).\n")
             .Append("- `Tools.CallAsync(\"name\", new { arg = 1 })`: dynamic/MCP/plugin calls (omit args for `{}`); argument names from `Tools.Describe(name)` — never assume a casing.\n")
-            .Append("- Both return `ValueTask<ToolResult>`; tool failures come back as a `ToolResult` with `IsSuccess == false` and `Error` set (only cancellation/budget throws): `(await Tools.CallAsync(...)).ValueOrThrow()`, or inspect `IsSuccess`/`Value`/`Error` (`Value ?? fallback`).\n")
-            .Append("- `await Tools.WhenAll(calls)`: parallel batch; starts every call, keeps input order, failed items stay their own `ToolResult`.\n")
-            .Append("\nSync helpers (no `await`, no `Async` suffix): `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)` (`ToolCallException` if unknown), `ParseJson<T>(s)`/`JsonElement ParseJson(s)`, `void Log(value)`/`Log(result)`, `Cancellation.ThrowIfCancellationRequested()`.\n")
+            .Append("- Both return `ValueTask<ToolResult>`; tool failures are `IsSuccess == false` with `Error` set (only cancellation/budget throws): `(await Tools.CallAsync(...)).ValueOrThrow()`, or inspect `IsSuccess`/`Value`/`Error`.\n")
+            .Append("- `await Tools.WhenAll(calls)`: parallel batch; keeps input order, failed items stay their own `ToolResult`.\n")
+            .Append("\nSync helpers (no `await`): `IReadOnlyList<string> Tools.Names`, `string Tools.Describe(name)` (`ToolCallException` if unknown), `ParseJson<T>(s)`/`JsonElement ParseJson(s)`, `void Log(value)`/`Log(result)`, `Cancellation.ThrowIfCancellationRequested()`.\n")
             .Append("\nLimits: timeout ")
             .Append(Seconds(options.DefaultTimeout))
             .Append("s default / ")

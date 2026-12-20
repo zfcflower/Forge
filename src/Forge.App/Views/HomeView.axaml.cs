@@ -6,7 +6,7 @@ namespace Forge.App.Views;
 /// <summary>The home page (<see cref="ViewModels.HomeViewModel"/>). Code-behind only paints the logo in the theme's tier.</summary>
 public partial class HomeView : UserControl
 {
-    /// <summary>A card's width at the full 1120 px row (four cards, three 12 px gaps).</summary>
+    /// <summary>A card's fixed width; the row is that width per card plus the 12 px gaps between them.</summary>
     private const double CardWidth = 271;
     private const double CardGap = 12;
 

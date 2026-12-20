@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Windows.Input;
 using Avalonia.Media;
 using Forge.Abstractions;
+using Forge.App.Agents;
 using Forge.App.Lifecycle;
 using Forge.App.Localization;
 using Forge.App.Services;
@@ -2200,15 +2201,16 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         List<TreeNodePlan>? plans = null;
         foreach (var child in children[parentSessionId])
         {
-            // A stored child's live id died with the process that issued it and can never be resumed, so the kind alone names
-            // it - the same word its tab shows (SubAgentViewModel.DisplayName). A name its own model wrote is the exception:
-            // the store kept it with its source, and it outlives the id that prompted it.
+            // A stored child's label is its historical model-written name when one exists, else the task/kind-derived name
+            // its live tab shows, and finally the kind alone when the task has nothing usable.
+            var title = child.TitleSource == SessionTitleSource.Agent
+                ? child.Title
+                : SessionTitles.NameFromTask(child.Task, child.AgentKind)
+                    ?? (string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind);
             (plans ??= []).Add(new TreeNodePlan(
                 TreeNodeKind.SubAgent,
                 "agent:" + child.Id,
-                child.TitleSource == SessionTitleSource.Agent
-                    ? child.Title
-                    : string.IsNullOrWhiteSpace(child.AgentKind) ? SessionStrings.SubagentTitle : child.AgentKind,
+                title,
                 string.Empty,
                 running.Contains(child.Id),
                 null,

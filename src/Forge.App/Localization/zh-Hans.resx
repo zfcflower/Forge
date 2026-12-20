@@ -2570,20 +2570,8 @@
   <data name="home.workspace.after" feature="home" xml:space="preserve">
     <value> 项目切出隔离的工作树和分支，更安全地开发一个功能。</value>
   </data>
-  <data name="home.tests.title" feature="home" xml:space="preserve">
-    <value>编写有效测试</value>
-  </data>
-  <data name="home.tests.before" feature="home" xml:space="preserve">
-    <value>找出 </value>
-  </data>
-  <data name="home.tests.after" feature="home" xml:space="preserve">
-    <value> 项目测试没守住的关键行为，逐条确认后补上能防回归的测试。</value>
-  </data>
   <data name="home.spec.prompt" feature="home" xml:space="preserve">
     <value>这个项目还没有规格。请先问清项目的目标、用户和关键需求，再据此起草项目的规格。</value>
-  </data>
-  <data name="home.tests.prompt" feature="home" xml:space="preserve">
-    <value>为这个项目编写有效测试：找出测试没守住的关键行为，逐条确认缺口，再补上能防回归的测试。</value>
   </data>
 
 

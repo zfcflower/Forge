@@ -7,9 +7,10 @@ namespace Forge.Core.Tools;
 /// Reads the one machine-readable report a reviewer ends with: the last <c>```json</c> block of its final text is the whole
 /// contract - it carries the verdict beside the findings and the guide
 /// (<c>{"verdict":"approve|request_changes","findings":[...],"summary":"...","readingOrder":[...]}</c>). The block is
-/// validated as a whole: a block that is missing, is not JSON, lacks a valid verdict or a findings array, requests changes with
-/// no finding, or holds any malformed finding or reading-order step fails everything - the review then has no verdict and is
-/// not an approval. Unknown properties are ignored. Never throws.
+/// validated as a whole: a block that is missing, is not JSON, lacks a valid verdict or a findings array, approves while
+/// carrying a blocking/major finding, requests changes without a blocking/major finding, or holds any malformed finding or
+/// reading-order step fails everything - the review then has no verdict and is not an approval. Unknown properties are
+/// ignored. Never throws.
 /// </summary>
 public static class ReviewReportParser
 {
@@ -156,6 +157,28 @@ public static class ReviewReportParser
             if (verdict == ReviewVerdict.RequestChanges && findings.Count == 0)
             {
                 error = "The reviewer's report requests changes without any finding; a request for changes names at least one finding.";
+                return false;
+            }
+
+            var hasBlockingOrMajor = false;
+            for (var findingIndex = 0; findingIndex < findings.Count; findingIndex++)
+            {
+                if (findings[findingIndex].Severity is ReviewFindingSeverity.Blocking or ReviewFindingSeverity.Major)
+                {
+                    hasBlockingOrMajor = true;
+                    break;
+                }
+            }
+
+            if (verdict == ReviewVerdict.Approve && hasBlockingOrMajor)
+            {
+                error = "The reviewer's report approves while carrying a blocking or major finding; an approving report may carry only minor or note findings.";
+                return false;
+            }
+
+            if (verdict == ReviewVerdict.RequestChanges && !hasBlockingOrMajor)
+            {
+                error = "The reviewer's report requests changes without any blocking or major finding; request changes names at least one blocking or major finding.";
                 return false;
             }
 

@@ -196,6 +196,42 @@ public sealed class ForgeLogTests
     }
 
     [Fact]
+    public void Deferred_start_creates_no_file_until_logging_is_used_and_then_writes_the_banner_first()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "forge-log-" + Guid.NewGuid().ToString("n"));
+        try
+        {
+            using (ForgeLogStart.StartDeferred("worker", directory))
+            {
+            }
+
+            var logs = Path.Combine(directory, "logs");
+            Assert.False(Directory.Exists(logs), "a worker that logged nothing must not create a log directory or file");
+
+            using (ForgeLogStart.StartDeferred("worker", directory))
+            {
+                ForgeLog.Error("worker.run", "the first line created the sink", new InvalidOperationException("boom"));
+            }
+
+            var file = Assert.Single(Directory.GetFiles(logs, "forge-worker-*.log"));
+            var lines = File.ReadAllLines(file);
+            var bannerIndex = Array.FindIndex(lines, static line => line.Contains("role=worker", StringComparison.Ordinal));
+            var errorIndex = Array.FindIndex(lines, static line => line.Contains("the first line created the sink", StringComparison.Ordinal));
+            Assert.Equal(0, bannerIndex);
+            Assert.True(errorIndex > bannerIndex, "the banner must precede the first log line");
+            Assert.Single(Array.FindAll(lines, static line => line.Contains("role=worker", StringComparison.Ordinal)));
+            Assert.Contains(lines, static line => line.Contains("InvalidOperationException: boom", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void Repeated_identical_lines_are_folded_and_counted_in_the_file()
     {
         var directory = Path.Combine(Path.GetTempPath(), "forge-log-" + Guid.NewGuid().ToString("n"));

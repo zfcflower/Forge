@@ -1,6 +1,7 @@
-using Forge.Abstractions.Logging;
+using System.Globalization;
 using System.Text;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.Core.Agents;
 
 namespace Forge.Core.Tools;
@@ -291,10 +292,11 @@ public sealed class ReviewRunner
         {
             builder.Append("\nStep #").Append(step.Id)
                 .Append(" cannot be marked done before that report is here: the completion gate reads the verdict from it.");
-            if (RecordsFindings)
-            {
-                builder.Append("\nIts findings land as review comments of this session (the review panel, review_comments), so each one can be resolved or pushed back like any other.");
-            }
+        }
+
+        if (RecordsFindings)
+        {
+            builder.Append("\nIts findings land as review comments of this session (the review panel, review_comments), so each one can be resolved or pushed back like any other.");
         }
 
         return builder.ToString();
@@ -507,6 +509,7 @@ public sealed class ReviewRunner
         return new ReviewBrief(
             WithCommitNote(intent ?? "Finish the checklist step: " + step.Title, step),
             step.Title,
+            step.Note,
             step.Summary,
             step.Verification,
             focus);
@@ -664,35 +667,44 @@ public sealed class ReviewRunner
 
             // The findings land before the verdict is recorded: a step marked done on this report has to see the findings the same
             // review left open, or the gate would pass it before the panel shows what the reviewer found. A step forgotten while
-            // the reviewer read records nothing, the same rule its verdict follows.
+            // the reviewer read records nothing, the same rule its verdict follows. Branch reviews store their findings as
+            // branch-level notes in the same panel.
+            var findings = FindingsRecord.None;
             string? findingsNote = null;
             string? guideNote = null;
             if (readable)
             {
                 guideNote = await RecordGuideAsync(context, step, changeSet, report.Guide).ConfigureAwait(false);
-                if (ownsStep && step is not null)
+                if (ownsStep)
                 {
-                    findingsNote = await RecordFindingsAsync(context, step, report).ConfigureAwait(false);
+                    findings = await RecordFindingsAsync(context, step, changeSet, report).ConfigureAwait(false);
+                    findingsNote = findings.Note;
+                }
+                else if (report.Findings.Count > 0)
+                {
+                    findingsNote = "Findings were not recorded: the step was no longer active when the review finished.";
                 }
             }
 
             // An approving verdict does not settle a step whose earlier blocking/major findings are still open: the approval is
             // not recorded (the step must be reviewed again after they close), the conclusion says so and the report tells the
-            // caller the step is not settled.
-            var openCount = 0;
+            // caller the step is not settled. A failed read of those findings is the same answer, not a pass.
+            IReadOnlyList<BlockingReviewFinding> open = [];
+            string? openFindingsError = null;
             if (readable && verdict == ReviewVerdict.Approve && ownsStep && step is not null && openFindings is { } openReader)
             {
                 try
                 {
-                    openCount = (await openReader.OpenBlockingAsync(context.SessionId, step.Id, CancellationToken.None).ConfigureAwait(false)).Count;
+                    open = await openReader.OpenBlockingAsync(context.SessionId, step.Id, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
                 {
+                    openFindingsError = exception.Message;
                     ForgeLog.Warn("review", $"could not read the open findings of step '{step.Id}' for the approval: {exception.Message}");
                 }
             }
 
-            var approveBlocked = readable && verdict == ReviewVerdict.Approve && openCount > 0;
+            var approveBlocked = readable && verdict == ReviewVerdict.Approve && (open.Count > 0 || openFindingsError is not null);
             var conclusion = !readable
                 ? ReviewConclusionOutcome.Unstructured
                 : approveBlocked
@@ -724,7 +736,7 @@ public sealed class ReviewRunner
                     verdict);
             }
 
-            var builder = new StringBuilder(384 + Math.Min(outcome.Text.Length, ReviewReportText.MaxReviewChars));
+            var builder = new StringBuilder(640);
             builder.Append(ReviewReportText.VerdictLine(verdict)).Append('\n');
             if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
             {
@@ -746,24 +758,95 @@ public sealed class ReviewRunner
             }
 
             var round = step is not null && ledger is not null ? ledger.Rounds(context.SessionId, step.Id) : 0;
-            builder.Append("\n\n").Append(ReviewReportText.NextStep(verdict, fixPolicy?.Invoke(), round, approveBlocked ? openCount : 0))
-                .Append(ResultSeparator)
-                .Append(ReviewReportText.Clamp(outcome.Text));
-            if (!readable)
+            builder.Append("\n\n").Append(ReviewReportText.NextStep(
+                verdict,
+                fixPolicy?.Invoke(),
+                round,
+                approveBlocked ? open.Count : 0,
+                openFindingsError,
+                step is not null));
+            if (approveBlocked && open.Count > 0)
             {
-                builder.Append('\n').Append(HarnessMarkers.Fact("report error: " + (reportError ?? "the reviewer returned no valid report block")));
+                builder.Append("\n\n").Append(ReviewReportText.OpenFindingsBlock(open));
             }
-            else
+
+            if (readable)
             {
+                var body = new StringBuilder(256);
+                if (!string.IsNullOrWhiteSpace(report.Guide.Summary))
+                {
+                    body.Append(report.Guide.Summary.Trim());
+                }
+
+                if (report.Findings.Count > 0)
+                {
+                    if (body.Length > 0)
+                    {
+                        body.Append("\n\n");
+                    }
+
+                    body.Append("findings:");
+                    if (findings.Recorded is { } recorded)
+                    {
+                        for (var index = 0; index < recorded.Count; index++)
+                        {
+                            var finding = recorded[index];
+                            body.Append('\n').Append(ReviewReportText.FindingLine(
+                                finding.Id,
+                                finding.Path,
+                                finding.StartLine,
+                                finding.EndLine,
+                                finding.Severity,
+                                finding.Body));
+                        }
+                    }
+                    else
+                    {
+                        for (var index = 0; index < report.Findings.Count; index++)
+                        {
+                            var finding = report.Findings[index];
+                            body.Append('\n').Append(ReviewReportText.FindingLine(
+                                null,
+                                finding.Path,
+                                finding.StartLine,
+                                finding.EndLine,
+                                finding.Severity,
+                                finding.Body));
+                        }
+                    }
+                }
+
                 if (findingsNote is { } note)
                 {
-                    builder.Append('\n').Append(note);
+                    if (body.Length > 0)
+                    {
+                        body.Append('\n');
+                    }
+
+                    body.Append(HarnessMarkers.Fact(note));
                 }
 
                 if (guideNote is { } guide)
                 {
-                    builder.Append('\n').Append(guide);
+                    if (body.Length > 0)
+                    {
+                        body.Append('\n');
+                    }
+
+                    body.Append(HarnessMarkers.Fact(guide));
                 }
+
+                if (body.Length > 0)
+                {
+                    builder.Append(ResultSeparator).Append(body);
+                }
+            }
+            else
+            {
+                builder.Append(ResultSeparator)
+                    .Append(HarnessMarkers.Fact("report error: " + (reportError ?? "the reviewer returned no valid report block")))
+                    .Append('\n')
+                    .Append(ReviewReportText.Clamp(outcome.Text));
             }
 
             return builder.ToString();
@@ -779,38 +862,57 @@ public sealed class ReviewRunner
     /// <summary>
     /// Stores the reviewer's structured findings, so they reach the review panel and the gate's open-findings condition. Best
     /// effort by contract: the verdict is what the caller waits for, so a failing store only adds one sentence to the report -
-    /// the review itself still arrives. Nothing is said when there is nothing to store (no writer, no step, the reviewer
-    /// reported no finding): that is the ordinary case, not a problem. Findings without a path or line are stored too: the app
-    /// writer records them as review-level comments so they still gate the step.
+    /// the review itself still arrives. Nothing is said when there is nothing to store (no writer, the reviewer reported no
+    /// finding): that is the ordinary case, not a problem. Findings without a path or line are stored too: the app writer
+    /// records them as review-level comments; branch reviews (<paramref name="step"/> null) store them as branch-level notes.
     /// <para>Not cancellable: the review is already over, and a turn that ends a moment later must not be the reason a finding
     /// never lands.</para>
     /// </summary>
-    /// <returns>The sentence the report ends with, or null when there is nothing to say.</returns>
-    private async ValueTask<string?> RecordFindingsAsync(ToolContext context, TodoItem step, ReviewReport report)
+    /// <returns>The stored findings with their review-comment ids, or the sentence saying why they are missing.</returns>
+    private async ValueTask<FindingsRecord> RecordFindingsAsync(
+        ToolContext context,
+        TodoItem? step,
+        ReviewChangeSet changeSet,
+        ReviewReport report)
     {
         if (findingWriter is null || report.Findings.Count == 0)
         {
-            return null;
+            return FindingsRecord.None;
         }
 
-        var recorded = new NewReviewFinding[report.Findings.Count];
+        var requested = new NewReviewFinding[report.Findings.Count];
         for (var index = 0; index < report.Findings.Count; index++)
         {
             var finding = report.Findings[index];
-            recorded[index] = new NewReviewFinding(finding.Path, finding.StartLine, finding.EndLine, finding.Severity, finding.Body);
+            requested[index] = new NewReviewFinding(finding.Path, finding.StartLine, finding.EndLine, finding.Severity, finding.Body);
         }
 
         try
         {
-            await findingWriter.RecordAsync(context.SessionId, step.Id, recorded, CancellationToken.None).ConfigureAwait(false);
-            return null;
+            var stored = await findingWriter
+                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, requested, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (stored.Count != requested.Length)
+            {
+                return new FindingsRecord(
+                    null,
+                    "Findings were not recorded: the store returned " + stored.Count.ToString(CultureInfo.InvariantCulture)
+                        + " comments for " + requested.Length.ToString(CultureInfo.InvariantCulture) + " findings.");
+            }
+
+            return new FindingsRecord(stored, null);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // Deliberately swallowed: the review is what the caller waits for, and the sentence below is what tells it that the
             // findings are missing from the panel.
-            return "Findings were not recorded: " + exception.Message;
+            return new FindingsRecord(null, "Findings were not recorded: " + exception.Message);
         }
+    }
+
+    private sealed record FindingsRecord(IReadOnlyList<RecordedReviewFinding>? Recorded, string? Note)
+    {
+        public static FindingsRecord None { get; } = new(null, null);
     }
 
     /// <summary>
