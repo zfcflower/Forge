@@ -1130,6 +1130,8 @@ internal static class SpecToolJson
         SpecIssueCode.ParentCycle => "parent-cycle",
         SpecIssueCode.MalformedRuleId => "malformed-rule-id",
         SpecIssueCode.DuplicateRuleId => "duplicate-rule-id",
+        SpecIssueCode.MissingRuleTag => "missing-rule-tag",
+        SpecIssueCode.InvalidRuleTag => "invalid-rule-tag",
         _ => "unknown",
     };
 

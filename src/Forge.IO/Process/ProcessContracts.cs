@@ -33,13 +33,17 @@ public sealed record ProcessRequest
 
     public int MaxStderrBytes { get; init; } = 512 * 1024;
 
-    /// <summary>Where a stream that outgrows the answer is written, one <c>stdout.log</c>/<c>stderr.log</c> per stream: the caps
-    /// above bound what the answer carries, this bound. The directory is only touched once a stream passes its
-    /// <see cref="MaxStdoutBytes"/>/<see cref="MaxStderrBytes"/> budget, so a command whose whole output fits the answer leaves no
-    /// file behind. Null keeps both streams in memory only, which is what a caller without a session folder gets.</summary>
-    public string? FullOutputDirectory { get; init; }
+    /// <summary>
+    /// Where stdout is written when it outgrows <see cref="MaxStdoutBytes"/>: the cap above bounds what the answer carries, this
+    /// path keeps the complete stream. The file is only created once the stream passes its capture budget, so a command whose
+    /// whole output fits the answer leaves no file behind. Null keeps stdout in memory only.
+    /// </summary>
+    public string? StdoutOutputPath { get; init; }
 
-    /// <summary>How much of each stream may reach <see cref="FullOutputDirectory"/>; past it the file stops and says it is
+    /// <summary>Where stderr is written when it outgrows <see cref="MaxStderrBytes"/>; see <see cref="StdoutOutputPath"/>.</summary>
+    public string? StderrOutputPath { get; init; }
+
+    /// <summary>How much of each stream may reach its full-output file; past it the file stops and says it is
     /// partial. The ceiling is disk, not conversation, so it is set far above the inline caps.</summary>
     public int FullOutputMaxBytes { get; init; } = DefaultFullOutputMaxBytes;
 

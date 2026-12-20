@@ -45,6 +45,7 @@ public sealed class GrepToolOutputTests : IDisposable
         var result = await RunAsync(("pattern", "needle"));
 
         Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
         Assert.Equal(["no matches", "scanned 3 file(s)"], Lines(result));
     }
 
@@ -137,6 +138,24 @@ public sealed class GrepToolOutputTests : IDisposable
     }
 
     [Fact]
+    public async Task The_loop_budget_bounds_a_grep_answer()
+    {
+        Make("a.txt", string.Concat(Enumerable.Repeat("needle\n", 300)));
+        var tool = new GrepTool(new ToolOptions { RipgrepPath = null });
+        var result = await tool.InvokeAsync(
+            new ToolCall("call", "grep", """{"pattern":"needle","limit":300}"""),
+            new ToolContext("session", workspace) { Budget = OutputBudget.Create(1_500, 100) },
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
+        Assert.True(OutputText.ByteCount(result.Content) <= 1_500, $"bytes {OutputText.ByteCount(result.Content)}");
+        Assert.True(OutputText.LineCount(result.Content) <= 100, $"lines {OutputText.LineCount(result.Content)}");
+        Assert.Contains("more line(s) left out", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("needle", result.Content[result.Content.IndexOf("more line", StringComparison.Ordinal)..]);
+    }
+
+    [Fact]
     public void The_schema_publishes_the_context_ceiling_it_enforces()
     {
         using var schema = JsonDocument.Parse(new GrepTool().Definition.InputSchemaJson);
@@ -197,14 +216,76 @@ public sealed class GrepToolOutputTests : IDisposable
         Make("a.txt", string.Join('\n', Enumerable.Range(1, 5).Select(index => $"hit {index} {new string('x', 300)}")) + "\n");
         Make("b.txt", "hit last\n");
 
-        var result = await RunAsync(("pattern", "hit"), ("totalChars", 1000));
+        var result = await RunAsync(("pattern", "hit"), ("totalBytes", 1000));
 
         var lines = Lines(result);
         Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= 1_000);
         Assert.Contains("b.txt:1:hit last", lines);
         Assert.StartsWith("a.txt:1:hit 1 ", lines[0], StringComparison.Ordinal);
         Assert.DoesNotContain(lines, line => line.StartsWith("a.txt:5:", StringComparison.Ordinal));
-        Assert.EndsWith("more line(s) left out · raise totalChars or narrow with glob ---]", lines[^1], StringComparison.Ordinal);
+        Assert.EndsWith("more line(s) left out · raise totalBytes or narrow with glob ---]", lines[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cjk_match_lines_are_trimmed_by_utf8_bytes_and_the_note_counts_the_real_omissions()
+    {
+        // Ten matches of 96 content bytes each (30 CJK = 90 bytes plus "needle") are ~1,050 bytes of rendered lines: under
+        // the 1,000-byte budget only when UTF-16 units are miscounted. The byte budget trims the file's densest lines and
+        // reports the exact count it left out, with the note itself inside the budget.
+        var content = new string('中', 30) + "needle";
+        Make("a.txt", string.Join('\n', Enumerable.Repeat(content, 10)) + "\n");
+
+        var result = await RunAsync(("pattern", "needle"), ("totalBytes", 1_000));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= 1_000);
+        var lines = Lines(result);
+        Assert.Contains(lines, line => line.StartsWith("a.txt:8:", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.StartsWith("a.txt:9:", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.StartsWith("a.txt:10:", StringComparison.Ordinal));
+        Assert.Equal(
+            "[--- totalBytes=1000 · 2 more line(s) left out · raise totalBytes or narrow with glob ---]",
+            lines[^1]);
+    }
+
+    [Fact]
+    public async Task Grep_answers_never_exceed_two_thousand_lines()
+    {
+        Make("a.txt", string.Concat(Enumerable.Repeat("hit\n", 2_100)));
+
+        var result = await RunAsync(("pattern", "hit"), ("limit", 3_000));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(2_000, OutputText.LineCount(result.Content));
+        var lines = Lines(result);
+        Assert.Contains("a.txt:1999:hit", lines);
+        Assert.DoesNotContain("a.txt:2000:hit", lines);
+        Assert.Equal(
+            "[--- 2000 lines reached · 101 more line(s) left out · narrow with glob ---]",
+            lines[^1]);
+    }
+
+    [Fact]
+    public async Task Files_only_obeys_total_bytes_and_counts_what_it_left_out()
+    {
+        // 25 CJK-heavy file names: the byte budget and the note both count, and the reported omission is 25 minus the files
+        // actually listed.
+        for (var index = 1; index <= 25; index++)
+        {
+            var name = new string('中', 20) + index.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+            Make(name, "hit\n");
+        }
+
+        var result = await RunAsync(("pattern", "hit"), ("filesOnly", true), ("totalBytes", 1_000));
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= 1_000);
+        var lines = Lines(result);
+        Assert.Equal(12, lines.Length);
+        Assert.Equal(
+            "[--- totalBytes=1000 · 14 more file(s) not listed · raise totalBytes or narrow with glob ---]",
+            lines[^1]);
     }
 
     [Fact]
@@ -215,7 +296,7 @@ public sealed class GrepToolOutputTests : IDisposable
         var lines = Lines(await RunAsync(
             ("pattern", "needle"),
             ("limit", 50_000),
-            ("totalChars", 100_000),
+            ("totalBytes", 100_000),
             ("context", 10)));
 
         // Three capped budgets in one call: the answer still comes back, and every line says which value actually applied.
@@ -224,7 +305,7 @@ public sealed class GrepToolOutputTests : IDisposable
             [
                 "a.txt:1:needle",
                 "[--- limit 50000 requested · capped at 10000 ---]",
-                "[--- totalChars 100000 requested · capped at 32000 ---]",
+                "[--- totalBytes 100000 requested · capped at 51200 ---]",
                 "[--- context 10 requested · capped at 5 · use read for more context ---]",
             ],
             lines);
@@ -236,14 +317,25 @@ public sealed class GrepToolOutputTests : IDisposable
         Make("a.txt", "needle\n");
 
         // The tool can lift the number itself, so refusing it would only spend one of the model's turns.
-        var lines = Lines(await RunAsync(("pattern", "needle"), ("totalChars", 500)));
+        var lines = Lines(await RunAsync(("pattern", "needle"), ("totalBytes", 500)));
 
         Assert.Equal(
             [
                 "a.txt:1:needle",
-                "[--- totalChars 500 requested · raised to 1000 ---]",
+                "[--- totalBytes 500 requested · raised to 1000 ---]",
             ],
             lines);
+    }
+
+    [Fact]
+    public void The_schema_publishes_total_bytes_and_no_legacy_total_chars()
+    {
+        using var schema = JsonDocument.Parse(new GrepTool().Definition.InputSchemaJson);
+
+        var properties = schema.RootElement.GetProperty("properties");
+        Assert.True(properties.TryGetProperty("totalBytes", out var totalBytes));
+        Assert.Equal("integer", totalBytes.GetProperty("type").GetString());
+        Assert.False(properties.TryGetProperty("totalChars", out _));
     }
 
     [Fact]

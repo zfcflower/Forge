@@ -8,7 +8,7 @@ using Forge.Abstractions;
 using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.App.Views;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Xunit;
 
 namespace Forge.App.Tests;

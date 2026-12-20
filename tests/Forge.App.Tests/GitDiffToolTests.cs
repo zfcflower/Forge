@@ -8,8 +8,8 @@ namespace Forge.App.Tests;
 public sealed class GitDiffToolTests : IDisposable
 {
     private const string Session = "s1";
-    // The one budget the diff read shares with every other tool answer.
-    private const int MaxChars = OutputBudget.DefaultInlineChars;
+    // The one UTF-8 byte budget the diff read shares with every other tool answer.
+    private const int MaxBytes = OutputBudget.DefaultInlineBytes;
     private readonly string repo = TempDirectories.Create("forge-diffcap-");
     private readonly GitTools tools;
 
@@ -82,15 +82,54 @@ public sealed class GitDiffToolTests : IDisposable
     }
 
     [Fact]
+    public async Task The_loop_budget_bounds_a_diff_answer()
+    {
+        Commit("a.txt", 25);
+        Commit("b.txt", 25);
+
+        var result = await tools.Diff.InvokeAsync(
+            new ToolCall("c", GitTools.DiffName, "{}"),
+            new ToolContext(Session, repo) { Budget = OutputBudget.Create(2_000, 100) },
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
+        Assert.True(OutputText.ByteCount(result.Content) <= 2_000, $"bytes {OutputText.ByteCount(result.Content)}");
+        Assert.True(OutputText.LineCount(result.Content) <= 100, $"lines {OutputText.LineCount(result.Content)}");
+        Assert.Contains("1 of 2 files shown", result.Content, StringComparison.Ordinal);
+        Assert.Contains("capped at about 2000 bytes", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bounded_diff_is_self_bounded_and_an_oversized_single_file_is_left_for_the_loop()
+    {
+        Commit("a.txt", 5);
+        Commit("b.txt", 5);
+        var small = await tools.Diff.InvokeAsync(
+            new ToolCall("c", GitTools.DiffName, "{}"), new ToolContext(Session, repo), CancellationToken.None);
+        Assert.True(small.SelfBounded);
+
+        Commit("big.txt", 2_000);
+        var single = await new GitTools(new GitCli(), new GitToolSettings { InlineBytes = static () => 4_000 }).Diff.InvokeAsync(
+            new ToolCall("c", GitTools.DiffName, """{"paths":["big.txt"]}"""),
+            new ToolContext(Session, repo),
+            CancellationToken.None);
+        Assert.False(single.IsError, single.Content);
+        Assert.True(OutputText.ByteCount(single.Content) > 4_000);
+        Assert.False(single.SelfBounded);
+    }
+
+    [Fact]
     public async Task An_oversized_diff_names_the_files_it_left_out_and_a_paths_read_shows_them()
     {
-        Commit("a.txt", 300);
-        Commit("b.txt", 300);
-        Commit("c.txt", 300);
+        Commit("a.txt", 500);
+        Commit("b.txt", 500);
+        Commit("c.txt", 500);
 
         var text = await Diff();
 
-        Assert.True(text.Length <= MaxChars, $"length {text.Length}");
+        Assert.True(OutputText.ByteCount(text) <= MaxBytes, $"bytes {OutputText.ByteCount(text)}");
+        Assert.True(OutputText.LineCount(text) <= OutputBudget.DefaultMaxLines);
         Assert.Contains("files shown", text);
         var footer = text[text.IndexOf("files shown", StringComparison.Ordinal)..];
         var leftOut = new List<string>();
@@ -108,9 +147,62 @@ public sealed class GitDiffToolTests : IDisposable
         foreach (var file in leftOut)
         {
             var narrowed = await Diff($$"""{"paths":["{{file}}"]}""");
-            Assert.Contains($"line 299 of {file}", narrowed);
+            Assert.Contains($"line 499 of {file}", narrowed);
             Assert.DoesNotContain("files shown", narrowed);
         }
+    }
+
+    [Fact]
+    public async Task Cjk_diff_text_is_capped_by_utf8_bytes_and_keeps_complete_files()
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), string.Join('\n', Enumerable.Repeat(new string('中', 30), 10)) + "\n");
+        File.WriteAllText(Path.Combine(repo, "b.txt"), string.Join('\n', Enumerable.Repeat(new string('文', 30), 10)) + "\n");
+        File.WriteAllText(Path.Combine(repo, "c.txt"), string.Join('\n', Enumerable.Repeat(new string('文', 30), 10)) + "\n");
+        Run("add", "-A");
+        Run("commit", "-q", "-m", "cjk");
+        // Two ~1,036-byte blocks fit the 2,200-byte budget alone, but not once the ~150-byte left-out footer is counted:
+        // the answer drops to the first complete file and says one of three is shown.
+        var cjk = new GitTools(new GitCli(), new GitToolSettings { InlineBytes = static () => 2_200 });
+
+        var result = await cjk.Diff.InvokeAsync(new ToolCall("c", GitTools.DiffName, "{}"), new ToolContext(Session, repo), CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= 2_200, $"bytes {OutputText.ByteCount(result.Content)}");
+        Assert.Contains(new string('中', 30), result.Content);
+        Assert.DoesNotContain(new string('文', 30), result.Content);
+        Assert.Contains("1 of 3 files shown", result.Content);
+        Assert.Contains("capped at about 2200 bytes", result.Content);
+        var footer = result.Content[result.Content.IndexOf("files shown", StringComparison.Ordinal)..];
+        Assert.Contains("b.txt", footer);
+        Assert.Contains("c.txt", footer);
+    }
+
+    [Fact]
+    public async Task The_line_budget_counts_complete_files_and_the_left_out_footer()
+    {
+        Commit("a.txt", 50);
+        Commit("b.txt", 50);
+        Commit("c.txt", 50);
+        // Two 56-line blocks fit 114 lines alone; the 3-line footer pushes the answer over, so only the first file stays.
+        var limited = new GitTools(
+            new GitCli(),
+            new GitToolSettings { InlineBytes = static () => 1_000_000, MaxLines = static () => 114 });
+
+        var result = await limited.Diff.InvokeAsync(
+            new ToolCall("c", GitTools.DiffName, "{}"),
+            new ToolContext(Session, repo),
+            CancellationToken.None);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.LineCount(result.Content) <= 114, $"lines {OutputText.LineCount(result.Content)}");
+        Assert.Contains("line 49 of a.txt", result.Content);
+        Assert.DoesNotContain("line 49 of b.txt", result.Content);
+        Assert.DoesNotContain("line 0 of c.txt", result.Content);
+        Assert.Contains("1 of 3 files shown", result.Content);
+        Assert.Contains("and 114 lines", result.Content);
+        var footer = result.Content[result.Content.IndexOf("files shown", StringComparison.Ordinal)..];
+        Assert.Contains("b.txt", footer);
+        Assert.Contains("c.txt", footer);
     }
 
     [Fact]
@@ -120,10 +212,11 @@ public sealed class GitDiffToolTests : IDisposable
 
         var text = await Diff();
 
-        Assert.True(text.Length > MaxChars);
+        Assert.True(OutputText.ByteCount(text) > MaxBytes);
         Assert.Contains("line 1999 of big.txt", text);
-        // Longer than the spill threshold: the model may only get a preview, so the note points at the artifact.
-        Assert.Contains("read_artifact", text);
+        // Longer than the spill threshold: the model may only get a preview, and the loop saves over-budget output to a file.
+        Assert.Contains("it may arrive as a preview; full output is saved to a file when over budget", text);
+        Assert.Contains($"longer than {MaxBytes} bytes", text);
     }
 
     [Fact]

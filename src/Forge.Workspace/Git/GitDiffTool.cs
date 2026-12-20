@@ -6,21 +6,24 @@ using Forge.Abstractions;
 namespace Forge.Workspace;
 
 /// <summary>Shows what the branch changes against its base plus everything not committed yet, for self-review.</summary>
-internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBase(
+internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> maxLines) : GitToolBase(
     git,
     GitTools.DiffName,
     "Show branch diff (`git diff <base>...HEAD`) plus uncommitted working-tree diff and untracked files (`base` defaults to repo's default branch). " +
-    "Stops at session inline budget and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only.",
+    "Stops at session inline byte and line budgets and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only.",
     """
     {"type":"object","properties":{"base":{"type":"string","description":"Base commit/ref (default: repo's default branch)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of diff text (default false)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {
     /// <summary>
-    /// The session's inline answer budget, read per call: the most diff text one read shows. The git tools have no number of
-    /// their own - a read that showed more than one answer holds would hand the model text the loop then has to move out.
+    /// The session's inline answer budget, read per call: the most diff text one read shows, in UTF-8 bytes. The git tools
+    /// have no number of their own - a read that showed more than one answer holds would hand the model text the loop then
+    /// has to move out.
     /// </summary>
-    private readonly Func<int> inlineChars = inlineChars;
+    private readonly Func<int> inlineBytes = inlineBytes;
+
+    private readonly Func<int> maxLines = maxLines;
 
     private const int MaxListed = 100;
 
@@ -71,12 +74,17 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBa
             range = baseName + "...HEAD";
         }
 
+        var active = context.Budget is { Spills: true } loopBudget
+            ? loopBudget
+            : OutputBudget.Create(Math.Max(1, inlineBytes()), Math.Max(1, maxLines()));
+        var limit = Math.Max(1, active.InlineBytes);
+        var lineCeiling = Math.Max(1, active.MaxLines);
         string text;
         try
         {
             text = statOnly
-                ? await StatAsync(directory, range, paths, head, ct).ConfigureAwait(false)
-                : await TextAsync(directory, range, paths, head, ct).ConfigureAwait(false);
+                ? await StatAsync(directory, range, paths, head, limit, lineCeiling, ct).ConfigureAwait(false)
+                : await TextAsync(directory, range, paths, head, limit, lineCeiling, ct).ConfigureAwait(false);
         }
         catch (GitOutputTruncatedException)
         {
@@ -90,7 +98,12 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBa
             ? baseName is null
                 ? "No commits yet, and nothing uncommitted."
                 : $"No changes against {baseName} and nothing uncommitted."
-            : text);
+            : text)
+        {
+            // A single file larger than the budget is left whole for the loop to save and preview; everything else this tool
+            // built already fits the loop's own byte and line bounds and must not be cut or saved a second time.
+            SelfBounded = !OutputText.Exceeds(text, limit, lineCeiling),
+        };
     }
 
     private sealed class Unit(string path)
@@ -105,6 +118,8 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBa
         string? range,
         IReadOnlyList<string> paths,
         string? head,
+        int budget,
+        int lineCeiling,
         CancellationToken ct)
     {
         // The file lists are independent git calls, so they run side by side; untracked files come with the uncommitted one.
@@ -143,49 +158,79 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBa
         Add(false, stagedTask.Result);
         Add(false, uncommittedTask.Result);
 
-        // One number for the whole call: the answer budget of this session, read now so a settings change reaches the next read.
-        var budget = Math.Max(1, inlineChars());
+        // One byte and line budget for the whole call: the loop's own when inside an agent loop, else the configured
+        // defaults. Counts are UTF-8 bytes and lines, so CJK paths and diff text weigh what the loop sees.
         var blocks = new List<string>(units.Count);
-        var used = 0;
+        var blockBytes = new List<int>(units.Count);
+        var blockLines = new List<int>(units.Count);
+        var usedBytes = 0;
+        var usedLines = 0;
         var fit = 0;
         for (; fit < units.Count; fit++)
         {
             var block = RenderUnit(units[fit], range);
-            if (fit > 0 && used + block.Length > budget)
+            var bytes = OutputText.ByteCount(block);
+            var lines = OutputText.LineCount(block);
+            if (fit > 0 && (usedBytes + bytes > budget || usedLines + lines > lineCeiling))
             {
                 break;
             }
 
             blocks.Add(block);
-            used += block.Length;
+            blockBytes.Add(bytes);
+            blockLines.Add(lines);
+            usedBytes += bytes;
+            usedLines += lines;
         }
 
-        // The "not shown" footer counts against the cap too: give up the last shown files until both fit (the first stays).
-        var footer = new StringBuilder();
+        // The "not shown" footer counts against both caps too: give up the last shown files until the whole answer fits.
+        // A single file larger than either cap is left whole for the loop's spill/preview; if no normal file fits with the
+        // footer, the footer alone stays and names the budget, with its own list bounded by the same caps.
+        var footer = string.Empty;
         while (fit < units.Count)
         {
-            footer.Clear();
-            AppendLeftOut(footer, fit, units.Count, units.GetRange(fit, units.Count - fit), budget);
-            if (fit <= 1 || used + footer.Length <= budget)
+            var builder = new StringBuilder();
+            AppendLeftOut(
+                builder,
+                fit,
+                units.Count,
+                units.GetRange(fit, units.Count - fit),
+                budget,
+                lineCeiling,
+                fit == 0 ? budget - usedBytes : int.MaxValue,
+                fit == 0 ? lineCeiling - usedLines : int.MaxValue);
+            var candidate = builder.ToString();
+            var firstOversized = fit == 1 && (blockBytes[0] > budget || blockLines[0] > lineCeiling);
+            if (fit == 0
+                || firstOversized
+                || (usedBytes + OutputText.ByteCount(candidate) <= budget
+                    && usedLines + OutputText.LineCount(candidate) <= lineCeiling))
             {
+                footer = candidate;
                 break;
             }
 
             fit--;
-            used -= blocks[fit].Length;
+            usedBytes -= blockBytes[fit];
+            usedLines -= blockLines[fit];
             blocks.RemoveAt(fit);
+            blockBytes.RemoveAt(fit);
+            blockLines.RemoveAt(fit);
         }
 
-        var text = new StringBuilder(used + footer.Length);
+        var text = new StringBuilder(usedBytes + footer.Length);
         for (var i = 0; i < fit; i++)
         {
-            if (blocks[i].Length > budget)
+            if (blockBytes[i] > budget || blockLines[i] > lineCeiling)
             {
+                var reason = blockBytes[i] > budget
+                    ? "this diff is longer than " + budget.ToString(CultureInfo.InvariantCulture) + " bytes"
+                    : "this diff is longer than " + lineCeiling.ToString(CultureInfo.InvariantCulture) + " lines";
                 text.Append(HarnessMarkers.Fact(
                     units[i].Path
-                    + ": this diff is longer than "
-                    + budget.ToString(CultureInfo.InvariantCulture)
-                    + " characters · it may arrive as a preview with an artifact id · read the whole artifact with read_artifact")).Append('\n');
+                    + ": "
+                    + reason
+                    + " · it may arrive as a preview; full output is saved to a file when over budget")).Append('\n');
             }
 
             text.Append(blocks[i]);
@@ -207,58 +252,88 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBa
         return block.ToString();
     }
 
-    private static void AppendLeftOut(StringBuilder text, int shownCount, int totalCount, List<Unit> left, int budget)
+    private static void AppendLeftOut(
+        StringBuilder text,
+        int shownCount,
+        int totalCount,
+        List<Unit> left,
+        int budget,
+        int maxLines,
+        int remainingBytes,
+        int remainingLines)
     {
-        if (text.Length > 0 && text[^1] != '\n')
-        {
-            text.Append('\n');
-        }
-
-        text.Append('\n').Append(HarnessMarkers.FactJoin(
+        var header = HarnessMarkers.FactJoin(
             shownCount.ToString(CultureInfo.InvariantCulture) + " of " + totalCount.ToString(CultureInfo.InvariantCulture) + " files shown",
-            "this read is capped at about " + budget.ToString(CultureInfo.InvariantCulture) + " characters",
-            "not shown yet: read them with git_diff and paths")).Append('\n');
+            "this read is capped at about " + budget.ToString(CultureInfo.InvariantCulture) + " bytes and "
+                + maxLines.ToString(CultureInfo.InvariantCulture) + " lines",
+            "not shown yet: read them with git_diff and paths");
+        var lead = shownCount > 0;
+        text.Append(lead ? "\n" : string.Empty).Append(header).Append('\n');
+        var usedBytes = OutputText.ByteCount(header) + 1 + (lead ? 1 : 0);
+        var usedLines = 2 - (lead ? 0 : 1);
         var listed = 0;
         foreach (var unit in left)
         {
             if (listed == MaxListed)
             {
-                text.Append("  ... and ").Append((left.Count - listed).ToString(CultureInfo.InvariantCulture))
-                    .Append(" more; use statOnly for the whole list.\n");
                 break;
             }
 
-            var added = 0;
-            var removed = 0;
-            var binary = false;
-            foreach (var (_, file) in unit.Pieces)
+            var line = LeftOutLine(unit);
+            var remaining = left.Count - listed - 1;
+            var ellipsis = remaining > 0 ? LeftOutMore(remaining) : null;
+            var costBytes = OutputText.ByteCount(line) + 1
+                + (ellipsis is null ? 0 : OutputText.ByteCount(ellipsis) + 1);
+            var costLines = 1 + (ellipsis is null ? 0 : 1);
+            if (usedBytes + costBytes > remainingBytes || usedLines + costLines > remainingLines)
             {
-                added += file.AddedLineCount;
-                removed += file.RemovedLineCount;
-                binary |= file.IsBinary;
+                break;
             }
 
-            text.Append("  ").Append(unit.Path).Append(" | ");
-            if (binary)
-            {
-                text.Append("binary");
-            }
-            else
-            {
-                text.Append('+').Append(added.ToString(CultureInfo.InvariantCulture))
-                    .Append(" -").Append(removed.ToString(CultureInfo.InvariantCulture));
-            }
-
-            text.Append('\n');
+            text.Append(line).Append('\n');
+            usedBytes += OutputText.ByteCount(line) + 1;
+            usedLines++;
             listed++;
         }
+
+        if (listed < left.Count)
+        {
+            var ellipsis = LeftOutMore(left.Count - listed);
+            if (usedBytes + OutputText.ByteCount(ellipsis) + 1 <= remainingBytes
+                && usedLines + 1 <= remainingLines)
+            {
+                text.Append(ellipsis).Append('\n');
+            }
+        }
     }
+
+    private static string LeftOutLine(Unit unit)
+    {
+        var added = 0;
+        var removed = 0;
+        var binary = false;
+        foreach (var (_, file) in unit.Pieces)
+        {
+            added += file.AddedLineCount;
+            removed += file.RemovedLineCount;
+            binary |= file.IsBinary;
+        }
+
+        return "  " + unit.Path + " | " + (binary
+            ? "binary"
+            : "+" + added.ToString(CultureInfo.InvariantCulture) + " -" + removed.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static string LeftOutMore(int count) =>
+        "  ... and " + count.ToString(CultureInfo.InvariantCulture) + " more; use statOnly for the whole list.";
 
     private async Task<string> StatAsync(
         string directory,
         string? range,
         IReadOnlyList<string> paths,
         string? head,
+        int budget,
+        int lineCeiling,
         CancellationToken ct)
     {
         var text = new StringBuilder(512);
@@ -277,6 +352,62 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineChars) : GitToolBa
             new GitDiffOptions { From = head, Paths = paths, IncludeUntracked = true },
             ct).ConfigureAwait(false));
 
-        return text.ToString();
+        return BoundStat(text.ToString(), budget, lineCeiling);
+    }
+
+    private static string BoundStat(string text, int budget, int lineCeiling)
+    {
+        if (!OutputText.Exceeds(text, budget, lineCeiling))
+        {
+            return text;
+        }
+
+        var lines = text.Split('\n');
+        var count = lines.Length;
+        if (count > 0 && lines[^1].Length == 0)
+        {
+            count--;
+        }
+
+        var reserve = OutputText.ByteCount(HarnessMarkers.FactJoin(
+            "truncated",
+            $"showing {count.ToString(CultureInfo.InvariantCulture)} of {count.ToString(CultureInfo.InvariantCulture)} stat lines",
+            "narrow with paths"));
+        var maxShown = Math.Min(count, Math.Max(0, lineCeiling - 1));
+        var used = 0;
+        var shown = 0;
+        while (shown < maxShown)
+        {
+            var cost = OutputText.ByteCount(lines[shown]) + 1;
+            if (used + cost + reserve > budget)
+            {
+                break;
+            }
+
+            used += cost;
+            shown++;
+        }
+
+        var note = HarnessMarkers.FactJoin(
+            "truncated",
+            $"showing {shown.ToString(CultureInfo.InvariantCulture)} of {count.ToString(CultureInfo.InvariantCulture)} stat lines",
+            "narrow with paths");
+        var bounded = new StringBuilder(used + note.Length);
+        for (var index = 0; index < shown; index++)
+        {
+            if (index > 0)
+            {
+                bounded.Append('\n');
+            }
+
+            bounded.Append(lines[index]);
+        }
+
+        if (shown > 0)
+        {
+            bounded.Append('\n');
+        }
+
+        return bounded.Append(note).ToString();
     }
 }

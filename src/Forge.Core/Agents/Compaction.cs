@@ -719,7 +719,7 @@ internal static class SessionRecentText
     }
 }
 
-/// <summary>Optional subagent/background lists carried in a compaction checkpoint when the <c>compaction_jobs</c> flag is on.</summary>
+/// <summary>Optional subagent/background lists carried in a compaction checkpoint when the <c>compaction_jobs</c> setting is on.</summary>
 internal static class CompactionJobsMetadata
 {
     public const string SubagentsNote =

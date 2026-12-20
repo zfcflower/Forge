@@ -163,7 +163,15 @@ public partial class ChatMarkdownView : UserControl
                 Truncate(committed);
                 for (var index = committed; index < stable.Count; index++)
                 {
-                    Add(stable[index]);
+                    var block = stable[index];
+                    if (MarkdownRenderer.CanStartVirtual(block))
+                    {
+                        AddVirtual(block);
+                    }
+                    else
+                    {
+                        Add(block);
+                    }
                 }
 
                 committed = stable.Count;
@@ -297,6 +305,22 @@ public partial class ChatMarkdownView : UserControl
 
         entry.Margin = control.Margin;
         Body.Add(entry, control);
+    }
+
+    private void AddVirtual(MdBlock block)
+    {
+        var entry = new MarkdownBlockEntry
+        {
+            Block = block,
+            CompleteLines = model?.Document.CompleteLines ?? 0,
+            IsStable = true,
+        };
+        if (Body.Count > 0 && IsFragment(Body[Body.Count - 1].Block, block))
+        {
+            entry.Margin = new Thickness(0, -Body.Spacing, 0, 0);
+        }
+
+        Body.AddVirtual(entry);
     }
 
     private Control BuildControl(MarkdownBlockEntry entry)

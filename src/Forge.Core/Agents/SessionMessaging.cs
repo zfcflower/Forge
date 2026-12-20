@@ -75,7 +75,7 @@ public sealed class SessionMessenger : IDisposable
 
     private readonly Func<SessionAnchor?> anchor;
     private readonly ISessionStore? store;
-    private readonly IArtifactStore? artifacts;
+    private readonly IToolOutputStore? outputs;
     private readonly Func<ISessionMessageEndpoint?> endpoint;
     private readonly Func<string, ChatMessage, CancellationToken, Task> keepReceipt;
     private readonly Dictionary<string, Mailbox> mailboxes = new(StringComparer.Ordinal);
@@ -96,7 +96,7 @@ public sealed class SessionMessenger : IDisposable
     internal SessionMessenger(
         Func<SessionAnchor?> anchor,
         ISessionStore? store,
-        IArtifactStore? artifacts,
+        IToolOutputStore? outputs,
         Func<ISessionMessageEndpoint?> endpoint,
         Func<string, ChatMessage, CancellationToken, Task> keepReceipt)
     {
@@ -105,7 +105,7 @@ public sealed class SessionMessenger : IDisposable
         ArgumentNullException.ThrowIfNull(keepReceipt);
         this.anchor = anchor;
         this.store = store;
-        this.artifacts = artifacts;
+        this.outputs = outputs;
         this.endpoint = endpoint;
         this.keepReceipt = keepReceipt;
     }
@@ -782,9 +782,9 @@ public sealed class SessionMessenger : IDisposable
         catch (ArgumentException)
         {
             // The report is past the caps: the copy has to exist first, so the part that was cut stays readable. Without an
-            // artifact store there is nowhere to put it, and a receipt without the pointer still beats no receipt at all.
-            var artifactId = await StoreReportAsync(delivery, report).ConfigureAwait(false);
-            return artifactId is { Length: > 0 }
+            // output store there is nowhere to put it, and a receipt without the pointer still beats no receipt at all.
+            var reportPath = await StoreReportAsync(report).ConfigureAwait(false);
+            return reportPath is { Length: > 0 }
                 ? SessionReplies.Build(
                     delivery.DispatchId.ToString(CultureInfo.InvariantCulture),
                     delivery.TargetName,
@@ -792,7 +792,7 @@ public sealed class SessionMessenger : IDisposable
                     outcome.Reason,
                     delivery.PromptSeq,
                     report,
-                    artifactId)
+                    reportPath)
                 : SessionReplies.Build(
                     delivery.DispatchId.ToString(CultureInfo.InvariantCulture),
                     delivery.TargetName,
@@ -830,8 +830,8 @@ public sealed class SessionMessenger : IDisposable
     internal bool HasEndpoint => endpoint() is not null;
 
     /// <summary>
-    /// The receipt text of one background child. Composing stays here (the receipt's shape and its artifact fallback live in this
-    /// class); which conversation it lands in is the host's call, because only the host knows which instances it holds.
+    /// The receipt text of one background child. Composing stays here (the receipt's shape and its output-file fallback live in
+    /// this class); which conversation it lands in is the host's call, because only the host knows which instances it holds.
     /// </summary>
     internal Task<string> BuildBackgroundReportAsync(BackgroundChildReport report)
     {
@@ -839,7 +839,7 @@ public sealed class SessionMessenger : IDisposable
         return BuildBackgroundReportTextAsync(report);
     }
 
-    /// <summary>The receipt of one background child, with the report stored as an artifact when the caps would have cut it.</summary>
+    /// <summary>The receipt of one background child, with the report saved to a retained file when the caps would have cut it.</summary>
     private async Task<string> BuildBackgroundReportTextAsync(BackgroundChildReport report)
     {
         var reportText = report.Report ?? string.Empty;
@@ -856,50 +856,39 @@ public sealed class SessionMessenger : IDisposable
         }
         catch (ArgumentException)
         {
-            // Past the caps: the copy has to exist first, so the part that was cut stays readable. Without an artifact store
+            // Past the caps: the copy has to exist first, so the part that was cut stays readable. Without an output store
             // the receipt is cut instead - an incomplete receipt still beats a report nobody ever sees.
-            var artifactId = await StoreChildReportAsync(report).ConfigureAwait(false);
+            var reportPath = await SaveReportAsync(report.Report).ConfigureAwait(false);
             return SessionReplies.BuildChildReport(
                 report.ChildSessionId,
                 report.Kind,
                 report.Status,
                 report.Reason,
-                artifactId is { Length: > 0 } ? line : SessionReplies.Cut(line),
-                artifactId,
+                reportPath is { Length: > 0 } ? line : SessionReplies.Cut(line),
+                reportPath,
                 running: report.Running);
         }
     }
 
-    private async Task<string?> StoreChildReportAsync(BackgroundChildReport report)
+    private async Task<string?> StoreReportAsync(string report)
     {
-        if (artifacts is null || string.IsNullOrWhiteSpace(report.Report))
+        if (string.IsNullOrWhiteSpace(report))
         {
             return null;
         }
 
-        try
+        var path = await SaveReportAsync(report).ConfigureAwait(false);
+        if (path is null)
         {
-            var bytes = Encoding.UTF8.GetBytes(report.Report);
-            // The report is stored under the session that will read it back, not the child's: the receipt naming this artifact
-            // arrives in the parent's transcript, and `read_artifact` refuses another session's id by design.
-            var info = await artifacts.PutAsync(
-                    report.ParentSessionId,
-                    "sub-agent-report.md",
-                    bytes,
-                    CancellationToken.None)
-                .ConfigureAwait(false);
-            return info.Id;
+            ForgeLog.Warn("message-session", "message_session: the report past the receipt caps was not saved to a file");
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            ForgeLog.Warn("message-session", $"background sub-agent report could not be stored: {exception.Message}");
-            return null;
-        }
+
+        return path;
     }
 
-    private async Task<string?> StoreReportAsync(PendingDelivery delivery, string report)
+    private async Task<string?> SaveReportAsync(string? report)
     {
-        if (artifacts is null || string.IsNullOrWhiteSpace(report))
+        if (outputs is null || string.IsNullOrWhiteSpace(report))
         {
             return null;
         }
@@ -907,23 +896,17 @@ public sealed class SessionMessenger : IDisposable
         try
         {
             var bytes = Encoding.UTF8.GetBytes(report);
-            var info = await artifacts.PutAsync(
-                    delivery.InitiatorSessionId,
-                    string.Concat("session-reply-", delivery.DispatchId.ToString(CultureInfo.InvariantCulture), ".md"),
-                    bytes,
-                    CancellationToken.None)
-                .ConfigureAwait(false);
-            return info.Id;
+            return await outputs.SaveAsync(bytes, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ForgeLog.Warn("message-session", $"message_session: the report of #{delivery.DispatchId} was not stored: {exception.Message}");
+            ForgeLog.Warn("message-session", $"the report past the receipt caps could not be saved: {exception.Message}", exception);
             return null;
         }
     }
 
     /// <summary>
-    /// The report cut to the caps by hand, for the one case the artifact store cannot serve: the last line says the rest is
+    /// The report cut to the caps by hand, for the one case the output store cannot serve: the last line says the rest is
     /// gone, because a receipt that silently lost half its report reads like a short answer.
     /// </summary>
     /// <summary>

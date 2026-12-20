@@ -100,11 +100,10 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     protected LanguageSessionPool Pool { get; } = pool;
 
     /// <summary>
-    /// The bounds of this call, read from the same <see cref="ToolOptions"/> the file tools read: the inline answer budget is
-    /// one number the user edits (<see cref="ToolOptions.ReadMaxChars"/>, from <c>chatArtifactSpillChars</c>), so a longer
-    /// budget makes these answers longer and the loop's spill threshold stays the only outer bound.
+    /// The bounds of a direct call (one outside an agent loop), read from the same <see cref="ToolOptions"/> the file tools
+    /// read. Inside a loop <see cref="ToolContext.Budget"/> is the one bound, so the answer and the loop's limit always agree.
     /// </summary>
-    protected ToolOptions Bounds => options();
+    private ToolOptions Bounds => options();
 
     /// <summary>
     /// The <c>path</c>/<c>line</c>/<c>symbol</c> schema the two position-taking tools share: one shape for both, so neither
@@ -199,13 +198,6 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     protected static string Unsupported(LanguageSession session, string capability, string consequence) =>
         $"{(session.LanguageId is { Length: > 0 } language ? $"the {language} language server" : "this file's language server")} "
         + $"does not implement {capability}, so it cannot {consequence}.";
-
-    /// <summary>
-    /// The answer as produced, plus one fact line naming the language that answered — only when more than one language in the
-    /// workspace has a server, because a lone server's name says nothing the caller did not already know.
-    /// </summary>
-    protected static ToolResult Sourced(ToolResult answer, string languageId, bool several) =>
-        several ? new ToolResult($"{answer.Content}\n{HarnessMarkers.Fact($"from {languageId}")}") : answer;
 
     /// <summary>
     /// Gives a server a document to answer about and hands it to <paramref name="ask"/>, always about the file as it is on
@@ -334,37 +326,88 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
     /// <summary>
     /// Joins answer lines under one budget. A cut is stated with what was left out; an empty answer is stated too, because
-    /// "no output" and "nothing found" must not read the same to the model.
+    /// "no output" and "nothing found" must not read the same to the model. A trailing source fact rides <paramref name="suffix"/>
+    /// so it counts against the same byte and line budgets and stays after any cut marker.
     /// </summary>
-    protected ToolResult Lines(List<string> lines, int found, string empty)
+    protected ToolResult Lines(ToolContext context, List<string> lines, int found, string empty, string? suffix = null)
     {
+        var active = context.Budget is { Spills: true } loopBudget ? loopBudget : (OutputBudget?)null;
+        var budget = Math.Max(1, active?.InlineBytes ?? Math.Max(1, Bounds.ReadMaxBytes));
+        var maxLines = Math.Max(1, active?.MaxLines ?? OutputBudget.DefaultMaxLines);
+        ToolResult Answer(string content) => new(content)
+        {
+            SelfBounded = !OutputText.Exceeds(content, budget, maxLines),
+        };
+
         if (found == 0)
         {
-            return new ToolResult(empty);
+            return Answer(suffix is null ? empty : empty + "\n" + suffix);
         }
 
-        var budget = Bounds.ReadMaxChars;
-        var builder = new StringBuilder(Math.Min(lines.Count * 48, budget));
+        var tailLines = suffix is null ? 0 : 1;
+        var suffixCost = suffix is null ? 0 : 1 + OutputText.ByteCount(suffix);
+        var all = suffix is null ? string.Join('\n', lines) : string.Join('\n', lines) + "\n" + suffix;
+        if (!OutputText.Exceeds(all, budget, maxLines))
+        {
+            return Answer(all);
+        }
+
+        var builder = new StringBuilder(Math.Min(all.Length, budget));
+        var used = 0;
+        var shown = 0;
         for (var index = 0; index < lines.Count; index++)
         {
             var line = lines[index];
-            if (builder.Length > 0 && builder.Length + line.Length + 1 > budget)
+            var lineBytes = OutputText.ByteCount(line);
+            var separator = shown == 0 ? 0 : 1;
+            var remaining = lines.Count - index - 1;
+            // If this line leaves more lines behind, the cut fact that may close the answer also needs one line and
+            // its bytes; checking it on every candidate is what keeps the closing marker inside both budgets.
+            var marker = remaining > 0
+                ? HarnessMarkers.Fact($"{found - index - 1} more not shown · narrow the question")
+                : null;
+            var markerCost = marker is null ? 0 : 1 + OutputText.ByteCount(marker);
+            if (used + separator + lineBytes + markerCost + suffixCost <= budget
+                && shown + 1 + (marker is null ? 0 : 1) + tailLines <= maxLines)
             {
-                // Everything from here on is left out, and the count says how much: a cut the model cannot size reads as
-                // "that was all of it". The advice stays neutral because not every one of these tools takes a limit.
-                builder.Append('\n').Append(HarnessMarkers.Fact($"{found - index} more not shown · narrow the question"));
-                return new ToolResult(builder.ToString());
+                if (separator == 1)
+                {
+                    builder.Append('\n');
+                }
+
+                builder.Append(line);
+                used += separator + lineBytes;
+                shown++;
+                if (marker is null)
+                {
+                    if (suffix is not null)
+                    {
+                        builder.Append('\n').Append(suffix);
+                    }
+
+                    return Answer(builder.ToString());
+                }
+
+                continue;
             }
 
-            if (builder.Length > 0)
+            // Everything from here on is left out, and the count says how much: a cut the model cannot size reads as
+            // "that was all of it". The advice stays neutral because not every one of these tools takes a limit.
+            if (shown > 0)
             {
                 builder.Append('\n');
             }
 
-            builder.Append(line);
+            builder.Append(HarnessMarkers.Fact($"{found - shown} more not shown · narrow the question"));
+            if (suffix is not null)
+            {
+                builder.Append('\n').Append(suffix);
+            }
+
+            return Answer(builder.ToString());
         }
 
-        return new ToolResult(builder.ToString());
+        return Answer(builder.ToString());
     }
 
     /// <summary>The name the protocol gives a symbol kind, lower case, so a result reads "method GetAsync" rather than "6".</summary>
@@ -516,7 +559,7 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
             Append(lines, symbol, depth: 0);
         }
 
-        return Lines(lines, lines.Count, $"{requested}: no symbols. The server returned an empty outline for this file.");
+        return Lines(context, lines, lines.Count, $"{requested}: no symbols. The server returned an empty outline for this file.");
 
         void Append(List<string> into, DocumentSymbol symbol, int depth)
         {
@@ -534,7 +577,14 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
     private static string OneLine(string text)
     {
         var flat = text.ReplaceLineEndings(" ").Trim();
-        return flat.Length > 160 ? flat[..160] + "…" : flat;
+        if (flat.Length <= 160)
+        {
+            return flat;
+        }
+
+        // 160 UTF-16 units: never leave the high half of a surrogate pair at the cut.
+        var cut = char.IsHighSurrogate(flat[159]) ? 159 : 160;
+        return flat[..cut] + "…";
     }
 }
 
@@ -662,17 +712,15 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
             lines.Add($"{where} {Kind(symbol.Kind)} {symbol.Name}{container}");
         }
 
-        return Sourced(
-            Lines(
-                lines,
-                lines.Count,
-                $"no declaration of '{query}' in this workspace, as the {language.Id} language server sees it: it may index only the "
-                + $"projects it loaded; `grep` for the name as a fallback.{Asked(others)}"),
-            language.Id,
+        return Lines(
+            context,
+            lines,
+            lines.Count,
+            $"no declaration of '{query}' in this workspace, as the {language.Id} language server sees it: it may index only the "
+            + $"projects it loaded; `grep` for the name as a fallback.{Asked(others)}",
             // Attribution is about the workspace, not about who was reachable: the workspace has more than one server, so a
-            // line the caller cannot attribute reads as the whole workspace's answer. Asking the default is what may fail a
-            // candidate; that does not make the answer unattributed.
-            served.Count > 1);
+            // line the caller cannot attribute reads as the whole workspace's answer.
+            served.Count > 1 ? HarnessMarkers.Fact($"from {language.Id}") : null);
     }
 
     /// <summary>The languages of a registry that a server serves, in id order — the candidates this tool can ask.</summary>
@@ -991,6 +1039,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
         }
 
         return Lines(
+            context,
             lines,
             lines.Count,
             $"no definition found for '{symbol}' at {requested}:{line}:{located.Column}. "
@@ -1081,6 +1130,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         }
 
         return Lines(
+            context,
             lines,
             lines.Count,
             $"no references to '{symbol}' at {requested}:{line}:{at}, and the declaration itself was included in the request. "
@@ -1161,6 +1211,7 @@ internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> opti
         }
 
         return Lines(
+            context,
             lines,
             lines.Count,
             $"no hover information for '{symbol}' at {requested}:{line}:{located.Column}. "

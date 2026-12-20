@@ -115,7 +115,6 @@ internal static class TimelineNodeMap
         {
             // File and repository reads.
             ["read"] = TimelineNodeKind.ReadFile,
-            [ReadArtifactTool.Name] = TimelineNodeKind.ReadFile,
             [SessionReadTool.Name] = TimelineNodeKind.ReadFile,
             [GitTools.StatusName] = TimelineNodeKind.ReadFile,
             [GitTools.LogName] = TimelineNodeKind.ReadFile,

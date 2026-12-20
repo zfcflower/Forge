@@ -344,8 +344,6 @@ public sealed class SessionSearchUnavailableException(string message) : Exceptio
 /// <summary>One tool and how many top-level calls the session made with it (see <c>ISessionStore.ToolCallsAsync</c>).</summary>
 public sealed record ToolCallCount(string Name, int Calls);
 
-public sealed record ArtifactInfo(string Id, string SessionId, string Name, long SizeBytes, DateTimeOffset At);
-
 public interface ISessionStore
 {
     Task<SessionInfo> CreateSessionAsync(string workspacePath, string title, CancellationToken ct);
@@ -607,19 +605,19 @@ public interface IProviderSessionStore
     Task DeleteAsync(string sessionId, CancellationToken ct = default);
 }
 
-public interface IArtifactStore
+/// <summary>
+/// Writes the complete text of a tool result that exceeded the inline budget to a retained file and returns its absolute
+/// path. The file lives outside the workspace under the app data directory and expires by retention; a failure to write is
+/// reported to the caller, which still returns the bounded head+tail preview with the failure in its cut note.
+/// </summary>
+public interface IToolOutputStore
 {
-    Task<ArtifactInfo> PutAsync(string sessionId, string name, ReadOnlyMemory<byte> content, CancellationToken ct);
-    Task<ArtifactInfo?> GetInfoAsync(string artifactId, CancellationToken ct);
-    /// <summary>Reads a byte range; length null = to the end.</summary>
-    Task<ReadOnlyMemory<byte>> ReadAsync(string artifactId, long offset, int? length, CancellationToken ct);
+    Task<string> SaveAsync(ReadOnlyMemory<byte> content, CancellationToken ct);
 
     /// <summary>
-    /// Deletes every artifact of one session: its metadata rows and its content files, nothing of any other session.
-    /// Idempotent (a session without artifacts deletes nothing and returns 0). Both parts are attempted even when one
-    /// fails; a failure of either is thrown afterwards, so the caller can report it and the call can be repeated.
-    /// Returns how many metadata rows were deleted.
+    /// Reserves a fresh absolute path under the store's directory (creating the directory and sweeping expired files) for a
+    /// tool that streams its complete output to disk while it runs. The file itself is created only when the stream overflows,
+    /// so a small result leaves no empty file behind; the same retention sweep removes it once it expires.
     /// </summary>
-    Task<int> DeleteSessionAsync(string sessionId, CancellationToken ct) =>
-        throw new NotSupportedException(nameof(DeleteSessionAsync));
+    string CreatePath();
 }

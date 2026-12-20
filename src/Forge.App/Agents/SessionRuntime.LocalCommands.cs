@@ -53,6 +53,7 @@ internal sealed partial class SessionRuntime
             {
                 OwnerSessionId = SessionId,
                 ScratchDirectory = WorkspaceLayout.SessionScratchPath(workingDirectory, SessionId),
+                ToolOutputs = services.ToolOutputs,
             };
             var result = await shell.RunUserCommandAsync(command, context, ct).ConfigureAwait(false);
             var message = ChatMessage.Shell(command, result.Content);

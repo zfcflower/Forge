@@ -117,9 +117,9 @@ internal sealed class SkillTool : ITool
             return new ToolResult($"Skill '{found.Name}' could not be read: {exception.Message}", IsError: true);
         }
 
-        // No cut of its own: the whole SKILL.md comes back and the loop moves anything over the session's inline budget into
-        // an artifact, where read_artifact continues it by line. A private 64,000-character cut was the one place a result
-        // could be shortened with nothing to read back - the model saw "truncated" and had no file to ask for.
+        // No cut of its own: the whole SKILL.md comes back and the loop saves anything over the session's inline budget to a
+        // retained file whose path stays in the cut note. A private cut was the one place a result could be shortened with
+        // nothing to read back - the model saw "truncated" and had no file to ask for.
         return new ToolResult(text);
     }
 }

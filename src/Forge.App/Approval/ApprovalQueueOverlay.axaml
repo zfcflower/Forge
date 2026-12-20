@@ -195,17 +195,31 @@
             <TextBlock Grid.Column="1" Classes="caption" Text="{Binding DependenciesText}" TextWrapping="Wrap" />
           </Grid>
 
-          <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasTool}">
-            <TextBlock Classes="caption" Text="{Binding [extensions.extension.tool], Source={x:Static loc:Loc.Instance}}" />
-            <StackPanel Grid.Column="1" Spacing="2">
-              <SelectableTextBlock Classes="mono" Text="{Binding ToolName}" TextWrapping="Wrap" />
-              <TextBlock Classes="caption" Text="{Binding ToolDescription}" TextWrapping="Wrap" />
-              <SelectableTextBlock Classes="mono" Text="{Binding ToolSchema}" TextWrapping="Wrap" />
-            </StackPanel>
+          <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasTools}">
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.tools], Source={x:Static loc:Loc.Instance}}" />
+            <ItemsControl Grid.Column="1" ItemsSource="{Binding Tools}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="ap:ExtensionToolViewModel">
+                  <StackPanel Spacing="2" Margin="0,0,0,4">
+                    <SelectableTextBlock Classes="mono" Text="{Binding Name}" TextWrapping="Wrap" />
+                    <TextBlock Classes="caption" Text="{Binding Description}" TextWrapping="Wrap" />
+                    <SelectableTextBlock Classes="mono" Text="{Binding Schema}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Grid>
+          <Grid ColumnDefinitions="70,*" IsVisible="{Binding HasCommands}">
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.commands], Source={x:Static loc:Loc.Instance}}" />
+            <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding CommandsText}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
             <TextBlock Classes="caption" Text="{Binding [extensions.extension.sourceHash], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding SourceHash}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="70,*">
+            <TextBlock Classes="caption" Text="{Binding [extensions.extension.assemblyHash], Source={x:Static loc:Loc.Instance}}" />
+            <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding AssemblySha256}" TextWrapping="Wrap" />
           </Grid>
           <Grid ColumnDefinitions="70,*">
             <TextBlock Classes="caption" Text="{Binding [extensions.extension.dependencyHash], Source={x:Static loc:Loc.Instance}}" />
@@ -215,85 +229,6 @@
             <TextBlock Classes="caption" Text="{Binding [extensions.extension.sdkVersion], Source={x:Static loc:Loc.Instance}}" />
             <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding SdkVersion}" TextWrapping="Wrap" />
           </Grid>
-
-          <Border Classes="divider" Margin="0,6,0,2" />
-          <TextBlock Classes="caption" Text="{Binding [extensions.extension.files], Source={x:Static loc:Loc.Instance}}" />
-          <TextBlock Classes="caption"
-                     IsVisible="{Binding !IsDiffReady}"
-                     Text="{Binding [extensions.extension.buildingDiff], Source={x:Static loc:Loc.Instance}}" />
-          <ItemsControl ItemsSource="{Binding Files}" IsVisible="{Binding IsDiffReady}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="ap:ExtensionFileViewModel">
-                <StackPanel Spacing="2" Margin="0,2,0,4">
-                  <Grid ColumnDefinitions="Auto,*,Auto">
-                    <TextBlock Classes="caption" Text="{Binding Badge}" Margin="0,0,6,0" />
-                    <SelectableTextBlock Grid.Column="1" Classes="mono" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasRows}">
-                      <TextBlock Classes="caption" Text="{Binding AddedLines}" Foreground="{DynamicResource StatusSuccessBrush}" />
-                      <TextBlock Classes="caption" Text="{Binding RemovedLines}" Foreground="{DynamicResource StatusErrorBrush}" />
-                    </StackPanel>
-                  </Grid>
-
-                  <!-- A new file: the whole text. -->
-                  <ScrollViewer MaxHeight="180"
-                                IsVisible="{Binding IsNew}"
-                                VerticalScrollBarVisibility="Auto"
-                                HorizontalScrollBarVisibility="Auto">
-                    <SelectableTextBlock Classes="mono"
-                                         Text="{Binding FullText}"
-                                         Foreground="{DynamicResource TextSecondaryBrush}" />
-                  </ScrollViewer>
-
-                  <!-- An updated file: one flat, virtualized diff row list. -->
-                  <ScrollViewer MaxHeight="180"
-                                IsVisible="{Binding HasRows}"
-                                VerticalScrollBarVisibility="Auto"
-                                HorizontalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding Rows}">
-                      <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                          <VirtualizingStackPanel />
-                        </ItemsPanelTemplate>
-                      </ItemsControl.ItemsPanel>
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="ap:ExtensionDiffRowViewModel">
-                          <Border Classes="diff-line"
-                                  Classes.add="{Binding IsAdd}"
-                                  Classes.del="{Binding IsRemove}"
-                                  Classes.hunk="{Binding IsHunk}">
-                            <Grid ColumnDefinitions="40,40,Auto,*" Height="17">
-                              <TextBlock Classes="mono"
-                                         Text="{Binding OldNumber}"
-                                         TextAlignment="Right"
-                                         Margin="0,0,4,0"
-                                         Foreground="{DynamicResource TextMutedBrush}" />
-                              <TextBlock Grid.Column="1"
-                                         Classes="mono"
-                                         Text="{Binding NewNumber}"
-                                         TextAlignment="Right"
-                                         Margin="0,0,4,0"
-                                         Foreground="{DynamicResource TextMutedBrush}" />
-                              <TextBlock Grid.Column="2"
-                                         Classes="mono"
-                                         Text="{Binding Prefix}"
-                                         Foreground="{DynamicResource TextMutedBrush}" />
-                              <TextBlock Grid.Column="3"
-                                         Classes="mono"
-                                         Text="{Binding Text}"
-                                         Foreground="{DynamicResource TextPrimaryBrush}" />
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </ScrollViewer>
-                </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <TextBlock Classes="caption"
-                     IsVisible="{Binding HasNoFileChanges}"
-                     Text="{Binding [extensions.extension.noFileChanges], Source={x:Static loc:Loc.Instance}}" />
 
           <StackPanel IsVisible="{Binding HasDiagnostics}" Spacing="2" Margin="0,4,0,0">
             <TextBlock Classes="caption" Text="{Binding [extensions.extension.diagnostics], Source={x:Static loc:Loc.Instance}}" />

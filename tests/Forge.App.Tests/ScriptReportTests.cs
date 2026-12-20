@@ -2,7 +2,7 @@ using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Agents;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Xunit;
 
 namespace Forge.App.Tests;

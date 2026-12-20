@@ -244,7 +244,7 @@ public sealed class ReceiptDeliveryTests : IDisposable
         var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => provider ?? new QuietProvider(),
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

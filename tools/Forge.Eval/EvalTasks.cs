@@ -24,8 +24,8 @@ internal static partial class EvalTasks
     public static IReadOnlyList<EvalTask> All { get; } =
     [
         new("T1", "single-edit",
-            "In src/Forge.IO/Tools/ReadTool.cs change the value of the constant MaxResultChars from 32_000 to 30_000." + Rules,
-            (root, _) => Contains(root, "src/Forge.IO/Tools/ReadTool.cs", "MaxResultChars = 30_000;", "MaxResultChars = 32_000;")),
+            "In src/Forge.IO/Tools/ReadTool.cs change the value of the constant MaxWindowBytes from 4 * 1024 * 1024 to 3 * 1024 * 1024." + Rules,
+            (root, _) => Contains(root, "src/Forge.IO/Tools/ReadTool.cs", "MaxWindowBytes = 3 * 1024 * 1024;", "MaxWindowBytes = 4 * 1024 * 1024;")),
         new("T2", "single-edit",
             "In src/Forge.Core/Agents/CompactionPolicy.cs change MaxFruitlessAttempts from 2 to 3." + Rules,
             (root, _) => Contains(root, "src/Forge.Core/Agents/CompactionPolicy.cs", "MaxFruitlessAttempts = 3;", "MaxFruitlessAttempts = 2;")),
@@ -49,11 +49,11 @@ internal static partial class EvalTasks
                 return (old == 0 && renamed == 3 && build.Ok, $"old={old} new={renamed} build={build.Ok}");
             }),
         new("T6", "cross-file",
-            "In src/Forge.App/Composition/JitHostLayout.cs rename the constant ProbeDepth to MaxProbeDepth, including every use." + Rules,
+            "In src/Forge.App/Composition/AppComposition.cs rename the constant ScriptWorkerGcHeapLimitBytes to ScriptWorkerHeapLimitBytes, including every use." + Rules,
             (root, _) =>
             {
-                var old = CountIn(root, "src", "*.cs", @"\bProbeDepth\b");
-                var renamed = CountIn(root, "src", "*.cs", @"\bMaxProbeDepth\b");
+                var old = CountIn(root, "src", "*.cs", @"\bScriptWorkerGcHeapLimitBytes\b");
+                var renamed = CountIn(root, "src", "*.cs", @"\bScriptWorkerHeapLimitBytes\b");
                 return Task.FromResult((old == 0 && renamed == 2, $"old={old} new={renamed}"));
             }),
         new("T7", "search",
@@ -74,7 +74,7 @@ internal static partial class EvalTasks
                 return Task.FromResult((missing.Length == 0, $"expected {expected.Count}, missing {missing.Length}"));
             }),
         new("T9", "edit-build",
-            "In src/Forge.IO/Tools/ReadTool.cs add the line `internal const int EvalProbe = 42;` right after the MaxResultChars constant, then run `dotnet build src/Forge.IO` and make sure it succeeds." + Rules,
+            "In src/Forge.IO/Tools/ReadTool.cs add the line `internal const int EvalProbe = 42;` right after the MaxWindowBytes constant, then run `dotnet build src/Forge.IO` and make sure it succeeds." + Rules,
             async (root, _) =>
             {
                 var text = await File.ReadAllTextAsync(Path.Combine(root, "src/Forge.IO/Tools/ReadTool.cs"));

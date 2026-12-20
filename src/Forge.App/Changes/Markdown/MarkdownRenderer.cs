@@ -44,11 +44,9 @@ internal sealed class MarkdownTextBlock : SelectableBlock
     private IBrush? secondaryBrush;
     private IBrush? linkBrush;
     private bool hasHandCursor;
+    private bool themeHooked;
 
-    public MarkdownTextBlock()
-    {
-        ActualThemeVariantChanged += (_, _) => RefreshStyledInlinesIfThemeChanged();
-    }
+    private void OnThemeVariantChanged(object? sender, EventArgs e) => RefreshStyledInlinesIfThemeChanged();
 
     internal IReadOnlyList<(int Start, int End, string Url)> Links => links ?? (IReadOnlyList<(int Start, int End, string Url)>)[];
 
@@ -402,6 +400,12 @@ internal sealed class MarkdownTextBlock : SelectableBlock
 
     private void EnsureThemeBrushes()
     {
+        if (!themeHooked)
+        {
+            themeHooked = true;
+            ActualThemeVariantChanged += OnThemeVariantChanged;
+        }
+
         var theme = ActualThemeVariant;
         if (styledTheme == theme && monoFont is not null && secondaryBrush is not null && linkBrush is not null)
         {
@@ -625,6 +629,375 @@ internal static class MarkdownRenderer
         }
 
         return false;
+    }
+
+    private static bool HasInlineMath(IReadOnlyList<MdInline> inlines)
+    {
+        for (var i = 0; i < inlines.Count; i++)
+        {
+            var inline = inlines[i];
+            if (inline.Kind == MdInlineKind.Math)
+            {
+                return true;
+            }
+
+            if (inline.Children is { Length: > 0 } children && HasInlineMath(children))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="block"/> can live unmaterialized until it enters the viewport.</summary>
+    internal static bool CanStartVirtual(MdBlock block) => block.Kind switch
+    {
+        MdBlockKind.Rule => true,
+        MdBlockKind.Heading => !HasInlineMath(block.Inlines),
+        MdBlockKind.Paragraph => !HasImage(block.Inlines) && !HasInlineMath(block.Inlines),
+        MdBlockKind.Code or MdBlockKind.Html => IsPlainCode(block),
+        MdBlockKind.Quote => AllVirtualizable(block.Children),
+        MdBlockKind.List => AllItemsVirtualizable(block.Items),
+        MdBlockKind.Table => TableCellsVirtualizable(block),
+        _ => false,
+    };
+
+    private static bool AllVirtualizable(IReadOnlyList<MdBlock> blocks)
+    {
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            if (!CanStartVirtual(blocks[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool AllItemsVirtualizable(IReadOnlyList<MdListItem> items)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (!AllVirtualizable(items[i].Blocks))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TableCellsVirtualizable(MdBlock block)
+    {
+        var header = block.Header;
+        for (var c = 0; c < header.Count; c++)
+        {
+            if (HasInlineMath(header[c]))
+            {
+                return false;
+            }
+        }
+
+        var rows = block.Rows;
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            for (var c = 0; c < row.Length; c++)
+            {
+                if (HasInlineMath(row[c]))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Zero-allocation height estimate for an unmaterialized block.</summary>
+    internal static double EstimateHeight(MdBlock block, double availableWidth, double fontSize)
+    {
+        var width = availableWidth > 40 ? availableWidth : 720.0;
+        var baseFont = fontSize > 4 ? fontSize : 14.0;
+        var lineHeight = baseFont * 1.45;
+
+        switch (block.Kind)
+        {
+            case MdBlockKind.Rule:
+                return 13.0;
+
+            case MdBlockKind.Heading:
+            {
+                var scale = block.Level switch
+                {
+                    1 => 1.5,
+                    2 => 1.3,
+                    3 => 1.15,
+                    _ => 1.0,
+                };
+                var headingFont = baseFont * scale;
+                var chars = CountInlinesLength(block.Inlines);
+                var charsPerLine = Math.Max(12, (int)(width / (headingFont * 0.58)));
+                var lines = Math.Max(1, (chars + charsPerLine - 1) / charsPerLine);
+                return lines * headingFont * 1.35;
+            }
+
+            case MdBlockKind.Paragraph:
+            {
+                var chars = CountInlinesLength(block.Inlines);
+                var charsPerLine = Math.Max(16, (int)(width / (baseFont * 0.56)));
+                var lines = Math.Max(1, (chars + charsPerLine - 1) / charsPerLine);
+                return lines * lineHeight;
+            }
+
+            case MdBlockKind.Code or MdBlockKind.Html:
+            {
+                var text = block.Text;
+                var lines = 1;
+                for (var i = 0; i < text.Length; i++)
+                {
+                    if (text[i] == '\n')
+                    {
+                        lines++;
+                    }
+                }
+
+                // Header row (~20 px) + vertical border/padding (~18 px) + monospace lines.
+                return 38.0 + (lines * Math.Max(16.0, baseFont * 1.3));
+            }
+
+            case MdBlockKind.Quote:
+            {
+                var sum = 0.0;
+                var innerWidth = Math.Max(40.0, width - 13.0);
+                for (var i = 0; i < block.Children.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        sum += 6.0;
+                    }
+
+                    sum += EstimateHeight(block.Children[i], innerWidth, baseFont);
+                }
+
+                return sum;
+            }
+
+            case MdBlockKind.List:
+            {
+                var sum = 0.0;
+                var innerWidth = Math.Max(40.0, width - 28.0);
+                for (var i = 0; i < block.Items.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        sum += 2.0;
+                    }
+
+                    var blocks = block.Items[i].Blocks;
+                    var itemHeight = 0.0;
+                    for (var b = 0; b < blocks.Count; b++)
+                    {
+                        if (b > 0)
+                        {
+                            itemHeight += 2.0;
+                        }
+
+                        itemHeight += EstimateHeight(blocks[b], innerWidth, baseFont);
+                    }
+
+                    sum += Math.Max(lineHeight, itemHeight);
+                }
+
+                return sum;
+            }
+
+            case MdBlockKind.Table:
+            {
+                var rowCount = 1 + block.Rows.Count;
+                return rowCount * (lineHeight + 9.0);
+            }
+
+            default:
+                return lineHeight;
+        }
+    }
+
+    private static int CountInlinesLength(IReadOnlyList<MdInline> inlines)
+    {
+        var total = 0;
+        for (var i = 0; i < inlines.Count; i++)
+        {
+            var inline = inlines[i];
+            switch (inline.Kind)
+            {
+                case MdInlineKind.Text or MdInlineKind.Code or MdInlineKind.Footnote:
+                    total += inline.Text.Length;
+                    break;
+                case MdInlineKind.SoftBreak or MdInlineKind.LineBreak:
+                    total++;
+                    break;
+                case MdInlineKind.Bold or MdInlineKind.Italic or MdInlineKind.Strike or MdInlineKind.Link or MdInlineKind.Image:
+                    if (inline.Children is { Length: > 0 } children)
+                    {
+                        total += CountInlinesLength(children);
+                    }
+
+                    break;
+            }
+        }
+
+        return total;
+    }
+
+    [ThreadStatic]
+    private static System.Text.StringBuilder? virtualTextScratch;
+
+    /// <summary>Produces selectable text segments straight from the AST, matching <c>SelectableBlockWalk</c>.</summary>
+    internal static void CollectVirtualSegments(MdBlock block, List<VirtualSelectableSegment> target)
+    {
+        switch (block.Kind)
+        {
+            case MdBlockKind.Paragraph:
+            {
+                var inlines = block.Inlines;
+                if (inlines.Count > 1 && inlines[0].Kind == MdInlineKind.Footnote && inlines[1] is { Kind: MdInlineKind.Text } rest &&
+                    rest.Text.StartsWith(':'))
+                {
+                    var sb = RentVirtualBuffer();
+                    sb.Append(inlines[0].Text).Append('.').Append(rest.Text, 1, rest.Text.Length - 1);
+                    for (var i = 2; i < inlines.Count; i++)
+                    {
+                        AppendInlineText(sb, inlines[i]);
+                    }
+
+                    target.Add(new VirtualSelectableSegment(DrainVirtualBuffer(sb), isCode: false));
+                }
+                else
+                {
+                    target.Add(new VirtualSelectableSegment(FlattenInlines(inlines), isCode: false));
+                }
+
+                break;
+            }
+
+            case MdBlockKind.Heading:
+                target.Add(new VirtualSelectableSegment(FlattenInlines(block.Inlines), isCode: false));
+                break;
+
+            case MdBlockKind.Code or MdBlockKind.Html:
+                target.Add(new VirtualSelectableSegment(block.Text, isCode: true));
+                break;
+
+            case MdBlockKind.Quote:
+                for (var i = 0; i < block.Children.Count; i++)
+                {
+                    CollectVirtualSegments(block.Children[i], target);
+                }
+
+                break;
+
+            case MdBlockKind.List:
+                for (var i = 0; i < block.Items.Count; i++)
+                {
+                    var blocks = block.Items[i].Blocks;
+                    for (var b = 0; b < blocks.Count; b++)
+                    {
+                        CollectVirtualSegments(blocks[b], target);
+                    }
+                }
+
+                break;
+
+            case MdBlockKind.Table:
+            {
+                var header = block.Header;
+                for (var c = 0; c < header.Count; c++)
+                {
+                    target.Add(new VirtualSelectableSegment(FlattenInlines(header[c]), isCode: false));
+                }
+
+                var rows = block.Rows;
+                for (var r = 0; r < rows.Count; r++)
+                {
+                    var row = rows[r];
+                    for (var c = 0; c < row.Length; c++)
+                    {
+                        target.Add(new VirtualSelectableSegment(FlattenInlines(row[c]), isCode: false));
+                    }
+                }
+
+                break;
+            }
+        }
+    }
+
+    private static System.Text.StringBuilder RentVirtualBuffer()
+    {
+        var sb = virtualTextScratch ??= new System.Text.StringBuilder(128);
+        sb.Clear();
+        return sb;
+    }
+
+    private static string DrainVirtualBuffer(System.Text.StringBuilder sb)
+    {
+        var text = sb.Length == 0 ? string.Empty : sb.ToString();
+        sb.Clear();
+        if (sb.Capacity > 4096)
+        {
+            sb.Capacity = 4096;
+        }
+
+        return text;
+    }
+
+    private static string FlattenInlines(IReadOnlyList<MdInline> inlines)
+    {
+        if (inlines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (inlines.Count == 1 && inlines[0].Kind is MdInlineKind.Text or MdInlineKind.Code or MdInlineKind.Footnote)
+        {
+            return inlines[0].Text;
+        }
+
+        var sb = RentVirtualBuffer();
+        for (var i = 0; i < inlines.Count; i++)
+        {
+            AppendInlineText(sb, inlines[i]);
+        }
+
+        return DrainVirtualBuffer(sb);
+    }
+
+    private static void AppendInlineText(System.Text.StringBuilder sb, MdInline inline)
+    {
+        switch (inline.Kind)
+        {
+            case MdInlineKind.Text or MdInlineKind.Code or MdInlineKind.Footnote:
+                sb.Append(inline.Text);
+                break;
+            case MdInlineKind.SoftBreak:
+                sb.Append(' ');
+                break;
+            case MdInlineKind.LineBreak:
+                sb.Append(Environment.NewLine);
+                break;
+            case MdInlineKind.Bold or MdInlineKind.Italic or MdInlineKind.Strike or MdInlineKind.Link or MdInlineKind.Image:
+                if (inline.Children is { Length: > 0 } children)
+                {
+                    for (var i = 0; i < children.Length; i++)
+                    {
+                        AppendInlineText(sb, children[i]);
+                    }
+                }
+
+                break;
+        }
     }
 
     private static Control RenderParagraph(IReadOnlyList<MdInline> inlines)

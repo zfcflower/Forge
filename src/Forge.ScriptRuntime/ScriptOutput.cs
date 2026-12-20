@@ -5,40 +5,48 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Forge.Scripting.Tools;
 using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
+using OutputText = Forge.Abstractions.OutputText;
 
 namespace Forge.Scripting;
 
-/// <summary>Captured <c>Log(...)</c> output of one script run, bounded to <c>maxChars</c>.</summary>
+/// <summary>Captured <c>Log(...)</c> output of one script run, bounded to <c>limit</c> UTF-8 bytes.</summary>
 internal sealed class ScriptLog(int limit)
 {
     private readonly StringBuilder buffer = new();
     private readonly Lock gate = new();
+    private int bytes;
     private bool truncated;
 
     /// <summary>Appends one block. Blocks are separated by a blank line: each one starts with its own header, and the reader
     /// must see where the block begins instead of only where the previous body stopped.</summary>
     private const string Gap = "\n\n";
 
+    private const int GapBytes = 2;
+
     public void Write(object? value)
     {
         var line = value?.ToString() ?? "null";
         lock (gate)
         {
-            if (buffer.Length >= limit)
+            if (bytes >= limit)
             {
                 truncated = true;
                 return;
             }
 
-            var room = limit - buffer.Length;
-            if (line.Length + Gap.Length > room)
+            var room = limit - bytes;
+            var lineBytes = OutputText.ByteCount(line);
+            if (lineBytes + GapBytes > room)
             {
-                buffer.Append(line, 0, Math.Min(line.Length, room));
+                var keptLength = OutputText.PrefixWithinBytes(line.AsSpan(), room, out var keptBytes);
+                buffer.Append(line, 0, keptLength);
+                bytes += keptBytes;
                 truncated = true;
                 return;
             }
 
             buffer.Append(line).Append(Gap);
+            bytes += lineBytes + GapBytes;
         }
     }
 
@@ -59,7 +67,7 @@ internal sealed class ScriptLog(int limit)
 
             return truncated
                 ? buffer.ToString(0, len) + "\n" + HarnessMarkers.Fact(
-                    "log truncated at " + limit.ToString(CultureInfo.InvariantCulture) + " chars")
+                    "log truncated at " + limit.ToString(CultureInfo.InvariantCulture) + " bytes")
                 : buffer.ToString(0, len);
         }
     }
@@ -77,7 +85,7 @@ internal static class ScriptOutput
     /// How many items one log block shows. A sequence is what a script logs most often and what it can least afford to have
     /// read in full by accident: the serializer behind <see cref="Format"/> has no item limit of its own, it stops only when
     /// the sequence ends, so an unbounded iterator (or a four-million-row projection) would be enumerated and materialized
-    /// before the log's character bound ever runs. The answer is still formatted whole - it is the run's result - while a
+    /// before the log's UTF-8 byte bound ever runs. The answer is still formatted whole - it is the run's result - while a
     /// log is evidence, and evidence names the slice it shows.
     /// </summary>
     internal const int LogItemCap = 200;
@@ -204,9 +212,7 @@ internal static class ScriptOutput
             frames.Add(line);
         }
 
-        var inScript = frames.FindAll(
-            static line => line.Contains(SourcePath, StringComparison.Ordinal) ||
-                           line.Contains("Submission#", StringComparison.Ordinal));
+        var inScript = frames.FindAll(static line => line.Contains(SourcePath, StringComparison.Ordinal));
         var shown = inScript.Count > 0 ? inScript : frames;
         var limit = inScript.Count > 0 ? 4 : 2;
         for (var i = 0; i < shown.Count; i++)
@@ -222,28 +228,35 @@ internal static class ScriptOutput
     }
 }
 
-/// <summary>Bounded text: at most <c>maxChars</c> characters, with a trailing note when characters were dropped.</summary>
+/// <summary>
+/// Text cut to a prefix of at most <c>maxBytes</c> UTF-8 bytes, with a trailing note when bytes were dropped. The note is
+/// appended after the prefix and therefore adds its own length beyond <c>maxBytes</c>.
+/// </summary>
 public static class TextBounds
 {
-    public static string Truncate(string text, int maxChars, string what)
+    public static string Truncate(string text, int maxBytes, string what)
     {
-        if (maxChars <= 0)
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(what);
+        if (maxBytes <= 0)
         {
             return string.Empty;
         }
 
-        if (text.Length <= maxChars)
+        var totalBytes = OutputText.ByteCount(text);
+        if (totalBytes <= maxBytes)
         {
             return text;
         }
 
-        return new StringBuilder(maxChars + 96)
-            .Append(text, 0, maxChars)
+        var keptLength = OutputText.PrefixWithinBytes(text.AsSpan(), maxBytes, out var keptBytes);
+        return new StringBuilder(keptLength + 96)
+            .Append(text, 0, keptLength)
             .Append('\n')
             .Append(HarnessMarkers.FactJoin(
                 what + " truncated",
-                "kept " + maxChars.ToString(CultureInfo.InvariantCulture) +
-                    " of " + text.Length.ToString(CultureInfo.InvariantCulture) + " chars"))
+                "kept " + keptBytes.ToString(CultureInfo.InvariantCulture) +
+                    " of " + totalBytes.ToString(CultureInfo.InvariantCulture) + " bytes"))
             .ToString();
     }
 }

@@ -19,6 +19,12 @@ public sealed record AgentOptions
     public int NoEvidenceTurnLimit { get; init; } = 3;
 
     /// <summary>
+    /// How many times a denied turn-completion gate may feed its compact report back to the model automatically before
+    /// the harness stops and hands the decision to the user. Zero means the first denial stops immediately.
+    /// </summary>
+    public int CompletionGateMaxRepairRounds { get; init; } = 3;
+
+    /// <summary>
     /// How many agents may be actively running at once, counted over the whole spawn tree rather than per
     /// depth: an agent is active while it streams a model turn or executes tools. An agent that is only
     /// waiting for the results of its own spawn_agent calls gives its slot back and takes it again before
@@ -63,9 +69,8 @@ public sealed record AgentOptions
     public CompactionPolicy Compaction { get; init; } = new();
 
     /// <summary>
-    /// The inline budget every tool answer and every read-back shares; see <see cref="OutputBudget"/>. One object because the
-    /// tool that cuts its own answer, the loop that moves a longer one into the artifact store, and <c>read_artifact</c> that
-    /// hands it back are three views of one number.
+    /// The inline budget every tool answer shares; see <see cref="OutputBudget"/>. One object because the tools that shape
+    /// their own answers and the loop that saves and shortens a longer one are views of one number.
     /// </summary>
     public OutputBudget Budget { get; init; } = OutputBudget.Default;
 
@@ -110,13 +115,6 @@ public sealed record AgentOptions
 
     /// <summary>Whether a provider's wire format can carry a media type for <paramref name="model"/>; null assumes it can.</summary>
     public Func<ModelSettings, string, bool>? WireCarriesMedia { get; init; }
-
-    /// <summary>
-    /// The experimental <c>full_codemode</c> flag: when on, read/write/edit/patch/shell/web_search move into the
-    /// <c>run_code</c> catalog and find/grep/web_fetch leave the direct schema (OpenCode's <c>modelTools</c>). Applied live
-    /// through <see cref="AgentHost.SetFullCodeMode"/>.
-    /// </summary>
-    public bool FullCodeMode { get; init; }
 
     /// <summary>
     /// Whether a tool may be placed in the <c>run_code</c> catalog for this agent (the user's script visible-tools list).

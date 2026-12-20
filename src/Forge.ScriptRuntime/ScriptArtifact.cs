@@ -1,53 +1,36 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
+using Forge.Abstractions;
 using Forge.Scripting;
-using MessagePack;
 
 namespace Forge.ScriptRuntime;
 
 /// <summary>
 /// The byte format and identity of a compiled <c>run_code</c> script. The compiler (<c>Forge.Scripting</c>) emits one
-/// loadable PE image with an embedded PDB and a <see cref="ScriptArtifactDescriptor"/>; the executor
-/// (<c>Forge.ScriptExecutor</c>) re-checks the descriptor against the bytes and the running runtime before loading the
-/// image from memory. The descriptor travels beside the image in the <c>executor.load</c> message and is not part of
-/// the image, so byte integrity (<see cref="ScriptArtifactDescriptor.PeSha256"/>) and cache identity
-/// (<see cref="ScriptArtifactDescriptor.CacheKey"/>) never collapse into one concept.
+/// loadable PE image with an embedded PDB and a <see cref="ScriptArtifactDescriptor"/>; the worker re-checks the
+/// descriptor against the bytes and the running runtime before loading the image from memory. The descriptor travels
+/// beside the image and is not part of it, so byte integrity (<see cref="ScriptArtifactDescriptor.PeSha256"/>) and
+/// cache identity (<see cref="ScriptArtifactDescriptor.CacheKey"/>) never collapse into one concept.
 /// </summary>
 public static class ScriptArtifact
 {
     /// <summary>The artifact contract this module implements; the compiler writes it into every descriptor, and the
-    /// validator refuses a descriptor that names a different one, so an executor never loads bytes it was not built to
+    /// validator refuses a descriptor that names a different one, so a worker never loads bytes it was not built to
     /// run.</summary>
     public const string ContractVersion = "forge-script-artifact/v1";
 
-    /// <summary>Bump when the descriptor fields or the validation rules change incompatibly.</summary>
-    public const int FormatVersion = 1;
-
-    /// <summary>
-    /// Upper bound on the PE image (assembly + embedded PDB). The image travels as MessagePack <c>bin</c>, so the whole
-    /// <c>executor.load</c> frame stays under <c>Forge.Ipc.IpcProtocol.MaxFrameBytes</c> (16 MiB); the arithmetic is
-    /// asserted by <see cref="IsFrameWithinBounds"/>.
-    /// </summary>
+    /// <summary>The worker never loads a compiled image larger than this bound; the image is compiled and loaded in
+    /// memory without crossing the worker pipe.</summary>
     public const int MaxAssemblyBytes = 8 * 1024 * 1024;
 
-    /// <summary>Upper bound on the serialized descriptor text; it is metadata, never image bytes.</summary>
-    public const int MaxDescriptorChars = 64 * 1024;
+    /// <summary>Upper bound on the serialized descriptor text in UTF-8 bytes; it is metadata, never image bytes.</summary>
+    public const int MaxDescriptorBytes = 64 * 1024;
 
     /// <summary>The entry point type name the compiler emits, in the global namespace of the script assembly.</summary>
     public const string DefaultEntryPointType = "ForgeScriptEntry";
 
     /// <summary>The entry point method name the compiler emits.</summary>
     public const string DefaultEntryPointMethod = "Run";
-
-    /// <summary>
-    /// What the largest possible <c>executor.load</c> frame costs: the image plus the descriptor bound (UTF-8, at most
-    /// three bytes per char) plus room for the frame header and MessagePack framing.
-    /// </summary>
-    public const int MaxLoadFrameBytes = MaxAssemblyBytes + (MaxDescriptorChars * 3) + 4096;
-
-    /// <summary>True when even the largest legal load frame fits the Ipc limit it is sent under.</summary>
-    public static bool IsFrameWithinBounds(int maxFrameBytes) => MaxLoadFrameBytes < maxFrameBytes;
 
     /// <summary>The MVID of the assembly that owns <see cref="ScriptGlobals"/>: a script compiled against another one
     /// cannot run here. Two processes only disagree on it when they loaded different builds, so the message that reports a
@@ -77,8 +60,7 @@ public static class ScriptArtifact
     /// <summary>Hex SHA-256 of one image; the value the descriptor carries as <c>PeSha256</c>.</summary>
     public static string Sha256(ReadOnlySpan<byte> image) => Convert.ToHexStringLower(SHA256.HashData(image));
 
-    /// <summary>Refuses an image larger than <see cref="MaxAssemblyBytes"/>; both ends call it before sending or
-    /// loading.</summary>
+    /// <summary>Refuses an image larger than <see cref="MaxAssemblyBytes"/>; called before loading.</summary>
     public static void EnsureImageWithinBounds(int length)
     {
         if (length > MaxAssemblyBytes)
@@ -96,7 +78,10 @@ public static class ScriptArtifact
     /// </summary>
     public static void ValidateDescriptor(ScriptArtifactDescriptor? descriptor)
     {
-        ArgumentNullException.ThrowIfNull(descriptor, "The executor.load request carries no descriptor.");
+        if (descriptor is null)
+        {
+            throw new ArgumentNullException(nameof(descriptor), "The script artifact carries no descriptor.");
+        }
 
         Require(descriptor.AssemblyName, nameof(ScriptArtifactDescriptor.AssemblyName));
         Require(descriptor.SourceHash, nameof(ScriptArtifactDescriptor.SourceHash));
@@ -139,15 +124,15 @@ public static class ScriptArtifact
         if (globalsMvid != GlobalsModuleVersionId)
         {
             throw new ScriptArtifactException(
-                $"The script was compiled against script runtime {globalsMvid:D}; this executor runs {GlobalsModuleVersionId:D}. " +
-                "The extension host that compiled the script and this executor loaded different builds of it, which happens when " +
+                $"The script was compiled against script runtime {globalsMvid:D}; this worker runs {GlobalsModuleVersionId:D}. " +
+                "The compiler and this script worker loaded different builds of the script runtime, which happens when " +
                 "Forge is rebuilt or updated while it is running: restart Forge, then run the script again.");
         }
 
         if (!IsCompatibleRuntimeVersion(descriptor.RuntimeVersion))
         {
             throw new ScriptArtifactException(
-                $"The script was compiled for runtime {descriptor.RuntimeVersion}; this executor runs {RuntimeVersion}.");
+                $"The script was compiled for runtime {descriptor.RuntimeVersion}; this worker runs {RuntimeVersion}.");
         }
     }
 
@@ -181,9 +166,9 @@ public static class ScriptArtifact
             throw new ScriptArtifactException($"The script descriptor carries no '{field}'.");
         }
 
-        if (value.Length > MaxDescriptorChars)
+        if (OutputText.ByteCount(value) > MaxDescriptorBytes)
         {
-            throw new ScriptArtifactException($"The script descriptor's '{field}' is longer than {MaxDescriptorChars} chars.");
+            throw new ScriptArtifactException($"The script descriptor's '{field}' is longer than {MaxDescriptorBytes} bytes.");
         }
     }
 
@@ -249,22 +234,21 @@ public static class ScriptArtifact
 
 /// <summary>
 /// Identity and validation metadata for one compiled script image. Every field is produced by the trusted compiler and
-/// re-checked by the executor before the bytes are loaded, so a truncated, corrupted, or wrong-runtime image is refused
+/// re-checked by the worker before the bytes are loaded, so a truncated, corrupted, or wrong-runtime image is refused
 /// without ever being loaded.
 /// </summary>
-[MessagePackObject]
-public sealed partial record ScriptArtifactDescriptor(
-    [property: Key(0)] string AssemblyName,
-    [property: Key(1)] string SourceHash,
-    [property: Key(2)] string CacheKey,
-    [property: Key(3)] string ContractVersion,
-    [property: Key(4)] string RuntimeVersion,
-    [property: Key(5)] string EntryPointType,
-    [property: Key(6)] string EntryPointMethod,
-    [property: Key(7)] string GlobalsMvid,
-    [property: Key(8)] string PeSha256,
-    [property: Key(9)] int PeLength);
+public sealed record ScriptArtifactDescriptor(
+    string AssemblyName,
+    string SourceHash,
+    string CacheKey,
+    string ContractVersion,
+    string RuntimeVersion,
+    string EntryPointType,
+    string EntryPointMethod,
+    string GlobalsMvid,
+    string PeSha256,
+    int PeLength);
 
-/// <summary>The executor refused an artifact: a size bound, a length/hash mismatch, a wrong runtime or a wrong globals
-/// surface. No image was loaded and no script code ran.</summary>
+/// <summary>The script worker refused an artifact: a size bound, a length/hash mismatch, a wrong runtime or a wrong
+/// globals surface. No image was loaded and no script code ran.</summary>
 public sealed class ScriptArtifactException(string message) : Exception(message);

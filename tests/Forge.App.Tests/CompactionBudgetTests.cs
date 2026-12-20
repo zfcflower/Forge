@@ -104,10 +104,6 @@ public class CompactionBudgetTests
                     "compaction_jobs": true,
                     "keep": { "tokens": 1234 },
                     "buffer": "20%"
-                  },
-                  "experimental": {
-                    "idle_compaction": true,
-                    "compaction_jobs": false
                   }
                 }
                 """);
@@ -119,11 +115,11 @@ public class CompactionBudgetTests
                     1234,
                     new CompactionBuffer { Percent = 20 },
                     IdleCompaction: true,
-                    CompactionJobs: false),
+                    CompactionJobs: true),
                 store.Current);
             var policy = store.Current.ToPolicy(null, null);
             Assert.True(policy.IdleCompaction);
-            Assert.False(policy.CompactionJobs);
+            Assert.True(policy.CompactionJobs);
 
             var saved = new Forge.App.Agents.CompactionSettings(true, true, 15_000, new CompactionBuffer { Tokens = 24_000 });
             File.WriteAllText(
@@ -156,7 +152,7 @@ public class CompactionBudgetTests
 
             File.WriteAllText(
                 path,
-                """{"compaction":{"background":false,"idle_compaction":true,"keep":{"tokens":4096},"buffer":"2.5%"},"experimental":{"idle_compaction":true}}""");
+                """{"compaction":{"background":false,"idle_compaction":true,"keep":{"tokens":4096},"buffer":"2.5%"}}""");
             store.Refresh();
             Assert.Equal(
                 new Forge.App.Agents.CompactionSettings(
@@ -178,52 +174,10 @@ public class CompactionBudgetTests
     }
 
     [Fact]
-    public void Experimental_flags_env_and_all_flags_follow_opencode_precedence()
-    {
-        static Forge.App.Agents.CompactionSettings Parse(string json, string flags = "") =>
-            Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!, flags);
-
-        Assert.Equal(Forge.App.Agents.CompactionSettings.Default, Parse("{}"));
-        var configured = Parse("""{"experimental":{"idle_compaction":true,"compaction_jobs":true,"full_codemode":true}}""");
-        Assert.True(configured.IdleCompaction);
-        Assert.True(configured.CompactionJobs);
-        Assert.True(configured.FullCodeMode);
-
-        // all_flags turns on regular flags only: idle_compaction is opt-in on every build.
-        Assert.True(Parse("""{"experimental":{"all_flags":true}}""").CompactionJobs);
-        Assert.True(Parse("""{"experimental":{"all_flags":true}}""").FullCodeMode);
-        Assert.False(Parse("""{"experimental":{"all_flags":true}}""").IdleCompaction);
-        Assert.Equal(Forge.App.Agents.CompactionSettings.DefaultFullCodeMode, Parse("""{}""").FullCodeMode);
-        Assert.False(Parse("""{"experimental":{"full_codemode":false}}""").FullCodeMode);
-
-        // Per-flag config wins over all_flags; false leaves the build default rather than disabling.
-        var explicitFlags = Parse("""{"experimental":{"all_flags":true,"compaction_jobs":false,"idle_compaction":true}}""");
-        Assert.False(explicitFlags.CompactionJobs);
-        Assert.True(explicitFlags.IdleCompaction);
-        Assert.Equal(
-            Forge.App.Agents.CompactionSettings.DefaultCompactionJobs,
-            Parse("""{"experimental":{"all_flags":false}}""").CompactionJobs);
-
-        // FORGE_FLAGS outranks config and all_flags, and its own -key turns a configured flag off.
-        Assert.False(Parse("""{"experimental":{"compaction_jobs":true}}""", "-compaction_jobs").CompactionJobs);
-        Assert.True(Parse("""{"experimental":{"compaction_jobs":false}}""", "compaction_jobs").CompactionJobs);
-        Assert.False(Parse("""{"experimental":{"all_flags":true}}""", "-compaction_jobs").CompactionJobs);
-        Assert.False(Parse("""{"experimental":{"idle_compaction":true}}""", "-idle_compaction").IdleCompaction);
-        Assert.True(Parse("""{}""", "idle_compaction").IdleCompaction);
-        Assert.True(Parse("""{}""", "all").CompactionJobs);
-        Assert.False(Parse("""{}""", "all,-compaction_jobs").CompactionJobs);
-        Assert.False(Parse("""{}""", "all").IdleCompaction);
-        Assert.True(Parse("""{}""", "full_codemode").FullCodeMode);
-        Assert.True(Parse("""{}""", "all").FullCodeMode);
-        Assert.False(Parse("""{"experimental":{"full_codemode":true}}""", "-full_codemode").FullCodeMode);
-        Assert.False(Parse("""{"experimental":{"all_flags":true}}""", "-full_codemode").FullCodeMode);
-    }
-
-    [Fact]
     public void Legacy_compaction_keys_alias_to_their_new_fields_with_native_values_winning()
     {
         static Forge.App.Agents.CompactionSettings Parse(string json) =>
-            Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!, string.Empty);
+            Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!);
 
         var legacy = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234}}""");
         Assert.Equal(20_000, legacy.KeepTokens);
@@ -450,7 +404,7 @@ public class CompactionBudgetTests
     }
 
     [Fact]
-    public void Save_round_trips_and_preserves_other_sections_and_experimental_flags()
+    public void Save_round_trips_and_preserves_other_sections()
     {
         var directory = TempDirectories.Create("forge-compaction-save-");
         try
@@ -464,7 +418,6 @@ public class CompactionBudgetTests
                   "providers": { "version": 1 },
                   "agents": { "main": { "model": "probe-model" } },
                   "custom": { "note": "keep" },
-                  "experimental": { "all_flags": false, "future_flag": "keep" },
                   "compaction": { "auto": false, "legacy": "drop" }
                 }
                 """);
@@ -477,8 +430,7 @@ public class CompactionBudgetTests
                 KeepTokens: 4096,
                 Buffer: new CompactionBuffer { Percent = 12.5 },
                 IdleCompaction: true,
-                CompactionJobs: true,
-                FullCodeMode: true);
+                CompactionJobs: false);
 
             store.Save(saved);
 
@@ -491,17 +443,13 @@ public class CompactionBudgetTests
             Assert.Equal(1, root.GetProperty("providers").GetProperty("version").GetInt32());
             Assert.Equal("probe-model", root.GetProperty("agents").GetProperty("main").GetProperty("model").GetString());
             Assert.Equal("keep", root.GetProperty("custom").GetProperty("note").GetString());
-            var experimental = root.GetProperty("experimental");
-            Assert.False(experimental.GetProperty("all_flags").GetBoolean());
-            Assert.Equal("keep", experimental.GetProperty("future_flag").GetString());
-            Assert.True(experimental.GetProperty("idle_compaction").GetBoolean());
-            Assert.True(experimental.GetProperty("compaction_jobs").GetBoolean());
-            Assert.True(experimental.GetProperty("full_codemode").GetBoolean());
             var compaction = root.GetProperty("compaction");
             Assert.True(compaction.GetProperty("auto").GetBoolean());
             Assert.False(compaction.GetProperty("background").GetBoolean());
             Assert.Equal(4096, compaction.GetProperty("keep").GetProperty("tokens").GetInt32());
             Assert.Equal("12.5%", compaction.GetProperty("buffer").GetString());
+            Assert.True(compaction.GetProperty("idle_compaction").GetBoolean());
+            Assert.False(compaction.GetProperty("compaction_jobs").GetBoolean());
             Assert.False(compaction.TryGetProperty("legacy", out _));
         }
         finally

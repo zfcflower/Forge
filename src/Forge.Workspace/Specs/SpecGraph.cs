@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Forge.Abstractions;
 using Forge.IO;
 using Forge.IO.Tools;
 
@@ -666,9 +667,9 @@ public sealed class SpecGraph
     }
 
     /// <summary>
-    /// A rule line's identifier must name this spec (<c>&lt;spec-id&gt;-&lt;n&gt;</c>, <c>n &gt;= 1</c>) and be unique within the
-    /// spec, so a test comment citing it names exactly one rule. Whether a rule is protected by a test or carries the
-    /// <c>(manual)</c> suffix is the writing-specs skill's discipline, which the graph cannot see.
+    /// A rule line's identifier must name this spec (<c>&lt;spec-id&gt;-&lt;n&gt;</c>, <c>n &gt;= 1</c>), be unique within the
+    /// spec, and carry a canonical verification tag. Whether a rule is bound to a test in its routed layer is the
+    /// verification audit's job, which sees the workspace's projects and test files.
     /// </summary>
     private static void ValidateRuleIds(SpecEntry entry, List<SpecIssue> issues)
     {
@@ -690,6 +691,23 @@ public sealed class SpecGraph
                 issues.Add(new SpecIssue(
                     SpecIssueCode.DuplicateRuleId,
                     $"Spec '{entry.Id}' numbers rule '{entry.Id}-{number}' twice.",
+                    entry.Id,
+                    entry.RelativePath));
+            }
+
+            if (rule.Tag is null && rule.InvalidTag is null)
+            {
+                issues.Add(new SpecIssue(
+                    SpecIssueCode.MissingRuleTag,
+                    $"Spec '{entry.Id}' rule '{rule.Id}' has no verification tag; add [{string.Join("], [", SpecRuleTags.All)}].",
+                    entry.Id,
+                    entry.RelativePath));
+            }
+            else if (rule.InvalidTag is not null)
+            {
+                issues.Add(new SpecIssue(
+                    SpecIssueCode.InvalidRuleTag,
+                    $"Spec '{entry.Id}' rule '{rule.Id}' has invalid verification tag '[{rule.InvalidTag}]'; expected one of: {string.Join(", ", SpecRuleTags.All)}.",
                     entry.Id,
                     entry.RelativePath));
             }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
@@ -15,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class ListTool : ToolBase
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list (default: workspace root)."},"totalChars":{"type":"integer","description":"Char budget (default/max: session inline budget)."},"includeIgnored":{"type":"boolean","description":"Omit ignored-entry marking (default false; `.git` is never entered and links are never followed)."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list (default: workspace root)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline budget; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Omit ignored-entry marking (default false; `.git` is never entered and links are never followed)."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -34,7 +35,7 @@ public sealed class ListTool : ToolBase
             "ls",
             "List one directory level sorted by path: `d <path>/`, `f <path>`, `l <path>` (use `find` for deeper levels; never enters `.git`). "
             + "Lists all entries and notes ignored ones on the last line unless `includeIgnored: true`. "
-            + "Returns workspace-relative paths (absolute outside workspace) up to `totalChars`, reporting omitted count.",
+            + "Returns workspace-relative paths (absolute outside workspace) up to `totalBytes` and 2000 lines, reporting omitted count.",
             Schema,
             ToolSideEffect.ReadOnly)
     {
@@ -59,16 +60,21 @@ public sealed class ListTool : ToolBase
             return new ValueTask<ToolResult>(new ToolResult($"ls: '{requested}' does not exist.", IsError: true));
         }
 
-        // The session's entry guard is a memory bound, not an argument: the caller shapes the answer with `totalChars`, and a
+        // The session's entry guard is a memory bound, not an argument: the caller shapes the answer with `totalBytes`, and a
         // directory bigger than this is counted out in the last line instead of held in memory.
         var maximum = Math.Clamp(bounds.ListMaxEntries, 1, ToolOptions.MaxListMaxEntries);
-        // Characters, not entries: see BoundedOutput.Fit. The cap is the session's inline budget, the same number the loop
-        // would spill at, so the answer is complete by construction instead of becoming an artifact.
-        var inlineBudget = Math.Clamp(bounds.ReadMaxChars, ToolOptions.MinAnswerChars, ToolOptions.MaxReadMaxChars);
-        var totalChars = ToolNumber.Bounded(
-            "totalChars",
-            ToolJson.OptionalInt(arguments, "totalChars", inlineBudget, int.MinValue, int.MaxValue),
-            ToolOptions.MinAnswerChars,
+        // Bytes, not entries: see BoundedOutput.Fit, with the line ceiling as the other bound. The cap is the loop's
+        // inline output budget, so the answer is complete by construction and never needs a spill file.
+        var active = context.Budget is { Spills: true } loopBudget ? loopBudget : (OutputBudget?)null;
+        var inlineBudget = active is { } budget
+            ? Math.Max(1, budget.InlineBytes)
+            : Math.Clamp(bounds.ReadMaxBytes, ToolOptions.MinAnswerBytes, ToolOptions.MaxReadMaxBytes);
+        var maxLines = Math.Max(1, active?.MaxLines ?? OutputBudget.DefaultMaxLines);
+        var floor = Math.Min(ToolOptions.MinAnswerBytes, inlineBudget);
+        var totalBytes = ToolNumber.Bounded(
+            "totalBytes",
+            ToolJson.OptionalInt(arguments, "totalBytes", inlineBudget, int.MinValue, int.MaxValue),
+            floor,
             inlineBudget);
         var includeIgnored = ToolJson.OptionalBool(arguments, "includeIgnored", false);
         // Used only to mark an entry as ignored: nothing is walked below this level, so the filter never prunes anything.
@@ -111,30 +117,38 @@ public sealed class ListTool : ToolBase
         // The budget decides how many of the sorted entries are named; the rest are counted in the last line. Every line that
         // follows the entries is counted into that budget first: the tool promises the loop never has to spill a path list,
         // and a note appended past the budget would break that promise at the smallest allowed budget.
-        var raisedFact = totalChars.Note is { } totalCharsNote ? HarnessMarkers.Fact(totalCharsNote) : null;
+        var raisedFact = totalBytes.Note is { } totalBytesNote ? HarnessMarkers.Fact(totalBytesNote) : null;
         var ignoredFact = ignoredNames.Count > 0 ? IgnoredFact(ignoredNames) : null;
         var collected = lines.Count;
+        var reservedLines = (raisedFact is null ? 0 : 1) + (ignoredFact is null ? 0 : 1) + 1;
+        var contentLineLimit = Math.Max(0, maxLines - reservedLines);
         var fit = BoundedOutput.Fit(
             lines,
-            totalChars.Value,
-            TruncationReserve + FactLength(raisedFact) + FactLength(ignoredFact));
-        // One entry longer than the whole budget is still named: an empty listing would say less than the one path it holds.
-        fit = collected > 0 ? Math.Max(1, fit) : fit;
+            totalBytes.Value,
+            maxLines,
+            TruncationReserve + FactLength(raisedFact) + FactLength(ignoredFact),
+            reservedLines);
         var overBudget = collected - fit;
-        if (overBudget > 0)
+        var leaveWhole = overBudget > 0 && fit == 0;
+        if (overBudget > 0 && !leaveWhole)
         {
             lines.RemoveRange(fit, overBudget);
-            var raise = totalChars.Value < inlineBudget ? "raise totalChars or narrow path" : "narrow path";
+            var lineLimited = fit >= contentLineLimit;
+            var raise = lineLimited
+                ? "narrow path"
+                : totalBytes.Value < inlineBudget ? "raise totalBytes or narrow path" : "narrow path";
             lines.Add(HarnessMarkers.FactJoin(
                 "truncated",
                 $"showing {fit} of {collected + omitted} entries",
-                $"totalChars={totalChars.Value} reached",
+                lineLimited
+                    ? maxLines.ToString(CultureInfo.InvariantCulture) + " lines reached"
+                    : $"totalBytes={totalBytes.Value} reached",
                 raise));
         }
         else if (omitted > 0)
         {
             // Same sentence find uses: what was left out, and the way to see the rest.
-            lines.Add(FileOps.TruncatedEntries(maximum, omitted, "narrow path"));
+            lines.Add(FileOps.TruncatedEntries(leaveWhole ? collected : fit, omitted, "narrow path"));
         }
 
         if (lines.Count == 0)
@@ -153,8 +167,12 @@ public sealed class ListTool : ToolBase
         }
 
         // The answer is built to fit the inline budget, so the loop does not spill a path list: what did not fit is stated in
-        // its own last line.
-        return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));
+        // its own last line. A path too large for even one entry (or notes larger than the budget) is left to the loop.
+        var text = string.Join('\n', lines);
+        return new ValueTask<ToolResult>(new ToolResult(text)
+        {
+            SelfBounded = !leaveWhole && !OutputText.Exceeds(text, totalBytes.Value, maxLines),
+        });
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;
@@ -162,8 +180,8 @@ public sealed class ListTool : ToolBase
     /// <summary>Room kept for the truncation line itself, which is written after the entries are trimmed.</summary>
     private const int TruncationReserve = 200;
 
-    /// <summary>What a trailing fact costs inside the budget: its own characters plus the newline in front of it.</summary>
-    private static int FactLength(string? fact) => fact is null ? 0 : fact.Length + 1;
+    /// <summary>What a trailing fact costs inside the UTF-8 byte budget: its own bytes plus the newline in front of it.</summary>
+    private static int FactLength(string? fact) => fact is null ? 0 : OutputText.ByteCount(fact) + 1;
 
     /// <summary>
     /// The one line that says which listed entries the project ignores, never a suffix glued to a path: at most ten names,

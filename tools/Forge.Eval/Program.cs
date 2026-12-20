@@ -12,11 +12,13 @@ using Forge.App.Providers;
 using Forge.Core.Storage;
 using Forge.Eval;
 using Forge.IO.Tools;
+using Forge.RunCodeHost;
+using Forge.WorkerHost;
 
 // Headless evaluation of the tool surface (reports/codemode-plan.md, item 1): each task runs as one real root turn of a
-// fresh session on a shared clone of this repository's HEAD, once with full Code Mode (the extension host connected, the
-// work tools reached through run_code) and once with every tool direct (no host). What it measures is what the plan's
-// gate needs: success, model requests, tokens, cost and wall time.
+// fresh session on a shared clone of this repository's HEAD, once with full Code Mode (the CLR worker available,
+// the work tools reached through run_code) and once with every tool direct (no worker). What it measures is what the
+// plan's gate needs: success, model requests, tokens, cost and wall time.
 //
 //   dotnet run --project tools/Forge.Eval -c Release -- [--provider opencode-go] [--model deepseek-v4.1-flash]
 //       [--thinking high] [--modes full,direct] [--reps 3] [--tasks T1,T2] [--timeout-minutes 20]
@@ -27,11 +29,10 @@ var output = Path.Combine(repository, "artifacts", "eval", stamp);
 Directory.CreateDirectory(output);
 
 // The user's own provider configuration and secrets are read where the app keeps them; everything the runs write (sessions,
-// artifacts, the extension host's data) goes to a scratch root instead, so the user's forge.db never sees an evaluation.
+// artifacts, the worker runtime's data) goes to a scratch root instead, so the user's forge.db never sees an evaluation.
 var userPaths = AppPaths.Create();
 var scratch = Directory.CreateTempSubdirectory("forge-eval-").FullName;
 Environment.SetEnvironmentVariable(AppPaths.DataVariable, scratch);
-var evalPaths = AppPaths.Create();
 using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 var providers = new ProviderServices(userPaths.SettingsPath, userPaths.UserDataDirectory, http);
 var model = new ModelSettings(options.Model, options.Thinking, ProviderId: options.Provider);
@@ -43,23 +44,19 @@ if (providers.Catalog.Find(options.Provider) is null)
 
 var pricing = providers.Catalog.MetadataFor(options.Model, options.Provider).Pricing;
 var router = new SessionToolCallRouter();
-ExtensionHostSupervisor? supervisor = null;
+ScriptWorkerSupervisor? scriptWorkers = null;
+RunCodeService? runCode = null;
 if (options.Modes.Contains("full"))
 {
-    var layout = JitHostLayout.Locate(out var problem)
-        ?? throw new InvalidOperationException("No extension host: " + problem.Resolve());
-    supervisor = ExtensionHostSupervisor.Create(layout, evalPaths, router);
-    supervisor.Start();
-    var started = Stopwatch.StartNew();
-    while (supervisor.Client.Status != Forge.HostClient.HostStatus.Running)
-    {
-        if (started.Elapsed > TimeSpan.FromMinutes(2))
-        {
-            throw new InvalidOperationException($"The extension host did not start: {supervisor.Client.Status}.");
-        }
-
-        await Task.Delay(250);
-    }
+    var workerPath = WorkerHostOptions.Locate()
+        ?? throw new InvalidOperationException("No CLR worker: build Forge.ClrWorker or set FORGE_CLR_WORKER_PATH.");
+    scriptWorkers = new ScriptWorkerSupervisor(
+        workerPath,
+        Path.Combine(scratch, "worker"),
+        gcHeapHardLimitBytes: 512L * 1024 * 1024);
+    runCode = new RunCodeService(
+        scriptWorkers,
+        (sessionId, request, ct) => router.ApproveAsync(sessionId, request, ct));
 }
 
 var results = new List<RunResult>();
@@ -93,9 +90,14 @@ await File.WriteAllTextAsync(Path.Combine(output, "summary.md"), summary);
 Console.WriteLine();
 Console.WriteLine(summary);
 Console.WriteLine($"Written to {output}");
-if (supervisor is not null)
+if (runCode is not null)
 {
-    await supervisor.DisposeAsync();
+    await runCode.DisposeAsync();
+}
+
+if (scriptWorkers is not null)
+{
+    await scriptWorkers.DisposeAsync();
 }
 
 try
@@ -124,14 +126,14 @@ async Task<RunResult> RunOneAsync(EvalTask task, string mode, int rep)
     var counting = new CountingProviders(providers);
     var services = new AgentRuntimeServices(
         counting.Create,
-        mode == "full" ? supervisor?.Client : null,
+        mode == "full" ? runCode : null,
         store,
         store,
         new SqliteTodoStore(data),
         model)
     {
         FileTools = new FileTools(() => ToolPreferences.From(new AppPreferences())).All,
-        Artifacts = new FileArtifactStore(Path.Combine(data, "artifacts"), store.ConnectionString),
+        ToolOutputs = new FileToolOutputStore(Path.Combine(data, FileToolOutputStore.FolderName)),
         ToolRouter = router,
         ToolPermissionMode = () => ToolPermissionMode.Workspace,
         DisabledTools = () => ["ask_user", "spawn_agent"],

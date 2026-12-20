@@ -879,7 +879,7 @@ public sealed class ToolPermissionTests : IDisposable
     public async Task Extension_stage_formats_outcomes_without_duplicating_standard_confirmation_text()
     {
         const string StageArgs =
-            """{"action":"stage","extensionId":"smoke","version":"0.0.1","kind":"workflow","files":{"workflow.json":"{\"version\":1,\"steps\":[]}"},"tool":{"name":"forge_smoke_ping","description":"ping","inputSchema":{"type":"object"}}}""";
+            """{"action":"stage","extensionId":"smoke","version":"0.0.1","kind":"plugin","files":{"plugin.cs":"using Forge.Plugin.Sdk;"}}""";
 
         var approvedTool = new ExtensionTool(
             new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Approved, string.Empty, ["forge_smoke_ping"])));

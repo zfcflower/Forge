@@ -3,10 +3,9 @@
        nearest Directory.Build.props, so this file must chain to the root one explicitly. -->
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
-  <!-- FORGE_RUN=1 builds the whole src tree outside src/*/bin. The running app and its JIT host (Extension Host, plugin
-       worker, script executor) load assemblies from those folders, so a build that writes them fails with MSB3021. Moving
-       only Forge.App's output was not enough: the host is resolved from src/Forge.ExtensionHost/bin, which loads
-       Forge.ScriptRuntime, Forge.Core and Forge.Abstractions from its own folder.
+  <!-- FORGE_RUN=1 builds the whole src tree outside src/*/bin. The running app and its out-of-process CLR worker load
+       assemblies from those folders, so a build that writes them fails with MSB3021. Moving only Forge.App's output was
+       not enough: the src projects reference each other and load their dependencies from their own output folders.
        Each project keeps its own subdirectory: a single shared output directory lets their copy-to-output steps overwrite
        each other's dependencies. The intermediate directory stays where it is (src/*/obj): the running processes never load
        anything from obj, and moving it would leave the old obj/*.cs generated files inside the project's default compile

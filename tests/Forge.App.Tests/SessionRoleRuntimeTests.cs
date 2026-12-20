@@ -45,7 +45,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         using var runtimes = new AgentRuntimeManager(
             new AgentRuntimeServices(
                 ProviderFactory: _ => throw new InvalidOperationException("no provider is built in this test"),
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -123,7 +123,6 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         [
             new ProbeTool("read"),
             new ProbeTool("shell"),
-            new ProbeTool(ReadArtifactTool.Name),
             new ProbeTool(SessionReadTool.Name),
             new ProbeTool(SessionSearchTool.Name),
             new ProbeTool(AskUserTool.Name),
@@ -132,12 +131,12 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         var child = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: false);
         Assert.Equal(
-            ["read", ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name],
+            ["read", SessionReadTool.Name, SessionSearchTool.Name],
             Names(child));
 
         var root = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: true);
         Assert.Equal(
-            [AskUserTool.Name, "read", ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name, TodoTool.Name],
+            [AskUserTool.Name, "read", SessionReadTool.Name, SessionSearchTool.Name, TodoTool.Name],
             Names(root));
     }
 

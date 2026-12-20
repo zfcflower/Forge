@@ -2,25 +2,14 @@
   "version": 1,
   "dependencies": {
     "net11.0": {
-      "MessagePack": {
-        "type": "Direct",
-        "requested": "[4.1.1, )",
-        "resolved": "4.1.1",
-        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
-        "dependencies": {
-          "SerializerFoundation": "1.4.2"
-        }
-      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "ip8/LkbVXCEuHXMQnySmDfEk0ggxwmpE91sv5gyiDr0V9YHocO2Sy0GqrT6RYunyuIMpIjse5To5t3mom8NtSg=="
       },
-      "SerializerFoundation": {
-        "type": "Transitive",
-        "resolved": "1.4.2",
-        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
+      "forge.script.contracts": {
+        "type": "Project"
       }
     }
   }

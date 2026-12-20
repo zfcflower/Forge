@@ -1,5 +1,8 @@
+using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Core.Agents;
+using Forge.Core.Storage;
 using Forge.IO;
 using Forge.IO.Tools;
 using Xunit;
@@ -55,7 +58,7 @@ public sealed class ShellOutputTests : IDisposable
         public Task<ProcessResult> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken)
         {
             Request = request;
-            var path = Path.Combine(request.FullOutputDirectory!, "stdout.log");
+            var path = request.StdoutOutputPath!;
             return Task.FromResult(Result("hello") with
             {
                 StdoutFile = new FullOutputFile(path, bytes, complete),
@@ -310,6 +313,20 @@ public sealed class ShellOutputTests : IDisposable
     }
 
     [Fact]
+    public void A_stream_past_half_the_cap_but_within_the_cap_is_not_marked_truncated()
+    {
+        var collector = new ProcessOutputCollector(100);
+        collector.Append(Enumerable.Repeat((byte)'A', 80).ToArray());
+
+        var captured = collector.Capture();
+        collector.Release();
+
+        Assert.Equal(80, captured.TotalBytes);
+        Assert.False(captured.Truncated);
+        Assert.Equal(new string('A', 80), captured.Text);
+    }
+
+    [Fact]
     public async Task A_cut_stream_names_the_file_that_still_holds_all_of_it()
     {
         var runner = new FullOutputRunner(123_456, complete: true);
@@ -322,12 +339,13 @@ public sealed class ShellOutputTests : IDisposable
         var result = await shell.InvokeAsync(Call("dotnet build"), context, CancellationToken.None);
 
         var lines = result.Content.Split('\n');
-        Assert.StartsWith("[--- full output: .forge/context/_work/session/shell/", lines[^2]);
-        Assert.EndsWith("/stdout.log ---]", lines[^2]);
+        Assert.Equal($"[--- full output saved to {runner.Request!.StdoutOutputPath} ---]", lines[^2]);
         Assert.StartsWith(
             Path.Combine(workspace, ".forge", "context", "_work", "session", "shell"),
-            runner.Request!.FullOutputDirectory,
+            runner.Request!.StdoutOutputPath,
             StringComparison.Ordinal);
+        Assert.Matches(@"^tool_[0-9a-f]{12}$", Path.GetFileName(runner.Request.StdoutOutputPath));
+        Assert.True(result.SelfBounded);
     }
 
     [Fact]
@@ -344,7 +362,7 @@ public sealed class ShellOutputTests : IDisposable
         var result = await shell.InvokeAsync(Call("echo hello"), context, CancellationToken.None);
 
         Assert.False(result.IsError, result.Content);
-        Assert.DoesNotContain("full output", result.Content);
+        Assert.DoesNotContain("full output saved to", result.Content);
     }
 
     [Fact]
@@ -360,8 +378,408 @@ public sealed class ShellOutputTests : IDisposable
         var result = await shell.InvokeAsync(Call("dotnet build"), context, CancellationToken.None);
 
         var lines = result.Content.Split('\n');
-        Assert.StartsWith("[--- full output: .forge/context/_work/session/shell/", lines[^2]);
-        Assert.Contains("/stdout.log", lines[^2]);
-        Assert.EndsWith(" · partial · 4096 bytes kept ---]", lines[^2]);
+        Assert.Equal(
+            $"[--- full output saved to {runner.Request!.StdoutOutputPath} · partial · 4096 bytes kept ---]",
+            lines[^2]);
+        Assert.True(result.SelfBounded);
+    }
+
+    private sealed class CompleteStreamRunner(string stdout, string stderr, bool truncated = false) : IProcessRunner
+    {
+        public ProcessRequest? Request { get; private set; }
+
+        public async Task<ProcessResult> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            var stdoutBytes = Encoding.UTF8.GetByteCount(stdout);
+            var stderrBytes = Encoding.UTF8.GetByteCount(stderr);
+            var displayed = stdout;
+            FullOutputFile? stdoutFile = null;
+            if (truncated && stdoutBytes > request.MaxStdoutBytes && request.StdoutOutputPath is { } path)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, stdout, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+                stdoutFile = new FullOutputFile(path, stdoutBytes, Complete: true);
+                var all = Encoding.UTF8.GetBytes(stdout);
+                var headBytes = (request.MaxStdoutBytes + 1) / 2;
+                var tailBytes = request.MaxStdoutBytes / 2;
+                displayed = string.Concat(
+                    Encoding.UTF8.GetString(all, 0, headBytes),
+                    "\n",
+                    HarnessMarkers.Fact((all.Length - request.MaxStdoutBytes).ToString(System.Globalization.CultureInfo.InvariantCulture) + " bytes cut"),
+                    "\n",
+                    Encoding.UTF8.GetString(all, all.Length - tailBytes, tailBytes));
+            }
+
+            return new ProcessResult(
+                0,
+                displayed,
+                stderr,
+                stdoutBytes,
+                stderrBytes,
+                truncated,
+                false,
+                ProcessEndReason.Exited,
+                TimeSpan.FromMilliseconds(5),
+                StdoutFile: stdoutFile);
+        }
+    }
+
+    [Fact]
+    public async Task A_cancelled_on_demand_output_write_leaves_no_partial_retained_file()
+    {
+        var storeRoot = TempDirectories.Create("forge-shell-store-");
+        try
+        {
+            var outputs = new FileToolOutputStore(Path.Combine(storeRoot, FileToolOutputStore.FolderName));
+            var stdout = string.Join('\n', Enumerable.Range(0, 200).Select(index => $"cancel {Label(index)} " + new string('s', 20)));
+            var runner = new CompleteStreamRunner(stdout, string.Empty);
+            var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+            var context = new ToolContext("session", workspace)
+            {
+                ToolOutputs = outputs,
+                Budget = OutputBudget.Create(1_000, 100),
+            };
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                await shell.InvokeAsync(Call("echo cancel"), context, cancelled.Token));
+
+            Assert.False(
+                Directory.Exists(outputs.DirectoryPath) && Directory.EnumerateFiles(outputs.DirectoryPath).Any(),
+                "a cancelled on-demand write must remove its partial file");
+        }
+        finally
+        {
+            TempDirectories.Delete(storeRoot);
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_on_demand_create_does_not_delete_an_existing_file()
+    {
+        var storeRoot = TempDirectories.Create("forge-shell-store-");
+        try
+        {
+            var directory = Path.Combine(storeRoot, FileToolOutputStore.FolderName);
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "tool_0123456789ab");
+            await File.WriteAllTextAsync(path, "keep", Encoding.UTF8, TestContext.Current.CancellationToken);
+            var stdout = new string('x', 1_800);
+            var runner = new CompleteStreamRunner(stdout, string.Empty);
+            var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+            var context = new ToolContext("session", workspace)
+            {
+                ToolOutputs = new FixedPathStore(path),
+                Budget = OutputBudget.Create(1_500, 100),
+            };
+
+            var result = await shell.InvokeAsync(Call("echo existing"), context, TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.True(result.SelfBounded);
+            Assert.Contains("could not be saved", result.Content, StringComparison.Ordinal);
+            Assert.Equal("keep", await File.ReadAllTextAsync(path, Encoding.UTF8, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            TempDirectories.Delete(storeRoot);
+        }
+    }
+
+    private sealed class FixedPathStore(string path) : IToolOutputStore
+    {
+        public string CreatePath() => path;
+
+        public Task<string> SaveAsync(ReadOnlyMemory<byte> content, CancellationToken ct) => Task.FromResult(path);
+    }
+
+    [Fact]
+    public async Task A_whole_answer_that_just_fits_the_budget_is_kept_whole()
+    {
+        var runner = new RecordingRunner([Result("ok\n")]);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var context = new ToolContext("session", workspace)
+        {
+            Budget = OutputBudget.Create(160, 100),
+        };
+
+        var result = await shell.InvokeAsync(Call("echo hi"), context, TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
+        Assert.True(OutputText.ByteCount(result.Content) <= 160, $"bytes {OutputText.ByteCount(result.Content)}\n{result.Content}");
+        Assert.Contains("[--- stdout · 3 bytes ---]\nok\n", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("full output saved to", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("full output could not be saved", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_huge_command_echo_is_elided_in_the_header_instead_of_consuming_the_budget()
+    {
+        var command = "echo " + new string('a', 60_000);
+        var runner = new RecordingRunner([Result("ok\n")]);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+
+        var result = await shell.InvokeAsync(
+            new ToolCall("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command })),
+            new ToolContext("session", workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
+        Assert.True(OutputText.ByteCount(result.Content) <= OutputBudget.DefaultInlineBytes);
+        Assert.Contains("…", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('a', 5_000), result.Content, StringComparison.Ordinal);
+        Assert.Contains("ok\n", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bracket_heavy_command_echo_stays_within_the_echo_cap()
+    {
+        var command = string.Concat(Enumerable.Repeat("[--- ", 2_000));
+        var runner = new RecordingRunner([Result("ok\n")]);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+
+        var result = await shell.InvokeAsync(
+            new ToolCall("call", "shell", JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command })),
+            new ToolContext("session", workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
+        var firstLine = result.Content.Split('\n')[0];
+        Assert.True(OutputText.ByteCount(firstLine) <= 4 * 1024, $"bytes {OutputText.ByteCount(firstLine)}");
+        Assert.Contains("…", firstLine, StringComparison.Ordinal);
+        Assert.Contains("ok\n", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stream_that_ended_on_a_read_error_with_a_file_is_named_partial()
+    {
+        var runner = new IncompleteFileRunner();
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var context = new ToolContext("session", workspace)
+        {
+            ScratchDirectory = Path.Combine(workspace, ".forge", "context", "_work", "session"),
+        };
+
+        var result = await shell.InvokeAsync(Call("echo partial"), context, TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Contains("cut by a read error", result.Content, StringComparison.Ordinal);
+        Assert.EndsWith(
+            $"[--- full output saved to {runner.Request!.StdoutOutputPath} · partial · 123 bytes kept ---]\n",
+            result.Content,
+            StringComparison.Ordinal);
+    }
+
+    private sealed class IncompleteFileRunner : IProcessRunner
+    {
+        public ProcessRequest? Request { get; private set; }
+
+        public Task<ProcessResult> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            return Task.FromResult(Result("hello\n") with
+            {
+                StdoutTruncated = true,
+                StdoutIncomplete = true,
+                StdoutFile = new FullOutputFile(request.StdoutOutputPath!, 123, Complete: true),
+            });
+        }
+    }
+
+    private static string Label(int value)
+    {
+        var chars = new char[5];
+        for (var index = chars.Length - 1; index >= 0; index--)
+        {
+            chars[index] = (char)('a' + value % 26);
+            value /= 26;
+        }
+
+        return new string(chars);
+    }
+
+    [Fact]
+    public async Task Two_complete_streams_over_the_budget_are_saved_in_tool_output_and_previewed_once()
+    {
+        var storeRoot = TempDirectories.Create("forge-shell-store-");
+        try
+        {
+            var outputs = new FileToolOutputStore(Path.Combine(storeRoot, FileToolOutputStore.FolderName));
+            var stdout = string.Join('\n', Enumerable.Range(0, 220).Select(index => $"out line {Label(index)} " + new string('a', 20)));
+            var stderr = string.Join('\n', Enumerable.Range(0, 220).Select(index => $"err line {Label(index)} " + new string('b', 20)));
+            var runner = new CompleteStreamRunner(stdout, stderr);
+            var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+            var context = new ToolContext("session", workspace)
+            {
+                ToolOutputs = outputs,
+                Budget = OutputBudget.Create(4_000, 200),
+            };
+
+            var result = await shell.InvokeAsync(Call("echo both"), context, TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.True(result.SelfBounded);
+            Assert.True(OutputText.ByteCount(result.Content) <= 4_000, $"bytes {OutputText.ByteCount(result.Content)}");
+            Assert.True(OutputText.LineCount(result.Content) <= 200, $"lines {OutputText.LineCount(result.Content)}");
+            Assert.StartsWith(outputs.DirectoryPath, runner.Request!.StdoutOutputPath, StringComparison.Ordinal);
+            Assert.StartsWith(outputs.DirectoryPath, runner.Request.StderrOutputPath, StringComparison.Ordinal);
+            var files = Directory.GetFiles(outputs.DirectoryPath);
+            Assert.Equal(2, files.Length);
+            var saved = files.Select(path => File.ReadAllText(path, Encoding.UTF8)).Order(StringComparer.Ordinal).ToArray();
+            Assert.Equal(new[] { stderr, stdout }.Order(StringComparer.Ordinal), saved);
+            Assert.Contains("full output saved to " + files[0], result.Content, StringComparison.Ordinal);
+            Assert.Contains("full output saved to " + files[1], result.Content, StringComparison.Ordinal);
+            Assert.Contains("out line " + Label(0), result.Content, StringComparison.Ordinal);
+            Assert.Contains("out line " + Label(219), result.Content, StringComparison.Ordinal);
+            Assert.Contains("err line " + Label(0), result.Content, StringComparison.Ordinal);
+            Assert.Contains("err line " + Label(219), result.Content, StringComparison.Ordinal);
+            Assert.DoesNotContain("out line " + Label(110), result.Content, StringComparison.Ordinal);
+            Assert.DoesNotContain("could not be saved", result.Content, StringComparison.Ordinal);
+            Assert.True(SpillNote.TryParse(result.Content, out var parsed, out var stored));
+            Assert.Equal(runner.Request.StdoutOutputPath, parsed);
+            Assert.Equal(OutputText.ByteCount(stdout) + OutputText.ByteCount(stderr), stored);
+        }
+        finally
+        {
+            TempDirectories.Delete(storeRoot);
+        }
+    }
+
+    [Fact]
+    public async Task Scratch_fallback_output_is_saved_under_a_generated_name_and_read_back()
+    {
+        var stdout = string.Join('\n', Enumerable.Range(0, 200).Select(index => $"scratch {Label(index)} " + new string('s', 20)));
+        var runner = new CompleteStreamRunner(stdout, string.Empty);
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var scratch = Path.Combine(workspace, ".forge", "context", "_work", "session");
+        var context = new ToolContext("session", workspace)
+        {
+            ScratchDirectory = scratch,
+            Budget = OutputBudget.Create(1_000, 100),
+        };
+
+        var result = await shell.InvokeAsync(Call("echo scratch"), context, TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
+        Assert.True(OutputText.ByteCount(result.Content) <= 1_000, $"bytes {OutputText.ByteCount(result.Content)}");
+        Assert.True(SpillNote.TryParse(result.Content, out var path, out var stored), result.Content);
+        Assert.Equal(runner.Request!.StdoutOutputPath, path);
+        Assert.StartsWith(scratch, path, StringComparison.Ordinal);
+        Assert.Matches(@"^tool_[0-9a-f]{12}$", Path.GetFileName(path));
+        Assert.Equal(OutputText.ByteCount(stdout), stored);
+        Assert.Equal(stdout, await File.ReadAllTextAsync(path, Encoding.UTF8, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_complete_stream_above_half_the_budget_is_saved_without_a_false_failure_note()
+    {
+        var storeRoot = TempDirectories.Create("forge-shell-store-");
+        try
+        {
+            var outputs = new FileToolOutputStore(Path.Combine(storeRoot, FileToolOutputStore.FolderName));
+            var stdout = new string('x', 900);
+            var runner = new CompleteStreamRunner(stdout, string.Empty);
+            var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+            var context = new ToolContext("session", workspace)
+            {
+                ToolOutputs = outputs,
+                Budget = OutputBudget.Create(1_000, 100),
+            };
+
+            var result = await shell.InvokeAsync(Call("echo big"), context, TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.True(result.SelfBounded);
+            Assert.True(OutputText.ByteCount(result.Content) <= 1_000, $"bytes {OutputText.ByteCount(result.Content)}");
+            Assert.True(SpillNote.TryParse(result.Content, out var path, out var stored), result.Content);
+            Assert.Equal(runner.Request!.StdoutOutputPath, path);
+            Assert.Equal(900, stored);
+            Assert.Equal(stdout, await File.ReadAllTextAsync(path, Encoding.UTF8, TestContext.Current.CancellationToken));
+            Assert.DoesNotContain("could not be saved", result.Content, StringComparison.Ordinal);
+            Assert.DoesNotContain("truncated", result.Content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(storeRoot);
+        }
+    }
+
+    [Fact]
+    public async Task Two_complete_streams_that_exactly_fill_the_budget_stay_within_it()
+    {
+        var storeRoot = TempDirectories.Create("forge-shell-store-");
+        try
+        {
+            var outputs = new FileToolOutputStore(Path.Combine(storeRoot, FileToolOutputStore.FolderName));
+            var stdout = new string('o', 20_000);
+            var stderr = new string('e', 25_000);
+            var runner = new CompleteStreamRunner(stdout, stderr);
+            var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+            var probe = await shell.InvokeAsync(
+                Call("echo both"),
+                new ToolContext("session", workspace),
+                TestContext.Current.CancellationToken);
+            Assert.False(probe.IsError, probe.Content);
+            var budget = OutputBudget.Create(OutputText.ByteCount(probe.Content) - 1, 1_000);
+
+            var result = await shell.InvokeAsync(
+                Call("echo both"),
+                new ToolContext("session", workspace)
+                {
+                    ToolOutputs = outputs,
+                    Budget = budget,
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.True(result.SelfBounded);
+            Assert.True(
+                OutputText.ByteCount(result.Content) <= budget.InlineBytes,
+                $"bytes {OutputText.ByteCount(result.Content)} over {budget.InlineBytes}");
+        }
+        finally
+        {
+            TempDirectories.Delete(storeRoot);
+        }
+    }
+
+    [Fact]
+    public async Task A_stream_past_the_capture_cap_points_at_its_tool_output_file_in_the_bounded_preview()
+    {
+        var storeRoot = TempDirectories.Create("forge-shell-store-");
+        try
+        {
+            var outputs = new FileToolOutputStore(Path.Combine(storeRoot, FileToolOutputStore.FolderName));
+            var stdout = string.Join('\n', Enumerable.Range(0, 4_000).Select(index => $"line {Label(index)} " + new string('c', 20)));
+            var runner = new CompleteStreamRunner(stdout, string.Empty, truncated: true);
+            var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+            var context = new ToolContext("session", workspace) { ToolOutputs = outputs };
+
+            var result = await shell.InvokeAsync(Call("echo big"), context, TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.True(result.SelfBounded);
+            Assert.True(OutputText.ByteCount(result.Content) <= OutputBudget.DefaultInlineBytes, $"bytes {OutputText.ByteCount(result.Content)}");
+            Assert.True(OutputText.LineCount(result.Content) <= OutputBudget.DefaultMaxLines, $"lines {OutputText.LineCount(result.Content)}");
+            Assert.True(SpillNote.TryParse(result.Content, out var path, out var stored), result.Content);
+            Assert.Equal(runner.Request!.StdoutOutputPath, path);
+            Assert.StartsWith(outputs.DirectoryPath, path, StringComparison.Ordinal);
+            Assert.Equal(OutputText.ByteCount(stdout), stored);
+            Assert.Equal(stdout, await File.ReadAllTextAsync(path, Encoding.UTF8, TestContext.Current.CancellationToken));
+            Assert.Contains("line " + Label(0), result.Content, StringComparison.Ordinal);
+            Assert.Contains("line " + Label(3999), result.Content, StringComparison.Ordinal);
+            Assert.DoesNotContain("line " + Label(2000), result.Content, StringComparison.Ordinal);
+            Assert.Contains("full output saved to " + path, result.Content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TempDirectories.Delete(storeRoot);
+        }
     }
 }

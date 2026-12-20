@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Forge.IO.Tools;
 using Xunit;
 
@@ -134,10 +134,9 @@ public sealed class FileVersionLedgerTests : IDisposable
     [Fact]
     public async Task A_read_whose_answer_was_cut_short_does_not_authorise_a_whole_file_overwrite()
     {
-        // The reader's byte window holds about four characters per character an answer carries, so a file can be scanned to its
-        // very end and still not be a file the model has seen: the answer stops inside the file. What the ledger may claim is
-        // what the answer delivered, never what the reader went through.
-        var content = string.Concat(Enumerable.Repeat(new string('x', 1_000) + "\n", 40));
+        // The byte window holds about one answer budget; what the ledger may claim is what the answer delivered, never what
+        // the reader went through: 60 lines of 1,000 bytes overflow the 51,200-byte answer, so the file is cut short.
+        var content = string.Concat(Enumerable.Repeat(new string('x', 1_000) + "\n", 60));
         var path = Make("wide.txt", content);
         var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
 
@@ -158,7 +157,7 @@ public sealed class FileVersionLedgerTests : IDisposable
     {
         // A minified file is one line, so line coverage alone would call the prefix the whole file: the answer carries the
         // line's first characters and the column that continues it, and the gate must not accept the rest as seen.
-        var content = new string('x', 40_000);
+        var content = new string('x', 60_000);
         var path = Make("min.txt", content);
         var context = Context(CreateAgentHost().CreateRoot("session", workspace).FileVersions);
 

@@ -17,8 +17,8 @@ Agree on product behavior and design before touching source files so requirement
 2. **Design** — owning module/spec, minimal approach, verification.
 3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
 4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
-5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available).
-6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec, delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available). In a verification workspace lock the audited contract (`verify_specs {"action":"lock"}`, user approval) before product edits and run a full `verify_specs` after changes; never bypass the guard.
+6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec with their verification tags and layer bindings, run `spec_validate` and `verify_specs`, delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
 
 For proposal-only requests, stop after step 3 (write the accepted design where requested and finish). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
 
@@ -37,7 +37,7 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 - **Owning spec/module**: inspect `spec_get`/`spec_graph` through one `run_code` script when they are non-direct (or `grep`/`read` if unavailable).
 - **Minimal design**: prefer extending existing code over parallel implementations; name what you reuse.
 - **Rejected alternatives**: note what was rejected and why in one line each.
-- **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change).
+- **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change). When the workspace uses the verification contract, name each rule's tag and layer (`[invariant]`, `[formal:*]`, `[e2e]`, `[unit]`, `[manual]`), its `.FormalTests`/`.E2ETests`/`.UnitTests` `[SpecRule]` bindings, and the `verify_specs` run; in `FormalE2E` mode plan no unit-test edits or Mock frameworks.
 - **Repo constraints**: check AGENTS.md and specs for runtime targets, dependencies, layering, and naming.
 
 For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per independent question, all spawned in the same response; for a second design opinion on large changes, use `Plan`.
@@ -58,15 +58,15 @@ Update after each round. Exactly five sections:
 - `## Unconfirmed assumptions`: assumption, how to settle it, owner.
 - `## Out of scope`: explicit exclusions.
 
-**Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request).
+**Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request). In a verification workspace, audit with `verify_specs {"action":"contract"}` and lock with `verify_specs {"action":"lock"}` (user approval) before any product edit; use `request_contract_change` with a reason for later Spec/invariant/bound-test changes.
 
-In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound.
+In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — with a verification tag on every rule and a `[SpecRule]` binding in the required layer; then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound. Run `spec_validate` and a full `verify_specs` before closing.
 
 ## Bug-fix fast path
 
 1. **Reproduce first**: failing command, test, or trace. If unreproducible, state what is missing and ask — never fix a guess.
 2. **Find root cause**: trace callers (`find_references` / `grep`) and recent changes (`git_log`/`git_diff`); record root cause in `## Product`.
-3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification).
+3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification). In a verification workspace bind the rule with `[SpecRule]` in the allowed layer and verify with `verify_specs` after a user-approved lock; never weaken the spec or frozen tests without `request_contract_change`.
 4. Ask only about genuinely unclear expected behavior or impact.
 
 ## Scaling

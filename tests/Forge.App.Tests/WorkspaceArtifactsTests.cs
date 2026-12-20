@@ -328,7 +328,7 @@ public sealed class WorkspaceArtifactsTests : IDisposable
         var session = await store.CreateAsync(new SessionCreate(workspace, "ReadOnly"), ct);
         var services = new AgentRuntimeServices(
             ProviderFactory: _ => new StaticOkProvider(),
-            HostClient: null,
+            RunCode: null,
             Store: store,
             Catalog: store,
             Todos: TempDirectories.Todos(workspace),

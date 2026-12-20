@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Composition;
@@ -10,15 +11,13 @@ using Forge.Editor.Lsp;
 using Forge.IO.Tools;
 using Forge.Workspace;
 using Xunit;
-using Sdk = Forge.Plugin.Sdk;
 
 namespace Forge.App.Tests;
 
 /// <summary>
 /// OpenCode's tool placement as the session applies it: a caller holding <c>run_code</c> is offered only the direct-only
-/// tools as schemas and reaches every other held tool through the script catalog; a caller without <c>run_code</c> (or a
-/// session whose script host is gone) keeps every held tool direct, and MCP tools fall back to the configured cap plus
-/// search only when scripts cannot reach them.
+/// tools as schemas and reaches every other held tool through the script catalog; a caller without <c>run_code</c> keeps
+/// every held tool direct, and MCP tools fall back to the configured cap plus search only when scripts cannot reach them.
 /// </summary>
 public sealed class ScriptPlacementRuntimeTests : IDisposable
 {
@@ -32,52 +31,15 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     private static string[] Names(ToolRegistry registry) => [.. registry.Definitions.Select(static tool => tool.Name)];
 
     [Fact]
-    public async Task A_turn_waits_for_a_starting_host_so_its_first_request_already_has_the_script_tool()
-    {
-        var store = TempDirectories.Sessions(directory);
-        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), CancellationToken.None);
-        var (client, accept) = FakeExtensionHost.StartPending(_ => Task.FromResult(new Sdk.CodeExecutionResult("done")));
-        await using (client)
-        {
-            var services = new AgentRuntimeServices(
-                ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
-                HostClient: client,
-                Store: store,
-                Catalog: store,
-                Todos: TempDirectories.Todos(directory),
-                Model: new ModelSettings("test-model"))
-            {
-                FileTools = [new RunCodeEndToEndTests.RecordingTool("edit", ToolSideEffect.Write, _ => "")],
-                WebTools = () => [new RunCodeEndToEndTests.RecordingTool("web_search", ToolSideEffect.ReadOnly, _ => "")],
-            };
-            using var runtime = new SessionRuntime(services, root);
-
-            var waiting = runtime.WaitForScriptHostAsync(CancellationToken.None);
-            Assert.Equal(Forge.HostClient.HostStatus.Starting, client.Status);
-            Assert.False(waiting.IsCompleted);
-
-            await using var host = await accept();
-            await waiting;
-
-            var external = runtime.BuildTools();
-            Assert.Contains(external.All, static tool => tool.Definition.Name == "run_code");
-            Assert.Contains(external.All, static tool => tool.Definition.Name == "web_search");
-        }
-    }
-
-    [Fact]
     public async Task Script_catalog_tools_are_hidden_direct_while_run_code_is_held_and_everything_is_direct_without_it()
     {
         var store = TempDirectories.Sessions(directory);
         var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), CancellationToken.None);
-        var (host, client) = await FakeExtensionHost.ConnectAsync(
-            _ => Task.FromResult(new Sdk.CodeExecutionResult("done")),
-            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
-        await using (host)
+        await using var host = new RunCodeTestHost(directory);
         {
             var services = new AgentRuntimeServices(
                 ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
-                HostClient: client,
+                RunCode: host.Service,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -109,8 +71,8 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             Assert.Contains(runningRegistry.Scripted, static tool => tool.Definition.Name == "move");
             Assert.Contains(runningRegistry.Scripted, static tool => tool.Definition.Name == "delete");
 
-            await client.DisposeAsync();
-            var stopped = runtime.BuildTools();
+            using var directRuntime = new SessionRuntime(services with { RunCode = null }, root);
+            var stopped = directRuntime.BuildTools();
             Assert.DoesNotContain(stopped.All, static tool => tool.Definition.Name == "run_code");
             var stoppedRegistry = Select(new ToolRegistry(stopped.All));
             var directAfterStop = Names(stoppedRegistry);
@@ -126,31 +88,24 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     {
         foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user", "todo", "spawn_agent", "subagent" })
         {
-            Assert.False(ToolExposure.IsScriptable(name, fullCodeMode: false), $"'{name}' is direct-only");
+            Assert.False(ToolExposure.IsScriptable(name), $"'{name}' is direct-only");
         }
 
         foreach (var name in new[] { "copy", "move", "delete", "repo_map", "spec_get", "spec_edit", "git_status", "git_log", "git_fetch", "git_branch", "git_sync", "models", "file_outline", "review_comments", "mcp__x" })
         {
-            Assert.True(ToolExposure.IsScriptable(name, fullCodeMode: false), $"'{name}' defaults into the script catalog");
+            Assert.True(ToolExposure.IsScriptable(name), $"'{name}' defaults into the script catalog");
         }
-
-        // full_codemode moves the core direct tools in and hides glob/grep/webfetch.
-        Assert.True(ToolExposure.IsScriptable("read", fullCodeMode: true));
-        Assert.True(ToolExposure.IsScriptable("shell", fullCodeMode: true));
-        Assert.True(ToolExposure.IsModelHidden("find", new ModelSettings("m"), fullCodeMode: true));
-        Assert.True(ToolExposure.IsModelHidden("grep", new ModelSettings("m"), fullCodeMode: true));
-        Assert.True(ToolExposure.IsModelHidden("web_fetch", new ModelSettings("m"), fullCodeMode: true));
 
         // GPT-5+ edits with patch; every other model edits with edit/write.
         var gpt5 = new ModelSettings("gpt-5.2");
         var deepseek = new ModelSettings("deepseek-v4.1-flash");
         var gpt4 = new ModelSettings("gpt-4o");
-        Assert.True(ToolExposure.IsModelHidden("edit", gpt5, false));
-        Assert.True(ToolExposure.IsModelHidden("write", gpt5, false));
-        Assert.False(ToolExposure.IsModelHidden("patch", gpt5, false));
-        Assert.False(ToolExposure.IsModelHidden("edit", deepseek, false));
-        Assert.True(ToolExposure.IsModelHidden("patch", deepseek, false));
-        Assert.False(ToolExposure.IsModelHidden("edit", gpt4, false));
+        Assert.True(ToolExposure.IsModelHidden("edit", gpt5));
+        Assert.True(ToolExposure.IsModelHidden("write", gpt5));
+        Assert.False(ToolExposure.IsModelHidden("patch", gpt5));
+        Assert.False(ToolExposure.IsModelHidden("edit", deepseek));
+        Assert.True(ToolExposure.IsModelHidden("patch", deepseek));
+        Assert.False(ToolExposure.IsModelHidden("edit", gpt4));
 
         // Ordering rules: deny * then allow edit also allows write/copy/move/delete (the shared edit action).
         var editOnly = ToolPermissions.FromAllowList(["edit"]);
@@ -168,16 +123,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var store = TempDirectories.Sessions(directory);
         var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
-        string[] declaredInScript = [];
-        var (host, client) = await FakeExtensionHost.ConnectAsync(
-            run =>
-            {
-                declaredInScript = [.. run.Request.Tools.Select(static tool => tool.Name).Order(StringComparer.Ordinal)];
-                return Task.FromResult(new Sdk.CodeExecutionResult("done"));
-            },
-            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
-        await using (host)
-        await using (client)
+        await using var host = new RunCodeTestHost(directory);
         {
             await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
             await File.WriteAllTextAsync(
@@ -186,7 +132,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 ct);
             var services = new AgentRuntimeServices(
                 ProviderFactory: _ => new CapturingOkProvider(_ => { }),
-                HostClient: client,
+                RunCode: host.Service,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -214,12 +160,16 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             }
 
             var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
+            var code = "return string.Join(\",\", Tools.Names);";
             var result = await runCode.InvokeAsync(
-                new ToolCall("c1", "run_code", """{"code":"1"}"""),
+                new ToolCall("c1", "run_code", JsonSerializer.Serialize(new { code })),
                 new ToolContext(root.Id, directory) { Tools = registry },
                 ct);
 
             Assert.False(result.IsError, result.Content);
+            const string Head = "[--- result ---]\n";
+            Assert.StartsWith(Head, result.Content, StringComparison.Ordinal);
+            var declaredInScript = result.Content[Head.Length..].Split(',', StringSplitOptions.RemoveEmptyEntries);
             Assert.Contains("repo_map", declaredInScript);
             foreach (var name in CodeToolNames.All)
             {
@@ -258,7 +208,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         var provider = new CapturingOkProvider(req => captured.Add([.. req.Tools.Select(static t => t.Name)]));
         var services = new AgentRuntimeServices(
             ProviderFactory: _ => provider,
-            HostClient: null,
+            RunCode: null,
             Store: store,
             Catalog: store,
             Todos: TempDirectories.Todos(directory),
@@ -292,61 +242,18 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task Experimental_full_codemode_flag_places_file_tools_in_scripts_and_hides_search_tools()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var store = TempDirectories.Sessions(directory);
-        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
-        var settingsPath = Path.Combine(directory, "settings.json");
-        await File.WriteAllTextAsync(settingsPath, """{"experimental":{"full_codemode":true}}""", ct);
-        var (host, client) = await FakeExtensionHost.ConnectAsync(
-            _ => Task.FromResult(new Sdk.CodeExecutionResult("done")),
-            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
-        await using (host)
-        await using (client)
-        {
-            string[] offered = [];
-            var services = new AgentRuntimeServices(
-                ProviderFactory: _ => new CapturingOkProvider(request =>
-                    offered = [.. request.Tools.Select(static tool => tool.Name)]),
-                HostClient: client,
-                Store: store,
-                Catalog: store,
-                Todos: TempDirectories.Todos(directory),
-                Model: new ModelSettings("test-model"))
-            {
-                FileTools = new FileTools().All,
-                CompactionChanges = new CompactionSettingsStore(settingsPath),
-            };
-            using var runtime = new SessionRuntime(services, root);
-
-            await runtime.RunTurnAsync("hi", static _ => { }, ct);
-
-            Assert.Contains("run_code", offered);
-            Assert.DoesNotContain("read", offered);
-            Assert.DoesNotContain("shell", offered);
-            Assert.DoesNotContain("find", offered);
-            Assert.DoesNotContain("grep", offered);
-        }
-    }
-
-    [Fact]
     public async Task Visible_tools_change_republishes_placement_and_catalog_on_the_next_turn()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = TempDirectories.Sessions(directory);
         var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
-        var (host, client) = await FakeExtensionHost.ConnectAsync(
-            _ => Task.FromResult(new Sdk.CodeExecutionResult("done")),
-            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
+        await using var host = new RunCodeTestHost(directory);
         var requests = new List<ChatRequest>();
-        await using (host)
-        await using (client)
         {
             var codeMode = CodeModeSettings.Default;
             var services = new AgentRuntimeServices(
                 ProviderFactory: _ => new CapturingOkProvider(request => requests.Add(request)),
-                HostClient: client,
+                RunCode: host.Service,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -354,7 +261,6 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             {
                 FileTools = [.. new FileTools().All],
                 CodeMode = () => codeMode,
-                Compaction = () => CompactionSettings.Default with { FullCodeMode = false },
             };
             using var runtime = new SessionRuntime(services, root);
 
@@ -400,17 +306,14 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         await mcp.StartAsync();
         string[] mcpNames = ["docs__a", "docs__b", "docs__c"];
 
-        var (host, client) = await FakeExtensionHost.ConnectAsync(
-            _ => Task.FromResult(new Sdk.CodeExecutionResult("done")),
-            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
+        await using var host = new RunCodeTestHost(directory);
         (string[] Held, string[] Offered, string[] Scripted) open, switchedOff, narrowed, stopped;
         IReadOnlyList<string> disabled = [];
-        await using (host)
         {
             var codeMode = CodeModeSettings.Default;
             var services = new AgentRuntimeServices(
                 ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
-                HostClient: client,
+                RunCode: host.Service,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -430,8 +333,8 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             codeMode = CodeModeSettings.Default with { VisibleTools = ["edit"] };
             narrowed = Surface(runtime.BuildTools(), codeMode.Allows);
             codeMode = CodeModeSettings.Default;
-            await client.DisposeAsync();
-            stopped = Surface(runtime.BuildTools());
+            using var directRuntime = new SessionRuntime(services with { RunCode = null }, root);
+            stopped = Surface(directRuntime.BuildTools());
         }
 
         // Scripts reach every MCP tool: all are held and in the script catalog, none is offered directly, no cap/search.
@@ -480,22 +383,11 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var store = TempDirectories.Sessions(directory);
         var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
-        string[] declaredInScript = [];
-        Sdk.ToolResult? diffCallInScript = null;
-        var (host, client) = await FakeExtensionHost.ConnectAsync(
-            async run =>
-            {
-                declaredInScript = [.. run.Request.Tools.Select(static tool => tool.Name).Order(StringComparer.Ordinal)];
-                diffCallInScript = await run.CallAsync(GitTools.DiffName, "{}");
-                return new Sdk.CodeExecutionResult("done");
-            },
-            (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
-        await using (host)
-        await using (client)
+        await using var host = new RunCodeTestHost(directory);
         {
             var services = new AgentRuntimeServices(
                 ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
-                HostClient: client,
+                RunCode: host.Service,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -522,17 +414,25 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             // Even when the calling agent holds git_diff, run_code must neither advertise nor execute it.
             var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
             var held = new ToolRegistry(external.All);
+            var scriptCode =
+                "var names = string.Join(\",\", Tools.Names); "
+                + "var r = await Tools.CallAsync(\"git_diff\", new { }); "
+                + "return names + \"|\" + (r.IsSuccess ? \"ok\" : r.Error);";
             var scriptResult = await runCode.InvokeAsync(
-                new ToolCall("c1", "run_code", """{"code":"1"}"""),
+                new ToolCall("c1", "run_code", JsonSerializer.Serialize(new { code = scriptCode })),
                 new ToolContext(root.Id, directory) { Tools = held },
                 ct);
 
             Assert.False(scriptResult.IsError, scriptResult.Content);
+            const string Head = "[--- result ---]\n";
+            Assert.StartsWith(Head, scriptResult.Content, StringComparison.Ordinal);
+            var body = scriptResult.Content[Head.Length..];
+            var separator = body.IndexOf('|');
+            Assert.True(separator > 0, body);
             Assert.Equal(
                 [GitTools.BranchName, GitTools.FetchName, GitTools.LogName, GitTools.StatusName, GitTools.SyncName],
-                declaredInScript);
-            Assert.NotNull(diffCallInScript);
-            Assert.True(diffCallInScript!.IsError);
+                body[..separator].Split(',', StringSplitOptions.RemoveEmptyEntries));
+            Assert.Contains("git_diff", body[(separator + 1)..], StringComparison.Ordinal);
         }
     }
 

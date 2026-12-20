@@ -178,7 +178,7 @@ internal static class ScriptJsonBuffer
 /// The tool surface one script run sees. Every call goes to the main program through <see cref="IHostFacade"/>; this
 /// module resolves no tool in-process and never decides approval. The names a script may call come from this run's
 /// <see cref="ToolDeclaration"/> metadata only, and calls are bounded by a per-run concurrency limit and truncated to
-/// the configured size.
+/// the configured UTF-8 byte size.
 /// <para>
 /// One verb covers every call — <see cref="CallAsync{TRequest}"/> for the strongly-typed built-in requests and
 /// <see cref="CallAsync(string, object?, CancellationToken)"/> for any other name — and both answer with a
@@ -208,7 +208,7 @@ public sealed class ToolsFacade
     private readonly Dictionary<string, ToolDeclaration> callable;
     private readonly ulong callableMask;
     private readonly SemaphoreSlim slots;
-    private readonly int maxResultChars;
+    private readonly int maxResultBytes;
     private readonly CancellationToken ct;
 
     /// <summary>
@@ -228,12 +228,12 @@ public sealed class ToolsFacade
         IHostFacade host,
         IReadOnlyList<ToolDeclaration> tools,
         int maxConcurrency,
-        int maxResultChars,
+        int maxResultBytes,
         CancellationToken ct)
     {
         this.host = host;
         scriptHost = host as IScriptHostFacade;
-        this.maxResultChars = maxResultChars;
+        this.maxResultBytes = maxResultBytes;
         this.ct = ct;
         slots = new SemaphoreSlim(maxConcurrency, maxConcurrency);
 
@@ -316,7 +316,7 @@ public sealed class ToolsFacade
     /// <summary>
     /// Strongly-typed, non-throwing tool call — the one way a script calls a built-in. Parameter names, types and
     /// required fields are checked at compile time; runtime parameter rules (<see cref="IScriptToolRequest.Validate"/>)
-    /// and tool availability are checked with zero allocation before any IPC call, and the arguments are written straight
+    /// and tool availability are checked with zero allocation before any host call, and the arguments are written straight
     /// to UTF-8 without a DOM or reflection.
     /// </summary>
     public ValueTask<ToolResult> CallAsync<TRequest>(in TRequest request, CancellationToken ct = default)
@@ -610,7 +610,12 @@ public sealed class ToolsFacade
 
     private ToolResult CompleteResult(string toolName, string? subject, bool subjectNormalized, HostToolResult result)
     {
-        var content = TextBounds.Truncate(result.Content ?? string.Empty, maxResultChars, "tool result");
+        // The channel host (the script worker's control plane) owns the result bound and already cut every answer once;
+        // cutting it again would trim the first note and append a second. An in-process host has no such boundary, so the
+        // facade bounds its answers itself.
+        var content = scriptHost is null
+            ? TextBounds.Truncate(result.Content ?? string.Empty, maxResultBytes, "tool result")
+            : result.Content ?? string.Empty;
         var callNumber = result.Index > 0 ? result.Index : 0;
         if (callNumber > 0)
         {

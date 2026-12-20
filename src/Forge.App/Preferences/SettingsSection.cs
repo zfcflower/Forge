@@ -125,6 +125,9 @@ internal static class SettingsSectionIds
     /// <summary>Prompt templates: commands, agents and the built-in prompt slots, with the user's overrides.</summary>
     public const string Prompts = "prompts";
 
+    /// <summary>Verification policy: Hybrid or Formal+E2E mode, guardrails and the global/workspace scope.</summary>
+    public const string Verification = "verification";
+
     // The sections of the settings pages. The ids and orders are allocated here once so no page edits this file; the
     // feature that owns a section registers it (its Composition module) and picks the group.
 
@@ -175,6 +178,9 @@ internal static class SettingsSectionIds
 
     /// <summary>After the providers (100), before the automations (150).</summary>
     public const int PromptsOrder = 130;
+
+    /// <summary>After the prompt templates (130), before automations (150).</summary>
+    public const int VerificationOrder = 140;
 
     public const int AgentsOrder = 120;
 

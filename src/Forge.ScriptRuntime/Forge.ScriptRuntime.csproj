@@ -3,10 +3,8 @@
     <RootNamespace>Forge.ScriptRuntime</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="MessagePack" Version="4.1.1" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
     <ProjectReference Include="..\Forge.Plugin.Sdk\Forge.Plugin.Sdk.csproj" />
+    <ProjectReference Include="..\Forge.Script.Contracts\Forge.Script.Contracts.csproj" />
   </ItemGroup>
 </Project>

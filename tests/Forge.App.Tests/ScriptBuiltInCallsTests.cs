@@ -6,7 +6,7 @@ using Forge.App.Agents;
 using Forge.Core.Tools.Web;
 using Forge.Editor.Languages;
 using Forge.Editor.Lsp;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Forge.IO.Tools;
 using Forge.Plugin.Sdk;
 using Forge.Scripting;
@@ -93,9 +93,16 @@ public sealed class ScriptBuiltInCallsTests
             Task.FromResult(new HostToolResult(new string('r', length)));
     }
 
+    /// <summary>A host answering four CJK characters: twelve UTF-8 bytes in four UTF-16 chars.</summary>
+    private sealed class CjkAnswerHost : IHostFacade
+    {
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct) =>
+            Task.FromResult(new HostToolResult("你好世界"));
+    }
+
     /// <summary>
     /// The inner result cap is the same number the file tools cap themselves with. A smaller one cuts a `read` the tool's own
-    /// schema promised 32000 characters for, and the script pays a second request for text it had already asked for.
+    /// schema promised 32000 UTF-8 bytes for, and the script pays a second request for text it had already asked for.
     /// </summary>
     [Fact]
     public async Task An_inner_answer_is_cut_at_the_same_budget_its_tool_promises()
@@ -104,7 +111,7 @@ public sealed class ScriptBuiltInCallsTests
             new ScriptCodeCompiler(),
             """
             var text = (await Tools.CallAsync("echo", new { })).ValueOrThrow();
-            return text.Contains("kept 32000 of 40000") ? "cut at 32000" : "not cut at 32000";
+            return text.Contains("kept 32000 of 40000 bytes") ? "cut at 32000" : "not cut at 32000";
             """,
             new LongAnswerHost(40_000),
             [Declared("echo")],
@@ -112,6 +119,37 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal("[--- result ---]\ncut at 32000", result.Content);
+    }
+
+    /// <summary>
+    /// A byte bound cuts the host's UTF-8 text on a whole character boundary and reports UTF-8 bytes: four three-byte CJK
+    /// characters under a ten-byte bound keep three characters and nine bytes, without a replacement character or lone
+    /// surrogate.
+    /// </summary>
+    [Fact]
+    public async Task An_inner_result_is_cut_at_a_utf8_scalar_boundary_and_reports_bytes()
+    {
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            """
+            var text = (await Tools.CallAsync("echo", new { })).ValueOrThrow();
+            var head = text.Split('\n')[0];
+            var hasSurrogate = false;
+            foreach (var c in head)
+            {
+                if (char.IsSurrogate(c))
+                {
+                    hasSurrogate = true;
+                }
+            }
+            return $"{head}|{head.Length}|{text.Contains("kept 9 of 12 bytes")}|{text.Contains('\uFFFD')}|{hasSurrogate}";
+            """,
+            new CjkAnswerHost(),
+            [Declared("echo")],
+            new CodeExecutionOptions { MaxInnerResultBytes = 10 });
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\n你好世|3|True|False|False", result.Content);
     }
 
     // tool names are exposed as the read-only property `Tools.Names` (ordinal-sorted, excluding
@@ -148,12 +186,12 @@ public sealed class ScriptBuiltInCallsTests
             var edited = (await Tools.CallAsync(new EditRequest("src/a.cs", "maxAttempts: 3", "maxAttempts: 5"))).ValueOrThrow();
             _ = await Tools.CallAsync(new EditRequest("src/b.cs", "x", "y", replaceAll: true));
             var listed = (await Tools.CallAsync(new ShellRequest("dotnet test", timeoutSeconds: 120))).ValueOrThrow();
-            _ = await Tools.CallAsync(new GrepRequest("retryPolicy", path: "src", regex: true, totalChars: 4000));
+            _ = await Tools.CallAsync(new GrepRequest("retryPolicy", path: "src", regex: true, totalBytes: 4000));
             _ = await Tools.CallAsync(new GrepRequest("Retry", "src", "*.cs", true, false, 2));
             _ = await Tools.CallAsync(new ReadRequest("src/a.cs", offset: 3, limit: 40));
             _ = await Tools.CallAsync(new FindRequest("*.cs", "src", 3, 4000));
             _ = await Tools.CallAsync(new ShellRequest("dotnet build", workdir: "src"));
-            _ = await Tools.CallAsync(new WebFetchRequest("https://example.com/docs", maxChars: 5000));
+            _ = await Tools.CallAsync(new WebFetchRequest("https://example.com/docs", maxBytes: 5000));
             _ = await Tools.CallAsync(new WebSearchRequest("script tool surface", limit: 7));
             _ = await Tools.CallAsync(new LsRequest("src", 2000));
             return edited + "|" + listed;
@@ -168,17 +206,17 @@ public sealed class ScriptBuiltInCallsTests
                 ("edit", """{"path":"src/a.cs","oldString":"maxAttempts: 3","newString":"maxAttempts: 5"}"""),
                 ("edit", """{"path":"src/b.cs","oldString":"x","newString":"y","replaceAll":true}"""),
                 ("shell", """{"command":"dotnet test","timeoutSeconds":120}"""),
-                ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"totalChars":4000}"""),
+                ("grep", """{"pattern":"retryPolicy","path":"src","regex":true,"totalBytes":4000}"""),
                 // Positions follow the grep schema (pattern, path, glob, regex, caseSensitive, context, ...).
                 ("grep", """{"pattern":"Retry","path":"src","glob":"*.cs","regex":true,"caseSensitive":false,"context":2}"""),
                 ("read", """{"path":"src/a.cs","offset":3,"limit":40}"""),
                 // The appended calls prove the new parameters travel under the tool's own names, and that the optionals
                 // the script did not give (shell timeoutSeconds here) are absent from the JSON.
-                ("find", """{"glob":"*.cs","path":"src","depth":3,"totalChars":4000}"""),
+                ("find", """{"glob":"*.cs","path":"src","depth":3,"totalBytes":4000}"""),
                 ("shell", """{"command":"dotnet build","workdir":"src"}"""),
-                ("web_fetch", """{"url":"https://example.com/docs","maxChars":5000}"""),
+                ("web_fetch", """{"url":"https://example.com/docs","maxBytes":5000}"""),
                 ("web_search", """{"query":"script tool surface","limit":7}"""),
-                ("ls", """{"path":"src","totalChars":2000}"""),
+                ("ls", """{"path":"src","totalBytes":2000}"""),
             ],
             host.Calls);
     }
@@ -685,7 +723,7 @@ public sealed class ScriptBuiltInCallsTests
     {
         // The budget has to leave room for both log headers (each one now carries a label) plus the truncation note, or the
         // log alone fills the bound and the case being pinned - the value giving way - never happens.
-        var options = new CodeExecutionOptions { MaxResultChars = 260 };
+        var options = new CodeExecutionOptions { MaxResultBytes = 260 };
         var result = await RunWithOptionsAsync(
             new ScriptCodeCompiler(),
             """
@@ -698,13 +736,90 @@ public sealed class ScriptBuiltInCallsTests
             options);
 
         Assert.False(result.IsError, result.Content);
-        Assert.True(result.Content.Length <= options.MaxResultChars, result.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var byteCount = OutputText.ByteCount(result.Content);
+        Assert.True(byteCount <= options.MaxResultBytes, byteCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Assert.Contains("result truncated", result.Content, StringComparison.Ordinal);
         Assert.StartsWith("[--- result ---]\n", result.Content, StringComparison.Ordinal);
         Assert.EndsWith(
             "\n[--- log 1 · expression: \"first line\" ---]\nfirst line\n\n[--- log 2 · expression: \"tail\" ---]\ntail",
             result.Content,
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_result_alone_is_bounded_including_its_truncation_note()
+    {
+        var options = new CodeExecutionOptions { MaxResultBytes = 260 };
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            "return new string('v', 5_000);",
+            new RecordingHost(),
+            [],
+            options);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= options.MaxResultBytes, OutputText.ByteCount(result.Content).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.StartsWith("[--- result ---]\n", result.Content, StringComparison.Ordinal);
+        Assert.Contains("result truncated", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_log_alone_is_bounded_including_its_truncation_note()
+    {
+        var options = new CodeExecutionOptions { MaxResultBytes = 260 };
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            """
+            Log(new string('l', 5_000));
+            return (object?)null;
+            """,
+            new RecordingHost(),
+            [],
+            options);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= options.MaxResultBytes, OutputText.ByteCount(result.Content).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.StartsWith("[--- log 1 ", result.Content, StringComparison.Ordinal);
+        Assert.Contains("log truncated", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_small_result_beside_a_log_is_kept_whole()
+    {
+        var options = new CodeExecutionOptions { MaxResultBytes = 260 };
+        var value = new string('v', 100);
+        var log = new string('l', 60);
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            """
+            Log(new string('l', 60));
+            return new string('v', 100);
+            """,
+            new RecordingHost(),
+            [],
+            options);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= options.MaxResultBytes);
+        Assert.Contains(value, result.Content, StringComparison.Ordinal);
+        Assert.Contains(log, result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("truncated", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_tiny_transport_cap_still_bounds_the_whole_result()
+    {
+        var options = new CodeExecutionOptions { MaxResultBytes = 60 };
+        var result = await RunWithOptionsAsync(
+            new ScriptCodeCompiler(),
+            "return new string('x', 1_000);",
+            new RecordingHost(),
+            [],
+            options);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) <= options.MaxResultBytes, OutputText.ByteCount(result.Content).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.NotEmpty(result.Content);
     }
 
     /// <summary>
@@ -974,3 +1089,4 @@ public sealed class ScriptBuiltInCallsTests
         }
     }
 }
+

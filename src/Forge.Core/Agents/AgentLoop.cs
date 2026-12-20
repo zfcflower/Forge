@@ -20,13 +20,15 @@ public sealed record AgentLoopServices(
     IApprovalHandler? ApprovalHandler,
     ISessionStore? Store,
     ISessionCatalog? Sessions,
-    IArtifactStore? Artifacts,
+    IToolOutputStore? ToolOutputs,
     AgentOptions Options,
     Func<string, string?>? DynamicContext,
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
     IWorkingTreeChanges? WorkingTree = null,
     ISessionWriteJournal? SessionWrites = null,
-    Func<AgentDefinition, ModelSettings?>? ModelFallback = null);
+    Func<AgentDefinition, ModelSettings?>? ModelFallback = null,
+    IToolGuard? ToolGuard = null,
+    ITurnCompletionGate? CompletionGate = null);
 
 /// <summary>
 /// Usage of the first model request an instance made in this process, with how its session's context began. It answers
@@ -229,7 +231,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             instance.Definition.Model,
             AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
             instance.Depth == 0,
-            () => fullCodeMode,
             services.Options.ScriptToolVisible);
         var provider = services.Providers(instance.Definition.Model);
         // A loop-owning provider (ACP, see forge-core-loop「循环拥有型回合(ACP)」): the agent runs its own loop, so the
@@ -238,10 +239,30 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var bridge = provider as IExternalToolBridge;
         var providerOwned = bridge is not null;
         using var approvalBinding = bridge?.BindApproval(
-            (request, token) =>
+            async (request, token) =>
             {
+                // A loop-owning provider executes its own tools; its permission request is the only point where the
+                // verification contract can fail closed before the agent changes the workspace.
+                if (services.ToolGuard is { } guard)
+                {
+                    var denied = await guard.BeforeCallAsync(
+                        new ToolGuardRequest(
+                            request.ToolName,
+                            request.ArgumentsJson,
+                            request.SideEffect,
+                            request.WorkingDirectory,
+                            instance.SessionId,
+                            instance.Depth,
+                            ProviderOwned: true),
+                        token).ConfigureAwait(false);
+                    if (!denied.Allow)
+                    {
+                        return ApprovalDecision.Deny;
+                    }
+                }
+
                 var mode = services.Policy.Evaluate(request);
-                return DecideAsync(mode, request, token);
+                return await DecideAsync(mode, request, token).ConfigureAwait(false);
             });
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
@@ -281,6 +302,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var nextElapsedReminder = TimeSpan.FromMinutes(ElapsedReminderMinutes);
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
         var mediaRecoveries = MaxMediaRecoveries;
+        var hadSideEffects = false;
+        var completionGateAttempts = 0;
+        if (services.CompletionGate is { } turnGate && instance.Depth == 0)
+        {
+            turnGate.BeginTurn(instance.SessionId, instance.WorkingDirectory);
+        }
 
         // No request cap: a turn runs until the model answers, the user stops it, or the loop sees it going nowhere.
         for (var turn = 0; ; turn++)
@@ -528,6 +555,47 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                         retryable: true);
                 }
 
+                if (services.CompletionGate is { } completionGate && instance.Depth == 0)
+                {
+                    var gateDecision = await completionGate.CheckAsync(
+                        new TurnCompletionContext(
+                            instance.SessionId,
+                            instance.Id,
+                            instance.WorkingDirectory,
+                            instance.Depth,
+                            hadSideEffects,
+                            completionGateAttempts),
+                        ct).ConfigureAwait(false);
+                    if (!gateDecision.Allow)
+                    {
+                        var feedback = string.IsNullOrWhiteSpace(gateDecision.Feedback)
+                            ? "The verification completion gate denied finishing this turn."
+                            : gateDecision.Feedback;
+                        if (completionGateAttempts >= services.Options.CompletionGateMaxRepairRounds)
+                        {
+                            return await StopByHarnessAsync(
+                                    instance,
+                                    "Verification gate did not pass after "
+                                    + completionGateAttempts.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                    + " automatic repair rounds; waiting for user decision.\n\n"
+                                    + feedback,
+                                    stop,
+                                    turnStartedAt,
+                                    sink,
+                                    ct)
+                                .ConfigureAwait(false);
+                        }
+
+                        completionGateAttempts++;
+                        var gateMessage = ChatMessage.Synthetic(feedback, description: "verification", source: SyntheticSources.Verification);
+                        _ = await PersistAsync(instance, gateMessage, null, ct).ConfigureAwait(false);
+                        sink.Emit(new AgentNotice(
+                            instance.Id,
+                            $"Verification gate returned gaps to the model (repair round {completionGateAttempts}/{services.Options.CompletionGateMaxRepairRounds})."));
+                        continue;
+                    }
+                }
+
                 if (!providerOwned)
                 {
                     await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
@@ -545,6 +613,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             }
 
             var execution = await ExecuteToolsAsync(instance, tools, calls, control, bridge, repeats, sink, lastSeq, ct).ConfigureAwait(false);
+            hadSideEffects |= execution.Log.HadSideEffects;
 
             // What this batch's own calls changed goes to the app's write journal as it happens: the app takes another
             // session's recorded paths out of this session's commit scope when two sessions share a worktree. Best
@@ -1665,6 +1734,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     {
         private readonly List<(string Parent, InnerToolCall Call)> inner = [];
         private readonly List<string> changed = [];
+        private int hadSideEffects;
+
+        public bool HadSideEffects => Volatile.Read(ref hadSideEffects) != 0;
+
+        public void MarkSideEffect() => Volatile.Write(ref hadSideEffects, 1);
 
         public (string Parent, InnerToolCall Call)[] Inner
         {
@@ -1806,6 +1880,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             YieldSlot = _ => YieldCurrentSlot(ct),
             FileVersions = instance.FileVersions,
             ScratchDirectory = WorkspaceLayout.SessionScratchPath(instance.WorkingDirectory, instance.SessionId),
+            ToolOutputs = services.ToolOutputs,
+            Budget = services.Options.Budget,
         };
         string? steering = null;
         try
@@ -1885,7 +1961,26 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 results,
                 from,
                 to,
-                call => RunOneAsync(instance, tools, call, context, bridge, log, repeats, sink, messageSeq, ct))
+                call => RunOneAsync(instance, tools, call, context, bridge, log, repeats, sink, messageSeq, ct),
+                async (call, exception) =>
+                {
+                    // A failure escaping the call (the approval path, an event sink, a failed spill write) is still a
+                    // tool result answer: the loop spills it like any other error instead of handing the model an
+                    // unbounded exception message. A failing spill must not take the batch down; the raw error is kept
+                    // and the failure is logged.
+                    try
+                    {
+                        var failed = await SpillAsync(new ToolResult(exception.Message, IsError: true), ct)
+                            .ConfigureAwait(false);
+                        return new ToolResultBlock(call.Id, failed.Blocks, failed.IsError);
+                    }
+                    catch (Exception spillFailure) when (spillFailure is not OutOfMemoryException
+                        && !(spillFailure is OperationCanceledException && ct.IsCancellationRequested))
+                    {
+                        ForgeLog.Warn("agent.tool", $"the error result of '{call.Name}' could not be spilled", spillFailure);
+                        return new ToolResultBlock(call.Id, exception.Message, IsError: true);
+                    }
+                })
             .ConfigureAwait(false);
 
         // The whole set has answered, each call into its own slot; only then does a cancelled turn end the run, so the tool
@@ -1906,12 +2001,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         ContentBlock?[] results,
         int from,
         int to,
-        Func<ToolCallBlock, Task<ContentBlock>> run)
+        Func<ToolCallBlock, Task<ContentBlock>> run,
+        Func<ToolCallBlock, Exception, Task<ContentBlock>> failed)
     {
         var batch = new Task[to - from];
         for (var index = from; index < to; index++)
         {
-            batch[index - from] = RunIntoAsync(calls[index], results, index, run);
+            batch[index - from] = RunIntoAsync(calls[index], results, index, run, failed);
         }
 
         await Task.WhenAll(batch).ConfigureAwait(false);
@@ -1920,7 +2016,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             ToolCallBlock call,
             ContentBlock?[] results,
             int index,
-            Func<ToolCallBlock, Task<ContentBlock>> run)
+            Func<ToolCallBlock, Task<ContentBlock>> run,
+            Func<ToolCallBlock, Exception, Task<ContentBlock>> failed)
         {
             try
             {
@@ -1932,7 +2029,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             }
             catch (Exception exception)
             {
-                results[index] = new ToolResultBlock(call.Id, exception.Message, IsError: true);
+                results[index] = await failed(call, exception).ConfigureAwait(false);
             }
         }
     }
@@ -1962,14 +2059,42 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         CancellationToken ct)
     {
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned };
+        var guardRequest = new ToolGuardRequest(
+            call.Name,
+            call.ArgumentsJson,
+            ToolSideEffect.Execute,
+            instance.WorkingDirectory,
+            instance.SessionId,
+            instance.Depth,
+            ProviderOwned: true);
+        if (services.ToolGuard is { } guard)
+        {
+            var denied = await guard.BeforeCallAsync(guardRequest, ct).ConfigureAwait(false);
+            if (!denied.Allow)
+            {
+                sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
+                var blocked = await SpillAsync(new ToolResult(denied.Reason ?? "The verification guard denied this provider-owned call.", IsError: true),
+                        ct)
+                    .ConfigureAwait(false);
+                sink.Emit(new AgentToolFinished(instance.Id, call, blocked));
+                return new ToolResultBlock(block.Id, blocked.Blocks, blocked.IsError);
+            }
+        }
+
         sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
         ToolResult result;
         var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) : null;
         try
         {
-            result = bridge is null
-                ? new ToolResult("The provider-owned call has no bridge.", IsError: true)
-                : await bridge.ExecuteAsync(call, ct).ConfigureAwait(false);
+            if (bridge is null)
+            {
+                result = new ToolResult("The provider-owned call has no bridge.", IsError: true);
+            }
+            else
+            {
+                log.MarkSideEffect();
+                result = await bridge.ExecuteAsync(call, ct).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1978,6 +2103,19 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             result = new ToolResult(exception.Message, IsError: true);
+        }
+
+        if (services.ToolGuard is { } afterGuard)
+        {
+            var guardAfter = await afterGuard.AfterCallAsync(guardRequest, ct).ConfigureAwait(false);
+            if (!guardAfter.Allow)
+            {
+                result = result with
+                {
+                    Blocks = [.. result.Blocks, new TextBlock("\n\n" + (guardAfter.Reason ?? "The verification guard rejected this call."))],
+                    IsError = true,
+                };
+            }
         }
 
         // Danger first, then the harness's own block (the normal path's order): the [changed] footer is not the agent's
@@ -1990,7 +2128,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             result = WithChangedFiles(result, changed);
         }
 
-        result = await SpillAsync(instance, block.Name, result, ct).ConfigureAwait(false);
+        result = await SpillAsync(result, ct).ConfigureAwait(false);
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(block.Id, result.Blocks, result.IsError);
     }
@@ -2016,14 +2154,16 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var registry = tools.Current();
         if (!registry.TryGet(call.Name, out var tool))
         {
-            return new ToolResultBlock(call.Id, UnknownToolMessage(registry, call.Name), IsError: true);
+            var unknown = await SpillAsync(new ToolResult(UnknownToolMessage(registry, call.Name), IsError: true), ct).ConfigureAwait(false);
+            return new ToolResultBlock(call.Id, unknown.Blocks, unknown.IsError);
         }
 
         // Held, but offered only inside scripts: the model built this call without the tool's definition, so it is not run -
         // the answer is the way to make it.
         if (registry.IsScriptOnly(call.Name))
         {
-            return new ToolResultBlock(call.Id, ScriptOnlyMessage(call.Name), IsError: true);
+            var scriptOnly = await SpillAsync(new ToolResult(ScriptOnlyMessage(call.Name), IsError: true), ct).ConfigureAwait(false);
+            return new ToolResultBlock(call.Id, scriptOnly.Blocks, scriptOnly.IsError);
         }
 
         // A tool that declares a same-argument repeat as one call: this turn already answered it, so answer again from that
@@ -2033,9 +2173,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         if (repeatKey is not null && FirstRepeatedCall(repeats, repeatKey) is { } first)
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
-            var repeated = new ToolResult(first.Content + SameCallAgain, first.IsError);
+            var repeated = await SpillAsync(new ToolResult(first.Content + SameCallAgain, first.IsError), ct).ConfigureAwait(false);
             sink.Emit(new AgentToolFinished(instance.Id, call, repeated));
-            return new ToolResultBlock(call.Id, repeated.Content, repeated.IsError);
+            return new ToolResultBlock(call.Id, repeated.Blocks, repeated.IsError);
         }
 
         var sideEffect = IToolSideEffectResolver.Of(tool, call);
@@ -2050,6 +2190,26 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             sideEffect,
             instance.WorkingDirectory,
             Scope: scope);
+        var guardRequest = new ToolGuardRequest(
+            call.Name,
+            call.ArgumentsJson,
+            sideEffect,
+            instance.WorkingDirectory,
+            instance.SessionId,
+            instance.Depth);
+        if (services.ToolGuard is { } guard)
+        {
+            var denied = await guard.BeforeCallAsync(guardRequest, ct).ConfigureAwait(false);
+            if (!denied.Allow)
+            {
+                sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
+                var blocked = await SpillAsync(new ToolResult(denied.Reason ?? "The verification guard denied this tool call.", IsError: true),
+                        ct)
+                    .ConfigureAwait(false);
+                sink.Emit(new AgentToolFinished(instance.Id, call, blocked));
+                return new ToolResultBlock(call.Id, blocked.Blocks, blocked.IsError);
+            }
+        }
 
         // A call the tool refuses outright never reaches the card: the answer is the tool's own text, and a click on a call that
         // is going to fail anyway is a click the user pays for nothing. Only calls that resolved outside the workspace can be
@@ -2059,9 +2219,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             && gate.RefusalOf(call, context) is { } refused)
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
-            var refusal = new ToolResult(refused, IsError: true);
+            var refusal = await SpillAsync(new ToolResult(refused, IsError: true), ct).ConfigureAwait(false);
             sink.Emit(new AgentToolFinished(instance.Id, call, refusal));
-            return new ToolResultBlock(call.Id, refusal.Content, refusal.IsError);
+            return new ToolResultBlock(call.Id, refusal.Blocks, refusal.IsError);
         }
 
         // The loop has committed to this call, whether or not the user still has to allow it: the row appears now, and says
@@ -2079,13 +2239,15 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             // Denied: the denied event is this call's terminal one (a denied call is never invoked), so no finished follows it.
             sink.Emit(new AgentApprovalDenied(instance.Id, call));
-            return new ToolResultBlock(call.Id, HarnessMarkers.Reminder("The user denied this tool call."), IsError: true);
+            var denied = await SpillAsync(new ToolResult(HarnessMarkers.Reminder("The user denied this tool call."), IsError: true), ct).ConfigureAwait(false);
+            return new ToolResultBlock(call.Id, denied.Blocks, denied.IsError);
         }
 
         // The call's own token, linked to the turn's: a turn cancel still reaches every call, and CancelToolCall reaches this
         // one only. Registered before the running event, so a stop pressed as soon as the row shows one finds it.
         var callSource = toolCalls.Begin(instance.Id, call.Id, ct);
         ToolResult result;
+        var answered = false;
         try
         {
             if (awaitingApproval)
@@ -2110,7 +2272,24 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // A command changes files no argument names (a build's generated file, a one-file app's rewrite): the working
             // tree before and after it is the only record of what it touched.
             var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
+            if (sideEffect != ToolSideEffect.ReadOnly)
+            {
+                log.MarkSideEffect();
+            }
+
             result = await tool.InvokeAsync(call, callContext, callSource.Token).ConfigureAwait(false);
+            if (services.ToolGuard is { } afterGuard)
+            {
+                var guardAfter = await afterGuard.AfterCallAsync(guardRequest, callSource.Token).ConfigureAwait(false);
+                if (!guardAfter.Allow)
+                {
+                    result = result with
+                    {
+                        Blocks = [.. result.Blocks, new TextBlock("\n\n" + (guardAfter.Reason ?? "The verification guard rejected this tool call."))],
+                        IsError = true,
+                    };
+                }
+            }
 
             // The one place untrusted text enters the context: a file's own bytes, a command's output, a web page, an MCP
             // result. Anything in it that spells the reminder tag is escaped here, before the harness adds reminders of its
@@ -2124,16 +2303,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 result = WithChangedFiles(result, changed);
             }
 
-            if (repeatKey is not null)
-            {
-                // Under the turn's own lock: calls of one batch run concurrently, and two identical ones must still leave the
-                // ledger in one piece (the earlier of them owns the entry).
-                lock (repeats)
-                {
-                    repeats.TryAdd(repeatKey, result);
-                }
-
-            }
+            answered = true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -2154,7 +2324,17 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             toolCalls.End(instance.Id, call.Id, callSource);
         }
 
-        result = await SpillAsync(instance, tool.Definition.Name, result, ct).ConfigureAwait(false);
+        result = await SpillAsync(result, ct).ConfigureAwait(false);
+        if (repeatKey is not null && answered)
+        {
+            // The spilled result is what later repeats answer from: storing the raw text would hand the model the
+            // unbounded output the first call just moved behind a receipt.
+            lock (repeats)
+            {
+                repeats.TryAdd(repeatKey, result);
+            }
+        }
+
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(call.Id, result.Blocks, result.IsError);
     }
@@ -2278,18 +2458,23 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
     /// <summary>
     /// The loop's one place that shortens an oversized tool result. The harness's footer - a script's call ledger, the files a
-    /// command changed - is not the tool's output: it is taken off the result first and appended after the preview and its
-    /// receipt, so the part of the text that records what actually happened can never be the part a preview cuts.
+    /// command changed - is not the tool's output: it is taken off the result first and appended after the cut view, so the
+    /// part of the text that records what actually happened can never be the part a preview cuts.
     /// </summary>
-    private async Task<ToolResult> SpillAsync(AgentInstance instance, string toolName, ToolResult result, CancellationToken ct)
+    private async Task<ToolResult> SpillAsync(ToolResult result, CancellationToken ct)
     {
         var footer = result.Footer;
-        if (string.IsNullOrEmpty(footer))
+        if (result.SelfBounded)
         {
-            return await SpillCoreAsync(instance, toolName, result, ct).ConfigureAwait(false);
+            return string.IsNullOrEmpty(footer) ? result : AppendFooter(result with { Footer = null }, footer);
         }
 
-        var spilled = await SpillCoreAsync(instance, toolName, result with { Footer = null }, ct).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(footer))
+        {
+            return await SpillCoreAsync(result, ct).ConfigureAwait(false);
+        }
+
+        var spilled = await SpillCoreAsync(result with { Footer = null }, ct).ConfigureAwait(false);
         return AppendFooter(spilled, footer);
     }
 
@@ -2336,48 +2521,75 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return result with { Blocks = [.. blocks, new TextBlock(footer)] };
     }
 
-    private async Task<ToolResult> SpillCoreAsync(AgentInstance instance, string toolName, ToolResult result, CancellationToken ct)
+    private async Task<ToolResult> SpillCoreAsync(ToolResult result, CancellationToken ct)
     {
         var budget = services.Options.Budget;
-        // The budget is the one number: the preview is taken from the same object, so it can never be larger than the answer it
-        // shortens (OutputBudget.Create already enforces that, and a "cut" that keeps more than the limit would be a cut that
-        // grows the text).
-        var threshold = budget.InlineChars;
-
-        if (services.Artifacts is not { } artifacts || result.IsError || !budget.Spills)
-        {
-            return result;
-        }
-
-        // read_artifact is the one tool that is a read-back: its own window IS the budget, so moving its answer out would be a
-        // receipt for a receipt. Every other tool - read and grep included - is spilled when it comes back over the budget,
-        // because a self-paged tool that overran its budget has a bug and a silently oversized answer is the worst way to
-        // find out.
-        if (string.Equals(toolName, ReadArtifactTool.Name, StringComparison.Ordinal))
+        if (!budget.Spills)
         {
             return result;
         }
 
         // Only the text is stored: an image is already bounded by whoever produced it, and it stays a block of the result (the provider adapters decide how the model receives it).
-        var text = result.Blocks is [TextBlock only] ? only.Text : string.Join('\n', result.Blocks.OfType<TextBlock>().Select(static block => block.Text));
-        if (text.Length <= threshold)
+        var text = JoinTextBlocks(result.Blocks);
+        if (!OutputText.Exceeds(text, budget.InlineBytes, budget.MaxLines))
         {
             return result;
         }
 
-        var spilled = new List<ContentBlock>
+        // OpenCode's block shape: the text parts become one at the first text part's place and other blocks (images) keep
+        // their places.
+        var shown = new TextBlock(await SpillNote.SpillTextAsync(text, budget, services.ToolOutputs, ct).ConfigureAwait(false));
+        var spilled = new List<ContentBlock>(result.Blocks.Count);
+        var inserted = false;
+        foreach (var block in result.Blocks)
         {
-            new TextBlock(await SpillNote.SpillTextAsync(
-                    instance.SessionId,
-                    string.Concat(toolName, "-", instance.Id),
-                    text,
-                    budget,
-                    artifacts,
-                    ct)
-                .ConfigureAwait(false)),
-        };
-        spilled.AddRange(result.Blocks.OfType<ImageBlock>());
+            if (block is TextBlock)
+            {
+                if (!inserted)
+                {
+                    spilled.Add(shown);
+                    inserted = true;
+                }
+
+                continue;
+            }
+
+            spilled.Add(block);
+        }
+
+        if (!inserted)
+        {
+            spilled.Add(shown);
+        }
+
         return result with { Blocks = spilled };
+    }
+
+    /// <summary>OpenCode's join rule for text blocks: a newline between parts unless the previous part already ends in one.</summary>
+    private static string JoinTextBlocks(IReadOnlyList<ContentBlock> blocks)
+    {
+        if (blocks is [TextBlock only])
+        {
+            return only.Text;
+        }
+
+        var builder = new StringBuilder();
+        foreach (var block in blocks)
+        {
+            if (block is not TextBlock part)
+            {
+                continue;
+            }
+
+            if (builder.Length > 0 && builder[^1] != '\n')
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(part.Text);
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>
@@ -2477,21 +2689,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         && tools.TryGet(block.Name, out var tool)
         && IToolSideEffectResolver.Of(tool, new ToolCall(block.Id, block.Name, block.ArgumentsJson)) == ToolSideEffect.ReadOnly;
 
-    private volatile bool fullCodeMode = services.Options.FullCodeMode;
-
-    /// <summary>The live experimental <c>full_codemode</c> flag, read by every tool selection and included in its cache key.</summary>
-    internal bool FullCodeMode
-    {
-        get => fullCodeMode;
-        set => fullCodeMode = value;
-    }
-
     /// <summary>
     /// One run's view of the host's live tool surface. The registry is selected once and reused while the published
-    /// version and the <c>full_codemode</c> flag stay the same, so a steady run allocates nothing per request and keeps
-    /// sending the identical definition list (and the identical prompt cache entry); a version or flag change re-selects
-    /// with the same permission, model and depth rules. Refreshing is lock-free: two racing callers may each select a
-    /// registry, and both publish an equivalent snapshot.
+    /// version stays the same, so a steady run allocates nothing per request and keeps sending the identical definition
+    /// list (and the identical prompt cache entry); a version change re-selects with the same permission, model and depth
+    /// rules. Refreshing is lock-free: two racing callers may each select a registry, and both publish an equivalent
+    /// snapshot.
     /// </summary>
     private sealed class ToolSelection(
         ToolSurface surface,
@@ -2499,33 +2702,30 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         ModelSettings model,
         bool canSpawn,
         bool isRoot,
-        Func<bool> fullCodeMode,
         Func<string, bool>? scriptVisible)
     {
         private Selected? selected;
 
-        /// <summary>The registry to use right now: the cached one unless the host published a new tool set or the flag moved.</summary>
+        /// <summary>The registry to use right now: the cached one unless the host published a new tool set.</summary>
         public ToolRegistry Current() => CurrentSelection().Registry;
 
         private Selected CurrentSelection()
         {
             var published = surface.Current;
-            var full = fullCodeMode();
             var cached = Volatile.Read(ref selected);
-            if (cached is not null && cached.Version == published.Version && cached.FullCodeMode == full)
+            if (cached is not null && cached.Version == published.Version)
             {
                 return cached;
             }
 
             var fresh = new Selected(
                 published.Version,
-                full,
-                published.Tools.Select(permissions, model, canSpawn, isRoot, full, scriptVisible));
+                published.Tools.Select(permissions, model, canSpawn, isRoot, scriptVisible));
             Volatile.Write(ref selected, fresh);
             return fresh;
         }
 
-        private sealed record Selected(int Version, bool FullCodeMode, ToolRegistry Registry);
+        private sealed record Selected(int Version, ToolRegistry Registry);
     }
 
     /// <summary>Tool selections created for one run; kept separate from the run loop so manual compaction can build one.</summary>
@@ -2536,7 +2736,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             instance.Definition.Model,
             AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
             instance.Depth == 0,
-            () => fullCodeMode,
             services.Options.ScriptToolVisible);
 
     private static ToolCallBlock[] ToolCalls(ChatMessage message)

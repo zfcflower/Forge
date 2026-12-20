@@ -13,7 +13,7 @@ description: >-
 
 Placement rule (OpenCode's `codemode` default: every tool is in the script catalog unless it opts out as direct-only):
 - **Direct** (also callable inside `run_code` for chains/batches): the ordinary file and shell tools (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`), `web_fetch`, `web_search`, the harness tools, root conversation tools, `git_diff`, `git_commit`, `extension`, and `mcp_tool_search`. Keep a single isolated call direct.
-- **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), all spec tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, MCP tools, plugin tools, and review-comment tools. OpenCode's `full_codemode` flag additionally moves `read`/`write`/`edit`/`patch`/`shell`/`web_search` into the script catalog and hides `find`/`grep`/`web_fetch`.
+- **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), all spec tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, MCP tools, plugin tools, and review-comment tools.
 
 ## Layer choice
 
@@ -33,7 +33,7 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 Callable: **only tools your agent holds AND on the script surface** (every workspace tool except the never-callable set below: file/shell writers and direct tools for chains, `repo_map`, code-intelligence, spec tools, web, git reads and branch/sync/fetch except `git_diff`/`git_commit`, `models`, review comments, MCP, and plugin tools). `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `read_artifact`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
+- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user`, `todo`, `set_title`, `skill`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
 - `mcp_tool_search`, `git_diff`, `git_commit`, and the `extension` tool.
 
 See `run_code`'s tool description for live limits. Quick notes:
@@ -56,7 +56,7 @@ See `run_code`'s tool description for live limits. Quick notes:
 - Non-trivial `shell` commands serialize per workspace (`Tools.WhenAll` queues them).
 - Only pure `System.IO.Path` string helpers exist (`File`, `Directory`, `Path.GetFullPath` are blocked at compile time).
 - A compile error shows the line the compiler saw and a `^` under its column, so a pattern that mixes quotes and backslashes needs no guessing: a JSON value is already decoded by the time the script sees it, so write the C# literal that matches the intended string (a raw string `"""…"""` for a pattern with both `"` and `\`).
-- Long results (including `Log`) spill whole to an artifact (`read_artifact` reads the rest) — do not split one question into tiny scripts.
+- Long results (including `Log`) are saved to a retained file whose path the cut note names (read the rest from that file) — do not split one question into tiny scripts.
 
 ## Recipes
 

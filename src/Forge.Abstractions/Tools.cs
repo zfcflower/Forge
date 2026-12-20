@@ -53,6 +53,14 @@ public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError
     /// </summary>
     public string? Footer { get; init; }
 
+    /// <summary>
+    /// True when the tool already applied the inline output budget or owns a retrieval strategy for its result (paging,
+    /// narrowing, or a retained full-output file named in its own note). Mirrors OpenCode's <c>metadata.truncated</c>:
+    /// the loop skips its generic head+tail spill for this result, so a shaped view is never cut or saved twice. Only a
+    /// tool that guarantees its result is bounded, or whose result carries its own complete-output path, may set it.
+    /// </summary>
+    public bool SelfBounded { get; init; }
+
     /// <summary>Whether the result carries a picture, without building a list of them.</summary>
     public bool HasImages => ToolResultBlocks.HasImage(Blocks);
 
@@ -131,6 +139,21 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// session of its own (a script's nested call, a bridge): the child then inherits the ambient temp folder.
     /// </summary>
     public string? ScratchDirectory { get; init; }
+
+    /// <summary>
+    /// The loop's retained tool-output store, so a tool that owns its output shaping (shell) can stream its complete output
+    /// to the same OpenCode-style <c>tool-output</c> location the loop uses. Null outside a loop (direct tool calls in tests,
+    /// bridges): the tool falls back to its session scratch folder or reports the save failure in its bounded view.
+    /// </summary>
+    public IToolOutputStore? ToolOutputs { get; init; }
+
+    /// <summary>
+    /// The inline output budget of the loop invoking this call. A tool that shapes its own answer (read, grep, find, ls, shell,
+    /// code-intelligence, git_diff) uses this exact bound and marks its result <see cref="ToolResult.SelfBounded"/>, so the
+    /// tools and the loop can never disagree about how large an answer may be. Null outside an agent loop, where a tool
+    /// falls back to <c>ToolOptions.ReadMaxBytes</c>.
+    /// </summary>
+    public OutputBudget? Budget { get; init; }
 
     /// <summary>
     /// Whether this call belongs to a turn that answers another session's receipt. Such a turn still declares
@@ -265,7 +288,7 @@ public enum ToolOrigin
     /// <summary>Ships with Forge (Core or App). The user may switch it off in settings.</summary>
     BuiltIn,
 
-    /// <summary>A plugin tool from the extension host (including <c>run_code</c>); switched on and off per plugin.</summary>
+    /// <summary>A plugin tool declared by an installed extension; switched on and off per plugin.</summary>
     Extension,
 
     /// <summary>A tool of an MCP server; switched on and off per server.</summary>

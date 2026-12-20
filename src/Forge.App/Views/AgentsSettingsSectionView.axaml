@@ -113,8 +113,8 @@
                Text="{Binding Defaults.Problem}"
                AutomationProperties.AutomationId="agents-defaults-problem" />
 
-    <!-- Compaction settings: the OpenCode-shaped `compaction` section and its experimental flags. Text fields commit on
-         focus loss and Enter; switches persist immediately. -->
+    <!-- Compaction settings: the OpenCode-shaped `compaction` section. Text fields commit on focus loss and Enter;
+         switches persist immediately. -->
     <TextBlock Classes="h2" Margin="0,18,0,0" Text="{Binding [compaction.settings.title], Source={x:Static loc:Loc.Instance}}" />
     <TextBlock Classes="caption"
                TextWrapping="Wrap"

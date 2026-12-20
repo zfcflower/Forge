@@ -4,25 +4,30 @@
     <Project Path="src/Forge.Acp/Forge.Acp.csproj" />
     <Project Path="src/Forge.App/Forge.App.csproj" />
     <Project Path="src/Forge.Approval/Forge.Approval.csproj" />
+    <Project Path="src/Forge.ClrWorker/Forge.ClrWorker.csproj" />
     <Project Path="src/Forge.Core/Forge.Core.csproj" />
     <Project Path="src/Forge.Editor/Forge.Editor.csproj" />
-    <Project Path="src/Forge.ExtensionHost/Forge.ExtensionHost.csproj" />
-    <Project Path="src/Forge.HostClient/Forge.HostClient.csproj" />
-    <Project Path="src/Forge.Ipc/Forge.Ipc.csproj" />
-    <Project Path="src/Forge.Ipc.Protocol/Forge.Ipc.Protocol.csproj" />
     <Project Path="src/Forge.IO/Forge.IO.csproj" />
     <Project Path="src/Forge.Localization.Generator/Forge.Localization.Generator.csproj" />
     <Project Path="src/Forge.Mcp/Forge.Mcp.csproj" />
     <Project Path="src/Forge.Plugin.Sdk/Forge.Plugin.Sdk.csproj" />
-    <Project Path="src/Forge.PluginWorker/Forge.PluginWorker.csproj" />
+    <Project Path="src/Forge.PluginRuntime/Forge.PluginRuntime.csproj" />
+    <Project Path="src/Forge.RunCodeHost/Forge.RunCodeHost.csproj" />
+    <Project Path="src/Forge.Script.Contracts/Forge.Script.Contracts.csproj" />
     <Project Path="src/Forge.Scripting/Forge.Scripting.csproj" />
-    <Project Path="src/Forge.ScriptExecutor/Forge.ScriptExecutor.csproj" />
     <Project Path="src/Forge.ScriptRuntime/Forge.ScriptRuntime.csproj" />
-    <Project Path="src/Forge.Workflows/Forge.Workflows.csproj" />
+    <Project Path="src/Forge.TerminalHost/Forge.TerminalHost.csproj" />
+    <Project Path="src/Forge.Worker.Contracts/Forge.Worker.Contracts.csproj" />
+    <Project Path="src/Forge.WorkerHost/Forge.WorkerHost.csproj" />
     <Project Path="src/Forge.Workspace/Forge.Workspace.csproj" />
+    <Project Path="src/Forge.Verification/Forge.Verification.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Forge.App.Tests/Forge.App.Tests.csproj" />
+    <Project Path="tests/Forge.Verification.E2ETests/Forge.Verification.E2ETests.csproj" />
+    <Project Path="tests/Forge.Verification.FormalTests/Forge.Verification.FormalTests.csproj" />
+    <Project Path="tests/Forge.Verification.Specs/Forge.Verification.Specs.csproj" />
+    <Project Path="tests/Forge.Verification.UnitTests/Forge.Verification.UnitTests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Forge.Bench/Forge.Bench.csproj" />

@@ -23,6 +23,8 @@ internal sealed class MarkdownBlockEntry
 
     public Size DesiredSize { get; set; }
 
+    public bool HasMeasuredSize { get; set; }
+
     public Thickness Margin { get; set; }
 }
 
@@ -83,9 +85,22 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         entry.Control = control;
         entry.Margin = control.Margin;
         entry.DesiredSize = control.DesiredSize;
+        entry.HasMeasuredSize = false;
         entry.CanVirtualize = canVirtualize && IsVirtualizable(control);
         entries.Add(entry);
         Children.Add(control);
+        InvalidateMeasure();
+        QueueRealizationCheck();
+    }
+
+    internal void AddVirtual(MarkdownBlockEntry entry)
+    {
+        entry.Control = null;
+        entry.CanVirtualize = true;
+        entry.IsStable = true;
+        entry.HasMeasuredSize = false;
+        entry.VirtualSegments = null;
+        entries.Add(entry);
         InvalidateMeasure();
         QueueRealizationCheck();
     }
@@ -172,6 +187,16 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
             {
                 target.AddRange(segments);
             }
+            else if (entry.VirtualSegments is null && MarkdownRenderer.CanStartVirtual(entry.Block))
+            {
+                var built = new List<VirtualSelectableSegment>();
+                MarkdownRenderer.CollectVirtualSegments(entry.Block, built);
+                entry.VirtualSegments = built;
+                if (built.Count > 0)
+                {
+                    target.AddRange(built);
+                }
+            }
         }
     }
 
@@ -180,24 +205,93 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         var widthChanged = double.IsFinite(availableSize.Width)
             && !double.IsNaN(measuredWidth)
             && Math.Abs(measuredWidth - availableSize.Width) > 0.5;
-        if (widthChanged && HasVirtualized)
+        if (widthChanged)
         {
-            RealizeAll();
+            for (var index = 0; index < entries.Count; index++)
+            {
+                if (entries[index].Control is null)
+                {
+                    entries[index].HasMeasuredSize = false;
+                }
+            }
+        }
+
+        var width = double.IsFinite(availableSize.Width)
+            ? availableSize.Width
+            : double.IsFinite(measuredWidth)
+                ? measuredWidth
+                : 720.0;
+        var fontSize = this.TryFindResource("FontSizeBase", ActualThemeVariant, out var fontValue) && fontValue is double d && d > 0
+            ? d
+            : 14.0;
+
+        var scroller = FindScrollViewer();
+        if (!hasViewport && scroller is not null)
+        {
+            TryMeasureViewport();
+        }
+
+        bool constrainWindow;
+        double windowTop = 0;
+        double windowBottom = 0;
+        if (hasViewport && viewport.Width > 0 && viewport.Height > 0 && double.IsFinite(viewport.Top) && double.IsFinite(viewport.Bottom))
+        {
+            constrainWindow = true;
+            windowTop = viewport.Top - Overscan;
+            windowBottom = viewport.Bottom + Overscan;
+        }
+        else if (scroller is not null)
+        {
+            var fallbackHeight = scroller.Viewport.Height > 0
+                ? scroller.Viewport.Height
+                : scroller.Bounds.Height > 0
+                    ? scroller.Bounds.Height
+                    : TopLevel.GetTopLevel(this) is { } top
+                        ? (top.ClientSize.Height > 0 ? top.ClientSize.Height : (double.IsFinite(top.Height) ? top.Height : 900.0))
+                        : 900.0;
+            constrainWindow = true;
+            windowTop = -Overscan;
+            windowBottom = fallbackHeight + Overscan;
+        }
+        else
+        {
+            constrainWindow = false;
         }
 
         var stackDesiredSize = default(Size);
         var layoutSlotSize = availableSize.WithHeight(double.PositiveInfinity);
         var spacing = Spacing;
         var hasVisibleChild = false;
+        var realizedAny = false;
+        var cursor = 0.0;
 
         for (var index = 0; index < entries.Count; index++)
         {
             var entry = entries[index];
+            if (entry.Control is null)
+            {
+                if (!entry.HasMeasuredSize)
+                {
+                    entry.DesiredSize = new Size(0, MarkdownRenderer.EstimateHeight(entry.Block, width, fontSize));
+                }
+
+                if (ControlFactory is not null)
+                {
+                    var intersects = !constrainWindow || (cursor + entry.DesiredSize.Height >= windowTop && cursor <= windowBottom);
+                    if (!entry.CanVirtualize || !entry.IsStable || intersects)
+                    {
+                        RealizeEntry(index);
+                        realizedAny = true;
+                    }
+                }
+            }
+
             if (entry.Control is { } child)
             {
                 child.Measure(layoutSlotSize);
                 entry.Margin = child.Margin;
                 entry.DesiredSize = child.DesiredSize;
+                entry.HasMeasuredSize = true;
                 entry.CanVirtualize = IsVirtualizable(child);
                 if (child.IsVisible && !hasVisibleChild)
                 {
@@ -207,12 +301,17 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
                 stackDesiredSize = stackDesiredSize.WithWidth(Math.Max(stackDesiredSize.Width, entry.DesiredSize.Width));
                 stackDesiredSize = stackDesiredSize.WithHeight(
                     stackDesiredSize.Height + (child.IsVisible ? spacing : 0) + entry.DesiredSize.Height);
+                if (child.IsVisible)
+                {
+                    cursor += entry.DesiredSize.Height + spacing;
+                }
             }
             else
             {
                 hasVisibleChild = true;
                 stackDesiredSize = stackDesiredSize.WithWidth(Math.Max(stackDesiredSize.Width, entry.DesiredSize.Width));
                 stackDesiredSize = stackDesiredSize.WithHeight(stackDesiredSize.Height + spacing + entry.DesiredSize.Height);
+                cursor += entry.DesiredSize.Height + spacing;
             }
         }
 
@@ -229,6 +328,11 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         if (widthChanged)
         {
             checkQueued = true;
+        }
+
+        if (realizedAny)
+        {
+            RefreshCardSelection();
         }
 
         return stackDesiredSize;
@@ -282,27 +386,35 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         UpdateRealization();
     }
 
-    private bool TryMeasureViewport()
+    private ScrollViewer? FindScrollViewer()
     {
         for (var visual = this.GetVisualParent(); visual is not null; visual = visual.GetVisualParent())
         {
-            if (visual is not ScrollViewer scroller)
+            if (visual is ScrollViewer scroller)
             {
-                continue;
+                return scroller;
             }
-
-            var size = scroller.Viewport;
-            if (size.Width <= 0 || size.Height <= 0 || scroller.TranslatePoint(default, this) is not { } origin)
-            {
-                return false;
-            }
-
-            viewport = new Rect(origin, size);
-            hasViewport = true;
-            return true;
         }
 
-        return false;
+        return null;
+    }
+
+    private bool TryMeasureViewport()
+    {
+        if (FindScrollViewer() is not { } scroller)
+        {
+            return false;
+        }
+
+        var size = scroller.Viewport;
+        if (size.Width <= 0 || size.Height <= 0 || scroller.TranslatePoint(default, this) is not { } origin)
+        {
+            return false;
+        }
+
+        viewport = new Rect(origin, size);
+        hasViewport = true;
+        return true;
     }
 
     private void InvalidateVirtualHeights()
@@ -312,7 +424,15 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
             return;
         }
 
-        RealizeAll();
+        for (var index = 0; index < entries.Count; index++)
+        {
+            if (entries[index].Control is null)
+            {
+                entries[index].HasMeasuredSize = false;
+            }
+        }
+
+        InvalidateMeasure();
         QueueRealizationCheck();
     }
 
@@ -409,25 +529,44 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         var entry = entries[index];
         var control = entry.Control!;
         entry.DesiredSize = control.DesiredSize;
+        entry.HasMeasuredSize = true;
         entry.Margin = control.Margin;
 
-        var leaves = new List<ISelectableBlock>();
-        SelectableBlockWalk.Collect(control, leaves);
-        var segments = new List<VirtualSelectableSegment>(leaves.Count);
-        for (var leaf = 0; leaf < leaves.Count; leaf++)
+        if (MarkdownRenderer.CanStartVirtual(entry.Block))
         {
-            var block = leaves[leaf];
-            var isCode = block is MarkdownCodeTextBlock or VirtualSelectableSegment { IsCode: true };
-            segments.Add(new VirtualSelectableSegment(block.Text ?? string.Empty, isCode));
+            entry.VirtualSegments = null;
+        }
+        else
+        {
+            var leaves = new List<ISelectableBlock>();
+            SelectableBlockWalk.Collect(control, leaves);
+            var segments = new List<VirtualSelectableSegment>(leaves.Count);
+            for (var leaf = 0; leaf < leaves.Count; leaf++)
+            {
+                var block = leaves[leaf];
+                var isCode = block is MarkdownCodeTextBlock or VirtualSelectableSegment { IsCode: true };
+                segments.Add(new VirtualSelectableSegment(block.Text ?? string.Empty, isCode));
+            }
+
+            entry.VirtualSegments = segments;
         }
 
-        entry.VirtualSegments = segments;
         entry.Control = null;
         Children.Remove(control);
         ControlReclaimer?.Invoke(entry, control);
     }
 
-    private void RefreshCardSelection() => this.FindAncestorOfType<SelectableCard>()?.RefreshBlocks();
+    private void RefreshCardSelection()
+    {
+        for (var visual = this.GetVisualParent(); visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is ISelectableRegionHost host)
+            {
+                host.SelectionRegion.RefreshBlocks();
+                return;
+            }
+        }
+    }
 
     private static bool IsVirtualizable(Control control) =>
         control is not (MermaidBlockView or MarkdownImageView or MathView);

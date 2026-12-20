@@ -7,8 +7,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// OpenCode's snapshot rules at the registry boundary: permission denial removes a tool from both the offered schema and
-/// inner call resolution, model policy swaps edit/write for patch on GPT-5+, full Code Mode hides glob/grep/webfetch,
-/// and depth removes delegation tools.
+/// inner call resolution, model policy swaps edit/write for patch on GPT-5+, and depth removes delegation tools.
 /// </summary>
 public sealed class ToolExposureTests
 {
@@ -138,71 +137,4 @@ public sealed class ToolExposureTests
         Assert.DoesNotContain("- read", runCode.Description, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Full_code_mode_hides_glob_grep_webfetch_and_moves_core_tools_into_scripts()
-    {
-        var registry = Registry("read", "shell", "find", "grep", "web_fetch", "run_code", "repo_map");
-        var selected = registry.Select(permissions: null, new ModelSettings("deepseek-v4.1-flash"), canSpawn: true, fullCodeMode: true);
-        var offered = selected.Definitions.Select(static tool => tool.Name).Order(StringComparer.Ordinal).ToArray();
-
-        Assert.Equal(["run_code"], offered);
-        Assert.False(selected.TryGet("find", out _));
-        Assert.False(selected.TryGet("grep", out _));
-        Assert.False(selected.TryGet("web_fetch", out _));
-        foreach (var name in new[] { "read", "shell", "repo_map" })
-        {
-            Assert.True(selected.TryGet(name, out _));
-            Assert.True(selected.IsScriptOnly(name));
-        }
-    }
-
-    [Fact]
-    public void Full_code_mode_without_run_code_keeps_search_tools_direct()
-    {
-        var registry = Registry("read", "find", "grep", "web_fetch", "shell");
-        var selected = registry.Select(permissions: null, new ModelSettings("deepseek-v4.1-flash"), canSpawn: true, fullCodeMode: true);
-        var offered = selected.Definitions.Select(static tool => tool.Name).Order(StringComparer.Ordinal).ToArray();
-
-        Assert.Equal(["find", "grep", "read", "shell", "web_fetch"], offered);
-        Assert.Empty(selected.Scripted);
-
-        var denied = Registry("read", "find", "run_code").Select(
-            ToolPermissions.FromAllowList(["read", "find"]),
-            new ModelSettings("deepseek-v4.1-flash"),
-            canSpawn: true,
-            fullCodeMode: true);
-        Assert.Equal(["find", "read"], denied.Definitions.Select(static tool => tool.Name).Order(StringComparer.Ordinal));
-    }
-
-    [Fact]
-    public void A_live_host_can_toggle_full_code_mode_between_selections()
-    {
-        using var host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => throw new InvalidOperationException("no provider is built in this test"),
-            Tools = [],
-            ToolSegments = new ExternalTools(
-                [],
-                [new ProbeTool("run_code"), new ProbeTool("read"), new ProbeTool("shell")],
-                []),
-            Layers = new PromptLayers("sys", null, null),
-            Options = new AgentOptions { DefaultModel = new ModelSettings("bench-model", ThinkingEffort.Off) },
-        });
-
-        var before = host.SelectTools(null, depth: 0);
-        Assert.Contains(before.Definitions, static tool => tool.Name == "read");
-        Assert.Contains(before.Definitions, static tool => tool.Name == "shell");
-        Assert.Contains(before.Definitions, static tool => tool.Name == "run_code");
-        Assert.DoesNotContain(before.Scripted, static tool => tool.Definition.Name is "read" or "shell");
-
-        host.SetFullCodeMode(true);
-        var after = host.SelectTools(null, depth: 0);
-        Assert.DoesNotContain(after.Definitions, static tool => tool.Name is "read" or "shell");
-        Assert.Contains(after.Definitions, static tool => tool.Name == "run_code");
-        Assert.Contains(after.Scripted, static tool => tool.Definition.Name == "read");
-        Assert.Contains(after.Scripted, static tool => tool.Definition.Name == "shell");
-
-        host.SetFullCodeMode(false);
-        Assert.DoesNotContain(host.SelectTools(null, depth: 0).Scripted, static tool => tool.Definition.Name == "read");
-    }
 }

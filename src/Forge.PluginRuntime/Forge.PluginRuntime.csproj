@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Forge.WorkerHost\Forge.WorkerHost.csproj" />
+    <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
+    <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Approval\Forge.Approval.csproj" />
+  </ItemGroup>
+</Project>

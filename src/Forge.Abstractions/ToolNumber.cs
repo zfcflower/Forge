@@ -9,8 +9,8 @@ namespace Forge.Abstractions;
 /// and one the model cannot reason about. A value below the semantic floor (a line number before the first, a negative
 /// count) is a malformed call instead, so it never reaches here: each tool refuses it with its own argument error, exactly
 /// as it did before, because only the tool knows what its own floor means.
-/// <para>The other end is a budget too: a character budget under the smallest answer worth returning is <em>raised</em> to that
-/// floor and says so (<c>totalChars 500 requested · raised to 1000</c>) instead of failing the call, because refusing a value
+/// <para>The other end is a budget too: a byte budget under the smallest answer worth returning is <em>raised</em> to that
+/// floor and says so (<c>totalBytes 500 requested · raised to 1000</c>) instead of failing the call, because refusing a value
 /// the tool can simply lift costs the model a whole turn for nothing.</para>
 /// <para>The wording lives here so every tool says the same sentence: <c>limit 50000 requested · capped at 20000</c>, one part
 /// of a fact marker (<see cref="HarnessMarkers.FactJoin"/>) rather than a line of its own syntax.</para>

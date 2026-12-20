@@ -206,7 +206,7 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
 
     /// <summary>
     /// Commits the compaction keep-token count and buffer typed in the block. Invalid entries are reported and not saved;
-    /// the write runs on the pool and only touches the compaction/experimental nodes of <c>settings.json</c>.
+    /// the write runs on the pool and only touches the compaction node of <c>settings.json</c>.
     /// </summary>
     public async Task<bool> CommitCompactionAsync(CancellationToken cancellationToken = default)
     {

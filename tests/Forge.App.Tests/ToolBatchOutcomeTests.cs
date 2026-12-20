@@ -26,7 +26,7 @@ public sealed class ToolBatchOutcomeTests
             "b" => Task.FromException<ContentBlock>(new OperationCanceledException()),
             "c" => Task.FromResult<ContentBlock>(new ToolResultBlock("c", "review three")),
             _ => Task.FromException<ContentBlock>(new InvalidOperationException("boom")),
-        });
+        }, Failed);
 
         // The two that did work keep their own answers...
         Assert.Equal("review one", Assert.IsType<ToolResultBlock>(results[0]).Content);
@@ -59,7 +59,7 @@ public sealed class ToolBatchOutcomeTests
             // bounded so a regression back to serial execution fails in seconds instead of stalling the test run.
             await allStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             return new ToolResultBlock(call.Id, "done " + call.Id);
-        });
+        }, Failed);
 
         Assert.Equal(4, started);
         Assert.Equal(["done a", "done b", "done c", "done d"], results.Select(block => ((ToolResultBlock)block!).Content));
@@ -73,7 +73,7 @@ public sealed class ToolBatchOutcomeTests
         var slow = new TaskCompletionSource<ContentBlock>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var batch = AgentLoop.RunCallsAsync(calls, results, 0, calls.Length, call =>
-            call.Id == "slow" ? slow.Task : Task.FromResult<ContentBlock>(new ToolResultBlock("fast", "done fast")));
+            call.Id == "slow" ? slow.Task : Task.FromResult<ContentBlock>(new ToolResultBlock("fast", "done fast")), Failed);
         await Task.Yield();
 
         // The fast call is on record while the batch is still waiting for the slow one: a cancelled turn cannot lose what
@@ -88,4 +88,7 @@ public sealed class ToolBatchOutcomeTests
     }
 
     private static ToolCallBlock Call(string id) => new(id, "spawn_agent", "{}");
+
+    private static Task<ContentBlock> Failed(ToolCallBlock call, Exception exception) =>
+        Task.FromResult<ContentBlock>(new ToolResultBlock(call.Id, exception.Message, IsError: true));
 }

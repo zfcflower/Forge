@@ -17,5 +17,6 @@ internal static class FeatureComposition
         UpdatesComposition.Register(composition, settings);
         PrerequisitesComposition.Register(composition, settings);
         KeymapComposition.Register(composition, settings);
+        VerificationComposition.Register(composition, settings);
     }
 }

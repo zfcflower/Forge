@@ -5,6 +5,7 @@ using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
 using Forge.Workspace;
 using TextMateSharp.Grammars;
+using TextMateSharp.Internal.Grammars;
 using TextMateSharp.Registry;
 using TextMateSharp.Themes;
 using FontStyle = Avalonia.Media.FontStyle;
@@ -338,53 +339,48 @@ internal sealed class DiffSyntaxColorizer : DocumentColorizingTransformer
             }
         }
 
-        /// <summary>Tokenizes one line and returns the coloured spans plus the state to carry to the next line.</summary>
+        /// <summary>Tokenizes one line via <c>TokenizeLine2</c> and returns the coloured spans plus the state to carry to the next line.</summary>
         public (Token[] Tokens, IStateStack? State) Tokenize(IGrammar grammar, string text, IStateStack? state)
         {
             var clean = text.IndexOf('\r') < 0 ? text : text.Replace("\r", string.Empty);
-            var result = grammar.TokenizeLine(clean, state, TimeSpan.FromMilliseconds(20));
-            var rawTokens = result.Tokens;
-            if (rawTokens.Length == 0)
+            var result = grammar.TokenizeLine2(clean, state, TimeSpan.FromMilliseconds(20));
+            var raw = result.Tokens;
+            if (raw.Length < 2)
             {
                 return ([], result.RuleStack);
             }
 
             var list = tokenScratch ??= new List<Token>(64);
             list.Clear();
-            for (var i = 0; i < rawTokens.Length; i++)
+            var lineLength = clean.Length;
+            for (var i = 0; i < raw.Length; i += 2)
             {
-                var token = rawTokens[i];
-                int foreground = -1, style = -1;
-                var rules = Theme.Match(token.Scopes);
-                for (var r = 0; r < rules.Count; r++)
+                var start = raw[i];
+                var end = i + 2 < raw.Length ? raw[i + 2] : lineLength;
+                if (end <= start)
                 {
-                    var rule = rules[r];
-                    if (foreground < 0 && rule.foreground > 0)
-                    {
-                        foreground = rule.foreground;
-                    }
-
-                    if (style < 0 && rule.fontStyle > 0)
-                    {
-                        style = (int)rule.fontStyle;
-                    }
+                    continue;
                 }
 
-                var fontStyle = style > 0 && (style & (int)TextMateSharp.Themes.FontStyle.Italic) != 0 ? FontStyle.Italic : FontStyle.Normal;
-                var brush = BrushOf(foreground);
+                var metadata = raw[i + 1];
+                var foreground = EncodedTokenAttributes.GetForeground(metadata);
+                var tmStyle = EncodedTokenAttributes.GetFontStyle(metadata);
+                var fontStyle = (tmStyle & TextMateSharp.Themes.FontStyle.Italic) != 0 ? FontStyle.Italic : FontStyle.Normal;
+                // Color slot 1 is the sentinel default foreground (#000000) in LightPlus/DarkPlus; leave it null so the editor theme foreground applies.
+                var brush = foreground > 1 ? BrushOf(foreground) : null;
                 if (brush is not null || fontStyle != FontStyle.Normal)
                 {
                     if (list.Count > 0)
                     {
                         var last = list[^1];
-                        if (last.End == token.StartIndex && ReferenceEquals(last.Brush, brush) && last.Style == fontStyle)
+                        if (last.End == start && ReferenceEquals(last.Brush, brush) && last.Style == fontStyle)
                         {
-                            list[^1] = new Token(last.Start, token.EndIndex, brush, fontStyle);
+                            list[^1] = new Token(last.Start, end, brush, fontStyle);
                             continue;
                         }
                     }
 
-                    list.Add(new Token(token.StartIndex, token.EndIndex, brush, fontStyle));
+                    list.Add(new Token(start, end, brush, fontStyle));
                 }
             }
 

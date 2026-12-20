@@ -313,7 +313,7 @@ public sealed class LocalCommandRoutingTests : IDisposable
     {
         var services = new AgentRuntimeServices(
             ProviderFactory: providerFactory,
-            HostClient: null,
+            RunCode: null,
             Store: store,
             Catalog: store,
             Todos: TempDirectories.Todos(Path.GetDirectoryName(store.DatabasePath)!),

@@ -2,20 +2,16 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
 
-/// <summary>Extension forms an agent can author: <c>plugin</c> (C#, L2) or <c>workflow</c> (declarative JSON, L0).</summary>
+/// <summary>Extension forms an agent can author: <c>plugin</c> (declarative C#, compiled by the CLR worker).</summary>
 public static class ExtensionDraftKinds
 {
     public const string Plugin = "plugin";
-    public const string Workflow = "workflow";
 }
 
 /// <summary>A permission the extension asks for; <see cref="Kind"/> is a <c>PermissionKind</c> name such as <c>ReadFile</c>.</summary>
 public sealed record ExtensionPermissionDraft(string Kind, string? Scope = null);
 
 public sealed record ExtensionDependencyDraft(string Name, string Version);
-
-/// <summary>The one tool a workflow extension exposes; its arguments reach the workflow as <c>$input</c>.</summary>
-public sealed record ExtensionToolDraft(string Name, string Description, string InputSchemaJson);
 
 /// <summary>
 /// What <c>extension</c> action <c>stage</c> submits. <see cref="Files"/> maps relative paths to full text; the
@@ -29,7 +25,6 @@ public sealed record ExtensionDraft(
     IReadOnlyDictionary<string, string> Files,
     IReadOnlyList<ExtensionPermissionDraft> Permissions,
     IReadOnlyList<ExtensionDependencyDraft> Dependencies,
-    ExtensionToolDraft? Tool,
     bool IsUpdate);
 
 public enum ExtensionSubmitOutcome

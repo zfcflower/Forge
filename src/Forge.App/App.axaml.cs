@@ -16,8 +16,8 @@ namespace Forge.App;
 
 /// <summary>
 /// Application entry: builds the composition root, hands the graph to the root view model and owns the shutdown order.
-/// The window closes first, then the graph is torn down asynchronously (the extension host child process is killed and
-/// waited for), and only then does the desktop lifetime shut down.
+/// The window closes first, then the graph is torn down asynchronously (worker child processes are killed and waited
+/// for), and only then does the desktop lifetime shut down.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA1001:Types that own disposable fields should be disposable",
     Justification = "App is the process-lifetime Avalonia Application object; neither Avalonia nor this app ever disposes an Application. The instance lock it owns is released by ShutdownAsync's own finally (and by process death when the graceful shutdown never runs), so an IDisposable here would have no caller and add nothing to that path.")]
@@ -213,8 +213,8 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Nothing can be awaited from <see cref="AppDomain.ProcessExit"/>; this is the bounded fallback that keeps an
-    /// extension host child from outliving the window when the process is torn down without a shutdown request.
+    /// Nothing can be awaited from <see cref="AppDomain.ProcessExit"/>; this is the bounded fallback that keeps a worker
+    /// child from outliving the window when the process is torn down without a shutdown request.
     /// </summary>
     private void OnProcessExit(object? sender, EventArgs e) => composition?.Abort();
 }

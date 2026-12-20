@@ -244,14 +244,6 @@
         "resolved": "14.4.0",
         "contentHash": "xoxO8vsCRz2A1LJW5zgxEbWBt4DWcR1inMXtVCtytEdSVVPatkMJsHw+5F0Dop+GeZDowdbQ1Ou6n1cmjGgxaw=="
       },
-      "MessagePack": {
-        "type": "Transitive",
-        "resolved": "4.1.1",
-        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
-        "dependencies": {
-          "SerializerFoundation": "1.4.2"
-        }
-      },
       "MicroCom.Runtime": {
         "type": "Transitive",
         "resolved": "0.11.7",
@@ -289,11 +281,6 @@
         "type": "Transitive",
         "resolved": "1.0.10",
         "contentHash": "eujNEpEhCl4UiqHTG0CeG/sWS8v/iYXGqUpaVkgBmYRZp3Utmz/aw38fuFL2rcnhj1FNfHwHaxGDeLY34a3nEA=="
-      },
-      "SerializerFoundation": {
-        "type": "Transitive",
-        "resolved": "1.4.2",
-        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
       },
       "ShimSkiaSharp": {
         "type": "Transitive",
@@ -465,34 +452,11 @@
           "Forge.IO": "[0.0.3, )"
         }
       },
-      "forge.hostclient": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Ipc": "[0.0.3, )",
-          "Forge.Ipc.Protocol": "[0.0.3, )",
-          "Forge.Plugin.Sdk": "[3.0.0, )"
-        }
-      },
       "forge.io": {
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "System.IO.Hashing": "[11.0.1, )"
-        }
-      },
-      "forge.ipc": {
-        "type": "Project",
-        "dependencies": {
-          "MessagePack": "[4.1.1, )"
-        }
-      },
-      "forge.ipc.protocol": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Ipc": "[0.0.3, )",
-          "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.1.1, )"
         }
       },
       "forge.mcp": {
@@ -501,10 +465,49 @@
           "Forge.Abstractions": "[0.0.3, )"
         }
       },
-      "forge.plugin.sdk": {
+      "forge.pluginruntime": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.1.1, )"
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Approval": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )",
+          "Forge.WorkerHost": "[0.0.3, )"
+        }
+      },
+      "forge.runcodehost": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Script.Contracts": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )",
+          "Forge.WorkerHost": "[0.0.3, )"
+        }
+      },
+      "forge.script.contracts": {
+        "type": "Project"
+      },
+      "forge.terminalhost": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )"
+        }
+      },
+      "forge.verification": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.IO": "[0.0.3, )",
+          "Forge.Workspace": "[0.0.3, )"
+        }
+      },
+      "forge.worker.contracts": {
+        "type": "Project"
+      },
+      "forge.workerhost": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )"
         }
       },
       "forge.workspace": {

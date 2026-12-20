@@ -19,8 +19,8 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The agents settings page's compaction block and the manual compaction controls: the settings view model writes the
-/// compaction/experimental sections and the hidden compaction agent's model entry through their stores, validates typed
-/// values, and the tab's Stop button cancels a manual compaction while the next queued turn still runs.
+/// compaction section and the hidden compaction agent's model entry through their stores, validates typed values, and the
+/// tab's Stop button cancels a manual compaction while the next queued turn still runs.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class CompactionSettingsUiTests : IDisposable
@@ -45,8 +45,14 @@ public sealed class CompactionSettingsUiTests : IDisposable
             SettingsPath,
             """
             {
-              "compaction": { "auto": false, "background": true, "keep": { "tokens": 8192 }, "buffer": "12.5%" },
-              "experimental": { "idle_compaction": true, "compaction_jobs": false },
+              "compaction": {
+                "auto": false,
+                "background": true,
+                "keep": { "tokens": 8192 },
+                "buffer": "12.5%",
+                "idle_compaction": true,
+                "compaction_jobs": false
+              },
               "custom": { "keep": 1 }
             }
             """);
@@ -94,6 +100,9 @@ public sealed class CompactionSettingsUiTests : IDisposable
         {
             Assert.Equal(1, document.RootElement.GetProperty("custom").GetProperty("keep").GetInt32());
             Assert.True(document.RootElement.TryGetProperty("providers", out _));
+            var compaction = document.RootElement.GetProperty("compaction");
+            Assert.False(compaction.GetProperty("idle_compaction").GetBoolean());
+            Assert.True(compaction.GetProperty("compaction_jobs").GetBoolean());
         }
 
         defaults.CompactionBufferText = string.Empty;
@@ -148,7 +157,7 @@ public sealed class CompactionSettingsUiTests : IDisposable
         var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => provider,
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

@@ -12,26 +12,6 @@
           "Microsoft.CodeAnalysis.Common": "[5.13.0]"
         }
       },
-      "Microsoft.CodeAnalysis.CSharp.Scripting": {
-        "type": "Direct",
-        "requested": "[5.13.0, )",
-        "resolved": "5.13.0",
-        "contentHash": "0VRTVVZ7MFsyQq3XoKrKyjSuISapf08m05W9H/701VSVuUiqWLDU2V2Q1aK4VUBRkdkURVd8SMJjr/8+po+dfA==",
-        "dependencies": {
-          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
-          "Microsoft.CodeAnalysis.CSharp": "[5.13.0]",
-          "Microsoft.CodeAnalysis.Common": "[5.13.0]",
-          "Microsoft.CodeAnalysis.Scripting.Common": "[5.13.0]"
-        }
-      },
-      "MessagePack": {
-        "type": "Transitive",
-        "resolved": "4.1.1",
-        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
-        "dependencies": {
-          "SerializerFoundation": "1.4.2"
-        }
-      },
       "Microsoft.CodeAnalysis.Analyzers": {
         "type": "Transitive",
         "resolved": "5.9.0",
@@ -43,15 +23,6 @@
         "contentHash": "3Yh1eSLhMvki0prAEsJPJpp4dl+k3XrGpWwF9mc5aZXJmoHgnM72WoW8rRr+GpYe+L7+tw6mnI36PCR8Q8Fj+w==",
         "dependencies": {
           "Microsoft.CodeAnalysis.Analyzers": "5.9.0"
-        }
-      },
-      "Microsoft.CodeAnalysis.Scripting.Common": {
-        "type": "Transitive",
-        "resolved": "5.13.0",
-        "contentHash": "GXVsgf2h6MKU4oskAycNsBKGOYX+yNG6cPeyVLw763ni6/QBMg/Fzb9zFQIaM24mtchmeMWpjw2xDsE1SHM5og==",
-        "dependencies": {
-          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
-          "Microsoft.CodeAnalysis.Common": "[5.13.0]"
         }
       },
       "Microsoft.Extensions.DependencyInjection": {
@@ -66,11 +37,6 @@
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection": "11.0.1"
         }
-      },
-      "SerializerFoundation": {
-        "type": "Transitive",
-        "resolved": "1.4.2",
-        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
       },
       "System.IO.Hashing": {
         "type": "Transitive",
@@ -102,15 +68,18 @@
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.1.1, )"
+          "Forge.Script.Contracts": "[0.0.3, )"
         }
+      },
+      "forge.script.contracts": {
+        "type": "Project"
       },
       "forge.scriptruntime": {
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.1.1, )"
+          "Forge.Script.Contracts": "[0.0.3, )"
         }
       }
     }

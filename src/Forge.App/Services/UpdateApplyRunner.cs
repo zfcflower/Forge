@@ -10,7 +10,7 @@ internal sealed record UpdateApplyOptions
 {
     /// <summary>
     /// How long the applier waits for the running instance to exit before it concludes nothing can be renamed. The instance
-    /// asks for the update and then shuts itself down (closing the extension host first), which takes a moment, not a minute.
+    /// asks for the update and then shuts itself down (closing the worker processes first), which takes a moment, not a minute.
     /// </summary>
     public TimeSpan ProcessExitTimeout { get; init; } = TimeSpan.FromSeconds(60);
 

@@ -14,7 +14,9 @@ Subject: the test suite, never product behavior. Find untested contracts, prove 
 ## Hard constraints
 
 - **No observable behavior changes.** Behavior-preserving refactors needed for testability stay in scope (through `todo` + the Reviewer step review); any confirmed product defect ends this workflow and hands off to `brainstorming` with the failing test as evidence.
-- **No new tooling.** Never add test frameworks, runners, packages, linters, or coverage tools. Use only the repository's existing test command.
+- **No new tooling.** Never add test frameworks, runners, packages, mocks, linters, or coverage tools. Use the repository's existing test command and, in a verification workspace, its existing Formal/E2E/Unit layer projects.
+- **Verification layers.** Follow the workspace's effective mode: `Hybrid` uses tagged `[unit]` zero-Mock golden tests in `*.UnitTests`; `FormalE2E` forbids unit-test writes and Mock frameworks, upgrades `[unit]` rules to `*.FormalTests`/`*.E2ETests`, and leaves legacy unit tests frozen/exempt. Formal tests must call a real formal engine or carry `[ReducedRegression]`; E2E tests drive the public entry, never internal stores.
+- **Contract guard.** Respect locked contract files. Add tests only under allowed layers, bind rules with `[SpecRule("<id>")]`, and after changing files run `spec_validate` and a full `verify_specs`; changing a frozen Spec, invariant or bound test requires `request_contract_change` with user approval. Never bypass with sub-agents, shell or provider-owned calls.
 - **No vanity metrics.** Never report coverage percentages or mutation scores; report concrete contract gaps and the tests closing them.
 - **No workspace mutation for probes.** Never edit the session's workspace to run a probe; use a sibling git worktree and remove it afterwards.
 - **Bounded runs.** Respect the budgets below; never run the full suite in a loop.
@@ -52,7 +54,7 @@ If the project cannot build or tests cannot run in isolation, skip probes and la
 
 ## 4. Close confirmed gaps
 
-- Write one focused test per gap group, matching repository framework, assertions, fixtures, and existing property-test libraries.
+- Write one focused test per gap group, matching repository framework, assertions, fixtures, and existing property-test libraries. In a verification workspace the test still needs its owning Spec rule's tag, a `[SpecRule("<id>")]` binding in the required layer, and a full `verify_specs` pass before finishing.
 - Derive expected values from specs, docs, hand calculation, or an independent model — **never** from current code output.
 - Execute edits through `todo` steps and (when step review is enabled) the Reviewer step review like any other code change.
 - When confirmed gaps span disjoint test files, spawn one `Worker` per independent file in parallel inside the `todo` step (have concurrent Workers skip shared full builds/tests that contend on build outputs), wait for every report, and verify the combined run before the step review.

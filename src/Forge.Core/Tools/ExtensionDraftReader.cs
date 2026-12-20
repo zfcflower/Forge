@@ -12,10 +12,9 @@ namespace Forge.Core.Tools;
 internal static class ExtensionDraftReader
 {
     internal const string ManifestFileName = "manifest.json";
-    internal const string WorkflowFileName = "workflow.json";
     internal const string PermissionKindList = "ReadFile, WriteFile, ExecuteCommand, Network, Database";
 
-    /// <summary>The characters the extension host refuses in an id or version, because both become path segments.</summary>
+    /// <summary>The characters the plugin runtime refuses in an id or version, because both become path segments.</summary>
     private static readonly SearchValues<char> UnsafeSegmentChars =
         SearchValues.Create("/\\:\"<>|*?");
 
@@ -58,26 +57,12 @@ internal static class ExtensionDraftReader
             var files = ReadFiles(root, errors);
             var permissions = ReadPermissions(root, errors);
             var dependencies = ReadDependencies(root, errors);
-            var tool = ReadTool(root, errors, out var toolPresent);
 
-            if (kind is ExtensionDraftKinds.Workflow)
+            if (kind is ExtensionDraftKinds.Plugin)
             {
-                if (!toolPresent)
+                if (root.TryGetProperty("tool", out var tool) && tool.ValueKind != JsonValueKind.Null)
                 {
-                    errors.Add(
-                        "'tool' is required for a workflow: the name, description and inputSchema of the single tool the workflow exposes");
-                }
-
-                if (!HasWorkflowFile(files))
-                {
-                    errors.Add($"'files' must contain '{WorkflowFileName}' for a workflow");
-                }
-            }
-            else if (kind is ExtensionDraftKinds.Plugin)
-            {
-                if (toolPresent)
-                {
-                    errors.Add("'tool' applies to a workflow only; a plugin declares its tools in code");
+                    errors.Add("'tool' is not supported; a plugin declares its tools in code");
                 }
 
                 var sources = SourceFileCount(files);
@@ -94,7 +79,7 @@ internal static class ExtensionDraftReader
             }
 
             error = string.Empty;
-            return new ExtensionDraft(id!, version!, kind!, files, permissions, dependencies, tool, isUpdate);
+            return new ExtensionDraft(id!, version!, kind!, files, permissions, dependencies, isUpdate);
         }
     }
 
@@ -236,15 +221,14 @@ internal static class ExtensionDraftReader
     {
         if (!root.TryGetProperty("kind", out var element) || element.ValueKind != JsonValueKind.String)
         {
-            errors.Add($"'kind' is required and must be \"{ExtensionDraftKinds.Plugin}\" or \"{ExtensionDraftKinds.Workflow}\"");
+            errors.Add($"'kind' is required and must be \"{ExtensionDraftKinds.Plugin}\"");
             return null;
         }
 
         var value = element.GetString()!.Trim().ToLowerInvariant();
-        if (value is not (ExtensionDraftKinds.Plugin or ExtensionDraftKinds.Workflow))
+        if (!string.Equals(value, ExtensionDraftKinds.Plugin, StringComparison.Ordinal))
         {
-            errors.Add(
-                $"'kind' must be \"{ExtensionDraftKinds.Plugin}\" or \"{ExtensionDraftKinds.Workflow}\", not \"{element.GetString()}\"");
+            errors.Add($"'kind' must be \"{ExtensionDraftKinds.Plugin}\", not \"{element.GetString()}\"");
             return null;
         }
 
@@ -431,46 +415,6 @@ internal static class ExtensionDraftReader
         return dependencies;
     }
 
-    private static ExtensionToolDraft? ReadTool(JsonElement root, List<string> errors, out bool present)
-    {
-        present = false;
-        if (!root.TryGetProperty("tool", out var element) || element.ValueKind == JsonValueKind.Null)
-        {
-            return null;
-        }
-
-        present = true;
-        if (element.ValueKind != JsonValueKind.Object)
-        {
-            errors.Add("'tool' must be an object with 'name', 'description' and 'inputSchema'");
-            return null;
-        }
-
-        var name = RequiredText(element, "name", "tool 'name'", errors);
-        var description = element.TryGetProperty("description", out var descriptionElement)
-            && descriptionElement.ValueKind == JsonValueKind.String
-                ? descriptionElement.GetString()!
-                : null;
-        if (description is null)
-        {
-            errors.Add("tool 'description' is required and must be a string");
-        }
-
-        string? inputSchema = null;
-        if (!element.TryGetProperty("inputSchema", out var schemaElement) || schemaElement.ValueKind != JsonValueKind.Object)
-        {
-            errors.Add("tool 'inputSchema' is required and must be a JSON Schema object for the tool's arguments");
-        }
-        else
-        {
-            inputSchema = schemaElement.GetRawText();
-        }
-
-        return name is null || description is null || inputSchema is null
-            ? null
-            : new ExtensionToolDraft(name, description, inputSchema);
-    }
-
     private static string? RequiredText(JsonElement parent, string property, string label, List<string> errors)
     {
         if (!parent.TryGetProperty(property, out var element) || element.ValueKind != JsonValueKind.String)
@@ -487,19 +431,6 @@ internal static class ExtensionDraftReader
         }
 
         return value;
-    }
-
-    private static bool HasWorkflowFile(Dictionary<string, string> files)
-    {
-        foreach (var path in files.Keys)
-        {
-            if (string.Equals(path, WorkflowFileName, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static int SourceFileCount(Dictionary<string, string> files)

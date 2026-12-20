@@ -10,7 +10,7 @@
 
 </div>
 
-FORGE 把大模型编码 Agent 放回它本该待的位置：会话、隔离的 Git 工作区、工具、子 Agent、项目规格、编辑器、终端、评审与 PR 串在同一个桌面应用里。它是原生、跨平台的桌面程序——C# 15 / .NET 11，界面用 Avalonia，主程序按 Windows、macOS、Linux 分别 Native AOT 发布——不是给 shell 套一层聊天窗口。冷启动到出窗口约 170 ms（我们实测的那台机器），不背 Python 或 Node 运行时。FORGE 自己就是一个 vibe coding 项目。
+FORGE 把大模型编码 Agent 放回它本该待的位置：会话、隔离的 Git 工作区、工具、子 Agent、项目规格、编辑器、终端、评审与 PR 串在同一个桌面应用里。它是原生、跨平台的桌面程序——C# 15 / .NET 11，界面用 Avalonia，主程序按 Windows、macOS、Linux 分别 Native AOT 发布——不是给 shell 套一层聊天窗口。冷启动到出窗口约 170 ms（我们实测的那台机器），不背 Python、Node 或系统 .NET 运行时。FORGE 自己就是一个 vibe coding 项目。
 
 ## 特点
 
@@ -28,7 +28,7 @@ FORGE 把大模型编码 Agent 放回它本该待的位置：会话、隔离的 
 
 ## 开始使用
 
-需要 .NET 11 SDK，扩展宿主另需 .NET 11 运行时（主程序本身不需要）。
+构建或发布需要 .NET 11 SDK；发布后的应用不需要另行安装 .NET 运行时。主程序是 Native AOT，随包的 `worker/` 目录是一份自包含的 C# worker，负责执行 `run_code` 与声明式 C# 插件（`[Plugin]`、`[PluginTool]`、`[PluginCommand]`）。
 
 ```bash
 git clone <本仓库>
@@ -36,10 +36,11 @@ cd forge
 dotnet publish src/Forge.App -c Release
 ```
 
-开发时运行：
+开发时先构建 worker，使 `run_code` 与插件可用：
 
 ```powershell
 $env:FORGE_RUN=1
+dotnet build src/Forge.ClrWorker
 dotnet run --project src/Forge.App
 ```
 

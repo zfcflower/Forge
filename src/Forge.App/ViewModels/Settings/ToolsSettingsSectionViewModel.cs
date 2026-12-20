@@ -64,7 +64,7 @@ internal sealed record ToolGroupViewModel(string Title, IReadOnlyList<ToolRowVie
 /// <see cref="AppPreferences.ToolsDisabled"/>; every session applies it before its next turn. The permission radios write
 /// <see cref="AppPreferences.ToolsPermission"/>, which each approval evaluation reads live. The script block edits
 /// <see cref="AppPreferences.CodeScriptMaxConcurrentCalls"/>,
-/// <see cref="AppPreferences.CodeScriptInnerResultChars"/> and <see cref="AppPreferences.CodeScriptTools"/> live, and the
+/// <see cref="AppPreferences.CodeScriptInnerResultBytes"/> and <see cref="AppPreferences.CodeScriptTools"/> live, and the
 /// terminal block edits the five terminal preferences (font family, font size, shell, arguments, scrollback) live, so a
 /// change applies to the next terminal without a restart.
 /// </summary>
@@ -104,12 +104,14 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
     public ObservableCollection<ToolGroupViewModel> Groups { get; } = [];
 
-    /// <summary>What the extension host registered for the whole app (plugins, plugin tools, commands).</summary>
+    /// <summary>What the plugin runtime registered for the whole app (plugins, plugin tools, commands).</summary>
     public string InventoryText
     {
         get => inventoryText;
         private set => SetAndNotify(ref inventoryText, value, nameof(HasInventory));
     }
+
+    // Inventory is computed from the plugin runtime's current registry when the section reloads.
 
     public bool HasInventory => inventoryText.Length > 0;
 
@@ -132,21 +134,20 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         }
     }
 
-    /// <summary>Smallest per-call result length the field offers.</summary>
     /// <summary>Smallest result length the field offers: the session's inline output limit, because a smaller number would never run.</summary>
-    public int MinCodeScriptInnerResultChars =>
-        Math.Max(AppPreferences.MinCodeScriptInnerResultChars, SpillChars);
+    public int MinCodeScriptInnerResultBytes =>
+        Math.Max(AppPreferences.MinCodeScriptInnerResultBytes, SpillBytes);
 
     /// <summary>Largest per-call result length the field offers.</summary>
-    public int MaxCodeScriptInnerResultChars => AppPreferences.MaxCodeScriptInnerResultChars;
+    public int MaxCodeScriptInnerResultBytes => AppPreferences.MaxCodeScriptInnerResultBytes;
 
-    /// <summary>Characters of one <c>Tools.CallAsync</c> result inside a script (500 to 400000), re-read after writing.</summary>
-    public int CodeScriptInnerResultChars
+    /// <summary>UTF-8 bytes of one <c>Tools.CallAsync</c> result inside a script (500 to 400000), re-read after writing.</summary>
+    public int CodeScriptInnerResultBytes
     {
-        get => composition.Preferences.CodeScriptInnerResultChars;
+        get => composition.Preferences.CodeScriptInnerResultBytes;
         set
         {
-            composition.Preferences.CodeScriptInnerResultChars = value;
+            composition.Preferences.CodeScriptInnerResultBytes = value;
             OnPropertyChanged();
         }
     }
@@ -183,20 +184,20 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
     public string SpillLabel => ToolsLimitsStrings.ToolsLimitsSpill;
     public string SpillHint => ToolsLimitsStrings.ToolsLimitsSpillHint;
-    public int MinSpillChars => AppPreferences.MinChatArtifactSpillChars;
+    public int MinSpillBytes => AppPreferences.MinChatArtifactSpillBytes;
 
-    public int MaxSpillChars => AppPreferences.MaxChatArtifactSpillChars;
+    public int MaxSpillBytes => AppPreferences.MaxChatArtifactSpillBytes;
 
-    /// <summary>Characters of a tool result kept inline before the rest is stored as an artifact; also the cap on one read answer (4000 to 256000).</summary>
-    public int SpillChars
+    /// <summary>UTF-8 bytes of a tool result kept inline (half head, half tail) before the full text is saved to a file; also the cap on one read answer (4000 to 256000).</summary>
+    public int SpillBytes
     {
-        get => composition.Preferences.ChatArtifactSpillChars;
+        get => composition.Preferences.ChatArtifactSpillBytes;
         set
         {
-            composition.Preferences.ChatArtifactSpillChars = value;
+            composition.Preferences.ChatArtifactSpillBytes = value;
             OnPropertyChanged();
             // The script field's floor moves with the inline budget, so its own range is re-read too.
-            OnPropertyChanged(nameof(MinCodeScriptInnerResultChars));
+            OnPropertyChanged(nameof(MinCodeScriptInnerResultBytes));
         }
     }
 
@@ -215,25 +216,6 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         set
         {
             composition.Preferences.InspectorLogTailLines = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public string PreviewLabel => ToolsLimitsStrings.ToolsLimitsPreview;
-
-    public string PreviewHint => ToolsLimitsStrings.ToolsLimitsPreviewHint;
-
-    public int MinPreviewChars => AppPreferences.MinChatArtifactPreviewChars;
-
-    public int MaxPreviewChars => AppPreferences.MaxChatArtifactPreviewChars;
-
-    /// <summary>Characters of a spilled result that stay inline (500 to 100000; the host caps it at half the threshold).</summary>
-    public int PreviewChars
-    {
-        get => composition.Preferences.ChatArtifactPreviewChars;
-        set
-        {
-            composition.Preferences.ChatArtifactPreviewChars = value;
             OnPropertyChanged();
         }
     }
@@ -264,12 +246,11 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         // The script and terminal blocks read the live preferences, so a settings.json change picked up by the reload
         // re-fills the fields.
         OnPropertyChanged(nameof(CodeScriptMaxConcurrentCalls));
-        OnPropertyChanged(nameof(CodeScriptInnerResultChars));
+        OnPropertyChanged(nameof(CodeScriptInnerResultBytes));
         OnPropertyChanged(nameof(CodeScriptTools));
         OnPropertyChanged(nameof(IgnoredDirectories));
-        OnPropertyChanged(nameof(SpillChars));
-        OnPropertyChanged(nameof(MinCodeScriptInnerResultChars));
-        OnPropertyChanged(nameof(PreviewChars));
+        OnPropertyChanged(nameof(SpillBytes));
+        OnPropertyChanged(nameof(MinCodeScriptInnerResultBytes));
         OnPropertyChanged(nameof(InspectorTailLines));
         OnPropertyChanged(nameof(TerminalFontFamily));
         OnPropertyChanged(nameof(TerminalFontSize));

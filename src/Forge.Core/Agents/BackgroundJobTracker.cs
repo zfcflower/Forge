@@ -23,7 +23,7 @@ internal sealed class BackgroundJobTracker : IDisposable
     private readonly Action<AgentEvent>? events;
     private readonly Func<string, ChatMessage, ValueTask> deliver;
     private readonly IBackgroundJobStore? store;
-    private readonly IArtifactStore? artifacts;
+    private readonly IToolOutputStore? outputs;
     private readonly OutputBudget budget;
     private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long sequence;
@@ -33,13 +33,13 @@ internal sealed class BackgroundJobTracker : IDisposable
         Action<AgentEvent>? events,
         Func<string, ChatMessage, ValueTask> deliver,
         IBackgroundJobStore? store,
-        IArtifactStore? artifacts,
+        IToolOutputStore? outputs,
         OutputBudget budget)
     {
         this.events = events;
         this.deliver = deliver;
         this.store = store;
-        this.artifacts = artifacts;
+        this.outputs = outputs;
         this.budget = budget;
     }
 
@@ -167,29 +167,13 @@ internal sealed class BackgroundJobTracker : IDisposable
                 state = BackgroundJobState.Error;
             }
 
-            if (state == BackgroundJobState.Completed
-                && artifacts is not null
-                && budget.Spills
-                && (result.Body?.Length ?? 0) > budget.InlineChars)
+            if (!result.SelfBounded && result.Body is { } body && OutputText.Exceeds(body, budget.InlineBytes, budget.MaxLines))
             {
-                try
+                result = result with
                 {
-                    result = result with
-                    {
-                        Body = await SpillNote.SpillTextAsync(
-                                job.SessionId,
-                                string.Concat("background-", job.Id),
-                                result.Body!,
-                                budget,
-                                artifacts,
-                                CancellationToken.None)
-                            .ConfigureAwait(false),
-                    };
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    ForgeLog.Warn("background-job", $"the output of '{job.Id}' could not be spilled: {exception.Message}");
-                }
+                    Body = await SpillNote.SpillTextAsync(body, budget, outputs, CancellationToken.None)
+                        .ConfigureAwait(false),
+                };
             }
 
             Emit(new AgentBackgroundJobFinished(
@@ -482,7 +466,7 @@ internal sealed class BackgroundJobTracker : IDisposable
             .Append("\" state=\"").Append(state).Append('"');
         if (kind == BackgroundJobKinds.Shell && commandDescription is not null)
         {
-            builder.Append(" command=\"").Append(EscapeAttribute(commandDescription)).Append('"');
+            builder.Append(" command=\"").Append(BoundedEscapedAttribute(commandDescription)).Append('"');
         }
 
         builder.Append(">\n");
@@ -493,6 +477,61 @@ internal sealed class BackgroundJobTracker : IDisposable
         }
 
         builder.Append(HarnessMarkers.Defuse(content)).Append("\n</background-result>");
+        return builder.ToString();
+    }
+
+    private const int MaxReceiptCommandBytes = 4 * 1024;
+
+    private static string BoundedEscapedAttribute(string value)
+    {
+        var full = EscapeAttribute(value);
+        if (OutputText.ByteCount(full) <= MaxReceiptCommandBytes)
+        {
+            return full;
+        }
+
+        // Bound the escaped text, not the raw command: markup characters expand up to six bytes each.
+        var budget = MaxReceiptCommandBytes - 3;
+        var builder = new StringBuilder(MaxReceiptCommandBytes);
+        var used = 0;
+        for (var index = 0; index < value.Length;)
+        {
+            var c = value[index];
+            var escape = c switch
+            {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                '"' => "&quot;",
+                '\r' or '\n' => " ",
+                _ => null,
+            };
+            var consumed = escape is null
+                && char.IsHighSurrogate(c)
+                && index + 1 < value.Length
+                && char.IsLowSurrogate(value[index + 1])
+                    ? 2
+                    : 1;
+            var bytes = escape is not null ? escape.Length : OutputText.ByteCount(value.AsSpan(index, consumed));
+            if (used + bytes > budget)
+            {
+                break;
+            }
+
+            if (escape is not null)
+            {
+                builder.Append(escape);
+            }
+            else
+            {
+                builder.Append(value.AsSpan(index, consumed));
+            }
+
+            used += bytes;
+            index += consumed;
+        }
+
+        builder.Append('…');
         return builder.ToString();
     }
 

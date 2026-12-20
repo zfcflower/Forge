@@ -21,11 +21,9 @@ internal sealed record DependencyEntry(
 /// <c>deps.json</c> when that is reachable.
 /// </summary>
 internal sealed record DependencyCatalog(
-    IReadOnlyDictionary<string, DependencyEntry> Runtimes,
     IReadOnlyDictionary<string, DependencyEntry> Tools)
 {
     public static DependencyCatalog Empty { get; } = new(
-        new Dictionary<string, DependencyEntry>(0, StringComparer.Ordinal),
         new Dictionary<string, DependencyEntry>(0, StringComparer.Ordinal));
 
     /// <summary>Parses schema 1; a malformed entry is dropped, a malformed document yields null.</summary>
@@ -48,7 +46,7 @@ internal sealed record DependencyCatalog(
                 return null;
             }
 
-            return new DependencyCatalog(ReadMap(root, "runtimes"), ReadMap(root, "tools"));
+            return new DependencyCatalog(ReadMap(root, "tools"));
         }
         catch (JsonException)
         {
@@ -62,10 +60,8 @@ internal sealed record DependencyCatalog(
     public DependencyCatalog Over(DependencyCatalog overlay)
     {
         ArgumentNullException.ThrowIfNull(overlay);
-        return new DependencyCatalog(Merge(Runtimes, overlay.Runtimes), Merge(Tools, overlay.Tools));
+        return new DependencyCatalog(Merge(Tools, overlay.Tools));
     }
-
-    public DependencyEntry? Runtime(string rid) => Runtimes.TryGetValue(rid, out var entry) && entry.IsUsable ? entry : null;
 
     /// <summary>The git payload for <paramref name="rid"/>; <paramref name="key"/> is <c>git</c> or <c>git-credential-manager</c>.</summary>
     public DependencyEntry? Tool(string key, string rid) =>

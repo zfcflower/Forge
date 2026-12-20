@@ -54,7 +54,7 @@
                      FontWeight="Medium"
                      Foreground="{DynamicResource BrandActionBrush}"
                      Text="FORGE" />
-          <!-- The extension host's readout sits here, beside the automations entry, because it reports a background thing
+          <!-- The CLR worker's readout sits here, beside the automations entry, because it reports a background thing
           that belongs to the machine rather than a window action: the dot is the live state (green running / yellow
           starting / red failed / grey otherwise) and the tooltip carries the details the removed status bar left homeless
           (process id, failure reason). The text never states the state - the dot does. -->
@@ -84,6 +84,17 @@
                   AutomationProperties.AutomationId="environment-chip"
                   AutomationProperties.Name="{Binding Status.EnvironmentText}">
             <TextBlock Classes="caption" Text="{Binding Status.EnvironmentText}" />
+          </Button>
+          <!-- The active verification mode: always present, reflecting the effective policy of the active session's
+          workspace (workspace override first, global default otherwise). It opens Settings > Verification and updates
+          live when the policy changes without restarting or rebuilding a session host. -->
+          <Button Classes="flat"
+                  Margin="10,0,0,0"
+                  Command="{Binding OpenVerificationCommand}"
+                  ToolTip.Tip="{Binding Status.Verification.Tooltip}"
+                  AutomationProperties.AutomationId="verification-badge"
+                  AutomationProperties.Name="{Binding Status.Verification.Text}">
+            <TextBlock Classes="caption" Text="{Binding Status.Verification.Text}" />
           </Button>
           <!-- Automations entry: opens Settings > Automations; the badge counts the running and waiting runs only and
           is hidden at zero. -->
@@ -179,7 +190,7 @@
 
     <ap:ApprovalQueueOverlay />
 
-    <!-- The app status bar is gone: the extension host's state lives in the title row (dot plus tooltip), ahead/behind and
+    <!-- The app status bar is gone: the CLR worker's state lives in the title row (dot plus tooltip), ahead/behind and
     the CI marker moved into the session composer's strip, the project path into that strip's project button, and the
     provider's status into the provider section of the settings page. -->
 

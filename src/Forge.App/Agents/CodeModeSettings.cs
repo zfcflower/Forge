@@ -13,7 +13,7 @@ namespace Forge.App.Agents;
 /// The dials are read from <see cref="AppPreferences"/> on every use instead of being captured once, so a settings edit
 /// reaches the next model request's <c>run_code</c> description and every later script without rebuilding a session host.
 /// A read costs one small record and, for a non-blank list, one split of a short string; it happens once per description
-/// build and once per inner tool call, each of which already pays an IPC round trip and a JSON parse.
+/// build and once per inner tool call, each of which already pays a worker round trip and a JSON parse.
 /// </para>
 /// <para>
 /// The list can only ever <b>narrow</b>: which tools scripts may call at all is decided in code
@@ -24,7 +24,7 @@ namespace Forge.App.Agents;
 /// </summary>
 internal sealed record CodeModeSettings(
     int MaxConcurrentCalls,
-    int InnerResultChars,
+    int InnerResultBytes,
     IReadOnlyList<string> VisibleTools)
 {
     /// <summary>The SDK's own defaults, the source of the concurrency bound <see cref="Default"/> carries: a script with no
@@ -35,7 +35,7 @@ internal sealed record CodeModeSettings(
     /// <summary>The values in force when the runtime was assembled without the settings store.</summary>
     public static CodeModeSettings Default { get; } = new(
         Defaults.MaxConcurrentToolCalls,
-        Math.Max(AppPreferences.DefaultCodeScriptInnerResultChars, ToolOptions.DefaultReadMaxChars),
+        Math.Max(AppPreferences.DefaultCodeScriptInnerResultBytes, ToolOptions.DefaultReadMaxBytes),
         []);
 
     /// <summary>The characters that separate two names of the visible-tool list.</summary>
@@ -47,30 +47,30 @@ internal sealed record CodeModeSettings(
         ArgumentNullException.ThrowIfNull(preferences);
         return new CodeModeSettings(
             preferences.CodeScriptMaxConcurrentCalls,
-            EffectiveInnerResultChars(preferences),
+            EffectiveInnerResultBytes(preferences),
             ParseTools(preferences.CodeScriptTools));
     }
 
     /// <summary>The bound that runs: <paramref name="dial"/> raised to <paramref name="inlineLimit"/> (see <see cref="From"/>).</summary>
-    public static int RaisedInnerResultChars(int dial, int inlineLimit) => Math.Max(dial, inlineLimit);
+    public static int RaisedInnerResultBytes(int dial, int inlineLimit) => Math.Max(dial, inlineLimit);
 
     /// <summary>
-    /// How much one inner <c>Tools.CallAsync</c> result may bring into the script. The dial only ever <b>raises</b> the bound:
-    /// <c>read</c> and <c>grep</c> page themselves at the session's inline answer budget
-    /// (<see cref="ToolPreferences.ReadMaxChars"/>, the same number the loop spills at), so a smaller value here would cut the
-    /// same text a second time - and a script has no artifact to read the rest back from. The settings hint says so.
+    /// How much one inner <c>Tools.CallAsync</c> result may bring into the script, in UTF-8 bytes. The dial only ever
+    /// <b>raises</b> the bound: <c>read</c> and <c>grep</c> page themselves at the session's inline answer budget
+    /// (<see cref="ToolPreferences.ReadMaxBytes"/>, the same number the loop shortens at), so a smaller value here would cut
+    /// the same text a second time. The settings hint says so.
     /// </summary>
-    private static int EffectiveInnerResultChars(AppPreferences preferences) =>
-        RaisedInnerResultChars(preferences.CodeScriptInnerResultChars, ToolPreferences.ReadMaxChars(preferences));
+    private static int EffectiveInnerResultBytes(AppPreferences preferences) =>
+        RaisedInnerResultBytes(preferences.CodeScriptInnerResultBytes, ToolPreferences.ReadMaxBytes(preferences));
 
     /// <summary>
-    /// The execution bounds to hand to the <c>run_code</c> proxy. Only the two script dials are overridden: the script
+    /// The execution bounds to hand to the <c>run_code</c> service. Only the two script dials are overridden: the script
     /// size, result, log and diagnostic bounds keep <see cref="Sdk.CodeExecutionOptions"/>' defaults.
     /// </summary>
     public Sdk.CodeExecutionOptions ToExecution() => new()
     {
         MaxConcurrentToolCalls = MaxConcurrentCalls,
-        MaxInnerResultChars = InnerResultChars,
+        MaxInnerResultBytes = InnerResultBytes,
     };
 
     /// <summary>

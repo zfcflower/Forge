@@ -68,7 +68,7 @@ internal sealed class OverloadSession : IDisposable
                         delayAsync: static (_, _) => ValueTask.CompletedTask,
                         jitter: static ceiling => ceiling)
                     : new RetryingChatProvider(endpoint, rateLimiter: null),
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

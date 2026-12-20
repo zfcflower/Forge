@@ -11,35 +11,32 @@ namespace Forge.IO.Tools;
 /// source — the one way <c>N→text</c> rendering had of corrupting a file.
 /// <para>
 /// Paging stays line-based: <c>offset</c> is the 1-based first line, <c>limit</c> how many lines. The answer stops at the
-/// configured inline limit (<see cref="ToolOptions.ReadMaxChars"/>) and ends with a pointer to the next line, so "the file
-/// has more" and "the answer was cut" never read the same. A single line longer than the whole budget is returned as its
-/// prefix and the pointer names the cut column — continuing with <c>offset=N+1</c> keeps the model from believing the line
-/// ended there.
+/// configured inline UTF-8 byte budget (<see cref="ToolOptions.ReadMaxBytes"/>) and the line ceiling and ends with a pointer
+/// to the next line, so "the file has more" and "the answer was cut" never read the same. A single line longer than the whole
+/// budget is returned as its prefix and the pointer names the cut column — continuing with <c>offset=N+1</c> keeps the model
+/// from believing the line ended there.
 /// </para>
 /// </summary>
 public sealed class ReadTool : ToolBase
 {
-    /// <summary>The largest byte window one read asks the reader for: four bytes per character plus the probe.</summary>
+    /// <summary>The largest raw byte window one read asks the reader for.</summary>
     private const int MaxWindowBytes = 4 * 1024 * 1024;
 
     /// <summary>
     /// Room the answer keeps for its own continuation pointer (the same device <c>session_read</c> uses): a page that fills the
     /// budget exactly would be pushed over it by the one line that says how to continue, and the loop would spill a result that
-    /// had already paged itself.
+    /// had already paged itself. A longer or escaped display path expands the reserve to the pointer's own byte cost.
     /// </summary>
     private const int PointerReserve = 256;
 
     private const int MinWindowBytes = 4 * 1024;
 
-    /// <summary>UTF-8's worst case, so a byte guard never cuts a character the configured limit would have returned.</summary>
-    private const int BytesPerChar = 4;
-
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to read."},"offset":{"type":"integer","description":"1-based start line (default 1).","minimum":1},"limit":{"type":"integer","description":"Max lines (default 2000, max 20000).","minimum":1},"column":{"type":"integer","description":"0-based code-point offset to continue a cut line (default 0).","minimum":0}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File to read (workspace-relative or absolute)."},"offset":{"type":"integer","description":"1-based start line (default 1).","minimum":1},"limit":{"type":"integer","description":"Max lines (default 2000, max 2000).","minimum":1},"column":{"type":"integer","description":"0-based code-point offset to continue a cut line (default 0).","minimum":0}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
-        "Read a text file verbatim (no line numbers or header, safe to pass back to `write`). Page large files with 1-based `offset` and `limit`; "
-        + "stops at inline budget with `[--- ... ---]` `next: read {\"path\":…,\"offset\":N}` and `line N truncated at col K` (continue with 0-based code-point `column`).";
+        "Read a text file verbatim (no line numbers or header, safe to pass back to `write`). `path` may be workspace-relative or absolute, including saved full-output files outside the workspace. "
+        + "Page large files with 1-based `offset` and `limit`; stops at inline budget with `[--- ... ---]` `next: read {\"path\":…,\"offset\":N}` and `line N truncated at col K` (continue with 0-based code-point `column`).";
 
     private readonly Func<ToolOptions> options;
 
@@ -62,24 +59,25 @@ public sealed class ReadTool : ToolBase
     {
         var requested = ToolJson.RequiredString(arguments, "path");
         var current = options();
+        var active = context.Budget is { Spills: true } loopBudget ? loopBudget : (OutputBudget?)null;
+        var answerBytes = active?.InlineBytes
+            ?? Math.Clamp(current.ReadMaxBytes, ToolOptions.MinReadMaxBytes, ToolOptions.MaxReadMaxBytes);
+        var maxLines = Math.Max(1, active?.MaxLines ?? OutputBudget.DefaultMaxLines);
         var firstLine = ToolJson.OptionalInt(arguments, "offset", ToolOptions.DefaultReadLineOffset, 1, int.MaxValue);
         // A count above the ceiling asks for more than one answer can carry, so it is clamped and the pointer that closes the
         // answer repeats the value that ran; a count below 1 is a malformed call and stays an argument error. The two kinds of
         // bound are not the same question (see ToolNumber).
+        var defaultLines = Math.Clamp(current.ReadMaxLines, 1, maxLines);
         var lines = ToolNumber.Capped(
             "limit",
-            ToolJson.OptionalInt(
-                arguments,
-                "limit",
-                Math.Clamp(current.ReadMaxLines, 1, ToolOptions.MaxReadMaxLines),
-                1,
-                int.MaxValue),
-            ToolOptions.MaxReadMaxLines);
+            ToolJson.OptionalInt(arguments, "limit", defaultLines, 1, int.MaxValue),
+            maxLines);
         // A column only exists to finish a line the previous answer cut; a negative one addresses nothing.
         var column = ToolJson.OptionalInt(arguments, "column", 0, 0, int.MaxValue);
-        // The answer budget covers the continuation pointer too: a page of exactly the budget plus its own "next:" line was
-        // a result the loop then spilled, so the one tool that is supposed to page itself came back as an artifact.
-        var maxChars = Math.Max(1, Math.Clamp(current.ReadMaxChars, ToolOptions.MinReadMaxChars, ToolOptions.MaxReadMaxChars) - PointerReserve);
+        // The answer budget covers the continuation pointer and its two newlines too: a page of exactly the budget plus its
+        // own "next:" line was a result the loop then spilled, so the one tool that is supposed to page itself came back
+        // as a preview of itself.
+        var budget = Math.Max(1, answerBytes);
 
         var root = Root(context);
         var path = WorkspacePath.ResolveReadable(root, requested);
@@ -97,16 +95,27 @@ public sealed class ReadTool : ToolBase
 
         try
         {
+            var bodyBytes = Math.Max(1, budget - PointerBytes(display, lines.Note));
             var window = await TextFileReader
-                .ReadWindowAsync(path, firstLine, lines.Value, WindowBytes(maxChars), ct)
+                .ReadWindowAsync(path, firstLine, lines.Value, WindowBytes(budget), ct)
                 .ConfigureAwait(false);
-            var page = Format(window, firstLine, maxChars, display, lines.Note, column, out var shown, out var cutLine, out var cutColumn);
-            // The ledger's coverage is what this answer delivered, not what the reader scanned: the reader's byte window holds up
-            // to four times the characters an answer carries, so a file that fits the window is still a file the model has not
-            // seen. Two shapes deliver less than a whole line and neither counts: the line the answer cut inside itself, and the
-            // line a `column` read enters in the middle - unless that column is the one the previous answer's pointer named,
-            // because then the model holds the prefix and this call the rest of it. A window that delivered no line certifies
-            // nothing about a file that has lines (an offset past its end).
+            var page = Format(
+                window,
+                firstLine,
+                bodyBytes,
+                maxLines,
+                display,
+                lines.Note,
+                column,
+                out var shown,
+                out var cutLine,
+                out var cutColumn);
+            // The ledger's coverage is what this answer delivered, not what the reader scanned: the answer stops at its
+            // byte budget, while the reader's window can hold more bytes than the page prints, so a file that fits the
+            // window is still a file the model has not seen. Two shapes deliver less than a whole line and neither counts:
+            // the line the answer cut inside itself, and the line a `column` read enters in the middle - unless that column
+            // is the one the previous answer's pointer named, because then the model holds the prefix and this call the rest
+            // of it. A window that delivered no line certifies nothing about a file that has lines (an offset past its end).
             var continued = column > 0
                 && context.FileVersions is { } known
                 && known.TryGet(path, out var seen)
@@ -119,7 +128,7 @@ public sealed class ReadTool : ToolBase
                 && cutLine == 0
                 && (covered >= from || state is { Length: 0 });
             Record(context, path, state, from, covered, reachedEnd, window.ContentHash, cutLine, cutColumn);
-            return new ToolResult(page);
+            return new ToolResult(page) { SelfBounded = true };
         }
         catch (NotTextFileException exception)
         {
@@ -131,8 +140,9 @@ public sealed class ReadTool : ToolBase
     }
 
     /// <summary>
-    /// The file's text for the window, cut at <paramref name="maxChars"/>, plus the one bracketed pointer that says where to
-    /// continue. Nothing else is added: the source is what the model copies, edits and reasons about.
+    /// The file's text for the window, cut at <paramref name="maxBytes"/> UTF-8 bytes and <paramref name="maxLines"/> lines,
+    /// plus the one bracketed pointer that says where to continue. Nothing else is added: the source is what the model copies,
+    /// edits and reasons about.
     /// </summary>
     /// <param name="shown">The lines the answer actually carries, which is the coverage this call can claim.</param>
     /// <param name="cutLine">The line the answer cut inside itself, 0 when it cut none: that line is not coverage either.</param>
@@ -140,7 +150,8 @@ public sealed class ReadTool : ToolBase
     private static string Format(
         in TextFileWindow window,
         int firstLine,
-        int maxChars,
+        int maxBytes,
+        int maxLines,
         string display,
         string? capNote,
         int column,
@@ -167,38 +178,23 @@ public sealed class ReadTool : ToolBase
                 : string.Empty;
         }
 
-        var text = new StringBuilder(Math.Min(maxChars, 64 * 1024));
-        for (var index = 0; index < lines.Length && text.Length < maxChars; index++)
+        // A page with a pointer spends a blank separator and the fact line itself, so the answer never ends two lines over
+        // the ceiling the loop enforces.
+        const int PointerLines = 2;
+        var contentLimit = window.Truncated ? Math.Max(0, maxLines - PointerLines) : lines.Length;
+        var text = new StringBuilder(Math.Min(maxBytes, 64 * 1024));
+        Fill(lines, maxBytes, contentLimit, firstLine, column, text, ref shown, ref cutLine, ref cutColumn);
+        var more = shown < lines.Length || window.Truncated;
+        if (more && cutLine == 0 && shown > maxLines - PointerLines)
         {
-            var line = lines[index];
-            var separator = index == 0 ? 0 : 1;
-            var room = maxChars - text.Length - separator;
-            if (line.Length <= room)
-            {
-                if (separator == 1)
-                {
-                    text.Append('\n');
-                }
-
-                text.Append(line);
-                shown++;
-                continue;
-            }
-
-            if (index == 0)
-            {
-                // A line longer than the whole budget: return its prefix so the call makes progress, and say how much of it
-                // the model has. The next offset skips the remainder, which is why the column is named at all.
-                text.Append(line.AsSpan(0, Math.Max(room, 0)));
-                shown = 1;
-                cutLine = firstLine;
-                cutColumn = column + Math.Max(room, 0);
-            }
-
-            break;
+            // The byte budget held more whole lines than the ceiling allows once the pointer is counted: fill again from the
+            // same window under the smaller count so the pointer states the next line not yet delivered.
+            text.Clear();
+            contentLimit = Math.Max(0, maxLines - PointerLines);
+            Fill(lines, maxBytes, contentLimit, firstLine, column, text, ref shown, ref cutLine, ref cutColumn);
+            more = shown < lines.Length || window.Truncated;
         }
 
-        var more = shown < lines.Length || window.Truncated;
         // The cap rides the pointer and never gains a line of its own: this answer is the file's own text, so nothing else may
         // be added to it. A capped limit the file never reached cut nothing, and then there is nothing to say.
         if (cutLine > 0)
@@ -218,10 +214,80 @@ public sealed class ReadTool : ToolBase
                 Cap(capNote),
                 Continuation.Next("read", Continuation.Arguments(
                     Continuation.Json("path", display),
-                    Continuation.Json("offset", firstLine + shown)))));
+                    Continuation.Json("offset", (long)firstLine + shown)))));
         }
 
         return text.ToString();
+    }
+
+    /// <summary>Fills <paramref name="text"/> with the leading lines that fit the byte and line limits.</summary>
+    private static void Fill(
+        string[] lines,
+        int maxBytes,
+        int maxLines,
+        int firstLine,
+        int column,
+        StringBuilder text,
+        ref int shown,
+        ref int cutLine,
+        ref int cutColumn)
+    {
+        shown = 0;
+        cutLine = 0;
+        cutColumn = 0;
+        var used = 0;
+        for (var index = 0; index < lines.Length && shown < maxLines; index++)
+        {
+            var line = lines[index];
+            var separator = shown == 0 ? 0 : 1;
+            var room = maxBytes - used - separator;
+            if (room < 0)
+            {
+                break;
+            }
+
+            var bytes = OutputText.ByteCount(line);
+            if (bytes <= room)
+            {
+                if (separator == 1)
+                {
+                    text.Append('\n');
+                }
+
+                text.Append(line);
+                used += separator + bytes;
+                shown++;
+                continue;
+            }
+
+            if (shown == 0)
+            {
+                // A line longer than the whole budget: return its UTF-8 prefix so the call makes progress, on a whole code
+                // point so no surrogate pair or UTF-8 sequence is split, and name the code-point column that continues it.
+                var prefixLength = OutputText.PrefixWithinBytes(line, room, out var prefixBytes);
+                if (prefixLength > 0)
+                {
+                    text.Append(line.AsSpan(0, prefixLength));
+                    used += prefixBytes;
+                    shown = 1;
+                    cutLine = firstLine;
+                    cutColumn = (int)Math.Min(int.MaxValue, (long)column + CountRunes(line.AsSpan(0, prefixLength)));
+                }
+            }
+
+            break;
+        }
+    }
+
+    private static int CountRunes(ReadOnlySpan<char> text)
+    {
+        var count = 0;
+        foreach (var _ in text.EnumerateRunes())
+        {
+            count++;
+        }
+
+        return count;
     }
 
     /// <summary>The text after <paramref name="column"/> code points of <paramref name="line"/>; never half a surrogate pair.</summary>
@@ -241,10 +307,32 @@ public sealed class ReadTool : ToolBase
     /// <summary>The cap that applied, ready to be one part of the answer's fact line; empty when nothing was capped.</summary>
     private static string Cap(string? capNote) => capNote ?? string.Empty;
 
-    /// <summary>The byte window the reader scans: enough for <paramref name="maxChars"/> UTF-8 characters, bounded for memory.</summary>
-    private static int WindowBytes(int maxChars)
+    /// <summary>
+    /// The UTF-8 bytes to keep for the closing pointer, including its two leading newlines: at least
+    /// <see cref="PointerReserve"/> bytes, or the exact worst-case pointer for this display path and cap note when a long or
+    /// escaped path needs more, so the answer and its pointer together never pass the configured byte budget.
+    /// </summary>
+    private static int PointerBytes(string display, string? capNote)
     {
-        var wanted = (long)maxChars * BytesPerChar + 512;
+        var pointer = HarnessMarkers.FactJoin(
+            Cap(capNote),
+            Continuation.Next("read", Continuation.Arguments(
+                Continuation.Json("path", display),
+                Continuation.Json("offset", int.MaxValue),
+                Continuation.Json("column", int.MaxValue))),
+            "line " + int.MaxValue.ToString(CultureInfo.InvariantCulture)
+                + " truncated at col " + int.MaxValue.ToString(CultureInfo.InvariantCulture));
+        return Math.Max(PointerReserve, 2 + OutputText.ByteCount(pointer));
+    }
+
+    /// <summary>
+    /// The raw byte window the reader scans: at most two raw bytes per delivered UTF-8 byte (UTF-16 ASCII is the densest
+    /// supported encoding), plus a probe margin so the window can fill the answer's body and still tell whether more
+    /// lines or columns follow. That replaces the old four-bytes-per-character guard at half the memory.
+    /// </summary>
+    private static int WindowBytes(int maxBytes)
+    {
+        var wanted = (long)maxBytes * 2 + 512;
         return (int)Math.Min(MaxWindowBytes, Math.Max(MinWindowBytes, wanted));
     }
 

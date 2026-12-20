@@ -158,10 +158,10 @@ public sealed class SpecEditTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         Write(
             "src/Billing/SPEC.md",
-            "---\nid: billing\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Rules\n\n- `billing-1` Invoice totals include tax.\n- `billing-2` Refunds reverse the ledger. (manual)\n");
+            "---\nid: billing\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Rules\n\n- `billing-1` [unit] Invoice totals include tax.\n- `billing-2` Refunds reverse the ledger. (manual)\n");
         Write(
             "src/Order/SPEC.md",
-            "---\nid: order\ntype: module-design\ntitle: Order\nstatus: active\ndepends-on: [billing]\n---\n\n## Rules\n\n- `order-1` Orders cite `billing-2` for refunds.\n");
+            "---\nid: order\ntype: module-design\ntitle: Order\nstatus: active\ndepends-on: [billing]\n---\n\n## Rules\n\n- `order-1` [e2e] Orders cite `billing-2` for refunds.\n");
         Directory.CreateDirectory(Path.Combine(root, "tests"));
         await File.WriteAllTextAsync(
             Path.Combine(root, "tests/BillingTests.cs"),
@@ -173,10 +173,10 @@ public sealed class SpecEditTests : IDisposable
         Assert.Equal("billing-core", answer.RootElement.GetProperty("id").GetString());
         Assert.Equal("billing", answer.RootElement.GetProperty("renamed_from").GetString());
         Assert.Equal(
-            "---\nid: billing-core\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Rules\n\n- `billing-core-1` Invoice totals include tax.\n- `billing-core-2` Refunds reverse the ledger. (manual)\n",
+            "---\nid: billing-core\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Rules\n\n- `billing-core-1` [unit] Invoice totals include tax.\n- `billing-core-2` Refunds reverse the ledger. (manual)\n",
             await File.ReadAllTextAsync(Path.Combine(root, "src/Billing/SPEC.md"), ct));
         Assert.Equal(
-            "---\nid: order\ntype: module-design\ntitle: Order\nstatus: active\ndepends-on: [billing-core]\n---\n\n## Rules\n\n- `order-1` Orders cite `billing-core-2` for refunds.\n",
+            "---\nid: order\ntype: module-design\ntitle: Order\nstatus: active\ndepends-on: [billing-core]\n---\n\n## Rules\n\n- `order-1` [e2e] Orders cite `billing-core-2` for refunds.\n",
             await File.ReadAllTextAsync(Path.Combine(root, "src/Order/SPEC.md"), ct));
         Assert.Equal(
             "// billing-core-1: totals include tax\n// my-billing-1 is not a citation\npublic class BillingTests { }\n",

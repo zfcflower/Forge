@@ -63,12 +63,13 @@ internal static class ToolFamilies
         // A session's own past, and the specs that answer for it.
         ["session_search"] = StepFamily.Retrieval,
         ["session_read"] = StepFamily.Retrieval,
-        ["read_artifact"] = StepFamily.Retrieval,
         ["spec_get"] = StepFamily.Retrieval,
         ["spec_graph"] = StepFamily.Retrieval,
         ["spec_search"] = StepFamily.Retrieval,
         ["spec_validate"] = StepFamily.Retrieval,
         ["spec_edit"] = StepFamily.Retrieval,
+        [VerificationToolNames.VerifySpecs] = StepFamily.Retrieval,
+        [VerificationToolNames.RequestContractChange] = StepFamily.Retrieval,
 
         ["web_fetch"] = StepFamily.Web,
         ["web_search"] = StepFamily.Web,

@@ -118,7 +118,7 @@ internal sealed partial class UpdatesSettingsSectionView : UserControl
 
     /// <summary>
     /// Closes the application through its lifetime, which is the ordered shutdown (window, then the graph, then the process) —
-    /// the same path the close button takes, so the applier never races a live extension host.
+    /// the same path the close button takes, so the applier never races a live worker process.
     /// </summary>
     private static void RequestExit()
     {

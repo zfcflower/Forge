@@ -40,8 +40,8 @@ public interface ITerminalSession : IAsyncDisposable
 }
 
 /// <summary>
-/// Starts pseudo-terminals. The app uses the Extension Host implementation (PTY creation needs P/Invoke, which the
-/// architecture confines to the Host); the host relays bytes over IPC.
+/// Starts pseudo-terminals. The app uses the in-process <c>Forge.TerminalHost.TerminalHostService</c> (PTY creation needs
+/// P/Invoke, which the architecture confines to the terminal host).
 /// </summary>
 public interface ITerminalHost
 {

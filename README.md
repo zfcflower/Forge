@@ -10,7 +10,7 @@
 
 </div>
 
-FORGE puts a large language model coding agent inside the rest of the job: sessions, isolated Git workspaces, tools, subagents, project specs, an editor, a terminal, review and pull requests. It is a native, cross-platform desktop application — C# 15 on .NET 11, Avalonia for the UI, published with Native AOT for Windows, macOS and Linux — not a chat window wrapped around a shell. It opens on a cold start in roughly 170 ms on the machine we measure on, and carries no Python or Node runtime. FORGE is itself a vibe coding project in the plain sense.
+FORGE puts a large language model coding agent inside the rest of the job: sessions, isolated Git workspaces, tools, subagents, project specs, an editor, a terminal, review and pull requests. It is a native, cross-platform desktop application — C# 15 on .NET 11, Avalonia for the UI, published with Native AOT for Windows, macOS and Linux — not a chat window wrapped around a shell. It opens on a cold start in roughly 170 ms on the machine we measure on, and carries no Python, Node or system .NET runtime. FORGE is itself a vibe coding project in the plain sense.
 
 ## Features
 
@@ -28,7 +28,7 @@ FORGE puts a large language model coding agent inside the rest of the job: sessi
 
 ## Getting started
 
-You need the .NET 11 SDK, plus the .NET 11 runtime for the extension host (the main program itself does not need one).
+Building or publishing requires the .NET 11 SDK; the published app needs no separately installed .NET runtime. The main program is Native AOT, and the self-contained C# worker under `worker/` runs `run_code` and declarative C# plugins (`[Plugin]`, `[PluginTool]`, `[PluginCommand]`).
 
 ```bash
 git clone <this repository>
@@ -36,10 +36,11 @@ cd forge
 dotnet publish src/Forge.App -c Release
 ```
 
-For development:
+For development (build the worker first so `run_code` and plugins are available):
 
 ```powershell
 $env:FORGE_RUN=1
+dotnet build src/Forge.ClrWorker
 dotnet run --project src/Forge.App
 ```
 

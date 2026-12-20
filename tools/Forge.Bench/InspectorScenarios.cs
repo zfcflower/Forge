@@ -116,7 +116,7 @@ internal static class InspectorScenarios
         "read", "grep", "find", "ls", "edit", "write", "patch", "copy", "move", "delete", "shell",
         "git_log", "git_status", "git_diff", "git_commit", "git_push", "review_comments",
         "web_search", "web_fetch", "spec_search", "spec_get", "spec_validate", "skill", "todo", "ask_user", "set_title",
-        "read_artifact", "session_read", "session_search", "run_code",
+        "session_read", "session_search", "run_code",
         "spawn_agent", "subagent", "message_session",
         "extension",
         "gh__pr", "gh__ci", "files__read", "db__query",

@@ -1,5 +1,5 @@
 using Forge.Abstractions;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Xunit;
 
 namespace Forge.App.Tests;

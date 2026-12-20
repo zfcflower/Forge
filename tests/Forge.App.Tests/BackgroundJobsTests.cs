@@ -1,15 +1,15 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Forge.IO;
 using Forge.IO.Tools;
 using Microsoft.Data.Sqlite;
 using Xunit;
-using Sdk = Forge.Plugin.Sdk;
 
 namespace Forge.App.Tests;
 
@@ -132,28 +132,17 @@ public sealed class BackgroundJobsTests : IDisposable
         var row = await store.CreateSessionAsync(directory, "root", ct);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? innerContent = null;
-        var (fake, client) = await FakeExtensionHost.ConnectAsync(
-            async run =>
-            {
-                innerContent = (await run.CallAsync("probe", "{}")).Content;
-                entered.TrySetResult();
-                await release.Task.WaitAsync(ct);
-                return new Sdk.CodeExecutionResult("script result");
-            },
-            static (_, _) => ValueTask.FromResult(ApprovalDecision.Allow));
-        await using (fake)
-        await using (client)
+        await using var scriptHost = new RunCodeTestHost(directory);
         {
             var endpoint = new ReceiptEndpoint();
             var provider = new ScriptedProvider(first: new ChatMessage(
                 MessageRole.Assistant,
-                [new ToolCallBlock("call-code", "run_code", """{"code":"return 1;","background":true}""")]));
-            var probe = new ProbeTool();
+                [new ToolCallBlock("call-code", "run_code", """{"code":"var answer = await Tools.CallAsync(\"probe\"); return \"script result:\" + answer.Value;","background":true}""")]));
+            var probe = new ProbeTool(entered, release);
             using var host = new AgentHost(new AgentHostOptions
             {
                 Providers = _ => provider,
-                Tools = [client.CreateRunCodeTool(new EmptyRegistry(probe)), probe],
+                Tools = [scriptHost.CreateTool(new EmptyRegistry(probe)), probe],
                 Layers = new PromptLayers(BuiltInPrompts.System, null, null),
                 Store = store,
                 SessionMessages = () => endpoint,
@@ -166,9 +155,8 @@ public sealed class BackgroundJobsTests : IDisposable
             var root = await host.ResumeRootAsync(row.Id, directory, ct);
 
             var events = await Drain(host.RunAsync(root, "run a script in the background", ct));
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
             Assert.Empty(endpoint.Receipts);
-            Assert.Equal("probe ok", innerContent);
             Assert.False(probe.HadBackgroundJobs);
             var toolFinished = Assert.Single(events.OfType<AgentToolFinished>());
             Assert.Contains("run_code started in the background (job id: codemode-1)", toolFinished.Result.Content);
@@ -184,9 +172,9 @@ public sealed class BackgroundJobsTests : IDisposable
             Assert.Contains("- Code Mode script (codemode-1)", checkpoint, StringComparison.Ordinal);
 
             release.SetResult();
-            var receipt = await endpoint.FirstReceipt.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            var receipt = await endpoint.FirstReceipt.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
             Assert.Contains("<background-result kind=\"codemode\" id=\"codemode-1\" state=\"completed\">", receipt, StringComparison.Ordinal);
-            Assert.Contains("script result", receipt, StringComparison.Ordinal);
+            Assert.Contains("script result:probe ok", receipt, StringComparison.Ordinal);
             Assert.EndsWith("</background-result>", receipt, StringComparison.Ordinal);
             var message = Assert.Single(endpoint.Messages);
             Assert.Equal("codemode", message.Source);
@@ -206,7 +194,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 return ValueTask.CompletedTask;
             },
             store: null,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("child-session", "root-session", "Worker-1");
 
@@ -223,42 +211,66 @@ public sealed class BackgroundJobsTests : IDisposable
     }
 
     [Fact]
-    public void Extension_child_context_clears_background_jobs_for_nested_calls()
+    public async Task A_long_shell_command_is_elided_in_the_receipt_attribute()
     {
-        using var lifetime = new CancellationTokenSource();
-        var sink = new RecordingJobSink();
-        var context = new ToolContext("session", directory)
-        {
-            BackgroundJobs = sink,
-            Progress = static _ => { },
-        };
-        var run = new ExtensionRun(
-            "run-1",
-            "run-1",
-            1,
-            "probe",
-            ["probe"],
-            context,
-            depth: 1,
-            isCode: true,
-            registry: null,
-            maxConcurrency: 1,
-            maxInnerResultChars: 100,
-            lifetime);
-        try
-        {
-            var child = run.ChildContextFor(ToolSideEffect.ReadOnly, ToolCallScope.InsideWorkspace);
+        var delivered = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (_, message) =>
+            {
+                delivered.TrySetResult(message);
+                return ValueTask.CompletedTask;
+            },
+            store: null,
+            outputs: null,
+            budget: OutputBudget.Default);
+        var sink = tracker.SinkFor("session", "session", null);
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "echo " + new string('a', 60_000),
+            static _ => Task.FromResult(new BackgroundJobResult(false, "hi")));
 
-            Assert.Null(child.BackgroundJobs);
-            Assert.Equal(2, child.AgentDepth);
-            Assert.Null(child.InnerCalls);
-            Assert.Same(context.Progress, child.Progress);
-        }
-        finally
-        {
-            run.End();
-            run.ReleaseLease();
-        }
+        var message = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
+
+        Assert.Contains("command=\"echo " + new string('a', 4_088) + "…\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('a', 4_089), text, StringComparison.Ordinal);
+        Assert.Contains("\nhi\n</background-result>", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shell_command_with_markup_is_elided_after_attribute_escaping()
+    {
+        var delivered = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (_, message) =>
+            {
+                delivered.TrySetResult(message);
+                return ValueTask.CompletedTask;
+            },
+            store: null,
+            outputs: null,
+            budget: OutputBudget.Default);
+        var sink = tracker.SinkFor("session", "session", null);
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "echo " + new string('&', 10_000),
+            static _ => Task.FromResult(new BackgroundJobResult(false, "hi")));
+
+        var message = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
+        var marker = text.IndexOf("command=\"", StringComparison.Ordinal);
+        Assert.True(marker >= 0, text);
+        var start = marker + "command=\"".Length;
+        var end = text.IndexOf('"', start);
+        Assert.True(end > start, text);
+        var attribute = text[start..end];
+
+        Assert.True(OutputText.ByteCount(attribute) <= 4 * 1024, $"bytes {OutputText.ByteCount(attribute)}");
+        Assert.StartsWith("echo &amp;", attribute, StringComparison.Ordinal);
+        Assert.EndsWith("…", attribute, StringComparison.Ordinal);
+        Assert.Contains("\nhi\n</background-result>", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -384,7 +396,7 @@ public sealed class BackgroundJobsTests : IDisposable
             delivered.Enqueue(message);
             deliveredSignal.TrySetResult();
             return ValueTask.CompletedTask;
-        }, store: null, artifacts: null, budget: OutputBudget.Default);
+        }, store: null, outputs: null, budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         var first = await sink.StartAsync(BackgroundJobKinds.Shell, "echo one", async token => await gate1.Task.WaitAsync(token).ConfigureAwait(false));
         var second = await sink.StartAsync(BackgroundJobKinds.Shell, "sleep two", async token => await gate2.Task.WaitAsync(token).ConfigureAwait(false));
@@ -427,7 +439,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 return ValueTask.CompletedTask;
             },
             store: null,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         await sink.StartAsync(
@@ -461,7 +473,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 return ValueTask.CompletedTask;
             },
             store,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         var handle = await sink.StartAsync(
@@ -498,7 +510,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 return ValueTask.CompletedTask;
             },
             store,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         var handle = await sink.StartAsync(
@@ -579,7 +591,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 throw new InvalidOperationException("delivery seam unavailable");
             },
             store,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         var handle = await sink.StartAsync(
@@ -603,7 +615,7 @@ public sealed class BackgroundJobsTests : IDisposable
             null,
             (_, _) => ValueTask.CompletedTask,
             store,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         var start = sink.StartAsync(
@@ -638,7 +650,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 return ValueTask.CompletedTask;
             },
             store: null,
-            artifacts: null,
+            outputs: null,
             budget: OutputBudget.Default);
         var sink = tracker.SinkFor("session", "session", null);
         var handle = await sink.StartAsync(
@@ -668,11 +680,11 @@ public sealed class BackgroundJobsTests : IDisposable
     }
 
     [Fact]
-    public async Task Background_job_output_past_the_budget_is_spilled_to_an_artifact()
+    public async Task Background_job_output_past_the_budget_is_saved_to_a_retained_file()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(directory);
-        var artifacts = TempDirectories.Own(directory, FileArtifactStore.ForDataDirectory(directory));
+        var outputs = new FileToolOutputStore(Path.Combine(directory, FileToolOutputStore.FolderName));
         var body = string.Concat(Enumerable.Range(1, 100).Select(static index => $"background row {index}\n"));
         var delivered = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var tracker = new BackgroundJobTracker(
@@ -683,7 +695,7 @@ public sealed class BackgroundJobsTests : IDisposable
                 return ValueTask.CompletedTask;
             },
             store: null,
-            artifacts,
+            outputs,
             OutputBudget.Create(200, 80));
         var sink = tracker.SinkFor("session", "session", null);
         await sink.StartAsync(
@@ -695,13 +707,117 @@ public sealed class BackgroundJobsTests : IDisposable
         var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
 
         Assert.Contains("<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"print rows\">", text, StringComparison.Ordinal);
-        Assert.True(SpillNote.TryParse(text, out var artifactId, out var storedChars));
-        Assert.Equal(body.Length, storedChars);
-        Assert.True(text.Length < body.Length);
-        var stored = await artifacts.ReadAsync(artifactId, 0, null, ct);
-        Assert.Equal(body, Encoding.UTF8.GetString(stored.Span));
+        Assert.True(SpillNote.TryParse(text, out var path, out var storedBytes));
+        Assert.Equal(OutputText.ByteCount(body), storedBytes);
+        Assert.True(OutputText.ByteCount(text) < OutputText.ByteCount(body));
+        Assert.Equal(body, await File.ReadAllTextAsync(path, Encoding.UTF8, ct));
     }
 
+    [Fact]
+    public async Task A_self_bounded_background_result_is_not_saved_or_cut_a_second_time()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        var outputs = new FileToolOutputStore(Path.Combine(directory, FileToolOutputStore.FolderName));
+        var body = string.Join('\n', Enumerable.Range(1, 100).Select(static index => $"shaped background row {index:D3}"));
+        var delivered = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (_, message) =>
+            {
+                delivered.TrySetResult(message);
+                return ValueTask.CompletedTask;
+            },
+            store: null,
+            outputs,
+            OutputBudget.Create(200, 80));
+        var sink = tracker.SinkFor("session", "session", null);
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "print shaped rows",
+            _ => Task.FromResult(new BackgroundJobResult(false, body, SelfBounded: true)));
+
+        var message = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
+
+        Assert.Contains(body, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("full output", text, StringComparison.Ordinal);
+        Assert.False(
+            Directory.Exists(outputs.DirectoryPath) && Directory.EnumerateFiles(outputs.DirectoryPath).Any(),
+            "a self-bounded job result must not create a spill file");
+    }
+
+    [Fact]
+    public async Task Background_error_output_past_the_budget_is_bounded_even_without_an_output_store()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var body = string.Join('\n', Enumerable.Range(1, 80).Select(static index => $"error row {index:D3} " + new string('e', 30)));
+        var delivered = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (_, message) =>
+            {
+                delivered.TrySetResult(message);
+                return ValueTask.CompletedTask;
+            },
+            store: null,
+            outputs: null,
+            budget: OutputBudget.Create(240, 100));
+        var sink = tracker.SinkFor("session", "session", null);
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "fails loudly",
+            _ => Task.FromResult(new BackgroundJobResult(true, body)));
+
+        var message = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
+
+        Assert.Contains("<background-result kind=\"shell\" id=\"shell-1\" state=\"error\" command=\"fails loudly\">", text, StringComparison.Ordinal);
+        Assert.Contains("full output could not be saved: no output store is configured", text, StringComparison.Ordinal);
+        Assert.False(SpillNote.TryParse(text, out _, out _));
+        Assert.DoesNotContain("full output saved to", text, StringComparison.Ordinal);
+        Assert.True(OutputText.ByteCount(text) < OutputText.ByteCount(body));
+        Assert.EndsWith("</background-result>", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Background_output_stays_bounded_and_names_the_failure_when_the_output_store_fails()
+    {
+        var body = string.Join('\n', Enumerable.Range(1, 80).Select(static index => $"store-failure row {index:D3} " + new string('f', 30)));
+        var delivered = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tracker = new BackgroundJobTracker(
+            null,
+            (_, message) =>
+            {
+                delivered.TrySetResult(message);
+                return ValueTask.CompletedTask;
+            },
+            store: null,
+            outputs: new FailingOutputStore(),
+            budget: OutputBudget.Create(240, 100));
+        var sink = tracker.SinkFor("session", "session", null);
+        await sink.StartAsync(
+            BackgroundJobKinds.Shell,
+            "store failure",
+            _ => Task.FromResult(new BackgroundJobResult(false, body)));
+
+        var message = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var text = string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
+
+        Assert.False(SpillNote.TryParse(text, out _, out _));
+        Assert.Contains("full output could not be saved: disk full", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(body, text, StringComparison.Ordinal);
+        Assert.True(OutputText.ByteCount(text) < OutputText.ByteCount(body));
+        Assert.EndsWith("</background-result>", text, StringComparison.Ordinal);
+    }
+
+    private sealed class FailingOutputStore : IToolOutputStore
+    {
+        public Task<string> SaveAsync(ReadOnlyMemory<byte> content, CancellationToken ct) =>
+            throw new IOException("disk full");
+
+        public string CreatePath() => throw new IOException("disk full");
+    }
     private static async Task<List<AgentEvent>> Drain(IAsyncEnumerable<AgentEvent> events)
     {
         List<AgentEvent> list = [];
@@ -863,7 +979,7 @@ public sealed class BackgroundJobsTests : IDisposable
         }
     }
 
-    private sealed class ProbeTool : ITool
+    private sealed class ProbeTool(TaskCompletionSource? entered = null, TaskCompletionSource? release = null) : ITool
     {
         public ToolDefinition Definition { get; } = new("probe", "probe", "{}");
 
@@ -871,24 +987,17 @@ public sealed class BackgroundJobsTests : IDisposable
 
         public bool HadBackgroundJobs { get; private set; }
 
-        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
         {
             HadBackgroundJobs = context.BackgroundJobs is not null;
-            return ValueTask.FromResult(new ToolResult("probe ok"));
+            entered?.TrySetResult();
+            if (release is not null)
+            {
+                await release.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            return new ToolResult("probe ok");
         }
-    }
-
-    private sealed class RecordingJobSink : IBackgroundJobSink
-    {
-        public Task<BackgroundJobHandle> StartAsync(string kind, string description, Func<CancellationToken, Task<BackgroundJobResult>> run) =>
-            throw new InvalidOperationException("no job is started in this test");
-
-        public IReadOnlyList<BackgroundJobSnapshot> Running() => [];
-
-        public Task<BackgroundJobWaitResult> WaitAsync(TimeSpan timeout, CancellationToken ct) =>
-            Task.FromResult(new BackgroundJobWaitResult([], [], TimedOut: true));
-
-        public BackgroundJobCancelOutcome Cancel(string jobId) => BackgroundJobCancelOutcome.Missing;
     }
 
     private sealed class NullSink : IAgentEventSink

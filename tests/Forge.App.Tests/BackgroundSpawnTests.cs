@@ -56,7 +56,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             var runtime = new SessionRuntime(
                 new AgentRuntimeServices(
                     ProviderFactory: _ => provider,
-                    HostClient: null,
+                    RunCode: null,
                     Store: store,
                     Catalog: store,
                     Todos: TempDirectories.Todos(directory),
@@ -186,7 +186,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             var runtime = new SessionRuntime(
                 new AgentRuntimeServices(
                     ProviderFactory: _ => provider,
-                    HostClient: null,
+                    RunCode: null,
                     Store: store,
                     Catalog: store,
                     Todos: TempDirectories.Todos(directory),
@@ -281,11 +281,11 @@ public sealed class BackgroundSpawnTests : IDisposable
     }
 
     /// <summary>
-    /// The receipt built when the report is past the caps and no artifact store can hold it: <see cref="SessionReplies.Cut"/> has to
+    /// The receipt built when the report is past the caps and no output store can hold it: <see cref="SessionReplies.Cut"/> has to
     /// leave room for its own note, or the strict builder throws and the parent never hears from the child at all.
     /// </summary>
     [Fact]
-    public void A_capped_report_without_an_artifact_still_builds_a_receipt()
+    public void A_capped_report_without_a_saved_file_still_builds_a_receipt()
     {
         var lines = string.Join('\n', Enumerable.Range(1, 400).Select(static line => new string('x', 40) + line));
         var cut = SessionReplies.Cut(lines);
@@ -324,7 +324,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             var runtime = new SessionRuntime(
                 new AgentRuntimeServices(
                     ProviderFactory: _ => provider,
-                    HostClient: null,
+                    RunCode: null,
                     Store: store,
                     Catalog: store,
                     Todos: TempDirectories.Todos(directory),
@@ -392,7 +392,7 @@ public sealed class BackgroundSpawnTests : IDisposable
             var runtime = new SessionRuntime(
                 new AgentRuntimeServices(
                     ProviderFactory: _ => provider,
-                    HostClient: null,
+                    RunCode: null,
                     Store: store,
                     Catalog: store,
                     Todos: TempDirectories.Todos(directory),

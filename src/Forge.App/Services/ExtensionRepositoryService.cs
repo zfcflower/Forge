@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
@@ -7,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Forge.App.Composition;
-using Forge.Plugin.Sdk;
 
 namespace Forge.App.Services;
 
@@ -44,8 +42,8 @@ internal sealed record RepositoryIndex(string Name, IReadOnlyList<RepositoryPack
 /// <summary>
 /// The extension repository (wave W10a): fetch the static <c>repo.json</c> index, compare versions with
 /// <see cref="Version"/>, download a package with progress and cancellation, verify its SHA-256, and extract it into the
-/// agreed installation temp root with the zip-safety bounds. All IO runs on the caller's thread (the settings section runs
-/// it in the background); the UI only receives progress snapshots and the final extracted directory.
+/// installation temp root with the zip-safety bounds. Extraction runs off the calling thread; the UI only receives
+/// progress snapshots and the final extracted directory.
 /// </summary>
 internal sealed class ExtensionRepositoryService : IDisposable
 {
@@ -83,13 +81,13 @@ internal sealed class ExtensionRepositoryService : IDisposable
     /// </summary>
     public ExtensionRepositoryService(HttpClient? http = null) => this.http = http ?? CreateHttpClient();
 
-    /// <summary>The directory the host accepts extracted packages from: the host data directory plus the agreed name.</summary>
+    /// <summary>The directory extracted repository packages live under: the host data directory plus this name.</summary>
     public static string DefaultInstallTempRoot() =>
-        Path.Combine(AppPaths.Create().HostDataDirectory, ExtensionInstallPaths.TempDirectoryName);
+        Path.Combine(AppPaths.Create().HostDataDirectory, "install");
 
     /// <summary>
     /// Empties the installation temp root. A run that was killed while downloading or extracting leaves directories the
-    /// host will never accept (they are not under an app-owned lifetime), so the section clears the root once when it is
+    /// plugin runtime will never accept (they are not under an app-owned lifetime), so the section clears the root once when it is
     /// built at startup. Best effort: a locked leftover is retried by the next start, never reported as an error.
     /// </summary>
     public static void ClearInstallTempRoot() => TryDeleteDirectory(DefaultInstallTempRoot());
@@ -164,9 +162,10 @@ internal sealed class ExtensionRepositoryService : IDisposable
 
     /// <summary>
     /// Downloads a package to a temporary file, verifies its SHA-256 against the index and extracts it into a fresh
-    /// directory under <paramref name="destinationRoot"/>; the returned path is the extracted package the host installs.
-    /// Progress is reported per buffer, cancellation aborts the download and removes the temporary file. The directory
-    /// name is a fresh GUID and nothing else: an index id is display data and is never turned into a path segment.
+    /// directory under <paramref name="destinationRoot"/>; the returned path is the extracted package the plugin runtime
+    /// stages (the runtime enforces the strict <c>manifest.json</c> + <c>plugin.dll</c> layout). Progress is reported per
+    /// buffer, cancellation aborts the download and removes the temporary file. The directory name is a fresh GUID and
+    /// nothing else: an index id is display data and is never turned into a path segment.
     /// </summary>
     public async Task<string> DownloadAndExtractAsync(
         RepositoryPackage package,
@@ -185,7 +184,8 @@ internal sealed class ExtensionRepositoryService : IDisposable
             var extracted = Path.Combine(destinationRoot, NewExtractionDirectoryName());
             try
             {
-                ExtractZip(tempFile, extracted, ct);
+                await Task.Run(() => ExtractZip(tempFile, extracted, ct), ct).ConfigureAwait(false);
+                ValidateExtractedPackage(extracted);
                 return extracted;
             }
             catch
@@ -212,17 +212,59 @@ internal sealed class ExtensionRepositoryService : IDisposable
             throw new InvalidDataException($"the package file '{zipPath}' does not exist.");
         }
 
+        return ExtractLocalZipCoreAsync(zipPath, destinationRoot, ct);
+    }
+
+    private static async Task<string> ExtractLocalZipCoreAsync(string zipPath, string destinationRoot, CancellationToken ct)
+    {
         Directory.CreateDirectory(destinationRoot);
         var extracted = Path.Combine(destinationRoot, NewExtractionDirectoryName());
         try
         {
-            ExtractZip(zipPath, extracted, ct);
-            return Task.FromResult(extracted);
+            await Task.Run(() => ExtractZip(zipPath, extracted, ct), ct).ConfigureAwait(false);
+            ValidateExtractedPackage(extracted);
+            return extracted;
         }
         catch
         {
             TryDeleteDirectory(extracted);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Enforces the prebuilt package layout the plugin runtime accepts: exactly <c>manifest.json</c> and <c>plugin.dll</c>
+    /// at the extraction root, with no extra files or directories.
+    /// </summary>
+    private static void ValidateExtractedPackage(string directory)
+    {
+        var hasManifest = false;
+        var hasAssembly = false;
+        foreach (var entry in Directory.GetFileSystemEntries(directory))
+        {
+            var name = Path.GetFileName(entry);
+            if (Directory.Exists(entry))
+            {
+                throw new InvalidDataException($"the package contains the unexpected directory '{name}'.");
+            }
+
+            if (string.Equals(name, "manifest.json", StringComparison.Ordinal))
+            {
+                hasManifest = true;
+            }
+            else if (string.Equals(name, "plugin.dll", StringComparison.Ordinal))
+            {
+                hasAssembly = true;
+            }
+            else
+            {
+                throw new InvalidDataException($"the package contains the unexpected file '{name}'.");
+            }
+        }
+
+        if (!hasManifest || !hasAssembly)
+        {
+            throw new InvalidDataException("the package must contain 'manifest.json' and 'plugin.dll'.");
         }
     }
 
@@ -353,6 +395,11 @@ internal sealed class ExtensionRepositoryService : IDisposable
                 ct.ThrowIfCancellationRequested();
 
                 var relative = entry.FullName.Replace('\\', '/');
+                while (relative.StartsWith("./", StringComparison.Ordinal))
+                {
+                    relative = relative[2..];
+                }
+
                 var isDirectory = relative.EndsWith('/');
                 if (isDirectory)
                 {
@@ -361,7 +408,7 @@ internal sealed class ExtensionRepositoryService : IDisposable
 
                 if (relative.Length == 0)
                 {
-                    continue; // the archive root itself ("" or "/")
+                    continue; // the archive root itself ("", "./" or "/")
                 }
 
                 if (relative.StartsWith('/') || Path.IsPathRooted(relative) || IsDriveQualified(relative))
@@ -554,18 +601,12 @@ internal sealed class ExtensionRepositoryService : IDisposable
     private static string NormalizeKind(string packageId, string? kind)
     {
         var declared = kind?.Trim() ?? string.Empty;
-        if (declared.Length == 0)
+        if (declared.Length == 0 || string.Equals(declared, "plugin", StringComparison.OrdinalIgnoreCase))
         {
             return "plugin";
         }
 
-        if (string.Equals(declared, "plugin", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(declared, "workflow", StringComparison.OrdinalIgnoreCase))
-        {
-            return declared.ToLowerInvariant();
-        }
-
-        throw new InvalidDataException($"the repository index package '{packageId}' has the kind '{declared}'; expected 'plugin' or 'workflow'.");
+        throw new InvalidDataException($"the repository index package '{packageId}' has the kind '{declared}'; expected 'plugin'.");
     }
 
     private static void TryDeleteFile(string path)

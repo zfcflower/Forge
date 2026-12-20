@@ -3,7 +3,7 @@ using System.Text;
 namespace Forge.App.Prerequisites;
 
 /// <summary>
-/// Mutates <b>this process's</b> PATH only. That is deliberate: every child the app starts (the extension host, terminals,
+/// Mutates <b>this process's</b> PATH only. That is deliberate: every child the app starts (the CLR worker, terminals,
 /// the <c>shell</c> tool's shell, MCP servers) inherits it, so a git found outside PATH starts working without editing the
 /// user's environment, without elevation and without a restart. The cost is that already-running terminals keep the old
 /// value, which the settings page says where it matters.

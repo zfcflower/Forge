@@ -11,7 +11,7 @@ namespace Forge.Core.Agents;
 
 /// <summary>
 /// Composition of a host: which providers to use per model, which tools and agent kinds exist, how
-/// prompts are layered, and where sessions and artifacts live. Everything except
+/// prompts are layered, and where sessions and retained tool outputs live. Everything except
 /// <see cref="Providers"/> and <see cref="Layers"/> is optional.
 /// </summary>
 public sealed record AgentHostOptions
@@ -53,12 +53,22 @@ public sealed record AgentHostOptions
 
     public IApprovalHandler? ApprovalHandler { get; init; }
 
+    /// <summary>The shared verification guard consulted before and after every tool execution path.</summary>
+    public IToolGuard? ToolGuard { get; init; }
+
+    /// <summary>The harness completion gate consulted before a root turn may finish.</summary>
+    public ITurnCompletionGate? CompletionGate { get; init; }
+
     /// <summary>The UI side of <c>ask_user</c>; the tool is registered only when this is set.</summary>
     public IUserQuestionHandler? QuestionHandler { get; init; }
 
     public ISessionStore? Store { get; init; }
 
-    public IArtifactStore? Artifacts { get; init; }
+    /// <summary>
+    /// Where an oversized tool result or session report is saved (its full text, referenced by path from the cut note).
+    /// Null still bounds the text and names the save failure in the cut note.
+    /// </summary>
+    public IToolOutputStore? ToolOutputs { get; init; }
 
     /// <summary>Registers the <c>todo</c> tool when set; the same store backs the TODO panel.</summary>
     public ITodoStore? Todos { get; init; }
@@ -189,7 +199,7 @@ public sealed record AgentHostOptions
 
     /// <summary>
     /// Registers the retrieval tools whose backing store is available: <c>session_search</c> and <c>session_read</c> need a
-    /// store implementing <see cref="ISessionSearchStore"/>, and <c>read_artifact</c> an <see cref="Artifacts"/> store.
+    /// store implementing <see cref="ISessionSearchStore"/>.
     /// </summary>
     public bool IncludeRetrievalTools { get; init; } = true;
 
@@ -294,7 +304,7 @@ public sealed class AgentHost : IDisposable
             options.SessionEvents,
             DeliverBackgroundJobResultAsync,
             options.Store as IBackgroundJobStore,
-            options.Artifacts,
+            options.ToolOutputs,
             options.Options.Budget);
         this.options = options.Options with
         {
@@ -307,18 +317,10 @@ public sealed class AgentHost : IDisposable
         store = options.Store;
 
         var builtIns = new List<ITool>();
-        if (options.IncludeRetrievalTools)
+        if (options.IncludeRetrievalTools && options.Store is ISessionSearchStore searchStore)
         {
-            if (options.Store is ISessionSearchStore searchStore)
-            {
-                builtIns.Add(new SessionSearchTool(options.Store, searchStore));
-                builtIns.Add(new SessionReadTool(searchStore));
-            }
-
-            if (options.Artifacts is { } artifacts)
-            {
-                builtIns.Add(new ReadArtifactTool(artifacts, this.options.Budget.ReadWindowChars));
-            }
+            builtIns.Add(new SessionSearchTool(options.Store, searchStore));
+            builtIns.Add(new SessionReadTool(searchStore));
         }
 
         StepReviewLedger? stepReviews = null;
@@ -387,7 +389,7 @@ public sealed class AgentHost : IDisposable
         messenger = new SessionMessenger(
             () => Volatile.Read(ref rootSession) is { } root ? new SessionAnchor(root.SessionId, root.WorkingDirectory) : null,
             store,
-            options.Artifacts,
+            options.ToolOutputs,
             options.SessionMessages ?? (static () => null),
             // A receipt the app can no longer take is kept here: the same route a background child's report falls back to, so a
             // delivery answer is never lost just because the window was closing when it arrived.
@@ -420,13 +422,15 @@ public sealed class AgentHost : IDisposable
             options.ApprovalHandler,
             options.Store,
             SessionCatalogs.From(options.Store),
-            options.Artifacts,
+            options.ToolOutputs,
             this.options,
             options.DynamicContext,
             options.CacheDiagnostics,
             options.WorkingTree,
             options.SessionWrites,
-            options.ModelFallback));
+            options.ModelFallback,
+            options.ToolGuard,
+            options.CompletionGate));
         scheduler.Runner = loop.RunAsync;
         scheduler.HasOutstandingBackgroundWork = backgroundJobs.HasOutstanding;
         loop.HasOutstandingBackground = sessionId =>
@@ -1007,15 +1011,7 @@ public sealed class AgentHost : IDisposable
             definition?.Model ?? options.DefaultModel,
             CanSpawnSubAgent(depth, options.MaxSubAgentDepth),
             depth == 0,
-            loop.FullCodeMode,
             options.ScriptToolVisible);
-
-    /// <summary>
-    /// Replaces the experimental <c>full_codemode</c> flag for this host. Every later selection (including a running
-    /// turn's next request) reads the new value; the tool selection cache treats a flag change as a cache miss and
-    /// re-selects.
-    /// </summary>
-    public void SetFullCodeMode(bool enabled) => loop.FullCodeMode = enabled;
 
     /// <summary>
     /// Whether an agent at <paramref name="depth"/> may delegate: only a session's own top agent does - the root's (depth 0)

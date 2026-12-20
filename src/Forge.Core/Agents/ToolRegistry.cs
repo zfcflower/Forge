@@ -112,19 +112,18 @@ public sealed class ToolRegistry : IToolRegistry
     /// <summary>
     /// The tools one agent is offered: OpenCode's <c>Tool.snapshot</c>. The effective policy is the agent's permissions
     /// followed by the session-layer rules (harness pointers, root conversation tools, depth limit); a tool is hidden when
-    /// the policy denies its permission action or model/feature policy hides it. When the caller holds <c>run_code</c>,
-    /// every held tool that is not direct-only is moved into the script catalog (<see cref="Scripted"/>) and left out of
+    /// the policy denies its permission action or model policy hides it. When the caller holds <c>run_code</c>, every held
+    /// tool that is not direct-only is moved into the script catalog (<see cref="Scripted"/>) and left out of
     /// <see cref="Definitions"/>; a caller without <c>run_code</c> (or when its policy denies <c>execute</c>) keeps every
-    /// held tool direct, exactly as OpenCode falls back when Code Mode is unavailable, and <paramref name="fullCodeMode"/>
-    /// only takes effect while Code Mode is available. <paramref name="scriptVisible"/> is the user's visible-tools list:
-    /// a tool it excludes stays on the direct surface instead of entering the script catalog.
+    /// held tool direct, exactly as OpenCode falls back when Code Mode is unavailable. <paramref name="scriptVisible"/>
+    /// is the user's visible-tools list: a tool it excludes stays on the direct surface instead of entering the script
+    /// catalog.
     /// </summary>
     public ToolRegistry Select(
         ToolPermissions? permissions,
         ModelSettings? model,
         bool canSpawn,
         bool isRoot = true,
-        bool fullCodeMode = false,
         Func<string, bool>? scriptVisible = null)
     {
         var policy = (permissions ?? ToolPermissions.AllowAll).Override(ToolExposure.SessionRules(canSpawn, isRoot));
@@ -139,12 +138,11 @@ public sealed class ToolRegistry : IToolRegistry
         }
 
         var codeModeAvailable = !policy.IsDenied(ToolPermissions.PermissionAction(ScriptToolName)) && holdsScriptTool;
-        var full = fullCodeMode && codeModeAvailable;
         var selected = new List<ITool>(Tools.Count);
         foreach (var tool in Tools)
         {
             var name = tool.Definition.Name;
-            if (ToolExposure.IsModelHidden(name, model, full)
+            if (ToolExposure.IsModelHidden(name, model)
                 || policy.IsDenied(ToolPermissions.PermissionAction(name)))
             {
                 continue;
@@ -164,7 +162,7 @@ public sealed class ToolRegistry : IToolRegistry
         foreach (var tool in selected)
         {
             var name = tool.Definition.Name;
-            if (ToolExposure.IsScriptable(name, full) && (scriptVisible?.Invoke(name) ?? true))
+            if (ToolExposure.IsScriptable(name) && (scriptVisible?.Invoke(name) ?? true))
             {
                 inScripts.Add(tool);
                 names.Add(name);
@@ -187,12 +185,12 @@ public sealed class ToolRegistry : IToolRegistry
     }
 
     /// <summary>
-    /// The tools a session's own past is reached with; every permission policy keeps them. <c>read_artifact</c> is where a spilled
-    /// result points and <c>session_read</c> is where a receipt points; <c>session_search</c> is how an agent discovers a
-    /// message from another session or an earlier point in its own history.
+    /// The tools a session's own past is reached with; every permission policy keeps them. <c>session_read</c> is where a
+    /// receipt points; <c>session_search</c> is how an agent discovers a message from another session or an earlier point in
+    /// its own history.
     /// </summary>
     public static IReadOnlyList<string> HarnessRetrievalTools { get; } =
-        [ReadArtifactTool.Name, SessionReadTool.Name, SessionSearchTool.Name];
+        [SessionReadTool.Name, SessionSearchTool.Name];
 
     /// <summary>
     /// The background-work control tools: every agent that can start a background job keeps the handle to wait on it or

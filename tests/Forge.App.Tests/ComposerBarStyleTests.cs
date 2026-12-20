@@ -405,7 +405,7 @@ public sealed class ComposerBarStyleTests : IDisposable
         var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: static _ => throw new InvalidOperationException("no turn is run here"),
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

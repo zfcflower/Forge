@@ -11,7 +11,7 @@ using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.Core.Storage;
 using Forge.App.Views;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using Xunit;
 
 namespace Forge.App.Tests;

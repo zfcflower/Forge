@@ -121,6 +121,5 @@ public sealed class EnvironmentProbePipelineTests
 
     private static EnvironmentReport Report(string marker) => new(
         [new PrerequisiteItem(PrerequisiteKind.Git, PrerequisiteLevel.Blocking, PrerequisiteState.Ready, marker, marker, [])],
-        null,
         null);
 }

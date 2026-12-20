@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text;
 using Forge.Plugin.Sdk;
 using HarnessMarkers = Forge.Abstractions.HarnessMarkers;
+using OutputText = Forge.Abstractions.OutputText;
 
 namespace Forge.Scripting;
 
 /// <summary>
 /// The entry point a compiled script image exposes: <c>Task&lt;object?&gt; (ScriptGlobals, CancellationToken)</c>. The
-/// compiler emits exactly this signature and the descriptor names its type and method, so an executor can bind it
+/// compiler emits exactly this signature and the descriptor names its type and method, so a worker can bind it
 /// without knowing anything about Roslyn.
 /// </summary>
 public delegate Task<object?> ScriptEntryPoint(ScriptGlobals globals, CancellationToken ct);
@@ -26,7 +28,7 @@ public sealed record ScriptRunSettings(
 /// Cancellation is cooperative for the script but never blocking for the caller: the budget is enforced by waiting on
 /// the script, so a synchronous infinite loop cannot hold the caller. A script still running after the budget or the
 /// caller's token ends the wait is <em>abandoned</em>, not stopped, and the result has
-/// <see cref="CodeExecutionResult.RequiresTermination"/> set: the executor process must be killed, and it is never
+/// <see cref="CodeExecutionResult.RequiresTermination"/> set: the worker process must be killed, and it is never
 /// reused. An abandoned run keeps its thread and its token source alive on purpose, so its next callback sees the
 /// cancellation instead of a disposed object.
 /// </para>
@@ -35,7 +37,7 @@ public static class ScriptHarness
 {
     /// <summary>
     /// How long a script gets to unwind once cancellation has ended the wait. Inside this window it stopped on its own;
-    /// outside it, it was abandoned and the executor must be terminated.
+    /// outside it, it was abandoned and the worker must be terminated.
     /// </summary>
     public static readonly TimeSpan AbandonmentGrace = TimeSpan.FromMilliseconds(1000);
 
@@ -48,10 +50,10 @@ public static class ScriptHarness
         var options = settings.Options ??
             throw new ArgumentNullException(nameof(settings), "The run carries no execution options.");
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxConcurrentToolCalls, 1, nameof(options.MaxConcurrentToolCalls));
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxScriptChars, 1, nameof(options.MaxScriptChars));
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxResultChars, 1, nameof(options.MaxResultChars));
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxInnerResultChars, 1, nameof(options.MaxInnerResultChars));
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxDiagnosticChars, 1, nameof(options.MaxDiagnosticChars));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxScriptBytes, 1, nameof(options.MaxScriptBytes));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxResultBytes, 1, nameof(options.MaxResultBytes));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxInnerResultBytes, 1, nameof(options.MaxInnerResultBytes));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxDiagnosticBytes, 1, nameof(options.MaxDiagnosticBytes));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxDiagnosticCount, 1, nameof(options.MaxDiagnosticCount));
         ArgumentOutOfRangeException.ThrowIfLessThan(options.CompilationCacheCapacity, 0, nameof(options.CompilationCacheCapacity));
         ArgumentOutOfRangeException.ThrowIfLessThan(settings.TimeoutMilliseconds, 1, "settings.TimeoutMilliseconds");
@@ -105,8 +107,9 @@ public static class ScriptHarness
         ct.ThrowIfCancellationRequested();
 
         // The log is part of the result and shares its transport bound: what reaches the conversation is bounded by the agent
-        // loop's spill (preview + artifact), so a long log is kept whole instead of being cut where nobody can read on.
-        var log = new ScriptLog(options.MaxResultChars);
+        // loop's spill (head+tail view plus retained file), so a long log is kept whole instead of being cut where nobody can
+        // read on.
+        var log = new ScriptLog(options.MaxResultBytes);
         var timeout = TimeSpan.FromMilliseconds(settings.TimeoutMilliseconds);
         var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var runToken = runCts.Token;
@@ -119,7 +122,7 @@ public static class ScriptHarness
                 host,
                 settings.Tools,
                 options.MaxConcurrentToolCalls,
-                options.MaxInnerResultChars,
+                options.MaxInnerResultBytes,
                 runToken);
             var globals = new ScriptGlobals(facade, log.Write, runToken);
             outcome = await StartAsync(entry, globals, runToken).ConfigureAwait(false);
@@ -138,7 +141,7 @@ public static class ScriptHarness
             // tool call fail with ObjectDisposedException instead of the cancellation it should see. The host kills the
             // process anyway.
             return new CodeExecutionResult(
-                Compose(AbandonedMessage(ct.IsCancellationRequested, timeout), log, options.MaxResultChars),
+                Compose(AbandonedMessage(ct.IsCancellationRequested, timeout), log, options.MaxResultBytes),
                 IsError: true,
                 RequiresTermination: true);
         }
@@ -153,17 +156,17 @@ public static class ScriptHarness
             return new CodeExecutionResult(Compose(
                 outcome.Value is null ? null : ScriptOutput.Format(outcome.Value),
                 log,
-                options.MaxResultChars));
+                options.MaxResultBytes));
         }
 
         var stopped = runToken.IsCancellationRequested
             ? StoppedMessage(ct.IsCancellationRequested, timeout)
             : "The script threw " + ScriptOutput.Describe(outcome.Error);
-        return new CodeExecutionResult(Compose(stopped, log, options.MaxResultChars), IsError: true);
+        return new CodeExecutionResult(Compose(stopped, log, options.MaxResultBytes), IsError: true);
     }
 
     /// <summary>
-    /// Starts the script off the calling (IPC) thread and waits under the run token. Waiting - not the script - is what
+    /// Starts the script off the calling thread and waits under the run token. Waiting - not the script - is what
     /// the budget ends, so a synchronous infinite loop cannot hold the caller; a script that does not stop within the
     /// grace window is left abandoned and observed so its late exception does not go unhandled.
     /// </summary>
@@ -284,10 +287,10 @@ public static class ScriptHarness
     }
 
     /// <summary>
-    /// The value and the log under <em>one</em> bound instead of one each: the log is the half a cut-back answer still needs -
-    /// it is what the script chose to say - so the value is what gives way, and the note that says it was cut fits in the same
-    /// bound. Without this, "value + log" was twice the transport bound and the proxy's guard cut the log off the tail, which
-    /// left the reader with neither the answer nor what the script said about it.
+    /// The value and the log under <em>one</em> bound, in UTF-8 bytes, instead of one each: the log is the half a cut-back
+    /// answer still needs - it is what the script chose to say - so the value is what gives way, and the note that says it was
+    /// cut fits in the same bound. Without this, "value + log" was twice the transport bound and the proxy's guard cut the log
+    /// off the tail, which left the reader with neither the answer nor what the script said about it.
     /// <para>The value sits under a <c>[--- result ---]</c> fact line and every logged block arrives with its own header, so
     /// a reader can always tell the script's answer from what it printed along the way. A script that answers nothing
     /// (<paramref name="text"/> is null: no <c>return</c>, a null last expression) gets no head and no <c>null</c> line - a bare
@@ -303,36 +306,83 @@ public static class ScriptHarness
         // the tool ran.
         if (text is null)
         {
-            return captured.Length == 0 ? string.Empty : TextBounds.Truncate(captured, limit, "log");
+            return captured.Length == 0
+                ? string.Empty
+                : BoundText(captured, limit, "log");
         }
 
-        var room = limit - ResultHead.Length;
-        if (room <= 0)
+        if (limit <= ResultHeadBytes)
         {
-            return ResultHead;
+            var headLength = OutputText.PrefixWithinBytes(ResultHead.AsSpan(), Math.Max(0, limit), out _);
+            return ResultHead[..headLength];
         }
 
+        var room = limit - ResultHeadBytes;
         if (captured.Length == 0)
         {
-            return ResultHead + TextBounds.Truncate(text, room, "result");
+            return ResultHead + BoundText(text, room, "result");
         }
 
         var block = "\n\n" + captured;
-        if (block.Length + NoteAllowance >= room)
+        var blockBytes = OutputText.ByteCount(block);
+        if (blockBytes >= room)
         {
             // The log alone fills the bound: it is the tail the reader keeps, cut with the note that says so.
-            return ResultHead + TextBounds.Truncate(block.TrimStart('\n'), room, "log");
+            return ResultHead + BoundText(block.TrimStart('\n'), room, "log");
         }
 
-        var valueRoom = room - block.Length - NoteAllowance;
-        return ResultHead + (text.Length <= valueRoom ? text : TextBounds.Truncate(text, valueRoom, "result")) + block;
+        var valueRoom = room - blockBytes;
+        if (OutputText.ByteCount(text) <= valueRoom)
+        {
+            return ResultHead + text + block;
+        }
+
+        return ResultHead + BoundText(text, valueRoom, "result") + block;
+    }
+
+    /// <summary>
+    /// A text bounded to <paramref name="maxBytes"/> including its cut note when the note fits. A text that fits is untouched;
+    /// a longer one keeps as much prefix as leaves room for the note, and when the bound is too small even for the note it
+    /// keeps a bare prefix so the transport cap still holds.
+    /// </summary>
+    private static string BoundText(string text, int maxBytes, string what)
+    {
+        if (maxBytes <= 0)
+        {
+            return string.Empty;
+        }
+
+        var totalBytes = OutputText.ByteCount(text);
+        if (totalBytes <= maxBytes)
+        {
+            return text;
+        }
+
+        var reserve = 1 + OutputText.ByteCount(HarnessMarkers.FactJoin(
+            what + " truncated",
+            "kept " + maxBytes.ToString(CultureInfo.InvariantCulture)
+                + " of " + totalBytes.ToString(CultureInfo.InvariantCulture) + " bytes"));
+        if (reserve > maxBytes)
+        {
+            var bareLength = OutputText.PrefixWithinBytes(text.AsSpan(), maxBytes, out _);
+            return text[..bareLength];
+        }
+
+        var keptLength = OutputText.PrefixWithinBytes(text.AsSpan(), maxBytes - reserve, out var keptBytes);
+        return new StringBuilder(keptLength + reserve)
+            .Append(text, 0, keptLength)
+            .Append('\n')
+            .Append(HarnessMarkers.FactJoin(
+                what + " truncated",
+                "kept " + keptBytes.ToString(CultureInfo.InvariantCulture)
+                    + " of " + totalBytes.ToString(CultureInfo.InvariantCulture) + " bytes"))
+            .ToString();
     }
 
     /// <summary>The fact line the script's answer sits under; the log blocks that follow carry their own headers.</summary>
     private static readonly string ResultHead = HarnessMarkers.Fact("result") + "\n";
 
-    /// <summary>Room kept for the note <see cref="TextBounds.Truncate"/> appends, so the composed text stays inside the bound.</summary>
-    private const int NoteAllowance = 96;
+    private static readonly int ResultHeadBytes = OutputText.ByteCount(ResultHead);
 
     private static string AbandonedMessage(bool cancelled, TimeSpan timeout) => cancelled
         ? "The run was cancelled, but the script ignored cancellation and was abandoned (only the partial log below was captured). Check `Cancellation.ThrowIfCancellationRequested()` in tight loops."

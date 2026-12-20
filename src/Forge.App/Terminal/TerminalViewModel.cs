@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Channels;
 using Avalonia.Input.Platform;
@@ -9,8 +8,7 @@ using Forge.App.Notifications;
 using Forge.App.Preferences;
 using Forge.App.Terminal.Vt;
 using Forge.App.ViewModels;
-using Forge.HostClient;
-using Forge.Ipc;
+using Forge.TerminalHost;
 using Forge.App.Logging;
 using ZLogger;
 
@@ -100,7 +98,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
 
     /// <param name="sessionId">The session whose working directory the terminal runs in.</param>
     /// <param name="displayIndex">1-based number used for the fallback tab title ("Terminal n").</param>
-    /// <param name="host">The terminal host, or null when the extension host is not available.</param>
+    /// <param name="host">The terminal host, or null when no terminal host is available.</param>
     /// <param name="request">The start request; its working directory is the session worktree.</param>
     /// <param name="preferences">Live preferences: font, shell and scrollback are read from here.</param>
     public TerminalViewModel(
@@ -816,7 +814,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
             }
             catch (ChannelClosedException closed) when (closed.InnerException is { } reason)
             {
-                // The reader completes with the connection error wrapped: the unwrapped exception is what to show.
+                // A broken output channel wraps its cause; the unwrapped exception is what to show.
                 Fail(null, Describe(reason));
                 return;
             }
@@ -1173,7 +1171,7 @@ internal sealed class TerminalViewModel : NotifyingObject, ITerminalEmulatorHost
         {
             await active.ResizeAsync(size, CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is IpcConnectionClosedException or ObjectDisposedException
+        catch (Exception exception) when (exception is TerminalHostException or ObjectDisposedException
             or InvalidOperationException or IOException or OperationCanceledException)
         {
             AppLogs.Terminal.ZLogWarning($"resize was not sent: {exception.Message}");

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using Forge.ScriptRuntime;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Forge.Scripting;
@@ -10,23 +9,22 @@ namespace Forge.Scripting;
 /// <summary>
 /// Wraps a run_code script into the one entry point signature the artifact declares:
 /// <c>Task&lt;object?&gt; (ScriptGlobals, CancellationToken)</c>. The generated type derives from
-/// <see cref="ScriptGlobals"/>, so <c>Tools</c>, <c>Log</c> and <c>Cancellation</c> are in scope exactly as they were in
-/// the old script engine, and the script text sits verbatim inside an instance method behind a <c>#line</c> directive, so
-/// its own line and column numbers are what diagnostics and stack frames report - there is no offset to subtract and no
-/// second source file.
+/// <see cref="ScriptGlobals"/>, so <c>Tools</c>, <c>Log</c> and <c>Cancellation</c> are in scope, and the script text sits
+/// verbatim inside an instance method behind a <c>#line</c> directive, so its own line and column numbers are what
+/// diagnostics and stack frames report - there is no offset to subtract and no second source file.
 /// <para>
-/// The old script semantics this reproduces: top-level statements run inside an async method (so top-level
-/// <c>await</c> works), the script's trailing expression becomes the script's result, and a returned task is awaited and
-/// unwrapped. A trailing statement expression (a call, an assignment, a <c>new</c>, an increment or an <c>await</c>) is
-/// returned the same way unless the semantic model reports its type as <c>void</c> or as a ref-like type: only a
-/// genuinely void one - a <c>Log(...)</c> call, an <c>await</c> of a non-generic task - or one that yields a ref struct
-/// (which cannot be boxed) stays a statement.
+/// The script semantics: top-level statements run inside an async method (so top-level <c>await</c> works), the script's
+/// trailing expression becomes the script's result, and a returned task is awaited and unwrapped. A trailing statement
+/// expression (a call, an assignment, a <c>new</c>, an increment or an <c>await</c>) is returned the same way unless the
+/// semantic model reports its type as <c>void</c> or as a ref-like type: only a genuinely void one - a <c>Log(...)</c>
+/// call, an <c>await</c> of a non-generic task - or one that yields a ref struct (which cannot be boxed) stays a
+/// statement.
 /// </para>
 /// </summary>
 internal static class ScriptSourceBuilder
 {
-    /// <summary>Diagnostics and stack frames name the script by this file, exactly as the old script engine did.</summary>
-    public const string SourceFile = "script.csx";
+    /// <summary>Diagnostics and stack frames name the script by this file.</summary>
+    public const string SourceFile = ScriptSurface.FilePath;
 
     private const string ResultCast = "return (object?)(";
 
@@ -55,8 +53,9 @@ internal static class ScriptSourceBuilder
             builder.Append("using ").Append(import).Append(";\n");
         }
 
-        // The script imports both Forge.Scripting.Tools and Forge.Plugin.Sdk, and both carry a ToolResult type: pin the
-        // script-facing one so an explicit `ToolResult r = ...` binds to the call result instead of failing as ambiguous.
+        // The script imports both Forge.Scripting.Tools and Forge.Plugin.Sdk, and a script may import another namespace
+        // carrying a ToolResult (Forge.Abstractions); pin the script-facing one so an explicit `ToolResult r = ...` binds
+        // to the call result instead of failing as ambiguous.
         builder.Append("using ToolResult = global::Forge.Scripting.Tools.ToolResult;\n");
 
         if (usings.Length > 0)
@@ -72,7 +71,7 @@ internal static class ScriptSourceBuilder
         builder.Append("internal sealed class ").Append(ScriptArtifact.DefaultEntryPointType)
             .Append(" : global::Forge.Scripting.ScriptGlobals\n{\n");
 
-        // The script type is built from the globals instance the executor passes, so the inherited Tools/Log/Cancellation
+        // The script type is built from the globals instance the worker passes, so the inherited Tools/Log/Cancellation
         // members are exactly this run's.
         builder.Append("    private ").Append(ScriptArtifact.DefaultEntryPointType)
             .Append("(global::Forge.Scripting.ScriptGlobals globals)\n")
@@ -262,8 +261,7 @@ internal static class ScriptSourceBuilder
     /// True when the trailing statement expression produces a value and must therefore be rewritten to
     /// <c>return (object?)(…)</c>. The type is read from the semantic model of the wrapper compiled with the expression
     /// still a statement, so no list of syntax types decides it and a void call stays a statement. A ref-like type stays
-    /// a statement too: a ref struct cannot be boxed into the result, and the old script engine returned <c>null</c> for
-    /// such a script as well.
+    /// a statement too: a ref struct cannot be boxed into the result.
     /// </summary>
     public static bool TrailingStatementReturnsValue(SemanticModel model, SyntaxNode wrapperRoot)
     {

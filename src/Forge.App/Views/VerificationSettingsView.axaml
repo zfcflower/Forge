@@ -1,0 +1,139 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:settings="using:Forge.App.Settings"
+             x:Class="Forge.App.Views.VerificationSettingsView"
+             x:DataType="settings:VerificationSettingsSectionViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+  </UserControl.Styles>
+  <!-- The verification policy page: two modes, one scope switch (global default or the active workspace's override), then
+       the four advanced guardrails. Every edit saves immediately through VerificationPolicyService and re-reads the same
+       effective policy the title-row badge and the runtime policy consumers use. -->
+  <StackPanel Spacing="6">
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.intro], Source={x:Static loc:Loc.Instance}}" />
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.phaseNotice], Source={x:Static loc:Loc.Instance}}"
+               AutomationProperties.AutomationId="verification-phase-notice" />
+
+    <TextBlock Classes="h2"
+               Margin="0,18,0,0"
+               Text="{Binding [verification.scope], Source={x:Static loc:Loc.Instance}}" />
+    <StackPanel Orientation="Horizontal" Spacing="16">
+      <RadioButton GroupName="verification-scope"
+                   IsChecked="{Binding IsGlobalScope, Mode=TwoWay}"
+                   Content="{Binding [verification.scope.global], Source={x:Static loc:Loc.Instance}}"
+                   AutomationProperties.AutomationId="verification-scope-global"
+                   AutomationProperties.Name="{Binding [verification.scope.global], Source={x:Static loc:Loc.Instance}}" />
+      <RadioButton GroupName="verification-scope"
+                   IsChecked="{Binding IsWorkspaceScope, Mode=TwoWay}"
+                   Content="{Binding [verification.scope.workspace], Source={x:Static loc:Loc.Instance}}"
+                   AutomationProperties.AutomationId="verification-scope-workspace"
+                   AutomationProperties.Name="{Binding [verification.scope.workspace], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+    <StackPanel Spacing="6" IsVisible="{Binding IsWorkspaceScope}">
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 Text="{Binding WorkspacePathText}"
+                 AutomationProperties.AutomationId="verification-workspace-path" />
+      <TextBlock Classes="caption"
+                 TextWrapping="Wrap"
+                 IsVisible="{Binding UsesInheritedPolicy}"
+                 Text="{Binding [verification.scope.inherited], Source={x:Static loc:Loc.Instance}}"
+                 AutomationProperties.AutomationId="verification-workspace-inherited" />
+      <Button Classes="outline"
+              HorizontalAlignment="Left"
+              IsVisible="{Binding HasWorkspaceOverride}"
+              Command="{Binding ClearWorkspaceOverrideCommand}"
+              Content="{Binding [verification.scope.clear], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="verification-clear-workspace"
+              AutomationProperties.Name="{Binding [verification.scope.clear], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <TextBlock Classes="h2"
+               Margin="0,18,0,0"
+               Text="{Binding [verification.mode], Source={x:Static loc:Loc.Instance}}" />
+    <RadioButton GroupName="verification-mode"
+                 IsChecked="{Binding IsHybrid, Mode=TwoWay}"
+                 Content="{Binding [verification.mode.hybrid], Source={x:Static loc:Loc.Instance}}"
+                 AutomationProperties.AutomationId="verification-mode-hybrid"
+                 AutomationProperties.Name="{Binding [verification.mode.hybrid], Source={x:Static loc:Loc.Instance}}" />
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.mode.hybridHint], Source={x:Static loc:Loc.Instance}}" />
+    <RadioButton GroupName="verification-mode"
+                 Margin="0,6,0,0"
+                 IsChecked="{Binding IsFormalE2E, Mode=TwoWay}"
+                 Content="{Binding [verification.mode.formalE2e], Source={x:Static loc:Loc.Instance}}"
+                 AutomationProperties.AutomationId="verification-mode-formal-e2e"
+                 AutomationProperties.Name="{Binding [verification.mode.formalE2e], Source={x:Static loc:Loc.Instance}}" />
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.mode.formalE2eHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <TextBlock Classes="h2"
+               Margin="0,18,0,0"
+               Text="{Binding [verification.guardrails], Source={x:Static loc:Loc.Instance}}" />
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding FreezeSpecsAndInvariants, Mode=TwoWay}"
+                AutomationProperties.AutomationId="verification-freeze-specs"
+                AutomationProperties.Name="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.freezeSpecsHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [verification.traceability], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding RequireFullTraceability, Mode=TwoWay}"
+                AutomationProperties.AutomationId="verification-traceability"
+                AutomationProperties.Name="{Binding [verification.traceability], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.traceabilityHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [verification.vacuous], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding RejectVacuousProofs, Mode=TwoWay}"
+                AutomationProperties.AutomationId="verification-vacuous"
+                AutomationProperties.Name="{Binding [verification.vacuous], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.vacuousHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
+      <TextBlock Classes="label"
+                 VerticalAlignment="Center"
+                 Text="{Binding [verification.legacyExemption], Source={x:Static loc:Loc.Instance}}" />
+      <CheckBox Grid.Column="1"
+                IsChecked="{Binding ExemptLegacyUnitTests, Mode=TwoWay}"
+                AutomationProperties.AutomationId="verification-legacy-exemption"
+                AutomationProperties.Name="{Binding [verification.legacyExemption], Source={x:Static loc:Loc.Instance}}" />
+    </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [verification.legacyExemptionHint], Source={x:Static loc:Loc.Instance}}" />
+
+    <TextBlock Classes="caption"
+               IsVisible="{Binding HasProblem}"
+               TextWrapping="Wrap"
+               Foreground="{DynamicResource StatusErrorBrush}"
+               Text="{Binding Problem}"
+               AutomationProperties.AutomationId="verification-problem" />
+  </StackPanel>
+</UserControl>

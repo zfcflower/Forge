@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Preferences;
@@ -195,8 +194,8 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
     }
 
     /// <summary>
-    /// Ends every terminal in parallel and waits at most <see cref="ShutdownBudget"/>: the extension host is stopped right
-    /// after this, so the budget only decides how much of the graceful <c>terminal.stop</c> is seen.
+    /// Ends every terminal in parallel and waits at most <see cref="ShutdownBudget"/>: the terminal host is disposed right
+    /// after this, so the budget only decides how much of the graceful stop is seen.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
@@ -234,7 +233,7 @@ internal sealed class TerminalWorkbench : IAsyncDisposable
         }
         catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
         {
-            AppLogs.Terminal.ZLogWarning($"shutdown ran out of time; the extension host stops the rest");
+            AppLogs.Terminal.ZLogWarning($"shutdown ran out of time; the terminal host stops the rest");
         }
     }
 

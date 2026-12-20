@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
@@ -451,7 +451,7 @@ public sealed class RetentionTests
         var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: static _ => throw new InvalidOperationException("no turn is run here"),
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

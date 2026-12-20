@@ -333,7 +333,7 @@ internal static class RequestValidation
     {
         "column" => "'column' must be at least 0.",
         "context" => "'context' must be at least 0.",
-        "maxChars" => "'maxChars' must be at least 0.",
+        "maxBytes" => "'maxBytes' must be at least 0.",
         _ => "argument must be at least 0.",
     };
 
@@ -470,7 +470,7 @@ public readonly record struct EditRequest(string path, string oldString, string 
     }
 }
 
-public readonly record struct LsRequest(string? path = null, int? totalChars = null, bool includeIgnored = false)
+public readonly record struct LsRequest(string? path = null, int? totalBytes = null, bool includeIgnored = false)
     : IScriptToolRequest
 {
     public static string ToolName => "ls";
@@ -486,9 +486,9 @@ public readonly record struct LsRequest(string? path = null, int? totalChars = n
             writer.WriteString("path"u8, path);
         }
 
-        if (totalChars.HasValue)
+        if (totalBytes.HasValue)
         {
-            writer.WriteNumber("totalChars"u8, totalChars.Value);
+            writer.WriteNumber("totalBytes"u8, totalBytes.Value);
         }
 
         if (includeIgnored)
@@ -502,7 +502,7 @@ public readonly record struct FindRequest(
     string? glob = null,
     string? path = null,
     int? depth = null,
-    int? totalChars = null,
+    int? totalBytes = null,
     bool includeIgnored = false) : IScriptToolRequest
 {
     public static string ToolName => "find";
@@ -528,9 +528,9 @@ public readonly record struct FindRequest(
             writer.WriteNumber("depth"u8, depth.Value);
         }
 
-        if (totalChars.HasValue)
+        if (totalBytes.HasValue)
         {
-            writer.WriteNumber("totalChars"u8, totalChars.Value);
+            writer.WriteNumber("totalBytes"u8, totalBytes.Value);
         }
 
         if (includeIgnored)
@@ -549,7 +549,7 @@ public readonly record struct GrepRequest(
     int? context = null,
     int? limit = null,
     bool filesOnly = false,
-    int? totalChars = null,
+    int? totalBytes = null,
     bool includeIgnored = false) : IScriptToolRequest
 {
     public static string ToolName => "grep";
@@ -605,9 +605,9 @@ public readonly record struct GrepRequest(
             writer.WriteBoolean("filesOnly"u8, true);
         }
 
-        if (totalChars.HasValue)
+        if (totalBytes.HasValue)
         {
-            writer.WriteNumber("totalChars"u8, totalChars.Value);
+            writer.WriteNumber("totalBytes"u8, totalBytes.Value);
         }
 
         if (includeIgnored)
@@ -744,7 +744,7 @@ public readonly record struct RepoMapRequest(string? path = null, int? depth = n
     }
 }
 
-public readonly record struct WebFetchRequest(string url, int? maxChars = null)
+public readonly record struct WebFetchRequest(string url, int? maxBytes = null)
     : IScriptToolRequest
 {
     public static string ToolName => "web_fetch";
@@ -760,15 +760,15 @@ public readonly record struct WebFetchRequest(string url, int? maxChars = null)
             return "'url' must be an absolute http or https URL.";
         }
 
-        return RequestValidation.NonNegativeInt(maxChars, "maxChars");
+        return RequestValidation.NonNegativeInt(maxBytes, "maxBytes");
     }
 
     public void WriteArguments(Utf8JsonWriter writer)
     {
         writer.WriteString("url"u8, url);
-        if (maxChars.HasValue)
+        if (maxBytes.HasValue)
         {
-            writer.WriteNumber("maxChars"u8, maxChars.Value);
+            writer.WriteNumber("maxBytes"u8, maxBytes.Value);
         }
     }
 }

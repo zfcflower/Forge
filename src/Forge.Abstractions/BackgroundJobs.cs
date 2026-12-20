@@ -9,7 +9,7 @@ public static class BackgroundJobKinds
 }
 
 /// <summary>One background job's settled result, delivered to the owning session as a background receipt.</summary>
-public sealed record BackgroundJobResult(bool IsError, string Body, string? Footer = null);
+public sealed record BackgroundJobResult(bool IsError, string Body, string? Footer = null, bool SelfBounded = false);
 
 /// <summary>The handle returned when a background job starts.</summary>
 public sealed record BackgroundJobHandle(string Id, string Kind, string Description);

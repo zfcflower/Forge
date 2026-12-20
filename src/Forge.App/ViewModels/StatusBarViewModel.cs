@@ -4,12 +4,14 @@ using Forge.App.Providers;
 using Forge.App.Localization;
 using Forge.App.Prerequisites;
 using Forge.App.Services;
-using Forge.HostClient;
+using Forge.App.Agents;
+using Forge.App.Verification;
+using Forge.Abstractions;
 
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The status bar: extension host state, plugin count, provider state, MCP and workspace summary.
+/// The status bar: CLR worker state, plugin count, provider state, MCP and workspace summary.
 /// <para>Every value is a key or a count, never a resolved sentence: the text properties compute their text in the
 /// current language, so a language switch only has to raise <c>PropertyChanged</c> (<see cref="RefreshText"/>). The
 /// startup problems and the provider status are kept as <see cref="LocText"/> because they are computed before they are
@@ -40,10 +42,7 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         WorkspaceText = Shorten(composition.WorkspaceDirectory);
         ApplyProvider(composition.Providers.Catalog);
 
-        if (composition.Host is null)
-        {
-            SetHost(HostStatus.Stopped, composition.HostProblem);
-        }
+        SetRuntime(composition.PluginTools is not null || composition.RunCode is not null, composition.WorkerProblem);
 
         if (composition.Mcp is { } mcp)
         {
@@ -54,9 +53,16 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         prerequisites = composition.Prerequisites;
         prerequisites.Changed += OnPrerequisitesChanged;
         ApplyPrerequisites(prerequisites.Current);
+        Verification = new VerificationBadgeViewModel(
+            composition.Verification,
+            () => composition.ActiveSessionWorkspace(),
+            composition.WorkspaceDirectory);
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         _ = RefreshApprovalsAsync();
     }
+
+    /// <summary>The title-row mode badge: effective verification policy of the active session's workspace.</summary>
+    public VerificationBadgeViewModel Verification { get; }
 
     /// <summary>Counts the approval records off the dispatcher; the status bar never waits on the database, and a
     /// database that cannot be read is shown as unavailable rather than as zero.</summary>
@@ -83,14 +89,14 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
 
     public string HostText => Loc.Instance[hostStateKey];
 
-    /// <summary>Second line of the host message (the failure detail), empty when there is nothing to add.</summary>
+    /// <summary>Second line of the CLR worker message (the failure detail), empty when there is nothing to add.</summary>
     public string HostDetail => hostDetail.Resolve();
 
     public bool HasHostDetail => !hostDetail.IsEmpty;
 
     /// <summary>
-    /// The host state plus whatever detail the status bar used to spell out (a failure message, the process id). The title
-    /// row is the only place left for it, so its tooltip is the one that has to carry both.
+    /// The CLR worker state plus whatever detail the status bar used to spell out (a failure message). The title row is
+    /// the only place left for it, so its tooltip is the one that has to carry both.
     /// </summary>
     public string HostTooltip
     {
@@ -149,18 +155,12 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         private set => Set(ref isHostFailed, value);
     }
 
-    public void SetHost(HostStatus status, LocText? detail)
+    public void SetRuntime(bool ready, LocText? detail)
     {
-        IsHostRunning = status == HostStatus.Running;
-        IsHostStarting = status == HostStatus.Starting;
-        IsHostFailed = status == HostStatus.Failed;
-        hostStateKey = status switch
-        {
-            HostStatus.Running => ShellStrings.Keys.StatusHostRunning,
-            HostStatus.Starting => ShellStrings.Keys.StatusHostStarting,
-            HostStatus.Failed => ShellStrings.Keys.StatusHostFailed,
-            _ => ShellStrings.Keys.StatusHostStopped,
-        };
+        IsHostRunning = ready;
+        IsHostStarting = false;
+        IsHostFailed = false;
+        hostStateKey = ready ? ShellStrings.Keys.StatusHostRunning : ShellStrings.Keys.StatusHostStopped;
 
         hostDetail = detail is { IsEmpty: false } text && !string.IsNullOrWhiteSpace(text.Resolve()) ? text : default;
         OnPropertyChanged(nameof(HostText));
@@ -168,7 +168,7 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(HasHostDetail));
         OnPropertyChanged(nameof(HostTooltip));
 
-        if (status != HostStatus.Running)
+        if (!ready)
         {
             pluginCount = null;
             toolCount = null;
@@ -176,19 +176,11 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         }
     }
 
-    public void SetInventory(PluginInventory? inventory)
+    public void SetInventory(ExtensionInventory? inventory)
     {
         pluginCount = inventory?.PluginCount;
         toolCount = inventory?.ToolCount;
         OnPropertyChanged(nameof(PluginsText));
-    }
-
-    public void SetHostProcess(int? processId)
-    {
-        if (processId is { } id && IsHostRunning)
-        {
-            SetDetail(ShellStrings.StatusProcessIdText(TextFormat.Id(id)));
-        }
     }
 
     public void ApplyProvider(ProviderCatalog catalog)
@@ -222,10 +214,12 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(HostText));
         OnPropertyChanged(nameof(HostDetail));
         OnPropertyChanged(nameof(HasHostDetail));
+        OnPropertyChanged(nameof(HostTooltip));
         OnPropertyChanged(nameof(PluginsText));
         OnPropertyChanged(nameof(ProviderText));
         OnPropertyChanged(nameof(McpText));
         OnPropertyChanged(nameof(ApprovalsText));
+        Verification.RefreshText();
     }
 
     /// <summary>
@@ -250,6 +244,7 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
 
         disposed = true;
         prerequisites.Changed -= OnPrerequisitesChanged;
+        Verification.Dispose();
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
     }
 

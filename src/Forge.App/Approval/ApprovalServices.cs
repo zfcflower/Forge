@@ -1,30 +1,25 @@
-using System.Diagnostics;
 using Forge.Abstractions;
+using Forge.App.Agents;
 using Forge.App.Composition;
-using Forge.Approval;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
-using Forge.HostClient;
-using Forge.App.Logging;
+using Forge.Approval;
+using Forge.PluginRuntime;
 using ZLogger;
 
 namespace Forge.App.Approval;
 
-/// <summary>What the extensions settings section needs to know about the host connection.</summary>
-internal interface IExtensionHostState
+/// <summary>What the extensions settings section needs to know about the plugin runtime's availability.</summary>
+internal interface IExtensionRuntimeState
 {
-    bool HasHost { get; }
+    bool HasExtensions { get; }
 
-    /// <summary>Why the host is missing entirely (the executable was not found), or null.</summary>
-    string? HostProblem { get; }
+    /// <summary>Why the plugin runtime is unavailable (the worker executable was not found), or null.</summary>
+    string? ExtensionsProblem { get; }
 
-    HostStatus Status { get; }
-
-    /// <summary>The status bar's sentence for the current status, when the supervisor has one.</summary>
-    string? StatusDetail { get; }
-
-    /// <summary>Raised when the host reported a status change; any thread.</summary>
+    /// <summary>Raised after the extension registry or staged drafts changed; any thread.</summary>
     event Action? Changed;
 }
 
@@ -32,38 +27,40 @@ internal interface IExtensionHostState
 /// The shell's approval wiring: the queue, the per-session handlers (which hold the session's allowed outside
 /// directories), the agent-facing extension authoring service and the extensions settings section. The composition root creates exactly one instance (before the
 /// window, so the queue overlay can resolve it from its own constructor) and tears it down last.
-/// <para>Threading: construction happens on the UI thread; the queue marshals its own work; the host's status events arrive
-/// on whatever thread produced them and only start background work here. A restored pending draft is re-queued when the
-/// host reports <see cref="HostStatus.Running"/>, so approvals submitted before a restart become cards again.</para>
+/// <para>Threading: construction happens on the UI thread; the queue marshals its own work; restored pending drafts are
+/// re-queued once the plugin runtime is available.</para>
 /// </summary>
-internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
+internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeState
 {
-    private readonly ExtensionHostSupervisor? host;
-    private readonly LocText hostProblem;
+    private readonly LocText extensionsProblem;
     private readonly Lock gate = new();
     private bool disposed;
     private int restoring;
 
-    private ApprovalServices(AppPaths paths, ExtensionHostSupervisor? host, LocText hostProblem, INotifications? notifications,
-        AppPreferences? preferences = null, HttpClient? repositoryHttp = null)
+    private ApprovalServices(
+        AppPaths paths,
+        PluginRuntimeService? plugins,
+        PluginToolCatalog? pluginTools,
+        LocText extensionsProblem,
+        INotifications? notifications,
+        AppPreferences? preferences = null,
+        HttpClient? repositoryHttp = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         Queue = new ApprovalQueue();
         Sessions = new ApprovalSessionDirectory();
         Notifications = notifications;
-        this.host = host;
-        this.hostProblem = hostProblem;
+        this.extensionsProblem = extensionsProblem;
 
-        if (host is not null)
+        if (plugins is not null && pluginTools is not null)
         {
             Extensions = new ExtensionAuthoringService(
-                host.Client,
-                host.Client,
-                ToolNamesOf,
+                plugins,
+                pluginTools.RefreshAsync,
                 Queue,
                 Sessions,
-                notifications);
-            host.StatusChanged += OnHostStatusChanged;
+                notifications,
+                RaiseChanged);
         }
 
         QueueViewModel = new ApprovalQueueViewModel(Queue);
@@ -76,7 +73,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
             repositoryHttp,
             Path.Combine(paths.HostDataDirectory, ApprovalStore.FileName));
 
-        if (host is not null && host.Status == HostStatus.Running)
+        if (Extensions is not null)
         {
             RestorePendingOnce();
         }
@@ -98,7 +95,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
 
     public ApprovalSessionDirectory Sessions { get; }
 
-    /// <summary>Null when no extension host was found; the settings section then says so instead of showing an empty list.</summary>
+    /// <summary>Null when the plugin runtime is unavailable; the settings section then says so instead of showing an empty list.</summary>
     public ExtensionAuthoringService? Extensions { get; }
 
     public ApprovalQueueViewModel QueueViewModel { get; }
@@ -112,27 +109,24 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
     /// </summary>
     public Func<string, McpApprovalServer?>? McpToolInfo { get; set; }
 
-    public bool HasHost => host is not null;
+    public bool HasExtensions => Extensions is not null;
 
-    public string? HostProblem => hostProblem.IsEmpty ? null : hostProblem.Resolve();
+    public string? ExtensionsProblem => extensionsProblem.IsEmpty ? null : extensionsProblem.Resolve();
 
-    public HostStatus Status => host?.Status ?? HostStatus.Stopped;
-
-    public string? StatusDetail => host?.StatusDetail?.Resolve();
-
-    /// <summary>Raised on the host's thread when the connection status changed.</summary>
+    /// <summary>Raised after the plugin runtime changed the extension registry; any thread.</summary>
     public event Action? Changed;
 
     public static ApprovalServices Create(
         AppPaths paths,
-        ExtensionHostSupervisor? host,
-        LocText hostProblem,
+        PluginRuntimeService? plugins,
+        PluginToolCatalog? pluginTools,
+        LocText extensionsProblem,
         INotifications? notifications = null,
         AppPreferences? preferences = null,
         HttpClient? repositoryHttp = null) =>
-        new(paths, host, hostProblem, notifications, preferences, repositoryHttp);
+        new(paths, plugins, pluginTools, extensionsProblem, notifications, preferences, repositoryHttp);
 
-    /// <summary>Registers the session title and returns the handler the session's host injects.</summary>
+    /// <summary>Registers the session title and returns the handler the session's agent host injects.</summary>
     public SessionApprovalHandler CreateHandler(
         SessionInfo session, Func<string, bool>? isUnattended = null)
     {
@@ -152,7 +146,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
 
     /// <summary>
     /// Opens the approval card of one staged draft: an already queued card is revealed, otherwise the draft is re-queued as
-    /// a "submitted before the restart" card. False when there is nothing to show (no such draft, or no host).
+    /// a "submitted before the restart" card. False when there is nothing to show (no such draft, or no plugin runtime).
     /// </summary>
     public async Task<bool> OpenPendingCardAsync(string pluginId, CancellationToken ct)
     {
@@ -212,11 +206,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
             Current = null;
         }
 
-        if (host is not null)
-        {
-            host.StatusChanged -= OnHostStatusChanged;
-        }
-
         SettingsSection.Dispose();
         QueueViewModel.Dispose();
 
@@ -230,16 +219,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
         else
         {
             Queue.Dispatcher.Post(() => _ = Queue.WithdrawAllAsync());
-        }
-
-    }
-
-    private void OnHostStatusChanged(HostStatus status, LocText? detail)
-    {
-        RaiseChanged();
-        if (status == HostStatus.Running)
-        {
-            RestorePendingOnce();
         }
     }
 
@@ -274,23 +253,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
         }
     }
 
-    /// <summary>The live tool names of a plugin, so an approval can clear the rules remembered for the code it replaces.</summary>
-    private IReadOnlyList<string> ToolNamesOf(string pluginId)
-    {
-        if (host is null || !host.Client.ToolsByPlugin.TryGetValue(pluginId, out var tools))
-        {
-            return [];
-        }
-
-        var names = new string[tools.Count];
-        for (var index = 0; index < tools.Count; index++)
-        {
-            names[index] = tools[index].Definition.Name;
-        }
-
-        return names;
-    }
-
     private void RaiseChanged()
     {
         var handler = Changed;
@@ -305,7 +267,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionHostState
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            AppLogs.Approval.ZLogWarning($"a host-state subscriber failed: {exception.Message}");
+            AppLogs.Approval.ZLogWarning($"an extension-state subscriber failed: {exception.Message}");
         }
     }
 }

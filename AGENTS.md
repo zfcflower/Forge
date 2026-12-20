@@ -55,11 +55,11 @@ $env:FORGE_RUN=1
 dotnet run --project src/Forge.App
 ```
 
-- `FORGE_RUN=1` 时**全部 `src/*` 项目**的 `bin/` 在 `artifacts/run/<项目名>/`（`src/Directory.Build.props`；`obj/` 仍在 `src/*/obj`，运行中的进程不加载它），所以运行中的 App 与它的 JIT 宿主不会锁住主仓构建产物；不要在 `FORGE_RUN=1` 的 shell 里跑测试，也不要为躲锁另建整仓副本。
+- `FORGE_RUN=1` 时**全部 `src/*` 项目**的 `bin/` 在 `artifacts/run/<项目名>/`（`src/Directory.Build.props`；`obj/` 仍在 `src/*/obj`，运行中的进程不加载它），所以运行中的 App 与它的 CLR worker 不会锁住主仓构建产物；不要在 `FORGE_RUN=1` 的 shell 里跑测试，也不要为躲锁另建整仓副本。
 - 运行测试的 Shell 禁止设置 `FORGE_RUN`。
-- 遇到 `MSB3027`、`MSB3026`，先检查 `Forge.App`、`dotnet` 宿主、`testhost`、`ExtensionHost` 是否占用文件（按命令行匹配，不只按进程名）；确认孤儿进程后再清理，用户正在运行的进程报告阻塞，不擅自结束。
+- 遇到 `MSB3027`、`MSB3026`，先检查 `Forge.App`、`dotnet` 宿主、`testhost`、`Forge.ClrWorker` 是否占用文件（按命令行匹配，不只按进程名）；确认孤儿进程后再清理，用户正在运行的进程报告阻塞，不擅自结束。
 - 不得通过不断切换构建输出目录掩盖文件锁问题。
-- 🧹 收工清理：删除可安全重建的缓存与本次构建产物（`bin/`、`obj/`、`artifacts/run/`），不删用户数据、用途不明的文件与 `publish` 产物；只结束自己拥有且仍在吃 CPU/内存的进程（含孤儿 `testhost`/`ExtensionHost`），用户正在运行的进程按上一条报告阻塞。
+- 🧹 收工清理：删除可安全重建的缓存与本次构建产物（`bin/`、`obj/`、`artifacts/run/`），不删用户数据、用途不明的文件与 `publish` 产物；只结束自己拥有且仍在吃 CPU/内存的进程（含孤儿 `testhost`/`Forge.ClrWorker`），用户正在运行的进程按上一条报告阻塞。
 
 ## 4. 测试策略
 

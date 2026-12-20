@@ -1,30 +1,9 @@
 using Forge.Plugin.Sdk;
-using Forge.ScriptRuntime;
 
 namespace Forge.Scripting;
 
 /// <summary>
-/// One compiled script image and its descriptor, success or failure. The bytes are produced once per cache key; the
-/// image is loaded fresh into its own collectible assembly-load context for every run.
-/// </summary>
-internal sealed class CompiledScript
-{
-    private CompiledScript(ScriptCompilation compilation) => Compilation = compilation;
-
-    public ScriptCompilation Compilation { get; }
-
-    public bool Ok => Compilation.Ok;
-
-    /// <summary>Bounded, already formatted compile/whitelist error; <c>null</c> on success.</summary>
-    public string? Error => Compilation.Error;
-
-    public static CompiledScript Success(ScriptCompilation compilation) => new(compilation);
-
-    public static CompiledScript Failed(ScriptCompilation compilation) => new(compilation);
-}
-
-/// <summary>
-/// Bounded LRU of <see cref="CompiledScript"/> values, including failed compilations so a malformed script does not
+/// Bounded LRU of <see cref="ScriptCompilation"/> values, including failed compilations so a malformed script does not
 /// re-enter Roslyn. Keyed by <see cref="ScriptCodeCompiler.CacheKey"/>, which covers the whole compile surface, not just
 /// the source. The capacity follows the newest request's validated
 /// <see cref="CodeExecutionOptions.CompilationCacheCapacity"/>.
@@ -36,7 +15,7 @@ internal sealed class ScriptCompilationCache
     private readonly Lock gate = new();
     private int capacity;
 
-    public bool TryGet(string key, out CompiledScript value)
+    public bool TryGet(string key, out ScriptCompilation value)
     {
         lock (gate)
         {
@@ -53,7 +32,7 @@ internal sealed class ScriptCompilationCache
         return false;
     }
 
-    public void Set(string key, CompiledScript value, int capacityLimit)
+    public void Set(string key, ScriptCompilation value, int capacityLimit)
     {
         lock (gate)
         {
@@ -81,15 +60,6 @@ internal sealed class ScriptCompilationCache
         }
     }
 
-    public void Clear()
-    {
-        lock (gate)
-        {
-            byKey.Clear();
-            order.Clear();
-        }
-    }
-
     private void Trim()
     {
         while (byKey.Count > capacity)
@@ -100,10 +70,10 @@ internal sealed class ScriptCompilationCache
         }
     }
 
-    private sealed class Entry(string key, CompiledScript script)
+    private sealed class Entry(string key, ScriptCompilation script)
     {
         public string Key { get; } = key;
 
-        public CompiledScript Script { get; set; } = script;
+        public ScriptCompilation Script { get; set; } = script;
     }
 }

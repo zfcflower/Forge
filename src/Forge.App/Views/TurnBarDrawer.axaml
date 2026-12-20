@@ -148,9 +148,9 @@
                 </Border>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Classes="link"
-                          IsVisible="{Binding Selected.Tool.HasArtifact}"
-                          Command="{Binding Selected.Tool.OpenArtifactCommand}"
-                          Content="{Binding Selected.Tool.OpenArtifactLabel}"
+                          IsVisible="{Binding Selected.Tool.HasSavedOutput}"
+                          Command="{Binding Selected.Tool.OpenSavedOutputCommand}"
+                          Content="{Binding Selected.Tool.OpenSavedOutputLabel}"
                           AutomationProperties.AutomationId="turn-bar-open-artifact" />
                   <Button Classes="link"
                           IsVisible="{Binding Selected.Tool.HasTarget}"

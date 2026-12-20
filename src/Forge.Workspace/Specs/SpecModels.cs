@@ -9,6 +9,23 @@ public enum SpecEdgeKind { Parent, DependsOn, References, Implements }
 /// </summary>
 public enum SpecStatus { Draft, Active, Deprecated }
 
+/// <summary>The known Spec type vocabulary shared by tools, verification activation and document matching.</summary>
+public static class SpecTypes
+{
+    public const string GoalAndRequirements = "goal-and-requirements";
+    public const string ArchitectureDesign = "architecture-design";
+    public const string ModuleDesign = "module-design";
+    public const string SubmoduleDesign = "submodule-design";
+    public const string TaskSpec = "task-spec";
+
+    public static bool IsKnown(string? type) => type?.Trim().ToLowerInvariant() is
+        GoalAndRequirements or
+        ArchitectureDesign or
+        ModuleDesign or
+        SubmoduleDesign or
+        TaskSpec;
+}
+
 public static class SpecStatuses
 {
     public static SpecStatus Parse(string? value) => string.IsNullOrWhiteSpace(value)
@@ -58,8 +75,14 @@ public enum SpecIssueCode
     /// <summary>A rule line's identifier is not <c>&lt;spec-id&gt;-&lt;n&gt;</c> with <c>n &gt;= 1</c>.</summary>
     MalformedRuleId,
 
-    /// <summary>Two rule lines of one spec carry the same identifier, so a test comment cannot name one of them.</summary>
+    /// <summary>Two rule lines of one spec carry the same identifier, so a test cannot bind one of them uniquely.</summary>
     DuplicateRuleId,
+
+    /// <summary>A rule line has no verification tag (<c>[invariant]</c>, <c>[formal:*]</c>, <c>[e2e]</c>, <c>[unit]</c>, <c>[manual]</c>).</summary>
+    MissingRuleTag,
+
+    /// <summary>A rule line carries a bracketed tag token outside the canonical verification tag set.</summary>
+    InvalidRuleTag,
 }
 
 public sealed record SpecIssue(SpecIssueCode Code, string Message, string? SpecId, string? Path);

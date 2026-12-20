@@ -51,6 +51,7 @@ public sealed class FindToolOutputTests : IDisposable
             CancellationToken.None);
 
         Assert.False(result.IsError, result.Content);
+        Assert.True(result.SelfBounded);
         Assert.Equal(
             ["f f1.txt", "f f2.txt", "f f3.txt", "f f4.txt", "[--- truncated · showing 4 of 5 entries · narrow path ---]"],
             result.Content.Split('\n'));
@@ -104,20 +105,20 @@ public sealed class FindToolOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task The_character_budget_decides_how_many_entries_are_named()
+    public async Task The_byte_budget_decides_how_many_entries_are_named()
     {
-        // 25 paths of 43 characters each: with a 1,000-character budget and 200 reserved for the last line, 18 lines fit
+        // 25 paths of 43 UTF-8 bytes each: with a 1,000-byte budget and 200 reserved for the last line, 18 lines fit
         // (18 × 44 = 792); the nineteenth would not. A count-based default cannot promise that on every tree.
         for (var index = 1; index <= 25; index++)
         {
             Make(new string('p', 37) + index.ToString("00", System.Globalization.CultureInfo.InvariantCulture) + ".txt");
         }
 
-        var lines = (await FindAsync(("glob", "*.txt"), ("totalChars", 1_000))).Split('\n');
+        var lines = (await FindAsync(("glob", "*.txt"), ("totalBytes", 1_000))).Split('\n');
 
         Assert.Equal(19, lines.Length);
         Assert.Equal(
-            "[--- truncated · showing 18 of 25 entries · totalChars=1000 reached · raise totalChars or narrow glob ---]",
+            "[--- truncated · showing 18 of 25 entries · totalBytes=1000 reached · raise totalBytes or narrow glob ---]",
             lines[^1]);
     }
 
@@ -129,12 +130,15 @@ public sealed class FindToolOutputTests : IDisposable
             Make(new string('q', 30) + index.ToString("000", System.Globalization.CultureInfo.InvariantCulture));
         }
 
-        // No totalChars: the default is the session's inline budget, so 120 × 35 characters still fits and nothing is left out.
+        // No totalBytes: the default is the session's inline budget, so 120 × 35 bytes still fits and nothing is left out.
         var content = await FindAsync(("glob", "q*"));
 
         Assert.DoesNotContain("truncated", content);
         Assert.Equal(120, content.Split('\n').Length);
-        Assert.True(content.Length <= ToolOptions.DefaultReadMaxChars, content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True(
+            OutputText.ByteCount(content) <= ToolOptions.DefaultReadMaxBytes,
+            OutputText.ByteCount(content).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True(OutputText.LineCount(content) <= ToolOptions.DefaultReadMaxLines);
     }
 
     [Fact]
@@ -146,17 +150,93 @@ public sealed class FindToolOutputTests : IDisposable
         }
 
         var result = await new ListTool().InvokeAsync(
-            new ToolCall("call", "ls", """{"totalChars":1000}"""),
+            new ToolCall("call", "ls", """{"totalBytes":1000}"""),
             new ToolContext("session", workspace),
             CancellationToken.None);
 
         Assert.False(result.IsError, result.Content);
         var lines = result.Content.Split('\n');
-        // Each ls line is `f ` + the 43-character path = 45 characters, so 17 fit (17 × 46 = 782) where find fits 18.
+        // Each ls line is `f ` + the 43-byte path = 45 bytes, so 17 fit (17 × 46 = 782) where find fits 18.
         Assert.Equal(18, lines.Length);
         Assert.Equal(
-            "[--- truncated · showing 17 of 25 entries · totalChars=1000 reached · raise totalChars or narrow path ---]",
+            "[--- truncated · showing 17 of 25 entries · totalBytes=1000 reached · raise totalBytes or narrow path ---]",
             lines[^1]);
+    }
+
+    [Fact]
+    public async Task Cjk_paths_are_trimmed_by_utf8_bytes_not_utf16_length()
+    {
+        // Each name is 20 CJK characters (60 UTF-8 bytes, 20 UTF-16 units) plus 6 ASCII bytes: counting UTF-16 units would
+        // let all 20 entries fit in 1,000 bytes, while the real 1,000-byte budget fits 11 find entries (66 + 1 byte each).
+        for (var index = 1; index <= 20; index++)
+        {
+            Make(new string('中', 20) + index.ToString("00", System.Globalization.CultureInfo.InvariantCulture) + ".txt");
+        }
+
+        var found = (await FindAsync(("glob", "*.txt"), ("totalBytes", 1_000))).Split('\n');
+        Assert.Equal(12, found.Length);
+        Assert.Equal(
+            "[--- truncated · showing 11 of 20 entries · totalBytes=1000 reached · raise totalBytes or narrow glob ---]",
+            found[^1]);
+        Assert.True(OutputText.ByteCount(string.Join('\n', found)) <= 1_000);
+
+        var listedResult = await new ListTool().InvokeAsync(
+            new ToolCall("call", "ls", """{"totalBytes":1000}"""),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+        Assert.False(listedResult.IsError, listedResult.Content);
+        var listed = listedResult.Content.Split('\n');
+        Assert.Equal(12, listed.Length);
+        Assert.Equal(
+            "[--- truncated · showing 11 of 20 entries · totalBytes=1000 reached · raise totalBytes or narrow path ---]",
+            listed[^1]);
+        Assert.True(OutputText.ByteCount(listedResult.Content) <= 1_000);
+    }
+
+    [Fact]
+    public async Task Listings_never_exceed_two_thousand_lines()
+    {
+        for (var index = 0; index < 2_005; index++)
+        {
+            Make(index.ToString("0000", System.Globalization.CultureInfo.InvariantCulture) + ".txt");
+        }
+
+        var found = (await FindAsync(("glob", "*.txt"))).Split('\n');
+        Assert.Equal(2_000, found.Length);
+        Assert.Equal(
+            "[--- truncated · showing 1999 of 2005 entries · 2000 lines reached · narrow glob ---]",
+            found[^1]);
+
+        var listed = await new ListTool().InvokeAsync(
+            new ToolCall("call", "ls", """{"path":"."}"""),
+            new ToolContext("session", workspace),
+            CancellationToken.None);
+        Assert.False(listed.IsError, listed.Content);
+        var lines = listed.Content.Split('\n');
+        Assert.Equal(2_000, lines.Length);
+        Assert.Equal(
+            "[--- truncated · showing 1999 of 2005 entries · 2000 lines reached · narrow path ---]",
+            lines[^1]);
+    }
+
+    [Fact]
+    public async Task List_notes_over_the_budget_are_not_marked_self_bounded()
+    {
+        File.WriteAllText(Path.Combine(workspace, ".gitignore"), "*.tmp\n");
+        for (var index = 0; index < 10; index++)
+        {
+            Make($"{index:D2}{new string((char)('a' + index), 150)}.tmp");
+        }
+
+        var result = await new ListTool().InvokeAsync(
+            new ToolCall("call", "ls", """{"path":"."}"""),
+            new ToolContext("session", workspace) { Budget = OutputBudget.Create(400, 100) },
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.False(result.SelfBounded, result.Content);
+        Assert.True(OutputText.ByteCount(result.Content) > 400, $"bytes {OutputText.ByteCount(result.Content)}");
+        Assert.Contains("ignored entries", result.Content, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,72 @@
+using System.Text.Json.Serialization;
+using Forge.Worker.Contracts;
+
+namespace Forge.PluginRuntime;
+
+/// <summary>Pointer to one immutable installed version directory under <c>&lt;plugins&gt;/&lt;id&gt;/versions/</c>.</summary>
+internal sealed record PluginVersionPointer
+{
+    public string Version { get; init; } = string.Empty;
+
+    public string SourceHash { get; init; } = string.Empty;
+
+    public string AssemblySha256 { get; init; } = string.Empty;
+
+    public string DependencyHash { get; init; } = string.Empty;
+
+    public string SdkVersion { get; init; } = string.Empty;
+
+    public string Directory { get; init; } = string.Empty;
+}
+
+/// <summary>Durable state of one installed plugin: the active version and the rollback history.</summary>
+internal sealed record PluginRuntimeState
+{
+    public int SchemaVersion { get; init; } = 1;
+
+    public string PluginId { get; init; } = string.Empty;
+
+    public PluginVersionPointer? Active { get; init; }
+
+    public PluginVersionPointer[] History { get; init; } = [];
+}
+
+/// <summary>Metadata stored beside every staged and installed package; covers everything the approval fingerprint covers.</summary>
+internal sealed record PluginPackageMetadata
+{
+    public int SchemaVersion { get; init; } = 1;
+
+    public string PluginId { get; init; } = string.Empty;
+
+    public string Version { get; init; } = string.Empty;
+
+    public string SourceHash { get; init; } = string.Empty;
+
+    public string AssemblySha256 { get; init; } = string.Empty;
+
+    public string DependencyHash { get; init; } = string.Empty;
+
+    public string SdkVersion { get; init; } = string.Empty;
+
+    public bool IsPrebuilt { get; init; }
+
+    public PluginDependencySpec[] Dependencies { get; init; } = [];
+
+    public WorkerPermissionSpec[] Permissions { get; init; } = [];
+
+    public WorkerDiagnostic[] Diagnostics { get; init; } = [];
+
+    public DateTimeOffset StagedAt { get; init; }
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    PropertyNameCaseInsensitive = true,
+    WriteIndented = true)]
+[JsonSerializable(typeof(PluginRuntimeState))]
+[JsonSerializable(typeof(PluginPackageMetadata))]
+[JsonSerializable(typeof(PluginDependencySpec))]
+[JsonSerializable(typeof(WorkerPermissionSpec))]
+[JsonSerializable(typeof(WorkerDiagnostic))]
+internal sealed partial class PluginRuntimeJsonContext : JsonSerializerContext;

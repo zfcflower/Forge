@@ -15,5 +15,11 @@
     <ProjectReference Include="..\..\src\Forge.Localization.Generator\Forge.Localization.Generator.csproj" />
     <ProjectReference Include="..\..\src\Forge.Scripting\Forge.Scripting.csproj" />
     <ProjectReference Include="..\..\src\Forge.ScriptRuntime\Forge.ScriptRuntime.csproj" />
+    <ProjectReference Include="..\..\src\Forge.RunCodeHost\Forge.RunCodeHost.csproj" />
+    <ProjectReference Include="..\..\src\Forge.PluginRuntime\Forge.PluginRuntime.csproj" />
+    <ProjectReference Include="..\..\src\Forge.TerminalHost\Forge.TerminalHost.csproj" />
+    <ProjectReference Include="..\..\src\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Forge.WorkerHost\Forge.WorkerHost.csproj" />
+    <ProjectReference Include="..\..\src\Forge.ClrWorker\Forge.ClrWorker.csproj" />
   </ItemGroup>
 </Project>

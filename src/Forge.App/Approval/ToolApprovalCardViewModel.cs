@@ -32,6 +32,8 @@ internal sealed record ToolApprovalCardRequest(
 /// </summary>
 internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
 {
+    private const string PluginCommandApprovalPrefix = "plugin-command:";
+
     /// <summary>Arguments longer than this (or taller than <see cref="LongArgumentsLines"/>) start collapsed.</summary>
     private const int LongArgumentsChars = 1_500;
 
@@ -175,8 +177,7 @@ internal sealed class ToolApprovalCardViewModel : ApprovalCardViewModel
     }
 
     /// <summary>True for a plugin command approval (<c>plugin-command:&lt;plugin&gt;:&lt;command&gt;</c>), a bare command confirmation.</summary>
-    public bool IsPluginCommand => request.ToolName.StartsWith(
-        Forge.HostClient.ExtensionHostClient.PluginCommandApprovalPrefix, StringComparison.Ordinal);
+    public bool IsPluginCommand => request.ToolName.StartsWith(PluginCommandApprovalPrefix, StringComparison.Ordinal);
 
     public string Title => Loc.Instance[
         IsDelete ? ExtensionsStrings.Keys.ExtensionsToolDeleteTitle : IsPluginCommand ? ExtensionsStrings.Keys.ExtensionsToolCommandTitle : ExtensionsStrings.Keys.ExtensionsToolTitle];

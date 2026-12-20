@@ -1117,7 +1117,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, read_artifact, session_read, session_search, ask_user, todo, set_title, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While the extension host runs, an agent holding run_code gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search), conversation/harness tools and Forge contracts (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. The experimental full_codemode flag also moves read/write/edit/patch/shell/web_search into scripts and hides find/grep/web_fetch. Each call is approved exactly like a direct one.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo, set_title, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search), conversation/harness tools and Forge contracts (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -1125,11 +1125,11 @@
   <data name="codeMode.settings.concurrencyHint" feature="codeMode" xml:space="preserve">
     <value>How many Tools.CallAsync requests one script keeps in flight at once (1-32). Raising it fans out faster and uses up the provider's quota faster.</value>
   </data>
-  <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
-    <value>Per-call result characters</value>
+  <data name="codeMode.settings.innerResultBytes" feature="codeMode" xml:space="preserve">
+    <value>Per-call result bytes</value>
   </data>
-  <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>How many characters one Tools.CallAsync result inside the script may hold (500-400000); anything beyond is cut off. The field starts at the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice and a script has no artifact to read the rest back from. One number, and the field cannot name a value that would not run.</value>
+  <data name="codeMode.settings.innerResultBytesHint" feature="codeMode" xml:space="preserve">
+    <value>How many UTF-8 bytes one Tools.CallAsync result inside the script may hold (500-400000); anything beyond is cut off. The field starts at the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice. One number, and the field cannot name a value that would not run.</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>Visible tools</value>
@@ -1192,16 +1192,16 @@
     <value>Enter a percentage between 1% and 99% (such as 15%), a non-negative token count, or leave it empty for the default reserve.</value>
   </data>
   <data name="compaction.settings.idleCompaction" feature="compaction" xml:space="preserve">
-    <value>Prepare summaries while idle (experimental)</value>
+    <value>Prepare summaries while idle</value>
   </data>
   <data name="compaction.settings.idleCompactionHint" feature="compaction" xml:space="preserve">
-    <value>Opt-in experimental flag (idle_compaction; off on every build): prepares a summary for an idle large session before its prompt cache expires.</value>
+    <value>When on, prepares a summary for an idle large session before its prompt cache expires.</value>
   </data>
   <data name="compaction.settings.compactionJobs" feature="compaction" xml:space="preserve">
-    <value>Include agents and jobs in checkpoints (experimental)</value>
+    <value>Include agents and jobs in checkpoints</value>
   </data>
   <data name="compaction.settings.compactionJobsHint" feature="compaction" xml:space="preserve">
-    <value>Experimental flag (compaction_jobs; on by default in local/dev builds and off in release builds): lists direct sub-agents and background jobs in the checkpoint.</value>
+    <value>When on, lists direct sub-agents and background jobs in the checkpoint.</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>Could not write settings.json: {0}</value>
@@ -1279,13 +1279,13 @@
     <value>General workspace</value>
   </data>
   <data name="settings.path.hostData" feature="core" xml:space="preserve">
-    <value>Extension host data</value>
+    <value>Worker data</value>
   </data>
   <data name="settings.path.plugins" feature="core" xml:space="preserve">
     <value>Plugins</value>
   </data>
   <data name="settings.path.host" feature="core" xml:space="preserve">
-    <value>Extension host</value>
+    <value>CLR worker</value>
   </data>
   <data name="settings.path.approvals" feature="core" xml:space="preserve">
     <value>Approval database</value>
@@ -1596,8 +1596,14 @@
   <data name="extensions.extension.kindPlugin" feature="extensions" xml:space="preserve">
     <value>C# plugin</value>
   </data>
-  <data name="extensions.extension.kindWorkflow" feature="extensions" xml:space="preserve">
-    <value>Declarative workflow</value>
+  <data name="extensions.extension.tools" feature="extensions" xml:space="preserve">
+    <value>Tools</value>
+  </data>
+  <data name="extensions.extension.commands" feature="extensions" xml:space="preserve">
+    <value>Commands</value>
+  </data>
+  <data name="extensions.extension.assemblyHash" feature="extensions" xml:space="preserve">
+    <value>Assembly hash</value>
   </data>
   <data name="extensions.extension.permissions" feature="extensions" xml:space="preserve">
     <value>Permissions</value>
@@ -1687,10 +1693,10 @@
     <value>Reading extensions…</value>
   </data>
   <data name="extensions.settings.unavailable" feature="extensions" xml:space="preserve">
-    <value>The extension host is unavailable: {0}</value>
+    <value>Extensions are unavailable: {0}</value>
   </data>
   <data name="extensions.settings.noHost" feature="extensions" xml:space="preserve">
-    <value>No extension host was found, so extensions are unavailable.</value>
+    <value>The CLR worker was not found, so extensions are unavailable.</value>
   </data>
   <data name="extensions.settings.noInstalled" feature="extensions" xml:space="preserve">
     <value>No extension is installed yet.</value>
@@ -3636,7 +3642,7 @@ Try again once it is idle.</value>
     <value>Every tool the product registers. A built-in tool can be switched off one by one, and the change applies to every session's main agent and its sub-agents from the next turn; extension tools follow their plugin, MCP tools their server. What a particular session registered is the resource window's reading.</value>
   </data>
   <data name="settings.tools.inventory" feature="instruments" xml:space="preserve">
-    <value>Extension host: {0} plugins · {1} tools · {2} commands</value>
+    <value>Plugin runtime: {0} plugins · {1} tools · {2} commands</value>
   </data>
   <data name="settings.tools.group.files" feature="instruments" xml:space="preserve">
     <value>Built-in · Files &amp; shell</value>
@@ -4612,7 +4618,7 @@ Try again once it is idle.</value>
     <value>Could not read the Git state</value>
   </data>
   <data name="notifications.title.hostUnavailable" feature="notifications" xml:space="preserve">
-    <value>Extension host unavailable</value>
+    <value>CLR worker unavailable</value>
   </data>
   <data name="notifications.title.pluginProblem" feature="notifications" xml:space="preserve">
     <value>A plugin problem</value>
@@ -4652,9 +4658,6 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · exit code {1}</value>
-  </data>
-  <data name="notifications.body.pluginWorkflowTerminated" feature="notifications" xml:space="preserve">
-    <value>“{0}” was revoked or disabled; {1} in-flight workflow run(s) were terminated.</value>
   </data>
   <data name="notifications.body.pluginWorkerDisabled" feature="notifications" xml:space="preserve">
     <value>“{0}” failed {1} times in a row and stays stopped until the plugins are refreshed.</value>
@@ -7611,19 +7614,19 @@ Try again once it is idle.</value>
     <value>Close other tabs</value>
   </data>
   <data name="status.host.starting" feature="shell" xml:space="preserve">
-    <value>Extension host: starting</value>
+    <value>CLR worker: starting</value>
   </data>
   <data name="status.host.running" feature="shell" xml:space="preserve">
-    <value>Extension host: running</value>
+    <value>CLR worker: running</value>
   </data>
   <data name="status.host.stopped" feature="shell" xml:space="preserve">
-    <value>Extension host: stopped</value>
+    <value>CLR worker: stopped</value>
   </data>
   <data name="status.host.failed" feature="shell" xml:space="preserve">
-    <value>Extension host: failed</value>
+    <value>CLR worker: failed</value>
   </data>
   <data name="status.host.name" feature="shell" xml:space="preserve">
-    <value>Extension host</value>
+    <value>CLR worker</value>
   </data>
   <data name="status.plugins.unknown" feature="shell" xml:space="preserve">
     <value>Plugins: unknown</value>
@@ -7683,13 +7686,10 @@ Try again once it is idle.</value>
     <value>Editor service unavailable: {0}</value>
   </data>
   <data name="diag.hostStartFailed" feature="shell" xml:space="preserve">
-    <value>The extension host could not start: {0}</value>
+    <value>The CLR worker could not start: {0}</value>
   </data>
-  <data name="diag.jitHostMissing" feature="shell" xml:space="preserve">
-    <value>{0}.dll was not found. Build the JIT part first (dotnet build Forge.slnx), or point {1} at the directory that holds it.</value>
-  </data>
-  <data name="diag.jitComponentMissing" feature="shell" xml:space="preserve">
-    <value>{0}.dll was not found; build the JIT part first, or set {1}.</value>
+  <data name="diag.workerMissing" feature="shell" xml:space="preserve">
+    <value>The CLR worker executable was not found: build Forge.ClrWorker or set FORGE_CLR_WORKER_PATH.</value>
   </data>
   <data name="diag.gitInitFailed" feature="shell" xml:space="preserve">
     <value>git init failed in the general workspace: {0}</value>
@@ -7760,7 +7760,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>The terminal stopped: {0}</value>
   </data>
   <data name="terminal.failure.host" feature="terminal" xml:space="preserve">
-    <value>The extension host is not running, so a terminal cannot start.</value>
+    <value>The terminal host is not available, so a terminal cannot start.</value>
   </data>
   <data name="terminal.failure.noSession" feature="terminal" xml:space="preserve">
     <value>No session is open, so a terminal cannot be created.</value>
@@ -7944,16 +7944,10 @@ This folder is not a git repository. Run git init here?</value>
     <value>Build output skipped by directory name, comma separated. It applies below the path a search was given: searching obj itself still searches it. Defaults to bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea.</value>
   </data>
   <data name="tools.limits.spill" feature="toolsLimits" xml:space="preserve">
-    <value>Inline output limit (read / spill)</value>
+    <value>Inline output limit (UTF-8 bytes / spill)</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>A tool result past this size is stored as an artifact: the context keeps a head+tail preview and the id, and the model reads the rest with read_artifact. It is also the cap on one read answer and the character budget that decides how many entries find and ls name: read, grep, find and ls each keep their answer inside this number, so shell, web and MCP results are the ones that spill. Default 32000. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.CallAsync result is never cut below this number.</value>
-  </data>
-  <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
-    <value>Artifact preview (characters)</value>
-  </data>
-  <data name="tools.limits.previewHint" feature="toolsLimits" xml:space="preserve">
-    <value>Characters of a spilled result that stay inline (half from the head, half from the tail), capped at half the threshold. Default 2000. Too small and the model re-reads it, too large and nothing was saved.</value>
+    <value>A tool result past this UTF-8 byte size or 2,000 lines has its full text saved to a retained file for seven days: the context keeps a head and tail view with the saved path in the cut note, and the model reads the rest from that file. The same caps apply to every tool result, including errors, and to read, grep, find and ls answers. Default 51200 bytes (50 KiB) and 2000 lines. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.CallAsync result is never cut below this byte limit.</value>
   </data>
   <data name="transcript.follow" feature="transcriptScroll" xml:space="preserve">
     <value>Follow replies</value>
@@ -8128,7 +8122,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Install and restart</value>
   </data>
   <data name="updates.install.confirmMessage" feature="updates" xml:space="preserve">
-    <value>Forge closes, replaces its install directory with the downloaded and verified {0}, and starts again. The extension host and other child processes close with it. Continue?</value>
+    <value>Forge closes, replaces its install directory with the downloaded and verified {0}, and starts again. Worker processes and other child processes close with it. Continue?</value>
   </data>
   <data name="updates.install.confirmAction" feature="updates" xml:space="preserve">
     <value>Install and restart</value>
@@ -8287,7 +8281,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Tool output</value>
   </data>
   <data name="usage.summary.toolOutput.value" feature="usage" xml:space="preserve">
-    <value>{0} spilled · {1} chars · {2} read back</value>
+    <value>{0} spilled · {1} bytes</value>
   </data>
   <data name="usage.summary.cacheWrite.split" feature="usage" xml:space="preserve">
     <value>{0} (5m {1} · 1h {2})</value>
@@ -8452,12 +8446,6 @@ This folder is not a git repository. Run git init here?</value>
   <data name="environment.level.optional" feature="environment" xml:space="preserve">
     <value>Optional</value>
   </data>
-  <data name="environment.item.jit" feature="environment" xml:space="preserve">
-    <value>Extension runtime components</value>
-  </data>
-  <data name="environment.item.runtime" feature="environment" xml:space="preserve">
-    <value>.NET runtime</value>
-  </data>
   <data name="environment.item.git" feature="environment" xml:space="preserve">
     <value>Git</value>
   </data>
@@ -8469,12 +8457,6 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="environment.item.fonts" feature="environment" xml:space="preserve">
     <value>CJK fonts</value>
-  </data>
-  <data name="environment.impact.jit" feature="environment" xml:space="preserve">
-    <value>Without them the terminal, plugins, run_code and workflows are unavailable. The whole install folder has to be kept together; only a complete package restores it.</value>
-  </data>
-  <data name="environment.impact.runtime" feature="environment" xml:space="preserve">
-    <value>Without it the terminal, plugins, run_code and workflows are unavailable. Sessions, file tools and the editor keep working.</value>
   </data>
   <data name="environment.impact.git" feature="environment" xml:space="preserve">
     <value>Without it projects cannot be added, sessions created, changes reviewed or commits made. Plain conversations keep working.</value>
@@ -8787,5 +8769,93 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="session.stop.unconfirmedBody" feature="session" xml:space="preserve">
     <value>The turn is still running because it did not confirm the stop.</value>
+  </data>
+  <data name="verification.section" feature="verification" xml:space="preserve">
+    <value>Verification</value>
+  </data>
+  <data name="verification.intro" feature="verification" xml:space="preserve">
+    <value>Choose how work in this workspace is verified. The policy is stored globally in settings.json and can be overridden for the current workspace in .forge/verification.json.</value>
+  </data>
+  <data name="verification.phaseNotice" feature="verification" xml:space="preserve">
+    <value>This page persists and hot-refreshes the policy now; tool interception and verification gates are not wired into execution yet.</value>
+  </data>
+  <data name="verification.scope" feature="verification" xml:space="preserve">
+    <value>Scope</value>
+  </data>
+  <data name="verification.scope.global" feature="verification" xml:space="preserve">
+    <value>Global default</value>
+  </data>
+  <data name="verification.scope.workspace" feature="verification" xml:space="preserve">
+    <value>Current workspace</value>
+  </data>
+  <data name="verification.scope.workspacePath" feature="verification" xml:space="preserve">
+    <value>Workspace: {0}</value>
+  </data>
+  <data name="verification.scope.inherited" feature="verification" xml:space="preserve">
+    <value>Following the global policy. Changing a value creates .forge/verification.json for this workspace.</value>
+  </data>
+  <data name="verification.scope.clear" feature="verification" xml:space="preserve">
+    <value>Clear workspace override</value>
+  </data>
+  <data name="verification.mode" feature="verification" xml:space="preserve">
+    <value>Verification mode</value>
+  </data>
+  <data name="verification.mode.hybrid" feature="verification" xml:space="preserve">
+    <value>Hybrid (default)</value>
+  </data>
+  <data name="verification.mode.hybridHint" feature="verification" xml:space="preserve">
+    <value>No Mock frameworks and no internal-visibility leaks in the new verification layers. High-risk invariants use formal verification, real boundaries use E2E, and zero-Mock pure golden samples may stay in the unit layer.</value>
+  </data>
+  <data name="verification.mode.formalE2e" feature="verification" xml:space="preserve">
+    <value>Formal + E2E</value>
+  </data>
+  <data name="verification.mode.formalE2eHint" feature="verification" xml:space="preserve">
+    <value>No new or modified unit tests and no Mock dependencies. Logic moves to formal verification and boundaries to real E2E; legacy unit tests stay frozen and are exempt from the automated gate.</value>
+  </data>
+  <data name="verification.guardrails" feature="verification" xml:space="preserve">
+    <value>Advanced guardrails</value>
+  </data>
+  <data name="verification.freezeSpecs" feature="verification" xml:space="preserve">
+    <value>Freeze specs and invariants</value>
+  </data>
+  <data name="verification.freezeSpecsHint" feature="verification" xml:space="preserve">
+    <value>During implementation and repair, Spec files and shared invariant modules are read-only; changing them requires an explicit contract-change approval.</value>
+  </data>
+  <data name="verification.traceability" feature="verification" xml:space="preserve">
+    <value>Require full rule traceability</value>
+  </data>
+  <data name="verification.traceabilityHint" feature="verification" xml:space="preserve">
+    <value>Every non-manual numbered rule must remain bound to an executable check in its allowed verification layer; a missing rule blocks completion.</value>
+  </data>
+  <data name="verification.vacuous" feature="verification" xml:space="preserve">
+    <value>Reject vacuous verification</value>
+  </data>
+  <data name="verification.vacuousHint" feature="verification" xml:space="preserve">
+    <value>Formal runs must not pass through untaken categories (CsCheck classification hits are checked) and Coyote runs in strict exploration mode.</value>
+  </data>
+  <data name="verification.legacyExemption" feature="verification" xml:space="preserve">
+    <value>Exempt legacy unit tests</value>
+  </data>
+  <data name="verification.legacyExemptionHint" feature="verification" xml:space="preserve">
+    <value>In Formal+E2E mode, existing unit test projects stay frozen and do not count toward rule coverage; new or touched rules never use the unit layer.</value>
+  </data>
+  <data name="verification.problem" feature="verification" xml:space="preserve">
+    <value>Verification settings problem: {0}</value>
+  </data>
+  <data name="verification.badge.hybrid" feature="verification" xml:space="preserve">
+    <value>Verify: Hybrid</value>
+  </data>
+  <data name="verification.badge.formalE2e" feature="verification" xml:space="preserve">
+    <value>Verify: Formal+E2E</value>
+  </data>
+  <data name="verification.badge.sourceGlobal" feature="verification" xml:space="preserve">
+    <value>global default</value>
+  </data>
+  <data name="verification.badge.sourceWorkspace" feature="verification" xml:space="preserve">
+    <value>workspace override</value>
+  </data>
+  <data name="verification.badge.tooltip" feature="verification" xml:space="preserve">
+    <value>Verification mode: {0}
+Workspace: {1}</value>
   </data>
 </root>

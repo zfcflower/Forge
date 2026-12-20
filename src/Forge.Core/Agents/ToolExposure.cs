@@ -5,9 +5,9 @@ namespace Forge.Core.Agents;
 
 /// <summary>
 /// OpenCode's tool exposure policy, in one place: permission action mapping, the direct-only (<c>codemode: false</c>)
-/// set, model/feature hiding (<c>modelTools</c>: GPT edits with patch, full Code Mode hides glob/grep/webfetch) and the
-/// session-layer permission rules layered after an agent's own rules (harness pointers and root conversation tools stay
-/// reachable whatever a policy says; subagent tools disappear at the depth limit; root-only tools disappear for children).
+/// set, model hiding (<c>modelTools</c>: GPT edits with patch) and the session-layer permission rules layered after an
+/// agent's own rules (harness pointers and root conversation tools stay reachable whatever a policy says; subagent tools
+/// disappear at the depth limit; root-only tools disappear for children).
 /// </summary>
 public static class ToolExposure
 {
@@ -16,35 +16,22 @@ public static class ToolExposure
         StringComparer.Ordinal,
         [
             // The harness loop writes calls to these pointers and handles directly; they must never be hidden behind a script.
-            "run_code", "read_artifact", "session_read", "session_search", "wait", "cancel", "set_title",
+            "run_code", "session_read", "session_search", "wait", "cancel", "set_title",
             // Root/user conversation and delegation tools (OpenCode: codemode: false).
             "todo", "ask_user", "skill", "spawn_agent", "subagent", "message_session",
             // Forge-specific direct contracts.
             "extension", "git_diff", "git_commit", "mcp_tool_search",
-            // The direct tools of a normal (non-full) Code Mode request, matching OpenCode's built-ins.
+            // Verification contract tools are direct-only and mode-independent.
+            VerificationToolNames.VerifySpecs, VerificationToolNames.RequestContractChange,
+            // The direct tools of a Code Mode request, matching OpenCode's built-ins.
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
         ]);
 
-    /// <summary>Tools OpenCode moves into Code Mode when the experimental full_codemode flag is on.</summary>
-    private static readonly FrozenSet<string> FullCodeModeCodemode = FrozenSet.Create(
-        StringComparer.Ordinal,
-        ["read", "write", "edit", "patch", "shell", "web_search"]);
-
-    /// <summary>Tools <c>modelTools</c> hides when full Code Mode is on (they only add noise beside shell/fetch).</summary>
-    private static readonly FrozenSet<string> FullCodeModeHidden = FrozenSet.Create(
-        StringComparer.Ordinal,
-        ["find", "grep", "web_fetch"]);
-
     /// <summary>Whether <paramref name="toolName"/> defaults into the script catalog once <c>run_code</c> is held.</summary>
-    public static bool IsScriptable(string toolName, bool fullCodeMode)
+    public static bool IsScriptable(string toolName)
     {
         if (DirectOnly.Contains(toolName))
         {
-            if (fullCodeMode && FullCodeModeCodemode.Contains(toolName))
-            {
-                return true;
-            }
-
             return false;
         }
 
@@ -52,14 +39,9 @@ public static class ToolExposure
         return true;
     }
 
-    /// <summary>Whether <paramref name="toolName"/> is hidden outright by model/feature policy for this request.</summary>
-    public static bool IsModelHidden(string toolName, ModelSettings? model, bool fullCodeMode)
+    /// <summary>Whether <paramref name="toolName"/> is hidden outright by model policy for this request.</summary>
+    public static bool IsModelHidden(string toolName, ModelSettings? model)
     {
-        if (fullCodeMode && FullCodeModeHidden.Contains(toolName))
-        {
-            return true;
-        }
-
         if (model is null)
         {
             return false;

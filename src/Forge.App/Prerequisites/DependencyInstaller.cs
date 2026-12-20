@@ -3,17 +3,16 @@ using Forge.App.Services;
 
 namespace Forge.App.Prerequisites;
 
-/// <summary>The two things the app can install for itself.</summary>
+/// <summary>The dependency the app can install for itself.</summary>
 internal enum DependencyKind
 {
-    DotNetRuntime,
     Git,
 }
 
 /// <summary>One dependency tree already under the data root, as the cleanup list shows it.</summary>
 internal sealed record InstalledDependency(DependencyKind Kind, string Version, string Directory, long Bytes, DateTimeOffset InstalledAt)
 {
-    public string Label => Kind == DependencyKind.DotNetRuntime ? "dotnet" : "git";
+    public string Label => "git";
 }
 
 /// <summary>
@@ -21,9 +20,8 @@ internal sealed record InstalledDependency(DependencyKind Kind, string Version, 
 /// visible. Everything happens inside the data root, so replacing the install directory on update never touches it, and no
 /// system directory, PATH entry or administrator right is involved.
 /// <para>Extraction is guarded twice: every entry goes through <see cref="UpdatePackages.Extract(string, string)"/> (no
-/// absolute paths, no <c>..</c>, no links or devices, size bounds) and the tree is verified after extraction (the muxer and
-/// shared framework for a runtime, <c>cmd/git</c> for git) before one rename makes it visible. A failed download or
-/// extraction leaves no half-installed tree.</para>
+/// absolute paths, no <c>..</c>, no links or devices, size bounds) and the tree is verified after extraction (git and GCM)
+/// before one rename makes it visible. A failed download or extraction leaves no half-installed tree.</para>
 /// </summary>
 internal sealed class DependencyInstaller : IDisposable
 {
@@ -62,17 +60,13 @@ internal sealed class DependencyInstaller : IDisposable
         }
     }
 
-    /// <summary>The RID used to pick payloads and to check the runtime tree; the app's own RID is the right one.</summary>
+    /// <summary>The RID used to pick payloads; the app's own RID is the right one.</summary>
     public static string Rid => RuntimeInformation.RuntimeIdentifier;
-
-    public string DotNetDirectory => Path.Combine(dataRoot, "deps", "dotnet");
 
     public string GitDirectory => Path.Combine(dataRoot, "deps", "git");
 
     /// <summary>Downloads, half-extracted trees and removed trees awaiting deletion; never resolved from.</summary>
     private string StagingDirectory => Path.Combine(dataRoot, "deps", ".staging");
-
-    private string HomeOf(DependencyKind kind) => kind == DependencyKind.DotNetRuntime ? DotNetDirectory : GitDirectory;
 
     /// <summary>Installs the payload and returns the directory the prerequisite resolves from.</summary>
     public async Task<string> InstallAsync(
@@ -96,7 +90,7 @@ internal sealed class DependencyInstaller : IDisposable
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var home = HomeOf(kind);
+                var home = GitDirectory;
                 var target = Path.Combine(home, SafeVersion(entry.Version));
                 if (IsUsable(kind, target))
                 {
@@ -114,14 +108,14 @@ internal sealed class DependencyInstaller : IDisposable
                     _ = await PayloadFetcher.FetchAsync(http, entry, archive, progress, ct).ConfigureAwait(false);
 
                     // The update package's extractor: no absolute paths, no `..`, no links or devices, size/count/ratio bounds,
-                    // Unix modes kept (a muxer without its execute bit is not a runtime).
+                    // Unix modes kept (an executable without its execute bit cannot run).
                     var tree = Path.Combine(staging, "tree");
                     UpdatePackages.Extract(archive, tree);
                     foreach (var extra in entry.Extra)
                     {
                         var extraArchive = Path.Combine(staging, "extra" + ArchiveSuffix(extra.Url));
                         _ = await PayloadFetcher.FetchAsync(http, extra, extraArchive, progress: null, ct).ConfigureAwait(false);
-                        UpdatePackages.Extract(extraArchive, ExtraDirectory(kind, tree));
+                        UpdatePackages.Extract(extraArchive, GitExecDirectory(tree));
                     }
 
                     if (!IsUsable(kind, tree))
@@ -161,15 +155,10 @@ internal sealed class DependencyInstaller : IDisposable
     /// </summary>
     public static string GitExecDirectory(string tree) => Path.Combine(tree, "mingw64", "libexec", "git-core");
 
-    /// <summary>Where an extra payload lands: git's extras (Git Credential Manager) go into its exec path.</summary>
-    private static string ExtraDirectory(DependencyKind kind, string tree) =>
-        kind == DependencyKind.Git ? GitExecDirectory(tree) : tree;
-
     /// <summary>What is installed, one entry per version directory — the cleanup list.</summary>
     public IReadOnlyList<InstalledDependency> List()
     {
         var installed = new List<InstalledDependency>(4);
-        Collect(DependencyKind.DotNetRuntime, DotNetDirectory, installed);
         Collect(DependencyKind.Git, GitDirectory, installed);
         return installed;
     }
@@ -177,12 +166,12 @@ internal sealed class DependencyInstaller : IDisposable
     /// <summary>
     /// Removes one tree and returns the bytes freed. The tree is first renamed out of <c>deps/&lt;kind&gt;</c> — one atomic step
     /// that Windows refuses while any file inside is in use — so a tree is either still whole where the probe looks, or gone
-    /// from it; a recursive delete in place would leave a half-deleted runtime that still looks installed. Throws
+    /// from it; a recursive delete in place would leave a half-deleted tree that still looks installed. Throws
     /// <see cref="IOException"/>/<see cref="UnauthorizedAccessException"/> when the rename is refused.
     /// </summary>
     public long Remove(DependencyKind kind, string version)
     {
-        var directory = Path.Combine(HomeOf(kind), SafeVersion(version));
+        var directory = Path.Combine(GitDirectory, SafeVersion(version));
         if (!Directory.Exists(directory))
         {
             return 0;
@@ -202,20 +191,15 @@ internal sealed class DependencyInstaller : IDisposable
     /// <summary>True when the tree already holds what the prerequisite needs.</summary>
     public static bool IsUsable(DependencyKind kind, string directory)
     {
+        if (kind != DependencyKind.Git)
+        {
+            return false;
+        }
+
         try
         {
-            if (kind == DependencyKind.Git)
-            {
-                return File.Exists(Path.Combine(directory, "cmd", OperatingSystem.IsWindows() ? "git.exe" : "git")) ||
-                    File.Exists(Path.Combine(directory, OperatingSystem.IsWindows() ? "git.exe" : "git"));
-            }
-
-            var muxer = Path.Combine(directory, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-            var shared = Path.Combine(directory, "shared", "Microsoft.NETCore.App");
-            return File.Exists(muxer) &&
-                Directory.Exists(Path.Combine(directory, "host", "fxr")) &&
-                Directory.Exists(shared) &&
-                Directory.EnumerateDirectories(shared).Any();
+            return File.Exists(Path.Combine(directory, "cmd", OperatingSystem.IsWindows() ? "git.exe" : "git")) ||
+                File.Exists(Path.Combine(directory, OperatingSystem.IsWindows() ? "git.exe" : "git"));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

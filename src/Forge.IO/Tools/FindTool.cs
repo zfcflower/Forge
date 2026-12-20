@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
 
@@ -10,14 +11,14 @@ namespace Forge.IO.Tools;
 /// arguments of <c>copy</c>/<c>move</c>/<c>delete</c> compile). Ignore rules apply through <see cref="SearchFilter.ForSearch"/> below
 /// the path the caller named, while explicitly targeting an ignored or blanket-ignored directory searches inside it (still
 /// pruning deeper ignored subdirectories and nested ignore rules); <c>includeIgnored</c> drops the rules for the call.
-/// Directories are printed with a trailing <c>/</c>. The listing stops at its character budget and says how many entries it left out.
+/// Directories are printed with a trailing <c>/</c>. The listing stops at its UTF-8 byte budget and line ceiling and says how many entries it left out.
 /// </summary>
 public sealed class FindTool : ToolBase
 {
     private const string DefaultPattern = "*";
 
     private const string Schema =
-        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth; default `*`)."},"path":{"type":"string","description":"Directory to search (default: workspace root)."},"depth":{"type":"integer","description":"Max levels to descend (default 16, max 64).","minimum":1},"totalChars":{"type":"integer","description":"Char budget (default/max: session inline budget)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build-output entries (default false; `.git`/symlinks stay skipped)."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth; default `*`)."},"path":{"type":"string","description":"Directory to search (default: workspace root)."},"depth":{"type":"integer","description":"Max levels to descend (default 16, max 64).","minimum":1},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline budget; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build-output entries (default false; `.git`/symlinks stay skipped)."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -36,7 +37,7 @@ public sealed class FindTool : ToolBase
             "find",
             "Find files and directories by path glob below a directory in walk order, one path per line (dirs end with `/`; use `grep` for content). "
             + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped). "
-            + "Returns workspace-relative paths (absolute outside workspace) up to `totalChars`, reporting omitted count.",
+            + "Returns workspace-relative paths (absolute outside workspace) up to `totalBytes` and 2000 lines, reporting omitted count.",
             Schema,
             ToolSideEffect.ReadOnly)
     {
@@ -65,14 +66,20 @@ public sealed class FindTool : ToolBase
                 1,
                 int.MaxValue),
             ToolOptions.MaxWalkDepth);
-        // The collection guard is a memory bound, not an argument: how many entries are shown is decided by the character
-        // budget below, because one entry can be three times as long as another (same rule as `grep`'s totalChars).
+        // The collection guard is a memory bound, not an argument: how many entries are shown is decided by the UTF-8 byte
+        // budget below and the 2,000-line ceiling, because one entry can be three times as long as another (same rule as
+        // `grep`'s totalBytes).
         var maximum = Math.Clamp(bounds.FindMaxResults, 1, ToolOptions.MaxFindMaxResults);
-        var inlineBudget = Math.Clamp(bounds.ReadMaxChars, ToolOptions.MinAnswerChars, ToolOptions.MaxReadMaxChars);
-        var totalChars = ToolNumber.Bounded(
-            "totalChars",
-            ToolJson.OptionalInt(arguments, "totalChars", inlineBudget, int.MinValue, int.MaxValue),
-            ToolOptions.MinAnswerChars,
+        var active = context.Budget is { Spills: true } loopBudget ? loopBudget : (OutputBudget?)null;
+        var inlineBudget = active is { } budget
+            ? Math.Max(1, budget.InlineBytes)
+            : Math.Clamp(bounds.ReadMaxBytes, ToolOptions.MinAnswerBytes, ToolOptions.MaxReadMaxBytes);
+        var maxLines = Math.Max(1, active?.MaxLines ?? OutputBudget.DefaultMaxLines);
+        var floor = Math.Min(ToolOptions.MinAnswerBytes, inlineBudget);
+        var totalBytes = ToolNumber.Bounded(
+            "totalBytes",
+            ToolJson.OptionalInt(arguments, "totalBytes", inlineBudget, int.MinValue, int.MaxValue),
+            floor,
             inlineBudget);
 
         var includeIgnored = ToolJson.OptionalBool(arguments, "includeIgnored", false);
@@ -122,38 +129,41 @@ public sealed class FindTool : ToolBase
         }
 
         // The budget decides how many of the collected entries are shown; the rest are counted, never silently dropped. The
-        // facts that follow them are counted into it first, so the answer stays inside the budget it promised at the smallest
-        // allowed value (the loop then never has to spill a path list).
+        // facts that follow them are counted into it first, so the answer stays inside the byte and line limits it promised
+        // at the smallest allowed value (the loop then never has to spill a path list).
         var depthFact = depth.Note is { } depthNote ? HarnessMarkers.Fact(depthNote) : null;
-        var raisedFact = totalChars.Note is { } totalCharsNote ? HarnessMarkers.Fact(totalCharsNote) : null;
+        var raisedFact = totalBytes.Note is { } totalBytesNote ? HarnessMarkers.Fact(totalBytesNote) : null;
         var collected = lines.Count;
+        var reservedLines = (depthFact is null ? 0 : 1) + (raisedFact is null ? 0 : 1) + 1;
+        var contentLineLimit = Math.Max(0, maxLines - reservedLines);
         var fit = BoundedOutput.Fit(
             lines,
-            totalChars.Value,
-            TruncationReserve + FactLength(depthFact) + FactLength(raisedFact));
-        // A single path longer than the whole budget must still be named: an empty answer with a "showing 0" note tells the
-        // caller nothing, and one oversized line is exactly what the loop's spill handles.
-        fit = collected > 0 ? Math.Max(1, fit) : fit;
+            totalBytes.Value,
+            maxLines,
+            TruncationReserve + FactLength(depthFact) + FactLength(raisedFact),
+            reservedLines);
         var overBudget = collected - fit;
-        if (overBudget > 0)
+        var leaveWhole = overBudget > 0 && fit == 0;
+        if (overBudget > 0 && !leaveWhole)
         {
             lines.RemoveRange(fit, overBudget);
-        }
-
-        if (overBudget > 0)
-        {
-            var raise = totalChars.Value < inlineBudget ? "raise totalChars or narrow glob" : "narrow glob";
+            var lineLimited = fit >= contentLineLimit;
+            var raise = lineLimited
+                ? "narrow glob"
+                : totalBytes.Value < inlineBudget ? "raise totalBytes or narrow glob" : "narrow glob";
             lines.Add(HarnessMarkers.FactJoin(
                 "truncated",
                 $"showing {fit} of {collected + omitted} entries",
-                $"totalChars={totalChars.Value} reached",
+                lineLimited
+                    ? maxLines.ToString(CultureInfo.InvariantCulture) + " lines reached"
+                    : $"totalBytes={totalBytes.Value} reached",
                 raise));
         }
         else if (omitted > 0)
         {
-            // Past the guard entries are only counted, so the answer can say how many there are. Raising `totalChars` would not
+            // Past the guard entries are only counted, so the answer can say how many there are. Raising `totalBytes` would not
             // show them - this bound is memory, not budget - so the sentence points at narrowing alone.
-            lines.Add(FileOps.TruncatedEntries(maximum, omitted, "narrow glob"));
+            lines.Add(FileOps.TruncatedEntries(leaveWhole ? collected : fit, omitted, "narrow glob"));
         }
 
         if (lines.Count == 0)
@@ -166,7 +176,7 @@ public sealed class FindTool : ToolBase
         }
 
         // The answer is built to fit the inline budget, so the loop does not have to spill it: what did not fit is stated in
-        // its own last line instead of moving to an artifact nobody would read back for a path list.
+        // its own last line instead of moving to a file nobody would read back for a path list.
         if (depthFact is not null)
         {
             lines.Add(depthFact);
@@ -177,7 +187,11 @@ public sealed class FindTool : ToolBase
             lines.Add(raisedFact);
         }
 
-        return new ValueTask<ToolResult>(new ToolResult(string.Join('\n', lines)));
+        var text = string.Join('\n', lines);
+        return new ValueTask<ToolResult>(new ToolResult(text)
+        {
+            SelfBounded = !leaveWhole && !OutputText.Exceeds(text, totalBytes.Value, maxLines),
+        });
     }
 
     private static Func<ToolOptions> Fixed(ToolOptions options) => () => options;
@@ -185,6 +199,6 @@ public sealed class FindTool : ToolBase
     /// <summary>Room kept for the truncation line itself, which is written after the entries are trimmed.</summary>
     private const int TruncationReserve = 200;
 
-    /// <summary>What a trailing fact costs inside the budget: its own characters plus the newline in front of it.</summary>
-    private static int FactLength(string? fact) => fact is null ? 0 : fact.Length + 1;
+    /// <summary>What a trailing fact costs inside the UTF-8 byte budget: its own bytes plus the newline in front of it.</summary>
+    private static int FactLength(string? fact) => fact is null ? 0 : OutputText.ByteCount(fact) + 1;
 }

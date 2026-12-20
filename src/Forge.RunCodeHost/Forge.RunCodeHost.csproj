@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Forge.App.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Forge.WorkerHost\Forge.WorkerHost.csproj" />
+    <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
+    <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Script.Contracts\Forge.Script.Contracts.csproj" />
+  </ItemGroup>
+</Project>

@@ -11,13 +11,15 @@ using Forge.Core.Providers;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
 using Forge.Acp;
-using Forge.HostClient;
 using Forge.IO;
 using Forge.Mcp;
+using Forge.RunCodeHost;
 using Forge.Workspace;
 using Forge.App.Logging;
 using Forge.App.Localization;
 using Forge.App.Providers;
+using Forge.App.Verification;
+using Forge.Verification;
 using ZLogger;
 
 namespace Forge.App.Agents;
@@ -25,7 +27,7 @@ namespace Forge.App.Agents;
 /// <summary>Everything a session runtime needs from the composition root, shared by every session.</summary>
 internal sealed record AgentRuntimeServices(
     Func<ModelSettings, IChatProvider> ProviderFactory,
-    ExtensionHostClient? HostClient,
+    RunCodeService? RunCode,
     ISessionStore Store,
     ISessionCatalog Catalog,
     ITodoStore Todos,
@@ -45,6 +47,9 @@ internal sealed record AgentRuntimeServices(
     /// denial, exactly as before the queue existed.
     /// </summary>
     public ApprovalServices? Approvals { get; set; }
+
+    /// <summary>The plugin tool surface: its snapshot provides the runnable declarative plugin tools and changes after every plugin mutation.</summary>
+    public PluginToolCatalog? PluginTools { get; set; }
 
     /// <summary>
     /// The prompt template store. A session resolves a snapshot from it (for its worktree) when its agent host is built:
@@ -206,17 +211,18 @@ internal sealed record AgentRuntimeServices(
     public IStepReviewStore? StepReviewStore { get; set; }
 
     /// <summary>
-    /// Where oversized tool output is stored (handed to <c>AgentHostOptions.Artifacts</c>, which also adds the tool that
-    /// reads it back). Null when the runtime was assembled without the composition root: output then stays inline.
+    /// Where an oversized tool result's full text is saved (handed to <c>AgentHostOptions.ToolOutputs</c>). Null when the
+    /// runtime was assembled without the composition root: the text is still bounded and the save failure named in the cut
+    /// note.
     /// </summary>
-    public IArtifactStore? Artifacts { get; set; }
+    public IToolOutputStore? ToolOutputs { get; set; }
 
     /// <summary>
-    /// How much of one tool result stays inline before the rest is stored as an artifact, and how much preview the model
-    /// still sees. Read when a host is built (both live in <c>AgentOptions</c>), so a change applies to the next host rather
-    /// than to the next request. Null keeps Core's defaults.
+    /// The UTF-8 byte budget of one tool result kept inline (head plus tail) before its full text is saved. Read when a host
+    /// is built (lives in <c>AgentOptions</c>), so a change applies to the next host rather than to the next request. Null
+    /// keeps Core's default.
     /// </summary>
-    public Func<(int Threshold, int Preview)>? ArtifactLimits { get; set; }
+    public Func<int>? OutputInlineBytes { get; set; }
 
     /// <summary>
     /// The local review-comment tools (<c>review_comments</c>, <c>review_comment_resolve</c>), registered after the git
@@ -303,10 +309,22 @@ internal sealed record AgentRuntimeServices(
     public Func<CodeModeSettings>? CodeMode { get; set; }
 
     /// <summary>
-    /// The router the extension host client uses for plugin and workflow <c>host.tool_call</c>; each session registers its
-    /// tool set and approval handler here when its host is built. Null without the composition root: nothing is registered.
+    /// The router plugin tools and scripts use for their <c>host.tool_call</c> requests; each session registers its tool
+    /// set and approval handler here when its host is built. Null without the composition root: nothing is registered.
     /// </summary>
     public SessionToolCallRouter? ToolRouter { get; set; }
+
+    /// <summary>The shared verification engine: Spec/static audit, layer runner, contract lock and receipt store.</summary>
+    public VerificationEngine? Verification { get; set; }
+
+    /// <summary>The live effective verification policy for a workspace path; reread on every request/call.</summary>
+    public Func<string, VerificationPolicy>? VerificationPolicy { get; set; }
+
+    /// <summary>The shared pre/post tool guard applied to direct, script, plugin and provider-owned calls.</summary>
+    public IToolGuard? ToolGuard { get; set; }
+
+    /// <summary>The root-turn completion gate: requires a matching verification receipt after workspace changes.</summary>
+    public ITurnCompletionGate? CompletionGate { get; set; }
 
     /// <summary>
     /// Names of the tools the user switched off in the Tools settings section; read before every turn and handed to
@@ -417,10 +435,10 @@ internal sealed record AgentRuntimeServices(
 }
 
 /// <summary>
-/// One main session's agent runtime. The <see cref="AgentHost"/> is built once, from the tool surface the extension host
-/// has registered at that moment, and reused because the root <see cref="AgentInstance"/> carries the conversation
-/// history. A session that already has stored messages is resumed through <see cref="AgentHost.ResumeRootAsync"/>, so a
-/// reopened or restarted session continues with its context.
+/// One main session's agent runtime. The <see cref="AgentHost"/> is built once, from the tool surface the plugin catalog
+/// and the other external sources have provided at that moment, and reused because the root <see cref="AgentInstance"/>
+/// carries the conversation history. A session that already has stored messages is resumed through
+/// <see cref="AgentHost.ResumeRootAsync"/>, so a reopened or restarted session continues with its context.
 /// </summary>
 internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 {
@@ -472,6 +490,10 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <summary>The <c>skill</c> tool of this session; one instance, the snapshot it reads is replaced by every host build.</summary>
     private SkillTool? skillTool;
 
+    private ITool? verifySpecsTool;
+
+    private ITool? requestContractChangeTool;
+
     /// <summary>
     /// The skills of the host being built (discovered - disabled - gated), kept for the index, the decorating of agent kinds and
     /// the <c>skill</c> tool. One snapshot per host: the names may not move under a running turn, and the tool has to answer
@@ -490,7 +512,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     private AcpChannel? acpChannel;
     private string? acpProviderId;
-    private ExtensionHostClient? listenedClient;
+    private PluginToolCatalog? listenedPlugins;
 
     /// <summary>
     /// The decorated kind definitions the current host runs, with the refresh that applies a settings-page model change to them
@@ -722,26 +744,46 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// The trailing text one request carries: the first registered provider that answers for that agent id, else the naming
-    /// line a model-spawned child's own open window owes it (its tab does not exist to answer).
+    /// The trailing text one request carries: the dynamic verification routing block (when this workspace has an active
+    /// verification surface), every registered provider's line in registration order, or the naming line a model-spawned
+    /// child's own open window owes it (its tab does not exist to answer). The block never enters the static prefix, so a
+    /// mode or phase switch does not invalidate cached prompt bytes.
     /// </summary>
     internal string? DynamicContext(string agentId)
     {
+        var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(WorkingDirectory)
+            && services.Verification is { } verification
+            && services.VerificationPolicy is { } policySource
+            && verification.IsActive(WorkingDirectory))
+        {
+            parts.Add(VerificationPrompt.Routing(
+                policySource(WorkingDirectory),
+                verification.StateFor(WorkingDirectory).Phase));
+        }
+
         (object Owner, Func<string, string?> Text)[] snapshot;
         lock (gate)
         {
             snapshot = [.. dynamicContexts];
         }
 
+        var providerAnswered = false;
         foreach (var entry in snapshot)
         {
             if (entry.Text(agentId) is { Length: > 0 } line)
             {
-                return line;
+                parts.Add(line);
+                providerAnswered = true;
             }
         }
 
-        return ChildNamingNudge(agentId);
+        if (!providerAnswered && ChildNamingNudge(agentId) is { Length: > 0 } childLine)
+        {
+            parts.Add(childLine);
+        }
+
+        return parts.Count == 0 ? null : string.Join("\n", parts);
     }
 
     /// <summary>
@@ -808,6 +850,27 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>True while the title is still the creation default or the placeholder derived from the first message.</summary>
     private bool IsReplaceableTitle => Volatile.Read(ref titleSource) is null or SessionTitleSource.Derived;
+
+    /// <summary>Asks the session user to approve a contract lock/unlock; unattended sessions are denied by the handler.</summary>
+    private async ValueTask<bool> ApproveVerificationAsync(string toolName, string argumentsJson, CancellationToken ct)
+    {
+        SessionApprovalHandler? handler;
+        lock (gate)
+        {
+            handler = disposed ? null : approvalHandler;
+        }
+
+        if (handler is null)
+        {
+            return false;
+        }
+
+        var decision = await handler.RequestAsync(
+                new ApprovalRequest(toolName, argumentsJson, ToolSideEffect.Write, WorkingDirectory, ToolCallScope.InsideWorkspace),
+                ct)
+            .ConfigureAwait(false);
+        return decision == ApprovalDecision.Allow;
+    }
 
     private async ValueTask<bool> TryWriteTitleAsync(string sessionId, string title, string source, CancellationToken ct)
     {
@@ -1212,7 +1275,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <summary>
     /// The one funnel for an event of a run that outlives the turn that started it (every <c>spawn_agent</c>): it registers
     /// what the event says about the tree, then delivers it to the session's tab. Registration comes first: a plugin or
-    /// workflow call of that agent resolves its scope through the same map, and the tab may act on the event immediately
+    /// script call of that agent resolves its scope through the same map, and the tab may act on the event immediately
     /// (its stop button is the first thing that needs the alias).
     /// <para>A tab that is not open owns nothing to deliver to: the event is dropped, and the record it was about is what the store
     /// replays when that tab is opened again. Nothing is buffered here - a background child's events must not cost memory for a view
@@ -1855,13 +1918,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>
     /// A sub-agent's tool context carries its own child session id, but it shares this runtime's host, tool set and approval
-    /// handler, so its plugin and workflow <c>host.tool_call</c> requests belong to this (root) session. The child id is
+    /// handler, so its plugin and script <c>host.tool_call</c> requests belong to this (root) session. The child id is
     /// aliased to this scope while the child runs: from <see cref="AgentSubAgentStarted"/> (any depth) to
     /// <see cref="AgentSubAgentFinished"/> or disposal. Cheap: one short lock and a dictionary write.
     /// </summary>
     internal void TrackSubAgent(AgentEvent value)
     {
-        // The router is optional (a composition without the script host has none) and only the tool aliasing needs it: the
+        // The router is optional (a composition without the worker runtime has none) and only the tool aliasing needs it: the
         // child's session id and its naming window are this runtime's own bookkeeping and must work either way.
         var router = services.ToolRouter;
         switch (value)
@@ -2038,11 +2101,10 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
             // Subscribed here rather than in Build: a registration that arrives before the host field is set would otherwise
             // be handed to nothing, and the loop built afterwards already reads the current surface.
-            if (listenedClient is null && services.HostClient is { } client)
+            if (listenedPlugins is null && services.PluginTools is { } pluginTools)
             {
-                listenedClient = client;
-                client.ToolsChanged += OnToolsChanged;
-                client.StatusChanged += OnHostStatusChanged;
+                listenedPlugins = pluginTools;
+                pluginTools.Changed += OnToolsChanged;
             }
         }
 
@@ -2483,7 +2545,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         target.SetCompactionPolicy(
             settings.ToPolicy(services.ContextWindow, services.MaxOutputTokens, CompactionCacheTtl, services.SummaryModel, services.ContextLimit));
-        target.SetFullCodeMode(settings.FullCodeMode);
         appliedCompaction = settings;
     }
 
@@ -2608,9 +2669,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         specToolsOn = WorkspaceHasSpecs(workingDirectory);
         gitToolsOn = !IsGeneralSession();
         var compaction = services.CurrentCompaction();
-        var defaults = new AgentOptions();
-        var artifactLimits = services.ArtifactLimits?.Invoke()
-                             ?? (defaults.Budget.InlineChars, defaults.Budget.PreviewChars);
+        var inlineOutputBytes = services.OutputInlineBytes?.Invoke() ?? OutputBudget.DefaultInlineBytes;
         var toolSegments = BuildTools();
         var agentDefinitions = DecorateAgents(ResolveAgentDefaults(templates), skills);
         var built = new AgentHost(
@@ -2648,7 +2707,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 ReviewFindingWriter = gitToolsOn ? services.ReviewFindingWriter : null,
                 ReviewGuideWriter = gitToolsOn ? services.ReviewGuideWriter : null,
                 StepReviewStore = services.StepReviewStore,
-                Artifacts = services.Artifacts,
+                ToolOutputs = services.ToolOutputs,
                 SessionMessages = services.SessionMessages,
                 // A background child outlives the turn that started it, so its events go to the session's own funnel rather than to
                 // this turn's channel (which is completed as soon as the turn ends). The funnel registers the tree and delivers each
@@ -2659,6 +2718,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 ModelFallback = services.ModelFallback,
                 // The shell's per-request line: never part of the cached prefix or the history.
                 DynamicContext = DynamicContext,
+                ToolGuard = services.ToolGuard,
+                CompletionGate = services.CompletionGate,
                 // set_title: the tool exists in every host this runtime builds, so the tool segment stays byte-stable.
                 RenameSession = NameSessionAsync,
                 Options = new AgentOptions
@@ -2675,7 +2736,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                         CompactionCacheTtl,
                         services.SummaryModel,
                         services.ContextLimit),
-                    Budget = OutputBudget.Create(artifactLimits.Item1, artifactLimits.Item2),
+                    Budget = OutputBudget.Create(inlineOutputBytes),
                     SendToolImagesToModel = services.SendToolImages ?? (static () => true),
                     ModelInputs = services.ModelInputs,
                     NativeCompaction = services.NativeCompaction,
@@ -2683,7 +2744,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     WireCarriesMedia = services.WireCarriesMedia,
                     CompactionHook = services.CompactionHook,
                     CompactionRetry = services.CompactionRetry,
-                    FullCodeMode = compaction.FullCodeMode,
                     ScriptToolVisible = name => CurrentCodeMode().Allows(name),
                 },
             });
@@ -2704,7 +2764,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             replaced.Dispose();
         }
 
-        // From here on a plugin or workflow run of this session can call tools through this session's tool set and handler.
+        // From here on a plugin or script run of this session can call tools through this session's tool set and handler.
         builtHost = built;
         builtAgentModelRefresh = new AgentModelRefresh(agentDefinitions);
         builtAgentModelRules = AgentModelDefaults(templates);
@@ -3004,7 +3064,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// A plugin or workflow call of a child session reaches this scope through the child's alias; its card stays on this
+    /// A plugin or script call of a child session reaches this scope through the child's alias; its card stays on this
     /// session while the tools and the policy are this session's own.
     /// </summary>
     ValueTask<ApprovalDecision> ISessionToolScope.RequestApprovalAsync(string requesterSessionId, ApprovalRequest request, CancellationToken ct)
@@ -3033,17 +3093,17 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// The tools that come from outside Core: the extension host's plugin tools, the <c>run_code</c> proxy and, once the
+    /// The tools that come from outside Core: the plugin tool catalog's tools, the <c>run_code</c> proxy and, once the
     /// approval wiring exists, the extension tool, then the git tools. Recomputed on every registration change so a hot reload reaches
     /// the loop before its next model request.
     /// <para>
-    /// The <c>run_code</c> proxy gets its own registry, collected in the same pass: the extension host's plugin tools
+    /// The <c>run_code</c> proxy gets its own registry, collected in the same pass: the plugin tools
     /// (minus names the session already owns and reserved built-in names), the file and shell tools, web tools, git tools
     /// except <c>git_diff</c>/<c>git_commit</c>, spec/code-intelligence/repo-map tools, review-comment tools, models and
     /// the MCP adapters (see <see cref="CodeModeTools"/>). Harness tools and extension authoring stay out of that registry
     /// so the script cannot even name them; every inner call still goes through the session's approval path. The registry
-    /// also honours the user's tool switches live. The proxy is registered only while the host is running and the user has
-    /// not switched <c>run_code</c> off; without it, every held tool is offered directly.
+    /// also honours the user's tool switches live. The proxy is registered only while the run_code service is available and
+    /// the user has not switched <c>run_code</c> off; without it, every held tool is offered directly.
     /// </para>
     /// </summary>
     private ExternalTools CollectExternalTools()
@@ -3053,7 +3113,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // earlier definition where it was, so the prompt cache only breaks from that position on.
         var fixedTools = new List<ITool>();
         var conditional = new List<ITool>();
-        var plugins = services.HostClient?.Tools ?? [];
+        var plugins = services.PluginTools?.Tools ?? [];
         IReadOnlyList<ITool> web = [];
         fixedTools.AddRange(services.FileTools);
         if (services.RepoMap is { } repoMap)
@@ -3066,7 +3126,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         {
             fixedTools.Add(new ModelsTool(providerCatalog, services.IsModelHidden));
         }
-        if (services.HostClient is not null && services.Approvals?.Extensions is { } extensions)
+
+        if (services.Verification is { } verification && services.VerificationPolicy is { } verificationPolicy)
+        {
+            fixedTools.Add(verifySpecsTool ??= new VerifySpecsTool(verification, verificationPolicy, ApproveVerificationAsync));
+            fixedTools.Add(requestContractChangeTool ??= new RequestContractChangeTool(verification, ApproveVerificationAsync));
+        }
+        if (services.PluginTools is not null && services.Approvals?.Extensions is { } extensions)
         {
             conditional.AddRange(ExtensionTools.Create(extensions));
         }
@@ -3106,19 +3172,21 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             conditional.AddRange(web);
         }
 
-        // A plugin tool never shadows a tool the product owns: the names above win, as they did when plugins came first in
-        // one list and the later duplicate replaced the earlier.
+        // A plugin tool never shadows a tool the product owns: the names above and the reserved built-in names win. The
+        // reserved set covers conditional built-ins that join the surface below (notably run_code), so a plugin cannot
+        // claim a built-in name that happens not to be emitted for this session.
         var tools = new List<ITool>(fixedTools.Count + conditional.Count + plugins.Count + 8);
         tools.AddRange(fixedTools);
         tools.AddRange(conditional);
-        var owned = new HashSet<string>(tools.Count, StringComparer.Ordinal);
+        var reserved = ReservedScriptNames(web);
+        var owned = new HashSet<string>(reserved, StringComparer.Ordinal);
         foreach (var tool in tools)
         {
             owned.Add(tool.Definition.Name);
         }
 
         var outside = new List<ITool>();
-        if (services.HostClient is not null)
+        if (services.PluginTools is not null)
         {
             foreach (var plugin in plugins)
             {
@@ -3145,15 +3213,15 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         // The script surface is the set of held tools that are not direct-only under the same OpenCode placement policy
         // the agent registry applies; reserved-name plugins are left out so an inner call cannot shadow a built-in.
-        var scriptTools = CodeModeTools.Collect(tools, plugins, ReservedScriptNames(web));
+        var scriptTools = CodeModeTools.Collect(tools, plugins, reserved);
 
         // A script needs something to call: with nothing to fan out over, run_code would be a prompt line that can only
         // compute. Its own surface is not part of the loop's tools, only the proxy holds it.
         CodeModeToolRegistry? surface = null;
-        if (services.HostClient is { } hostClient && ScriptsReachable && scriptTools.Count > 0)
+        if (services.RunCode is { } runCode && ScriptsReachable && scriptTools.Count > 0)
         {
             surface = new CodeModeToolRegistry(scriptTools, CurrentCodeMode, services.DisabledTools);
-            conditional.Add(hostClient.CreateRunCodeTool(surface, RunCodeOptions()));
+            conditional.Add(runCode.CreateRunCodeTool(surface, RunCodeOptions()));
         }
 
         LogCodeModeSurface(scriptTools, surface);
@@ -3161,12 +3229,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// Scripts can run (the extension host is connected) and the user has not switched <c>run_code</c> off: only then are
+    /// Scripts can run (the run_code service is available) and the user has not switched <c>run_code</c> off: only then are
     /// the script catalog tools hidden from the direct schema (when an agent holds <c>run_code</c>). Every other state
     /// offers the direct surface.
     /// </summary>
     private bool ScriptsReachable =>
-        services.HostClient is { Status: HostStatus.Running }
+        services.RunCode is not null
         && !(services.DisabledTools is { } disabled && ToolCatalog.EffectiveDisabled(disabled()).Contains(ToolCatalog.RunCode));
 
     /// <summary>The last surface diagnostic written, so a republish that changes nothing stays silent.</summary>
@@ -3174,8 +3242,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>
     /// Why <c>run_code</c> is, or is not, in this session's tool set — on one line, once per change of the answer. The three
-    /// layers that can remove it fail quietly: a JIT layout that cannot be located leaves <see cref="services.HostClient"/>
-    /// null, an empty candidate set drops the proxy, and a stored tool switch removes individual callables. Without this line
+    /// layers that can remove it fail quietly: a missing CLR worker leaves <see cref="AgentRuntimeServices.RunCode"/> null,
+    /// an empty candidate set drops the proxy, and a stored tool switch removes individual callables. Without this line
     /// all three read as "the model never chose it", which is the one conclusion that must not be reached by accident.
     /// </summary>
     private void LogCodeModeSurface(IReadOnlyList<ITool> candidates, CodeModeToolRegistry? surface)
@@ -3192,7 +3260,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             }
         }
 
-        var text = "codemode host=" + (services.HostClient is null ? "absent" : "ready")
+        var text = "codemode host=" + (services.RunCode is null ? "absent" : "ready")
             + " run_code=" + (surface is null ? "absent" : "registered")
             + " candidates=" + candidates.Count.ToString(CultureInfo.InvariantCulture)
             + " callable=" + (surface?.Tools.Count ?? 0).ToString(CultureInfo.InvariantCulture)
@@ -3220,6 +3288,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         AddNames(reserved, services.FileTools);
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
+        reserved.Add(VerificationToolNames.VerifySpecs);
+        reserved.Add(VerificationToolNames.RequestContractChange);
         if (services.RepoMap is { } repoMap)
         {
             reserved.Add(repoMap.Definition.Name);
@@ -3265,58 +3335,36 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return new RunCodeProxyOptions { ExecutionProvider = () => CurrentCodeMode().ToExecution() };
     }
 
-    /// <summary>How long a turn waits for an extension host that is still starting (it is usually up in one to two seconds).</summary>
+    /// <summary>How long a turn waits for the plugin tool catalog's initial snapshot to load.</summary>
     internal static readonly TimeSpan ScriptHostWait = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Returns once the extension host is not starting any more - running, failed or stopped - or after
-    /// <see cref="ScriptHostWait"/>; at once when there is no host or it is not starting. The turn goes on either way: a
-    /// host that is late leaves this turn on the direct surface, the way a missing one does.
+    /// Returns once the plugin tool catalog has loaded its initial snapshot, or after <see cref="ScriptHostWait"/>; at once
+    /// when the runtime has no plugin surface. The turn goes on either way: a catalog that is late leaves this turn on the
+    /// current snapshot, the way a missing worker leaves the direct surface.
     /// </summary>
     internal async Task WaitForScriptHostAsync(CancellationToken ct)
     {
-        if (services.HostClient is not { } client || client.Status != HostStatus.Starting)
+        if (services.PluginTools is not { } pluginTools)
         {
             return;
         }
 
-        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnStatus(HostStatus status, string? detail)
-        {
-            if (status != HostStatus.Starting)
-            {
-                settled.TrySetResult();
-            }
-        }
-
-        client.StatusChanged += OnStatus;
         try
         {
-            if (client.Status != HostStatus.Starting)
-            {
-                return;
-            }
-
-            await settled.Task.WaitAsync(ScriptHostWait, ct).ConfigureAwait(false);
+            await pluginTools.WaitForReadyAsync(ct).WaitAsync(ScriptHostWait, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-        }
-        finally
-        {
-            client.StatusChanged -= OnStatus;
+            AppLogs.Session.ZLogWarning($"the plugin tool catalog did not finish loading within 10 s; this turn uses the current snapshot");
         }
     }
 
-    /// <summary>Connecting or losing the extension host moves the work tools between scripts and the direct surface.</summary>
-    private void OnHostStatusChanged(HostStatus status, string? detail) => OnToolsChanged();
-
     /// <summary>
-    /// A plugin was registered or unregistered (or an approved extension went live, or the extension host came or went): hand
-    /// the new external tool surface to the host when nothing runs on it. While a turn, a child or a sub-agent runs, the
-    /// surface stays as it is - it is bytes of the cached prefix - and the change is applied at the next turn start (see
-    /// <see cref="ApplyStaleTools"/>). A host event must never take the app down, so a failure is traced and the next change
-    /// retries.
+    /// A plugin was installed, updated, enabled, disabled or removed: hand the new external tool surface to the host when
+    /// nothing runs on it. While a turn, a child or a sub-agent runs, the surface stays as it is - it is bytes of the cached
+    /// prefix - and the change is applied at the next turn start (see <see cref="ApplyStaleTools"/>). A catalog event must
+    /// never take the app down, so a failure is traced and the next change retries.
     /// </summary>
     private void OnToolsChanged()
     {
@@ -3547,7 +3595,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     public void Dispose()
     {
         SessionApprovalHandler? handler;
-        ExtensionHostClient? client;
+        PluginToolCatalog? pluginTools;
         SessionQuestionHandler? questionDisposable;
         string[] aliases;
         AgentHost? hostToRelease;
@@ -3583,8 +3631,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             approvalHandler = null;
             questionDisposable = questionHandler;
             questionHandler = null;
-            client = listenedClient;
-            listenedClient = null;
+            pluginTools = listenedPlugins;
+            listenedPlugins = null;
             acpToRelease = acpChannel;
             acpChannel = null;
             acpProviderId = null;
@@ -3602,10 +3650,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             services.ToolRouter?.Unregister(alias, this);
         }
 
-        if (client is not null)
+        if (pluginTools is not null)
         {
-            client.ToolsChanged -= OnToolsChanged;
-            client.StatusChanged -= OnHostStatusChanged;
+            pluginTools.Changed -= OnToolsChanged;
         }
 
         // Releasing the runtime withdraws this session's approval cards; every waiting loop then sees a denial.
@@ -3649,7 +3696,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private static readonly Dictionary<string, ApprovalMode> SessionRules = CreateRules();
 
     /// <summary>
-    /// The policy this session's agent loop and its plugin/workflow calls evaluate: the rules above, then the workspace
+    /// The policy this session's agent loop and its plugin/script calls evaluate: the rules above, then the workspace
     /// boundary and the user's global mode. Built once per runtime; the mode is read from the services on every evaluation, so
     /// the settings page reaches a running session without a restart.
     /// </summary>

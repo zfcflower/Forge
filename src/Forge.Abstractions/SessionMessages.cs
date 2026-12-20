@@ -54,8 +54,8 @@ public static class SessionReplies
     /// <summary>
     /// Cuts a report to what a receipt can carry <b>with the note that says it was cut</b>: the note's line and length are
     /// reserved first, so the result always passes the caps that <see cref="Build"/> and <see cref="BuildChildReport"/> enforce.
-    /// The one caller that needs it is the receipt built when the full report could not be stored as an artifact - every other
-    /// receipt either fits or carries a pointer to the stored copy.
+    /// The one caller that needs it is the receipt built when the full report could not be saved to a retained file - every
+    /// other receipt either fits or carries the saved path.
     /// </summary>
     public static string Cut(string report)
     {
@@ -63,7 +63,7 @@ public static class SessionReplies
 
         // Escaped before cutting: the caps measure what is actually sent, and escaping grows the text. Cutting first
         // would hand Build a report that fits as written and exceeds the cap once a tag became an entity, so the one
-        // receipt that has no artifact to point at would throw - the exact loss Cut exists to prevent.
+        // receipt that has no saved report to point at would throw - the exact loss Cut exists to prevent.
         report = Defused(report);
         var budget = ReportCharLimit - CutNote.Length;
         var builder = new System.Text.StringBuilder(Math.Min(report.Length, budget) + CutNote.Length);
@@ -113,10 +113,10 @@ public static class SessionReplies
     /// so those two are what tie this receipt to the one message it answers; the receipt never quotes the prompt, because a
     /// shortened copy is neither the words that were sent nor a way to fetch them (0 means no dispatch message exists to point
     /// at, and the field is left out). Pass the <em>full</em> report: this method applies the caps, and a report that
-    /// does not fit <b>requires</b> an <paramref name="artifactId"/> (throwing otherwise) so the part that was cut is never lost
-    /// without a way to read it back. With an id the pointer is always appended, whether or not the cut lost anything.
+    /// does not fit <b>requires</b> a <paramref name="reportPath"/> (throwing otherwise) so the part that was cut is never
+    /// lost without a way to read it back. With a path the pointer is always appended, whether or not the cut lost anything.
     /// </summary>
-    /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="artifactId"/> is null.</exception>
+    /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="reportPath"/> is null.</exception>
     /// <summary>The receipt header's separators, one definition for the producer and every reader of the wire text.</summary>
     public const string FromMark = " · 来自 ";
 
@@ -139,7 +139,7 @@ public static class SessionReplies
         string? reason,
         long promptSeq,
         string report,
-        string? artifactId = null)
+        string? reportPath = null)
     {
         report = Defused(report);
         var text = new System.Text.StringBuilder(128 + Math.Min(report.Length, ReportCharLimit));
@@ -148,29 +148,24 @@ public static class SessionReplies
             .Append(StatusMark).Append(StatusText(status, reason));
         AppendPrompt(text, AboutMark, promptSeq);
         text.Append(HarnessMarkers.ReminderEnd).Append('\n').Append(ReportPrefix);
-        var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
+        var saved = string.IsNullOrWhiteSpace(reportPath) ? null : reportPath.Trim();
         var fitted = AppendCapped(text, report);
-        if (!fitted && store is null)
+        if (!fitted && saved is null)
         {
-            throw new ArgumentException("A report past the caps must be stored as an artifact first; pass its id.", nameof(artifactId));
+            throw new ArgumentException("A report past the caps must be saved to a file first; pass its path.", nameof(reportPath));
         }
 
-        if (!fitted || store is not null)
+        if (!fitted || saved is not null)
         {
-            AppendFullReport(text, store!);
+            AppendFullReport(text, saved!);
         }
 
         return text.ToString();
     }
 
-    /// <summary>
-    /// The pointer line plus the call that reads the stored report back: the id alone names a tool nobody told the model to
-    /// use, and the tool description is a different message from this receipt.
-    /// </summary>
-    private static void AppendFullReport(System.Text.StringBuilder text, string artifactId) =>
-        text.Append('\n').Append(HarnessMarkers.FactJoin(
-            "full report: artifact '" + artifactId + "'",
-            "next: read_artifact {\"artifactId\":\"" + artifactId + "\"}"));
+    /// <summary>The fact line naming the retained file that holds the complete report.</summary>
+    private static void AppendFullReport(System.Text.StringBuilder text, string reportPath) =>
+        text.Append('\n').Append(HarnessMarkers.Fact("full report saved to " + reportPath));
 
     /// <summary>
     /// Names the message a receipt answers: one call the model can copy as it stands, reading exactly that message. Nothing is
@@ -195,14 +190,14 @@ public static class SessionReplies
     /// <c>&lt;background-result&gt;</c> shape as a background shell or script result, with the child's session id, state and
     /// kind in its attributes and its report as the body; a synthetic user-role message, never a system reminder.
     /// </summary>
-    /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="artifactId"/> is null.</exception>
+    /// <exception cref="ArgumentException">The report exceeds the caps and <paramref name="reportPath"/> is null.</exception>
     public static string BuildChildReport(
         string childSessionId,
         string kind,
         SessionReplyStatus status,
         string? reason,
         string report,
-        string? artifactId = null,
+        string? reportPath = null,
         bool running = false)
     {
         report = Defused(report);
@@ -216,16 +211,16 @@ public static class SessionReplies
         }
 
         text.Append('\n');
-        var store = string.IsNullOrWhiteSpace(artifactId) ? null : Label(artifactId, 80);
+        var saved = string.IsNullOrWhiteSpace(reportPath) ? null : reportPath.Trim();
         var fitted = AppendCapped(text, report);
-        if (!fitted && store is null)
+        if (!fitted && saved is null)
         {
-            throw new ArgumentException("A report past the caps must be stored as an artifact first; pass its id.", nameof(artifactId));
+            throw new ArgumentException("A report past the caps must be saved to a file first; pass its path.", nameof(reportPath));
         }
 
-        if (!fitted || store is not null)
+        if (!fitted || saved is not null)
         {
-            AppendFullReport(text, store!);
+            AppendFullReport(text, saved!);
         }
 
         text.Append("\n</background-result>");
@@ -263,8 +258,8 @@ public static class SessionReplies
     }
 
     /// <summary>
-    /// Appends the report up to the caps and says whether <em>all</em> of it fit — the caller hangs the artifact pointer on that
-    /// answer instead of comparing lengths, which a multi-line report (CRLF separators) would mis-report as truncated.
+    /// Appends the report up to the caps and says whether <em>all</em> of it fit — the caller hangs the saved-file pointer on
+    /// that answer instead of comparing lengths, which a multi-line report (CRLF separators) would mis-report as truncated.
     /// </summary>
     private static bool AppendCapped(System.Text.StringBuilder text, string report)
     {
@@ -292,7 +287,7 @@ public static class SessionReplies
                 continue;
             }
 
-            // What still fits is kept (a first line can be longer than the whole cap), the rest goes to the artifact.
+            // What still fits is kept (a first line can be longer than the whole cap), the rest goes to the saved file.
             var room = ReportCharLimit - used - separator;
             if (room > 0 && room < line.Length && char.IsLowSurrogate(line[room]))
             {

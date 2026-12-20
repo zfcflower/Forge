@@ -123,10 +123,9 @@ internal static class ScriptSecurityAnalyzer
     };
 
     /// <summary>
-    /// The script's own assembly is referenced (the submission derives from <see cref="ScriptGlobals"/>), so the rest of
-    /// it is nameable too: <c>VersionedOutputStore</c> writes files, <c>PluginLoadContext</c> loads assemblies and
-    /// <c>ManagedImage</c> reads them, <c>ScriptCompiler</c> compiles arbitrary code. Only the three script-facing types
-    /// may be named; everything else in <c>Forge.Scripting</c> is treated as a banned API.
+    /// The compiler assembly is referenced so its types are nameable and refused by the semantic walk instead of silently
+    /// disappearing: only the three script-facing types in Forge.ScriptRuntime may be bound; everything else in the
+    /// <c>Forge.Scripting</c> namespace is treated as a banned API.
     /// </summary>
     private static readonly HashSet<string> ScriptSurfaceTypes = new(StringComparer.Ordinal)
     {
@@ -455,7 +454,7 @@ internal static class ScriptSecurityAnalyzer
         IdentifierNameSyntax or GenericNameSyntax or QualifiedNameSyntax or AliasQualifiedNameSyntax
             or MemberAccessExpressionSyntax or MemberBindingExpressionSyntax or InvocationExpressionSyntax
             or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
-            or ElementAccessExpressionSyntax or UsingDirectiveSyntax or AttributeSyntax => true,
+            or ElementAccessExpressionSyntax or AttributeSyntax => true,
         _ => false,
     };
 
@@ -499,12 +498,12 @@ internal static class ScriptSecurityAnalyzer
     }
 }
 
-/// <summary>Bounded text for whitelist violations: at most <c>maxChars</c> characters, one line per violation
+/// <summary>Bounded text for whitelist violations: at most <c>maxBytes</c> UTF-8 bytes, one line per violation
 /// followed by the source line it points at and a caret, exactly as <see cref="DiagnosticText.Format"/> renders a
 /// compiler diagnostic.</summary>
 internal static class ApiViolationText
 {
-    public static string Format(string headline, IReadOnlyList<ApiViolation> violations, int maxChars)
+    public static string Format(string headline, IReadOnlyList<ApiViolation> violations, int maxBytes)
     {
         ArgumentNullException.ThrowIfNull(headline);
         ArgumentNullException.ThrowIfNull(violations);
@@ -525,6 +524,6 @@ internal static class ApiViolationText
             }
         }
 
-        return TextBounds.Truncate(text.ToString(), maxChars, "diagnostics");
+        return TextBounds.Truncate(text.ToString(), maxBytes, "diagnostics");
     }
 }

@@ -16,7 +16,8 @@ name: CI
 #                           same shards without it (its profiler never attaches - see the collector step's comment).
 #       3. coverage       - merges the eight shard cobertura files and fails below the stated line-coverage floor.
 #   * a three-OS Native AOT publish smoke check (windows / ubuntu / macos): the AOT analyzer warnings are errors and
-#     each platform's own artifact must exist. macOS/Linux publish runs nowhere else.
+#     each platform's publish must carry the native app and its self-contained C# worker sidecar (`worker/`). macOS/Linux
+#     publish runs nowhere else.
 # The POSIX process-ownership, PTY and shell paths, and the macOS-only branches, are only ever executed by the
 # test/aot legs of this workflow, which is why stages 1-3 keep the three-OS matrix.
 
@@ -332,16 +333,25 @@ jobs:
           size=$(stat -f%z "$exe" 2>/dev/null || stat -c%s "$exe")
           echo "$exe ($((size / 1048576)) MiB)"
           if [ "$size" -lt 10485760 ]; then echo "published executable is implausibly small: $size bytes"; exit 1; fi
-      # The extension side ships in <publish>/jit (Forge.App.csproj, PublishJitComponents): without it a published app
-      # has no plugins, terminal or run_code.
-      - name: Verify the published JIT components
+      # The C# sidecar ships self-contained in <publish>/worker (Forge.App.csproj): plugins and run_code execute through
+      # it with no system .NET runtime, so a publish without the worker executable and its bundled runtime is broken.
+      - name: Verify the published worker
         shell: bash
         run: |
-          dir=$(find src/Forge.App/bin/Release -type d -path '*publish/jit' | head -n 1)
-          if [ -z "$dir" ]; then echo 'publish produced no jit/ directory'; exit 1; fi
-          for name in Forge.ExtensionHost Forge.PluginWorker Forge.ScriptExecutor; do
-            for ext in dll runtimeconfig.json deps.json; do
-              if [ ! -f "$dir/$name.$ext" ]; then echo "missing $dir/$name.$ext"; exit 1; fi
-            done
-          done
-          echo "jit components present in $dir"
+          dir=$(find src/Forge.App/bin/Release -type d -path '*publish/worker' | head -n 1)
+          if [ -z "$dir" ]; then echo 'publish produced no worker/ directory'; exit 1; fi
+          exe="$dir/Forge.ClrWorker"
+          if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
+          if [ ! -f "$exe" ]; then echo "missing $exe"; exit 1; fi
+          if [ "$RUNNER_OS" != "Windows" ] && [ ! -x "$exe" ]; then echo "$exe is not executable"; exit 1; fi
+          case "$RUNNER_OS" in
+            Windows) runtime=coreclr.dll ;;
+            macOS) runtime=libcoreclr.dylib ;;
+            *) runtime=libcoreclr.so ;;
+          esac
+          if [ ! -f "$dir/$runtime" ]; then echo "worker is not self-contained: missing $dir/$runtime"; exit 1; fi
+          exe_size=$(wc -c < "$exe" | tr -d '[:space:]')
+          dir_kib=$(du -sk "$dir" | cut -f1 | tr -d '[:space:]')
+          echo "$exe ($((exe_size / 1024)) KiB), worker tree $((dir_kib / 1024)) MiB"
+          if [ "$exe_size" -lt 1024 ]; then echo "worker executable is implausibly small: $exe_size bytes"; exit 1; fi
+          if [ "$dir_kib" -lt 10240 ]; then echo "worker tree is implausibly small: $((dir_kib / 1024)) MiB"; exit 1; fi

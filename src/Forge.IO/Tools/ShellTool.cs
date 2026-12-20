@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Abstractions.Logging;
 using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
@@ -184,7 +186,9 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     {
         var bounds = options();
         var seconds = timeout.Value;
-        var captureBytes = Math.Clamp(bounds.ShellCaptureBytes, 1, ToolOptions.MaxShellCaptureBytes);
+        var budget = context.Budget is { Spills: true } activeBudget
+            ? activeBudget
+            : OutputBudget.Create(Math.Clamp(bounds.ReadMaxBytes, ToolOptions.MinReadMaxBytes, ToolOptions.MaxReadMaxBytes));
 
         // A line that only reads may read anywhere, the way the read tools do: its work directory may be outside the workspace
         // and it may name a temporary path. Everything else keeps the boundary its approval was decided on.
@@ -198,18 +202,9 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         // temp folder's own spellings are refused.
         var scratch = ScratchDirectory(context);
 
-        // The complete streams land beside the child's own temporary files, so they are gone when the session is; one folder
-        // per call keeps two concurrent commands from interleaving their logs. No scratch (a session without a workspace) falls
-        // back to memory only, which is what this tool did for every call before.
-        var fullOutputDirectory = scratch is null
-            ? null
-            : Path.Combine(
-                scratch,
-                "shell",
-                string.Concat(
-                    DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
-                    "-",
-                    Interlocked.Increment(ref fullOutputSequence).ToString(CultureInfo.InvariantCulture)));
+        // A stream that outgrows the inline budget is streamed to a retained tool-output file (the same location the loop's
+        // spill uses); without a store it falls back to the session scratch folder, and with neither it stays in memory.
+        var (stdoutOutputPath, stderrOutputPath, outputPathProblem) = FullOutputPaths(context, scratch);
         if (!readOnly && !userInitiated
             && TemporaryCommand.Names(command, Root(context), tempVariablesInWorkspace: scratch is not null) is { } temporary)
         {
@@ -265,7 +260,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
                 {
                     var jobContext = context with { Progress = null, YieldSlot = null, BackgroundJobs = null };
                     var completed = await ExecuteAsync(jobContext, jobToken, includeCommand: false).ConfigureAwait(false);
-                    return new BackgroundJobResult(completed.IsError, completed.Content, completed.Footer);
+                    return new BackgroundJobResult(completed.IsError, completed.Content, completed.Footer, completed.SelfBounded);
                 }).ConfigureAwait(false);
             return new ToolResult(
                 $"Command running in the background (shell ID: {handle.Id}). You will receive a <background-result kind=\"shell\" id=\"{handle.Id}\"> when it finishes; do not poll for completion.");
@@ -317,12 +312,42 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
                 notes.Add(scripting);
             }
 
-            var root = Root(runningContext);
-            var stdout = OutputFold.Squeeze(result.Stdout);
-            var stderr = OutputFold.Squeeze(result.Stderr);
-            return new ToolResult(Format(
-                command, currentMode, lease?.QueuedNote, notes, timeout.Note, result, seconds, stdout, stderr,
-                FullOutputLines(root, result, stdout.Lines, stderr.Lines), includeCommand));
+            var stdoutFolded = OutputFold.Squeeze(result.Stdout);
+            var stderrFolded = OutputFold.Squeeze(result.Stderr);
+            var stdout = new StreamView(
+                "stdout", result.Stdout, stdoutFolded.Text, result.StdoutBytes, result.StdoutTruncated,
+                result.StdoutIncomplete, stdoutFolded.Lines, result.StdoutFile, stdoutOutputPath);
+            var stderr = new StreamView(
+                "stderr", result.Stderr, stderrFolded.Text, result.StderrBytes, result.StderrTruncated,
+                result.StderrIncomplete, stderrFolded.Lines, result.StderrFile, stderrOutputPath);
+            var header = Header(command, currentMode, lease?.QueuedNote, notes, timeout.Note, result, seconds, includeCommand);
+
+            // A small answer takes the unchanged whole-stream format. The lower bound contains only text the whole format
+            // must carry (facts, headers and stream payloads); brackets, separators and saved-output lines only add, so a
+            // lower bound above the budget can skip building the whole string without misclassifying a near-budget answer.
+            var lowerBytes = OutputText.ByteCount(header)
+                + OutputText.ByteCount(stdout.Display)
+                + OutputText.ByteCount(stderr.Display);
+            var lowerLines = OutputText.LineCount(header)
+                + OutputText.LineCount(stdout.Display)
+                + OutputText.LineCount(stderr.Display);
+            if (lowerBytes <= budget.InlineBytes && lowerLines <= budget.MaxLines)
+            {
+                var whole = Format(header, stdout, stderr);
+                if (!OutputText.Exceeds(whole, budget.InlineBytes, budget.MaxLines))
+                {
+                    return new ToolResult(whole) { SelfBounded = true };
+                }
+            }
+
+            var bounded = await FormatBoundedAsync(header, stdout, stderr, budget, outputPathProblem, token)
+                .ConfigureAwait(false);
+            // The bounded result names the retained files for anything cut, so the loop normally skips it. If an extreme
+            // header or tiny budget still pushed it over, it is not marked self-bounded and the loop saves/previews it.
+            return new ToolResult(bounded)
+            {
+                SelfBounded = !OutputText.Exceeds(bounded, budget.InlineBytes, budget.MaxLines),
+            };
         }
 
         (ProcessRequest Request, string Mode) Script(ToolContext runningContext)
@@ -337,12 +362,46 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             Arguments = processArguments,
             WorkingDirectory = workingDirectory,
             Timeout = TimeSpan.FromSeconds(seconds),
-            MaxStdoutBytes = captureBytes,
-            MaxStderrBytes = captureBytes,
-            FullOutputDirectory = fullOutputDirectory,
+            MaxStdoutBytes = budget.InlineBytes,
+            MaxStderrBytes = budget.InlineBytes,
+            StdoutOutputPath = stdoutOutputPath,
+            StderrOutputPath = stderrOutputPath,
             Environment = EnvironmentFor(scratch),
             OnOutput = runningContext.Progress,
         };
+    }
+
+    private static (string? Stdout, string? Stderr, string? Problem) FullOutputPaths(ToolContext context, string? scratch)
+    {
+        if (context.ToolOutputs is { } outputs)
+        {
+            try
+            {
+                return (outputs.CreatePath(), outputs.CreatePath(), null);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                ForgeLog.Warn("shell.output", $"retained full-output paths could not be created: {exception.Message}", exception);
+                return (null, null, FirstLine(exception));
+            }
+        }
+
+        if (scratch is not null)
+        {
+            var directory = Path.Combine(
+                scratch,
+                "shell",
+                string.Concat(
+                    DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
+                    "-",
+                    Interlocked.Increment(ref fullOutputSequence).ToString(CultureInfo.InvariantCulture)));
+            return (GeneratedPath(directory), GeneratedPath(directory), null);
+        }
+
+        return (null, null, null);
+
+        static string GeneratedPath(string directory) =>
+            Path.Combine(directory, "tool_" + RandomNumberGenerator.GetHexString(12).ToLowerInvariant());
     }
     /// <summary>
     /// The session's scratch folder for this call, or null when the context has none (a script's nested call, a bridge) or the
@@ -472,7 +531,32 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         return tail;
     }
 
-    private static string Format(
+    private sealed record StreamView(
+        string Name,
+        string Raw,
+        string Display,
+        long TotalBytes,
+        bool Truncated,
+        bool Incomplete,
+        int Folded,
+        FullOutputFile? File,
+        string? OutputPath);
+
+    /// <summary>Longest command echo kept in the header facts; a larger command is elided to fit.</summary>
+    private const int MaxEchoedCommandBytes = 4 * 1024;
+
+    /// <summary>Bytes kept free for a stream's path/failure line or cut note beyond its preview quota.</summary>
+    private const int StreamNoteSlackBytes = 64;
+
+    /// <summary>Lines kept free for a stream's path/failure line or the blank lines and note around a cut preview.</summary>
+    private const int StreamNoteLines = 4;
+
+    /// <summary>
+    /// The run's facts (command, dialect, notes, exit and duration). Every framework line is one fact marker on its own
+    /// line: the payload the child wrote lives between the stream headers and nowhere else, so the model can tell a
+    /// command's own <c>$ </c> line from the harness's echo of the command it was given.
+    /// </summary>
+    private static string Header(
         string command,
         string mode,
         string? queuedNote,
@@ -480,20 +564,16 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         string? capNote,
         ProcessResult result,
         int timeoutSeconds,
-        (string Text, int Lines) stdout,
-        (string Text, int Lines) stderr,
-        IReadOnlyList<string> fullOutputLines,
         bool includeCommand)
     {
-        // Every framework line is one fact marker on its own line: the payload the child wrote lives between the stream
-        // headers and nowhere else, so the model can tell a command's own `$ ` line from the harness's echo of the command
-        // it was given.
-        var text = new StringBuilder(command.Length + result.Stdout.Length + result.Stderr.Length + 256);
+        var text = new StringBuilder(256 + (includeCommand ? Math.Min(command.Length, MaxEchoedCommandBytes) : 0));
         if (includeCommand)
         {
             // A background receipt already carries the command in its <background-result command="..."> attribute; repeating
-            // it in the body would store the same text twice in history.
-            text.Append(HarnessMarkers.Fact("command: " + command)).Append('\n');
+            // it in the body would store the same text twice in history. A huge command is elided here so its echo cannot
+            // consume the whole output budget on its own; the shell policy already saw the complete text. The bound is
+            // measured on the fact after sanitization, because marker-like bracket runs expand in HarnessMarkers.Fact.
+            text.Append(EchoedCommandFact(command)).Append('\n');
         }
 
         text.Append(HarnessMarkers.Fact("mode: " + mode)).Append('\n');
@@ -536,79 +616,420 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             text.Append(HarnessMarkers.FactJoin(exit, duration)).Append('\n');
         }
 
-        AppendStream(text, "stdout", stdout.Text, result.StdoutBytes, result.StdoutTruncated, stdout.Lines, result.StdoutIncomplete);
-        AppendStream(text, "stderr", stderr.Text, result.StderrBytes, result.StderrTruncated, stderr.Lines, result.StderrIncomplete);
-        foreach (var line in fullOutputLines)
+        return text.ToString();
+    }
+
+    private static string EchoedCommandFact(string command)
+    {
+        static int FactBytes(string echo) => OutputText.ByteCount(HarnessMarkers.Fact("command: " + echo));
+
+        var whole = HarnessMarkers.Fact("command: " + command);
+        if (OutputText.ByteCount(whole) <= MaxEchoedCommandBytes)
         {
-            text.Append(HarnessMarkers.Fact(line)).Append('\n');
+            return whole;
         }
 
+        var low = 0;
+        var high = Math.Min(OutputText.ByteCount(command), MaxEchoedCommandBytes);
+        while (low < high)
+        {
+            var middle = (low + high + 1) / 2;
+            var prefixLength = OutputText.PrefixWithinBytes(command.AsSpan(), middle, out _);
+            var candidate = string.Concat(command.AsSpan(0, prefixLength), "…");
+            if (FactBytes(candidate) <= MaxEchoedCommandBytes)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        var length = OutputText.PrefixWithinBytes(command.AsSpan(), low, out _);
+        return HarnessMarkers.Fact("command: " + string.Concat(command.AsSpan(0, length), "…"));
+    }
+
+    /// <summary>The unchanged whole-result format for an answer that already fits the budget.</summary>
+    private static string Format(string header, StreamView stdout, StreamView stderr)
+    {
+        var text = new StringBuilder(header.Length + stdout.Display.Length + stderr.Display.Length + 128);
+        text.Append(header);
+        AppendStream(text, stdout);
+        AppendStream(text, stderr);
+        AppendFullOutputLine(text, stdout);
+        AppendFullOutputLine(text, stderr);
         return text.ToString();
     }
 
     /// <summary>
-    /// Where the complete streams landed, one line per file: the answer's byte cap bounds what a model reads now, not what it
-    /// may read later, so a cut stream names the file it can `read` or `grep` instead of leaving the rest nowhere. A stream
-    /// that arrived whole is not named: the reader already has every byte of it, so the line would point at a copy of text in
-    /// its own answer.
+    /// The bounded OpenCode-shaped answer when the whole text overflows: the run facts stay at the top, each stream keeps a
+    /// head and tail within the shared budget, and a cut stream names the retained file that holds all of it. A complete
+    /// stream that only overflows because the two streams together exceed the budget is saved first, so the path in the cut
+    /// note is real and `read` can page the rest. Each stream's actual note/path cost is reserved before content quotas are
+    /// divided, so the bounded answer stays inside the same budget the loop enforces.
     /// </summary>
-    private static IReadOnlyList<string> FullOutputLines(string root, ProcessResult result, int stdoutFolded, int stderrFolded)
+    private static async Task<string> FormatBoundedAsync(
+        string header,
+        StreamView stdout,
+        StreamView stderr,
+        OutputBudget budget,
+        string? pathProblem,
+        CancellationToken ct)
     {
-        List<string>? lines = null;
-        Add(result.StdoutFile, result.StdoutTruncated, result.StdoutIncomplete, stdoutFolded);
-        Add(result.StderrFile, result.StderrTruncated, result.StderrIncomplete, stderrFolded);
-        return lines ?? (IReadOnlyList<string>)[];
-
-        void Add(FullOutputFile? file, bool truncated, bool incomplete, int folded)
+        var prefix = string.Concat(
+            header,
+            HarnessMarkers.Fact(StreamHeader(stdout)), "\n",
+            HarnessMarkers.Fact(StreamHeader(stderr)), "\n");
+        var active = new List<StreamView>(2);
+        if (stdout.Display.Length > 0)
         {
-            if (file is null || !(truncated || incomplete || folded > 0))
+            active.Add(stdout);
+        }
+
+        if (stderr.Display.Length > 0)
+        {
+            active.Add(stderr);
+        }
+
+        if (active.Count == 0)
+        {
+            return prefix;
+        }
+
+        var prefixBytes = OutputText.ByteCount(prefix);
+        var prefixLines = OutputText.LineCount(prefix);
+        var byteDesired = new long[active.Count];
+        var lineDesired = new long[active.Count];
+        for (var index = 0; index < active.Count; index++)
+        {
+            byteDesired[index] = Math.Max(1, OutputText.ByteCount(active[index].Display));
+            lineDesired[index] = Math.Max(1, OutputText.LineCount(active[index].Display));
+        }
+
+        var needsNote = new bool[active.Count];
+        int[] byteQuota = new int[active.Count];
+        int[] lineQuota = new int[active.Count];
+        for (var index = 0; index < active.Count; index++)
+        {
+            needsNote[index] = active[index].Truncated;
+        }
+
+        for (var pass = 0; pass <= active.Count + 1; pass++)
+        {
+            var reserveBytes = 0;
+            var reserveLines = 0;
+            for (var index = 0; index < active.Count; index++)
             {
-                return;
+                if (!needsNote[index])
+                {
+                    continue;
+                }
+
+                var saved = PlannedSavedText(active[index], pathProblem);
+                reserveBytes += OutputText.ByteCount(saved) + StreamNoteSlackBytes;
+                reserveLines += StreamNoteLines;
             }
 
-            lines ??= new List<string>(2);
-            var display = FileOps.Display(root, file.Path);
-            lines.Add(file.Complete
-                ? $"full output: {display}"
-                : $"full output: {display} · partial · {file.Bytes.ToString(CultureInfo.InvariantCulture)} bytes kept");
+            // Each rendered block gets a newline after it unless it already ends in one; reserving one byte per block keeps
+            // that separator inside the budget. A block that already ends in a newline simply leaves the byte unused.
+            var poolBytes = Math.Max(0, budget.InlineBytes - prefixBytes - reserveBytes - active.Count);
+            var poolLines = Math.Max(0, budget.MaxLines - prefixLines - reserveLines);
+            byteQuota = Allocate(byteDesired, poolBytes);
+            lineQuota = Allocate(lineDesired, poolLines);
+            var changed = false;
+            for (var index = 0; index < active.Count; index++)
+            {
+                var needed = active[index].Truncated
+                    || byteDesired[index] > byteQuota[index]
+                    || lineDesired[index] > lineQuota[index];
+                if (needed != needsNote[index])
+                {
+                    needsNote[index] = needed;
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+            {
+                break;
+            }
+        }
+
+        var result = new StringBuilder(prefix.Length + Math.Min(budget.InlineBytes, 64 * 1024));
+        result.Append(prefix);
+        for (var index = 0; index < active.Count; index++)
+        {
+            var block = await RenderStreamAsync(active[index], byteQuota[index], lineQuota[index], pathProblem, ct)
+                .ConfigureAwait(false);
+            if (block.Length == 0)
+            {
+                continue;
+            }
+
+            result.Append(block);
+            if (block[^1] != '\n')
+            {
+                result.Append('\n');
+            }
+        }
+
+        return result.ToString();
+    }
+
+    private static async Task<string> RenderStreamAsync(
+        StreamView stream,
+        int contentBytes,
+        int contentLines,
+        string? pathProblem,
+        CancellationToken ct)
+    {
+        var fits = contentBytes > 0 && contentLines > 0
+            && !OutputText.Exceeds(stream.Display, contentBytes, contentLines);
+        if (fits && !stream.Truncated)
+        {
+            return stream.Display;
+        }
+
+        var file = stream.File;
+        string? failure = null;
+        if (file is null && !stream.Truncated && !fits)
+        {
+            if (stream.OutputPath is null)
+            {
+                failure = pathProblem ?? "no output store is configured";
+            }
+            else
+            {
+                try
+                {
+                    var bytes = Encoding.UTF8.GetBytes(stream.Raw);
+                    await WriteCompleteStreamAsync(stream.OutputPath, bytes, ct).ConfigureAwait(false);
+                    file = new FullOutputFile(stream.OutputPath, bytes.Length, !stream.Incomplete);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                {
+                    ForgeLog.Warn("shell.output", $"the complete '{stream.Name}' output could not be saved: {exception.Message}", exception);
+                    failure = FirstLine(exception);
+                }
+            }
+        }
+
+        string saved;
+        if (file is not null)
+        {
+            saved = FullOutputNote(file, stream.Incomplete);
+        }
+        else
+        {
+            failure ??= pathProblem ?? (stream.OutputPath is null ? "no output store is configured" : "the output file could not be created");
+            saved = OutputSpill.SaveFailedMarker + failure;
+        }
+
+        if (fits)
+        {
+            // The capture cap cut this stream even though its bounded preview fits: keep the preview and name the complete file.
+            var body = stream.Display.TrimEnd('\n');
+            return body.Length == 0
+                ? HarnessMarkers.Fact(saved)
+                : body + "\n" + HarnessMarkers.Fact(saved);
+        }
+
+        return OutputSpill.Preview(
+            stream.Display,
+            Math.Max(1, contentBytes),
+            Math.Max(1, contentLines),
+            saved,
+            countLines: false);
+    }
+
+    private static async Task WriteCompleteStreamAsync(string path, byte[] bytes, CancellationToken ct)
+    {
+        var created = false;
+        try
+        {
+            if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            await using (var file = new FileStream(
+                path,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.Read,
+                4096,
+                FileOptions.Asynchronous))
+            {
+                created = true;
+                await file.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await file.FlushAsync(ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or IOException or UnauthorizedAccessException
+            or NotSupportedException or ArgumentException)
+        {
+            // Only a file this call created is removed: a CreateNew collision or an unusable path must not delete an
+            // existing file the caller never owned.
+            if (created)
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                    ForgeLog.Warn("shell.output", $"partial output '{path}' could not be removed: {cleanup.Message}", cleanup);
+                }
+            }
+
+            throw;
         }
     }
 
-    /// <summary>
-    /// One stream under its own fact header: <c>[--- stdout · 412 bytes · truncated ---]</c> and then the child's bytes.
-    /// Every note about the stream rides the header, so nothing is appended to a line the command wrote.
-    /// </summary>
-    private static void AppendStream(StringBuilder text, string name, string content, long bytes, bool truncated, int folded, bool incomplete)
+    private static string PlannedSavedText(StreamView stream, string? pathProblem)
     {
-        var header = new StringBuilder(name.Length + 48);
-        header.Append(name).Append(" · ").Append(bytes.ToString(CultureInfo.InvariantCulture)).Append(" bytes");
-        if (folded > 0)
+        if (stream.File is { } file)
         {
-            header.Append(" · ").Append(folded.ToString(CultureInfo.InvariantCulture)).Append(" identical lines folded");
+            return FullOutputNote(file, stream.Incomplete);
         }
 
-        if (truncated)
+        if (stream.Truncated || stream.OutputPath is null)
+        {
+            return OutputSpill.SaveFailedMarker + (pathProblem
+                ?? (stream.OutputPath is null ? "no output store is configured" : "the output file could not be created"));
+        }
+
+        return FullOutputNote(
+            new FullOutputFile(stream.OutputPath, OutputText.ByteCount(stream.Raw), !stream.Incomplete),
+            stream.Incomplete);
+    }
+
+    /// <summary>Divides <paramref name="pool"/> among streams by need: a stream that fits within its fair share keeps its whole
+    /// need, and the remainder goes to the larger ones. With at most two streams this is a few integer operations.</summary>
+    private static int[] Allocate(long[] desired, int pool)
+    {
+        var result = new int[desired.Length];
+        if (pool <= 0)
+        {
+            return result;
+        }
+
+        var order = new int[desired.Length];
+        for (var index = 0; index < order.Length; index++)
+        {
+            order[index] = index;
+        }
+
+        var total = 0L;
+        foreach (var need in desired)
+        {
+            total += need;
+        }
+
+        if (total <= pool)
+        {
+            for (var index = 0; index < desired.Length; index++)
+            {
+                result[index] = (int)Math.Min(desired[index], int.MaxValue);
+            }
+
+            return result;
+        }
+
+        Array.Sort(order, (left, right) => desired[left].CompareTo(desired[right]));
+        var remaining = pool;
+        for (var rank = 0; rank < order.Length; rank++)
+        {
+            var index = order[rank];
+            var fair = remaining / (order.Length - rank);
+            if (desired[index] <= fair)
+            {
+                result[index] = (int)desired[index];
+                remaining -= result[index];
+                continue;
+            }
+
+            // Larger streams than a fair share split what remains; no stream receives more than what is left.
+            for (var rest = rank; rest < order.Length; rest++)
+            {
+                var target = order[rest];
+                var share = remaining > 0 ? Math.Min(remaining, Math.Max(1, remaining / (order.Length - rest))) : 0;
+                result[target] = share;
+                remaining -= share;
+            }
+
+            break;
+        }
+
+        return result;
+    }
+
+    private static string StreamHeader(StreamView stream)
+    {
+        var header = new StringBuilder(stream.Name.Length + 48);
+        header.Append(stream.Name).Append(" · ").Append(stream.TotalBytes.ToString(CultureInfo.InvariantCulture)).Append(" bytes");
+        if (stream.Folded > 0)
+        {
+            header.Append(" · ").Append(stream.Folded.ToString(CultureInfo.InvariantCulture)).Append(" identical lines folded");
+        }
+
+        if (stream.Truncated)
         {
             header.Append(" · truncated");
         }
 
-        if (incomplete)
+        if (stream.Incomplete)
         {
             // A read error is not the cap: it means the stream stopped short of what the child may have written, and the byte
             // count above is all this run will ever have.
             header.Append(" · cut by a read error");
         }
 
-        text.Append(HarnessMarkers.Fact(header.ToString())).Append('\n');
-        if (content.Length == 0)
+        return header.ToString();
+    }
+
+    private static string FullOutputNote(FullOutputFile file, bool incomplete)
+    {
+        return file.Complete && !incomplete
+            ? "full output saved to " + file.Path
+            : "full output saved to " + file.Path + " · partial · "
+                + file.Bytes.ToString(CultureInfo.InvariantCulture) + " bytes kept";
+    }
+
+    private static void AppendFullOutputLine(StringBuilder text, StreamView stream)
+    {
+        if (stream.File is not { } file || !(stream.Truncated || stream.Incomplete || stream.Folded > 0))
         {
             return;
         }
 
-        text.Append(content);
-        if (content[^1] != '\n')
+        text.Append(HarnessMarkers.Fact(FullOutputNote(file, stream.Incomplete))).Append('\n');
+    }
+
+    /// <summary>
+    /// One stream under its own fact header: <c>[--- stdout · 412 bytes · truncated ---]</c> and then the child's bytes.
+    /// Every note about the stream rides the header, so nothing is appended to a line the command wrote.
+    /// </summary>
+    private static void AppendStream(StringBuilder text, StreamView stream)
+    {
+        text.Append(HarnessMarkers.Fact(StreamHeader(stream))).Append('\n');
+        if (stream.Display.Length == 0)
+        {
+            return;
+        }
+
+        text.Append(stream.Display);
+        if (stream.Display[^1] != '\n')
         {
             text.Append('\n');
         }
+    }
+
+    private static string FirstLine(Exception exception)
+    {
+        var message = exception.Message;
+        var newline = message.IndexOfAny(['\r', '\n']);
+        return newline < 0 ? message : message[..newline];
     }
 }

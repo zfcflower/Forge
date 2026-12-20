@@ -32,7 +32,7 @@
     <AdditionalFiles Include="**/*.axaml" />
   </ItemGroup>
   <!-- The dependency snapshot the installer starts from (Prerequisites/DependencySource): CI replaces this file with the
-       real .NET runtime / MinGit payloads for the release's RIDs; the checked-in copy is deliberately empty. -->
+       real MinGit and Git Credential Manager payloads; the checked-in copy is deliberately empty. -->
   <ItemGroup>
     <EmbeddedResource Include="Prerequisites\deps.snapshot.json" />
   </ItemGroup>
@@ -63,38 +63,29 @@
     <ProjectReference Include="..\Forge.Approval\Forge.Approval.csproj" />
     <ProjectReference Include="..\Forge.Core\Forge.Core.csproj" />
     <ProjectReference Include="..\Forge.Workspace\Forge.Workspace.csproj" />
+    <ProjectReference Include="..\Forge.Verification\Forge.Verification.csproj" />
     <ProjectReference Include="..\Forge.Mcp\Forge.Mcp.csproj" />
     <ProjectReference Include="..\Forge.Editor\Forge.Editor.csproj" />
-    <ProjectReference Include="..\Forge.HostClient\Forge.HostClient.csproj" />
     <!-- Build-time only: generates the string tables and typed accessors. Nothing of it is loaded at run time. -->
     <ProjectReference Include="..\Forge.Localization.Generator\Forge.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Forge.PluginRuntime\Forge.PluginRuntime.csproj" />
+    <ProjectReference Include="..\Forge.RunCodeHost\Forge.RunCodeHost.csproj" />
+    <ProjectReference Include="..\Forge.TerminalHost\Forge.TerminalHost.csproj" />
+    <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
+    <ProjectReference Include="..\Forge.WorkerHost\Forge.WorkerHost.csproj" />
   </ItemGroup>
-  <!-- The JIT side the extension host runs on, found by JitHostLayout in its sibling bin/ output: built with the app, so
-       building only Forge.App can no longer leave every session without plugins and run_code. Build order only - no
-       assembly crosses the AOT/JIT boundary. The SDK's self-contained check (NETSDK1150) is about running a referenced exe
-       out of this one's output, which never happens here: the host is started from its own bin/. -->
-  <PropertyGroup>
-    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Forge.ExtensionHost\Forge.ExtensionHost.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
-    <ProjectReference Include="..\Forge.PluginWorker\Forge.PluginWorker.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
-    <ProjectReference Include="..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot" />
-  </ItemGroup>
-  <!-- A publish carries the JIT side in <publish>/jit (framework-dependent: the extension side needs the .NET runtime, the
-       AOT app does not), where JitHostLayout looks first; update packages are archives of the publish directory, so they
-       carry it too. Published portable - a RID-specific publish needs its own restore, which fights the app's restore over
-       the same obj/ - and then every other platform's native folder is deleted (they hold ~33 RIDs of SQLite, 52 MiB).
-       One at a time: the three share dependency assemblies in that directory. -->
-  <Target Name="PublishJitComponents" AfterTargets="Publish">
+  <!-- The CLR worker is a standalone executable assembly, never loaded by the AOT app. It is published beside the app
+       under worker/ for the app publish RID so the bundled layout needs no .NET runtime installed on the machine.
+       It is deliberately not a ProjectReference: its JIT/Roslyn dependencies must not enter the app's restore graph. -->
+  <Target Name="PublishClrWorker" AfterTargets="Publish">
     <PropertyGroup>
-      <_JitDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'jit'))</_JitDir>
+      <_ClrWorkerRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_ClrWorkerRid>
+      <_ClrWorkerRid Condition="'$(_ClrWorkerRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_ClrWorkerRid>
+      <_ClrWorkerPublishDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)', 'worker'))</_ClrWorkerPublishDir>
+      <_ClrWorkerLockFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'Forge.ClrWorker', 'obj', 'publish.lock.json'))</_ClrWorkerLockFile>
     </PropertyGroup>
-    <MSBuild Projects="..\Forge.ExtensionHost\Forge.ExtensionHost.csproj;..\Forge.PluginWorker\Forge.PluginWorker.csproj;..\Forge.ScriptExecutor\Forge.ScriptExecutor.csproj" Targets="Publish" BuildInParallel="false" Properties="Configuration=$(Configuration);PublishDir=$(_JitDir);RuntimeIdentifier=;SelfContained=false;PublishAot=false" />
-    <ItemGroup>
-      <_JitRidDirectories Include="$([System.IO.Directory]::GetDirectories('$(_JitDir)runtimes'))" Condition="Exists('$(_JitDir)runtimes')" />
-      <_JitForeignRidDirectories Include="@(_JitRidDirectories)" Condition="'%(Filename)%(Extension)' != '$(RuntimeIdentifier)'" />
-    </ItemGroup>
-    <RemoveDir Directories="@(_JitForeignRidDirectories)" />
+    <!-- The worker is published self-contained for the app RID but is not part of the app's restore graph (its lock
+         files cover the plain solution restore); keep its RID-specific restore out of the committed lock files. -->
+    <MSBuild Projects="..\Forge.ClrWorker\Forge.ClrWorker.csproj" Targets="Restore;Publish" BuildInParallel="false" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(_ClrWorkerRid);SelfContained=true;PublishAot=false;PublishSingleFile=false;PublishTrimmed=false;PublishReadyToRun=false;RestorePackagesWithLockFile=false;NuGetLockFilePath=$(_ClrWorkerLockFile);PublishDir=$(_ClrWorkerPublishDir)" />
   </Target>
 </Project>

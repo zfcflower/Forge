@@ -140,16 +140,11 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Directory names a search skips below the path it was given; the default covers the common build layouts.</summary>
     public static string DefaultToolsIgnoredDirectories => ToolOptions.DefaultIgnoredDirectoryText;
 
-    /// <summary>Characters of one tool result that stay inline before the rest becomes an artifact; clamped to [4000, 256000].</summary>
-    public const int MinChatArtifactSpillChars = 4000;
-    public const int MaxChatArtifactSpillChars = 256000;
+    /// <summary>UTF-8 bytes of one tool result kept inline (head plus tail) before the full text is saved to a file; clamped to [4000, 256000].</summary>
+    public const int MinChatArtifactSpillBytes = 4000;
+    public const int MaxChatArtifactSpillBytes = 256000;
     /// <summary>The owner of the number: every other copy (tool options, host fallback) reads it from here.</summary>
-    public const int DefaultChatArtifactSpillChars = OutputBudget.DefaultInlineChars;
-
-    /// <summary>Characters of that result kept as a preview (head and tail); clamped to [500, 100000].</summary>
-    public const int MinChatArtifactPreviewChars = 500;
-    public const int MaxChatArtifactPreviewChars = 100000;
-    public const int DefaultChatArtifactPreviewChars = 2000;
+    public const int DefaultChatArtifactSpillBytes = OutputBudget.DefaultInlineBytes;
     public const int MinFilesCsvMaxRows = 100;
     public const int MaxFilesCsvMaxRows = 100000;
     public const int DefaultFilesCsvMaxRows = 1000;
@@ -210,15 +205,15 @@ internal sealed class AppPreferences : ObservableObject
     public const string DefaultChatMermaidDiagramTypes = "flowchart,sequence,state,class,er";
     public const string DefaultProjectsCloneDirectory = "";
 
-    // Wave W14 registers the `run_code` script surface: how many inner tool calls one script keeps in flight, the character
+    // Wave W14 registers the `run_code` script surface: how many inner tool calls one script keeps in flight, the UTF-8 byte
     // limit of one Tools.CallAsync result inside the script, and the tools a script may name (blank means every candidate). The
     // script's own result has no dial: the loop's spill bounds what enters the conversation, like any other tool's.
     public const int MinCodeScriptMaxConcurrentCalls = 1;
     public const int MaxCodeScriptMaxConcurrentCalls = 32;
     public const int DefaultCodeScriptMaxConcurrentCalls = 8;
-    public const int MinCodeScriptInnerResultChars = 500;
-    public const int MaxCodeScriptInnerResultChars = 400000;
-    public const int DefaultCodeScriptInnerResultChars = 32000;
+    public const int MinCodeScriptInnerResultBytes = 500;
+    public const int MaxCodeScriptInnerResultBytes = 400000;
+    public const int DefaultCodeScriptInnerResultBytes = OutputBudget.DefaultInlineBytes;
     public const string DefaultCodeScriptTools = "";
 
     private string uiFontFamily = DefaultUiFontFamily;
@@ -270,8 +265,7 @@ internal sealed class AppPreferences : ObservableObject
     private int palettePerSourceLimit = DefaultPalettePerSourceLimit;
     private bool chatToolImagesToModel = DefaultChatToolImagesToModel;
     private string toolsIgnoredDirectories = DefaultToolsIgnoredDirectories;
-    private int chatArtifactSpillChars = DefaultChatArtifactSpillChars;
-    private int chatArtifactPreviewChars = DefaultChatArtifactPreviewChars;
+    private int chatArtifactSpillBytes = DefaultChatArtifactSpillBytes;
     private int filesCsvMaxRows = DefaultFilesCsvMaxRows;
     private int filesNotebookOutputKilobytes = DefaultFilesNotebookOutputKilobytes;
     private int filesImagePreviewMaxMegabytes = DefaultFilesImagePreviewMaxMegabytes;
@@ -296,7 +290,7 @@ internal sealed class AppPreferences : ObservableObject
     private string chatMermaidDiagramTypes = DefaultChatMermaidDiagramTypes;
     private string projectsCloneDirectory = DefaultProjectsCloneDirectory;
     private int codeScriptMaxConcurrentCalls = DefaultCodeScriptMaxConcurrentCalls;
-    private int codeScriptInnerResultChars = DefaultCodeScriptInnerResultChars;
+    private int codeScriptInnerResultBytes = DefaultCodeScriptInnerResultBytes;
     private string codeScriptTools = DefaultCodeScriptTools;
     private IReadOnlyList<string> modelsHidden = [];
 
@@ -667,19 +661,12 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref toolsIgnoredDirectories, value ?? string.Empty);
     }
 
-    /// <summary>Characters of a tool result kept inline; past it the result is stored as an artifact and only a preview stays.
-    /// The same number caps one <c>read</c> answer, which pages with <c>offset</c> instead of becoming an artifact.</summary>
-    public int ChatArtifactSpillChars
+    /// <summary>UTF-8 bytes of a tool result kept inline (half head, half tail); past it the full text is saved to a retained
+    /// file and its path stays in the cut note. The same number caps one <c>read</c> answer, which pages with <c>offset</c>.</summary>
+    public int ChatArtifactSpillBytes
     {
-        get => chatArtifactSpillChars;
-        set => Set(ref chatArtifactSpillChars, Math.Clamp(value, MinChatArtifactSpillChars, MaxChatArtifactSpillChars));
-    }
-
-    /// <summary>Characters of that preview, split between the head and the tail of the stored output.</summary>
-    public int ChatArtifactPreviewChars
-    {
-        get => chatArtifactPreviewChars;
-        set => Set(ref chatArtifactPreviewChars, Math.Clamp(value, MinChatArtifactPreviewChars, MaxChatArtifactPreviewChars));
+        get => chatArtifactSpillBytes;
+        set => Set(ref chatArtifactSpillBytes, Math.Clamp(value, MinChatArtifactSpillBytes, MaxChatArtifactSpillBytes));
     }
 
     /// <summary>Most rows the CSV/TSV preview shows (wave W4). Clamped to [<see cref="MinFilesCsvMaxRows"/>, <see cref="MaxFilesCsvMaxRows"/>].</summary>
@@ -828,11 +815,11 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref codeScriptMaxConcurrentCalls, Math.Clamp(value, MinCodeScriptMaxConcurrentCalls, MaxCodeScriptMaxConcurrentCalls));
     }
 
-    /// <summary>Characters of one <c>Tools.CallAsync</c> result inside a script (wave W14). Clamped to [<see cref="MinCodeScriptInnerResultChars"/>, <see cref="MaxCodeScriptInnerResultChars"/>].</summary>
-    public int CodeScriptInnerResultChars
+    /// <summary>UTF-8 bytes of one <c>Tools.CallAsync</c> result inside a script (wave W14). Clamped to [<see cref="MinCodeScriptInnerResultBytes"/>, <see cref="MaxCodeScriptInnerResultBytes"/>].</summary>
+    public int CodeScriptInnerResultBytes
     {
-        get => codeScriptInnerResultChars;
-        set => Set(ref codeScriptInnerResultChars, Math.Clamp(value, MinCodeScriptInnerResultChars, MaxCodeScriptInnerResultChars));
+        get => codeScriptInnerResultBytes;
+        set => Set(ref codeScriptInnerResultBytes, Math.Clamp(value, MinCodeScriptInnerResultBytes, MaxCodeScriptInnerResultBytes));
     }
 
     /// <summary>
@@ -892,7 +879,7 @@ internal sealed class AppPreferences : ObservableObject
             ? Math.Clamp(seconds, MinGitNetworkTimeoutSeconds, MaxGitNetworkTimeoutSeconds)
             : DefaultGitNetworkTimeoutSeconds;
         gitStepCommits = section.GitStepCommits ?? DefaultGitStepCommits;
-        notifications = section.Notifications ?? section.LegacyGitNotifications ?? DefaultNotifications;
+        notifications = section.Notifications ?? DefaultNotifications;
         gitGhPath = (section.GitGhPath ?? string.Empty).Trim();
         toolsShellPath = (section.ToolsShellPath ?? string.Empty).Trim();
         toolsRipgrepPath = (section.ToolsRipgrepPath ?? string.Empty).Trim();
@@ -926,9 +913,7 @@ internal sealed class AppPreferences : ObservableObject
             ? Math.Clamp(agentsMaxParallelSubAgentsLoaded, MinAgentsMaxParallelSubAgents, MaxAgentsMaxParallelSubAgents)
             : DefaultAgentsMaxParallelSubAgents;
         reviewToolEnabled = section.ReviewToolEnabled ?? DefaultReviewToolEnabled;
-        // The old master switch (workflowGatesEnabled) became three independent settings; an old file that turned it off keeps
-        // the step gate off (a reviewed, verified step is now fixed behaviour).
-        stepReviewRequired = section.StepReviewRequired ?? section.WorkflowGatesEnabled ?? DefaultStepReviewRequired;
+        stepReviewRequired = section.StepReviewRequired ?? DefaultStepReviewRequired;
         planApprovalRequired = section.PlanApprovalRequired ?? DefaultPlanApprovalRequired;
         reviewAutoFix = section.ReviewAutoFix ?? DefaultReviewAutoFix;
         reviewAutoRereview = section.ReviewAutoRereview ?? DefaultReviewAutoRereview;
@@ -945,12 +930,9 @@ internal sealed class AppPreferences : ObservableObject
             : DefaultPalettePerSourceLimit;
         chatToolImagesToModel = section.ChatToolImagesToModel ?? DefaultChatToolImagesToModel;
         toolsIgnoredDirectories = section.ToolsIgnoredDirectories ?? DefaultToolsIgnoredDirectories;
-        chatArtifactSpillChars = section.ChatArtifactSpillChars is { } spillLoaded
-            ? Math.Clamp(spillLoaded, MinChatArtifactSpillChars, MaxChatArtifactSpillChars)
-            : DefaultChatArtifactSpillChars;
-        chatArtifactPreviewChars = section.ChatArtifactPreviewChars is { } previewLoaded
-            ? Math.Clamp(previewLoaded, MinChatArtifactPreviewChars, MaxChatArtifactPreviewChars)
-            : DefaultChatArtifactPreviewChars;
+        chatArtifactSpillBytes = section.ChatArtifactSpillBytes is { } spillLoaded
+            ? Math.Clamp(spillLoaded, MinChatArtifactSpillBytes, MaxChatArtifactSpillBytes)
+            : DefaultChatArtifactSpillBytes;
         filesCsvMaxRows = section.FilesCsvMaxRows is { } filesCsvMaxRowsLoaded
             ? Math.Clamp(filesCsvMaxRowsLoaded, MinFilesCsvMaxRows, MaxFilesCsvMaxRows)
             : DefaultFilesCsvMaxRows;
@@ -1008,9 +990,9 @@ internal sealed class AppPreferences : ObservableObject
         codeScriptMaxConcurrentCalls = section.CodeScriptMaxConcurrentCalls is { } codeScriptMaxConcurrentCallsLoaded
             ? Math.Clamp(codeScriptMaxConcurrentCallsLoaded, MinCodeScriptMaxConcurrentCalls, MaxCodeScriptMaxConcurrentCalls)
             : DefaultCodeScriptMaxConcurrentCalls;
-        codeScriptInnerResultChars = section.CodeScriptInnerResultChars is { } codeScriptInnerResultCharsLoaded
-            ? Math.Clamp(codeScriptInnerResultCharsLoaded, MinCodeScriptInnerResultChars, MaxCodeScriptInnerResultChars)
-            : DefaultCodeScriptInnerResultChars;
+        codeScriptInnerResultBytes = section.CodeScriptInnerResultBytes is { } codeScriptInnerResultBytesLoaded
+            ? Math.Clamp(codeScriptInnerResultBytesLoaded, MinCodeScriptInnerResultBytes, MaxCodeScriptInnerResultBytes)
+            : DefaultCodeScriptInnerResultBytes;
         codeScriptTools = Text(section.CodeScriptTools, DefaultCodeScriptTools);
         modelsHidden = NormalizeNames(section.ModelsHidden);
     }
@@ -1068,8 +1050,7 @@ internal sealed class AppPreferences : ObservableObject
             PalettePerSourceLimit = palettePerSourceLimit,
             ChatToolImagesToModel = chatToolImagesToModel,
             ToolsIgnoredDirectories = toolsIgnoredDirectories,
-            ChatArtifactSpillChars = chatArtifactSpillChars,
-            ChatArtifactPreviewChars = chatArtifactPreviewChars,
+            ChatArtifactSpillBytes = chatArtifactSpillBytes,
             FilesCsvMaxRows = filesCsvMaxRows,
             FilesNotebookOutputKilobytes = filesNotebookOutputKilobytes,
             FilesImagePreviewMaxMegabytes = filesImagePreviewMaxMegabytes,
@@ -1094,7 +1075,7 @@ internal sealed class AppPreferences : ObservableObject
             ChatMermaidDiagramTypes = chatMermaidDiagramTypes,
             ProjectsCloneDirectory = projectsCloneDirectory,
             CodeScriptMaxConcurrentCalls = codeScriptMaxConcurrentCalls,
-            CodeScriptInnerResultChars = codeScriptInnerResultChars,
+            CodeScriptInnerResultBytes = codeScriptInnerResultBytes,
             CodeScriptTools = codeScriptTools,
             ModelsHidden = modelsHidden.Count == 0 ? null : [.. modelsHidden],
         };
@@ -1334,14 +1315,6 @@ internal sealed class PreferencesSection
     [JsonPropertyName("notifications")]
     public bool? Notifications { get; set; }
 
-    /// <summary>
-    /// The key this one switch used when it only covered the end of a checks wait. Still read so an older settings file does
-    /// not lose the choice; never written back.
-    /// </summary>
-    [JsonPropertyName("gitNotifications")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? LegacyGitNotifications { get; set; }
-
     [JsonPropertyName("gitGhPath")]
     public string? GitGhPath { get; set; }
 
@@ -1420,16 +1393,8 @@ internal sealed class PreferencesSection
     [JsonPropertyName("editorColumnRulers")]
     public string? EditorColumnRulers { get; set; }
 
-
     [JsonPropertyName("agentsMaxParallelSubAgents")]
     public int? AgentsMaxParallelSubAgents { get; set; }
-
-
-
-    /// <summary>The retired master switch: read so an old file keeps its meaning, never written back.</summary>
-    [JsonPropertyName("workflowGatesEnabled")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? WorkflowGatesEnabled { get; set; }
 
     [JsonPropertyName("reviewToolEnabled")]
     public bool? ReviewToolEnabled { get; set; }
@@ -1468,11 +1433,8 @@ internal sealed class PreferencesSection
     [JsonPropertyName("toolsIgnoredDirectories")]
     public string? ToolsIgnoredDirectories { get; set; }
 
-    [JsonPropertyName("chatArtifactSpillChars")]
-    public int? ChatArtifactSpillChars { get; set; }
-
-    [JsonPropertyName("chatArtifactPreviewChars")]
-    public int? ChatArtifactPreviewChars { get; set; }
+    [JsonPropertyName("chatArtifactSpillBytes")]
+    public int? ChatArtifactSpillBytes { get; set; }
 
     [JsonPropertyName("filesCsvMaxRows")]
     public int? FilesCsvMaxRows { get; set; }
@@ -1551,8 +1513,8 @@ internal sealed class PreferencesSection
     [JsonPropertyName("codeScriptMaxConcurrentCalls")]
     public int? CodeScriptMaxConcurrentCalls { get; set; }
 
-    [JsonPropertyName("codeScriptInnerResultChars")]
-    public int? CodeScriptInnerResultChars { get; set; }
+    [JsonPropertyName("codeScriptInnerResultBytes")]
+    public int? CodeScriptInnerResultBytes { get; set; }
 
     [JsonPropertyName("codeScriptTools")]
     public string? CodeScriptTools { get; set; }

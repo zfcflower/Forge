@@ -95,8 +95,8 @@ jobs:
         shell: pwsh
         run: dotnet publish src/Forge.App -c Release -p:Version=${{ steps.version.outputs.value }}
       # A release never packages an artifact nobody looked at: ci.yml is manual and may never have run for this commit,
-      # and `jit/` is what carries plugins, the terminal and run_code. Same floor as ci.yml (10 MB), so a publish that
-      # produced only native libraries fails here instead of shipping.
+      # and `worker/` (the self-contained C# sidecar) is what carries plugins and run_code with no system .NET runtime.
+      # Same floor as ci.yml (10 MB), so a publish that produced only native libraries fails here instead of shipping.
       - name: Verify the published payload
         id: payload
         shell: pwsh
@@ -110,14 +110,22 @@ jobs:
           if ($null -eq $exe) { throw "no $name in $($publish.FullName)" }
           "{0} ({1:N1} MiB)" -f $exe.FullName, ($exe.Length / 1MB) | Write-Host
           if ($exe.Length -lt 10MB) { throw "published executable is implausibly small: $($exe.Length) bytes" }
-          $jit = Join-Path $publish.FullName 'jit'
-          foreach ($name in 'Forge.ExtensionHost', 'Forge.PluginWorker', 'Forge.ScriptExecutor') {
-            foreach ($ext in 'dll', 'runtimeconfig.json', 'deps.json') {
-              $file = Join-Path $jit "$name.$ext"
-              if (-not (Test-Path $file)) { throw "missing $file" }
-            }
+          $workerDir = Join-Path $publish.FullName 'worker'
+          $workerName = if ($IsWindows) { 'Forge.ClrWorker.exe' } else { 'Forge.ClrWorker' }
+          $worker = Get-Item (Join-Path $workerDir $workerName) -ErrorAction SilentlyContinue
+          if ($null -eq $worker) { throw "no $workerName in $workerDir" }
+          if (-not $IsWindows -and -not ($worker.UnixFileMode -band [System.IO.UnixFileMode]::UserExecute)) {
+            throw "$($worker.FullName) is not executable"
           }
-          "jit components present in $jit" | Write-Host
+          $coreclr = if ($IsWindows) { 'coreclr.dll' } elseif ($IsMacOS) { 'libcoreclr.dylib' } else { 'libcoreclr.so' }
+          if (-not (Test-Path -LiteralPath (Join-Path $workerDir $coreclr) -PathType Leaf)) {
+            throw "worker is not self-contained: missing $coreclr in $workerDir"
+          }
+          $workerTree = (Get-ChildItem -LiteralPath $workerDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          "{0} ({1:N1} KiB), worker tree {2:N1} MiB" -f $worker.FullName, ($worker.Length / 1KB), ($workerTree / 1MB) | Write-Host
+          if ($worker.Length -lt 1KB) { throw "worker executable is implausibly small: $($worker.Length) bytes" }
+          if ($workerTree -lt 10MB) { throw "worker tree is implausibly small: $($workerTree) bytes" }
+          "worker sidecar present in $workerDir" | Write-Host
       - name: Pack
         shell: pwsh
         run: |
@@ -153,7 +161,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          notes="The extension host needs a .NET 11 runtime; the app installs one into its data directory when it is missing.
+          notes="No separate .NET runtime is required: the app and its C# worker are self-contained.
 
           These artifacts are unsigned: Windows shows the SmartScreen warning, and on macOS clear the quarantine attribute before
           the first launch (xattr -dr com.apple.quarantine Forge.app) until signing and notarization are wired."

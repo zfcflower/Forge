@@ -40,7 +40,6 @@ internal sealed class ProcessOutputCollector
     private int tailStart;
     private int tailCount;
     private long total;
-    private bool truncated;
     private bool abandoned;
     private bool released;
 
@@ -81,13 +80,11 @@ internal sealed class ProcessOutputCollector
                 if (take < chunk.Length)
                 {
                     // The head is full: the rest of this chunk and everything after it belongs to the tail.
-                    truncated = true;
                     AppendTailLocked(chunk[take..]);
                 }
             }
             else
             {
-                truncated = true;
                 AppendTailLocked(chunk);
             }
 
@@ -168,6 +165,8 @@ internal sealed class ProcessOutputCollector
     {
         lock (gate)
         {
+            var dropped = total - written - tailCount;
+            var truncated = dropped > 0;
             if (written == 0 && tailCount == 0)
             {
                 return new CapturedStream(string.Empty, total, truncated);
@@ -177,9 +176,8 @@ internal sealed class ProcessOutputCollector
             // UTF-8 character against the marker and hand the whole stream to the OEM decoder (an incomplete sequence is only
             // forgiven at the very end of a buffer).
             var head = DecodeHead();
-            var dropped = total - written - tailCount;
             var tailText = DecodeTail();
-            var marker = truncated && dropped > 0
+            var marker = truncated
                 ? "\n" + HarnessMarkers.Fact(dropped.ToString(CultureInfo.InvariantCulture) + " bytes cut") + "\n"
                 : string.Empty;
 

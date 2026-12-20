@@ -16,12 +16,13 @@ namespace Forge.App.Views;
 /// are reused in place instead of tearing down and rebuilding the visual tree. Like the chat view, blocks outside the
 /// viewport are virtualized by the panel.
 /// </summary>
-public partial class MarkdownTextView : UserControl
+public partial class MarkdownTextView : UserControl, ISelectableRegionHost
 {
     private const int MaxPoolPerKind = 8;
 
     private readonly Stack<MarkdownTextBlock> textPool = new();
     private readonly Stack<MarkdownCodeBlock> codePool = new();
+    private readonly SelectableRegion selection;
     private (string Text, bool WrapCode)? rendered;
     private bool wrapCode;
     private bool attached;
@@ -29,9 +30,15 @@ public partial class MarkdownTextView : UserControl
     public MarkdownTextView()
     {
         InitializeComponent();
+        selection = new SelectableRegion(this);
         Body.ControlFactory = BuildControl;
         Body.ControlReclaimer = ReclaimControl;
     }
+
+    SelectableRegion ISelectableRegionHost.SelectionRegion => selection;
+
+    /// <summary>The selection gestures of this view, shared with the cards: drag across blocks, Ctrl+A, Ctrl+C and the menu.</summary>
+    internal SelectableRegion Selection => selection;
 
     /// <summary>The Markdown to show; empty or null leaves the view blank.</summary>
     [GeneratedStyledProperty]
@@ -66,12 +73,14 @@ public partial class MarkdownTextView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        selection.Attached();
         attached = true;
         Render();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        selection.Detached();
         attached = false;
         ReleaseRendered();
         base.OnDetachedFromVisualTree(e);
@@ -93,6 +102,7 @@ public partial class MarkdownTextView : UserControl
             return;
         }
 
+        selection.Clear();
         rendered = (text, wrapCode);
         Body.Truncate(0);
         if (text.Length == 0)
@@ -107,10 +117,18 @@ public partial class MarkdownTextView : UserControl
             var parsed = MarkdownBlockParser.Parse(SplitLines(text), final: true);
             for (var i = 0; i < parsed.Count; i++)
             {
-                var entry = new MarkdownBlockEntry { Block = parsed[i], IsStable = true };
-                var control = BuildControl(entry);
-                entry.Margin = control.Margin;
-                Body.Add(entry, control);
+                var block = parsed[i];
+                var entry = new MarkdownBlockEntry { Block = block, IsStable = true };
+                if (MarkdownRenderer.CanStartVirtual(block))
+                {
+                    Body.AddVirtual(entry);
+                }
+                else
+                {
+                    var control = BuildControl(entry);
+                    entry.Margin = control.Margin;
+                    Body.Add(entry, control);
+                }
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -119,7 +137,7 @@ public partial class MarkdownTextView : UserControl
             AppLogs.Markdown.ZLogWarning($"could not render markdown: {exception.Message}");
             Body.Truncate(0);
             var entry = new MarkdownBlockEntry { Block = new MdBlock(MdBlockKind.Rule, 1, 1), IsStable = true };
-            Body.Add(entry, new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, canVirtualize: false);
+            Body.Add(entry, new SelectableBlock { Text = text, TextWrapping = TextWrapping.Wrap }, canVirtualize: false);
         }
     }
 

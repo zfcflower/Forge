@@ -127,8 +127,8 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             using var tail = request.OnOutput is { } onOutput
                 ? new ProcessOutputTail(onOutput, request.OutputTailChars, request.OutputInterval)
                 : null;
-            using var fullOut = FullOutputSink.Create(request, "stdout.log", request.MaxStdoutBytes);
-            using var fullErr = FullOutputSink.Create(request, "stderr.log", request.MaxStderrBytes);
+            using var fullOut = FullOutputSink.Create(request.StdoutOutputPath, request.FullOutputMaxBytes, request.MaxStdoutBytes);
+            using var fullErr = FullOutputSink.Create(request.StderrOutputPath, request.FullOutputMaxBytes, request.MaxStderrBytes);
             var pumps = Task.WhenAll(
                 PumpAsync(process.StandardOutput.BaseStream, stdout, fullOut, tail, pumpStop.Token),
                 PumpAsync(process.StandardError.BaseStream, stderr, fullErr, tail, pumpStop.Token));
@@ -182,9 +182,22 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                 }
 
                 // The caller's cancellation wins over the timeout: after the tree is gone the call is simply cancelled.
+                // FullOutputSink.Dispose removes any file it opened but never delivered to a result.
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var exitCode = status?.ExitCode ?? ExitCodeOf(process);
+                var stdoutFile = fullOut?.Capture();
+                if (stdoutIncomplete && stdoutFile is not null)
+                {
+                    stdoutFile = stdoutFile with { Complete = false };
+                }
+
+                var stderrFile = fullErr?.Capture();
+                if (stderrIncomplete && stderrFile is not null)
+                {
+                    stderrFile = stderrFile with { Complete = false };
+                }
+
                 return new ProcessResult(
                     exitCode,
                     capturedOut.Text,
@@ -198,8 +211,8 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                     status?.Signal,
                     stdoutIncomplete,
                     stderrIncomplete,
-                    fullOut?.Capture(),
-                    fullErr?.Capture());
+                    stdoutFile,
+                    stderrFile);
             }
             finally
             {
@@ -326,7 +339,8 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
     }
 
     /// <summary>
-    /// One stream's complete output written to <see cref="ProcessRequest.FullOutputDirectory"/> while the child runs, so the
+    /// One stream's complete output written to <see cref="ProcessRequest.StdoutOutputPath"/> or
+    /// <see cref="ProcessRequest.StderrOutputPath"/> while the child runs, so the
     /// answer's inline cap bounds only the answer: a build log the model may later need is on disk in full, and the tool
     /// can name it. Nothing is created until the stream outgrows what the answer already carries: a command whose whole
     /// output fits inline leaves no file behind, because a path to a copy of the text the reader already has is noise. Past
@@ -336,8 +350,7 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
     /// </summary>
     private sealed class FullOutputSink : IDisposable
     {
-        private readonly string directory;
-        private readonly string name;
+        private readonly string path;
         private readonly int limit;
         private readonly int inlineBudget;
 
@@ -352,20 +365,21 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
         private bool complete = true;
         private bool failed;
         private bool closed;
+        private bool opened;
+        private bool captured;
 
-        private FullOutputSink(string directory, string name, int limit, int inlineBudget)
+        private FullOutputSink(string path, int limit, int inlineBudget)
         {
-            this.directory = directory;
-            this.name = name;
+            this.path = path;
             this.limit = limit;
             this.inlineBudget = inlineBudget;
         }
 
         /// <summary>The sink for one stream, or null when the caller asked for no file. <paramref name="inlineBudget"/> is
         /// what the answer itself keeps, so a stream that never reaches it needs no file.</summary>
-        public static FullOutputSink? Create(ProcessRequest request, string name, int inlineBudget) =>
-            request.FullOutputDirectory is { Length: > 0 } directory
-                ? new FullOutputSink(directory, name, Math.Max(1, request.FullOutputMaxBytes), Math.Max(0, inlineBudget))
+        public static FullOutputSink? Create(string? path, int maxBytes, int inlineBudget) =>
+            path is { Length: > 0 }
+                ? new FullOutputSink(path, Math.Max(1, maxBytes), Math.Max(0, inlineBudget))
                 : null;
 
         /// <summary>Writes what the stream produced, up to the ceiling; past it the file stays a prefix and says so. Below the
@@ -427,7 +441,7 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                 {
                     complete = false;
                     Close();
-                    ForgeLog.Info("process.fulloutput", $"stopped writing '{Path.Combine(directory, name)}': {exception.Message}");
+                    ForgeLog.Info("process.fulloutput", $"stopped writing '{path}': {exception.Message}");
                 }
             }
         }
@@ -473,7 +487,7 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             {
                 complete = false;
                 Close();
-                ForgeLog.Info("process.fulloutput", $"stopped writing '{Path.Combine(directory, name)}': {exception.Message}");
+                ForgeLog.Info("process.fulloutput", $"stopped writing '{path}': {exception.Message}");
             }
 
             pending = null;
@@ -488,7 +502,19 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
                 Close();
                 pending = null;
                 pendingCount = 0;
-                return written > 0 ? new FullOutputFile(Path.Combine(directory, name), written, complete) : null;
+                if (written == 0)
+                {
+                    if (opened)
+                    {
+                        TryDeleteUncaptured();
+                        opened = false;
+                    }
+
+                    return null;
+                }
+
+                captured = true;
+                return new FullOutputFile(path, written, complete);
             }
         }
 
@@ -497,16 +523,36 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             lock (gate)
             {
                 Close();
+                if (!captured && opened)
+                {
+                    TryDeleteUncaptured();
+                }
+            }
+        }
+
+        private void TryDeleteUncaptured()
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                ForgeLog.Warn("process.fulloutput", $"could not remove uncaptured output '{path}': {exception.Message}");
             }
         }
 
         private bool TryOpen()
         {
-            var path = Path.Combine(directory, name);
             try
             {
-                Directory.CreateDirectory(directory);
-                stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024);
+                if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 64 * 1024);
+                opened = true;
                 return true;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException
@@ -534,12 +580,23 @@ public sealed class ProcessRunner : IProcessRunner, IDisposable
             try
             {
                 open.Flush();
-                open.Dispose();
             }
             catch (Exception exception) when (exception is IOException or ObjectDisposedException)
             {
                 complete = false;
-                ForgeLog.Info("process.fulloutput", $"could not flush '{Path.Combine(directory, name)}': {exception.Message}");
+                ForgeLog.Info("process.fulloutput", $"could not flush '{path}': {exception.Message}");
+            }
+            finally
+            {
+                try
+                {
+                    open.Dispose();
+                }
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+                {
+                    complete = false;
+                    ForgeLog.Info("process.fulloutput", $"could not close '{path}': {exception.Message}");
+                }
             }
         }
     }

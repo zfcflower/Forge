@@ -17,7 +17,7 @@ internal static class GitToolPreferences
             PullStrategy = () => GitPreferences.ParseStrategy(preferences.GitPullStrategy),
             NetworkTimeout = () => TimeSpan.FromSeconds(preferences.GitNetworkTimeoutSeconds),
             // The git tools have no budget of their own: a diff read shows what one tool answer holds.
-            InlineChars = () => preferences.ChatArtifactSpillChars,
+            InlineBytes = () => preferences.ChatArtifactSpillBytes,
         };
 
     /// <summary>How much of a change set a review package carries, read per review from the live preferences.</summary>

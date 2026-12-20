@@ -1,10 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Reflection;
-using System.Runtime.Loader;
 using System.Text;
-using System.Text.Json.Serialization;
 using Forge.Plugin.Sdk;
 using Forge.ScriptRuntime;
 using Microsoft.CodeAnalysis;
@@ -18,23 +15,16 @@ namespace Forge.Scripting;
 /// <summary>One compile attempt: the loadable image and its descriptor on success, a bounded error text on failure.</summary>
 public sealed record ScriptCompilation(
     bool Ok,
-    string CacheKey,
-    string SourceHash,
     byte[]? Image,
     ScriptArtifactDescriptor? Descriptor,
-    string? Error)
-{
-    /// <summary>The image is shared with the cache and must not be mutated.</summary>
-    [JsonIgnore]
-    public int ImageLength => Image?.Length ?? 0;
-}
+    string? Error);
 
 /// <summary>
 /// The script compile service: it turns run_code source into one loadable PE image (embedded PDB, deterministic) whose
 /// entry point is <c>Task&lt;object?&gt; (ScriptGlobals, CancellationToken)</c>, together with the
-/// <see cref="ScriptArtifactDescriptor"/> an executor re-validates before loading.
+/// <see cref="ScriptArtifactDescriptor"/> the worker re-validates before loading.
 /// <para>
-/// One instance owns one bounded compilation cache. The host holds a single instance, so the cache has exactly one
+/// One instance owns one bounded compilation cache. The worker holds a single instance, so the cache has exactly one
 /// owner; the key covers the compile-surface fingerprint (references, imports, compiler settings and the identity of
 /// every assembly the script binds to), the source and every execution option that shapes the bounded error text.
 /// Failed compilations are cached too, so a malformed script does not re-enter Roslyn.
@@ -81,10 +71,6 @@ public sealed class ScriptCodeCompiler
     private readonly ConcurrentDictionary<string, CompileFlight<ScriptCompilation>> inFlight = new(StringComparer.Ordinal);
     private int warmedUp;
 
-    public ScriptCodeCompiler()
-    {
-    }
-
     /// <summary>
     /// Compiles through the cache. Concurrent calls for one key share a single compile; each caller's cancellation only
     /// cancels its own wait, and the shared compile is cancelled only after every waiter has cancelled. A malformed
@@ -98,7 +84,7 @@ public sealed class ScriptCodeCompiler
         var key = CacheKey(code, options);
         if (cache.TryGet(key, out var cached))
         {
-            return cached.Compilation;
+            return cached;
         }
 
         ct.ThrowIfCancellationRequested();
@@ -155,7 +141,7 @@ public sealed class ScriptCodeCompiler
                 () => Compile(code, options, key, flight.Token),
                 flight.Token).ConfigureAwait(false);
             compiler.cache.Set(key, compiled, options.CompilationCacheCapacity);
-            flight.Complete(compiled.Compilation);
+            flight.Complete(compiled);
         }
         catch (OperationCanceledException) when (flight.Token.IsCancellationRequested)
         {
@@ -170,9 +156,6 @@ public sealed class ScriptCodeCompiler
             compiler.inFlight.TryRemove(KeyValuePair.Create(key, flight));
         }
     }
-
-    /// <summary>Drops every cached image; the next call compiles again.</summary>
-    public void Clear() => cache.Clear();
 
     /// <summary>
     /// Primes <see cref="ScriptSurface.References"/> and JIT-compiles Roslyn's parse/bind/rewrite/emit/security-scan
@@ -206,22 +189,22 @@ public sealed class ScriptCodeCompiler
         var builder = new Hashing.Builder();
         builder.Add(ScriptSurface.Fingerprint);
         builder.Add(code);
-        builder.Add(options.MaxScriptChars.ToString(CultureInfo.InvariantCulture));
+        builder.Add(options.MaxScriptBytes.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.MaxConcurrentToolCalls.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxResultChars.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxInnerResultChars.ToString(CultureInfo.InvariantCulture));
-        builder.Add(options.MaxDiagnosticChars.ToString(CultureInfo.InvariantCulture));
+        builder.Add(options.MaxResultBytes.ToString(CultureInfo.InvariantCulture));
+        builder.Add(options.MaxInnerResultBytes.ToString(CultureInfo.InvariantCulture));
+        builder.Add(options.MaxDiagnosticBytes.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.MaxDiagnosticCount.ToString(CultureInfo.InvariantCulture));
         builder.Add(options.CompilationCacheCapacity.ToString(CultureInfo.InvariantCulture));
         return builder.Finish();
     }
 
-    private static CompiledScript Compile(string code, CodeExecutionOptions options, string cacheKey, CancellationToken ct)
+    private static ScriptCompilation Compile(string code, CodeExecutionOptions options, string cacheKey, CancellationToken ct)
     {
         var sourceHash = RequestIdentity.SourceHash(code);
 
-        // The user code is parsed on its own first so the ban list runs before any compilation, exactly as before: #r,
-        // #load, unsafe and typeof are refused without the compiler ever being asked to resolve a directive.
+        // The user code is parsed on its own first so the ban list runs before any compilation: #r, #load, unsafe and
+        // typeof are refused without the compiler ever being asked to resolve a directive.
         var scanTree = CSharpSyntaxTree.ParseText(
             SourceText.From(code, Encoding.UTF8),
             ScriptParseOptions,
@@ -230,7 +213,7 @@ public sealed class ScriptCodeCompiler
         var banned = ScriptSecurityAnalyzer.ScanSyntax(scanTree, options.MaxDiagnosticCount, ct);
         if (banned.Count > 0)
         {
-            return Failed(cacheKey, sourceHash, ApiViolationText.Format(ViolationHeadline, banned, options.MaxDiagnosticChars));
+            return Failed(ApiViolationText.Format(ViolationHeadline, banned, options.MaxDiagnosticBytes));
         }
 
         var assemblyName = "ForgeScript" + cacheKey[..16];
@@ -278,7 +261,7 @@ public sealed class ScriptCodeCompiler
                 string.Create(CultureInfo.InvariantCulture, $"{CompileHeadline} ({total} error(s)):"),
                 errors,
                 options.MaxDiagnosticCount,
-                options.MaxDiagnosticChars,
+                options.MaxDiagnosticBytes,
                 total);
             var hasSyncHelperHint = NeedsSyncHelperHint(tree, compilation.GetSemanticModel(tree), emit.Diagnostics, ct);
             if (hasMissingReference || hasSyncHelperHint)
@@ -294,17 +277,17 @@ public sealed class ScriptCodeCompiler
                     withHints.Append('\n').Append(SyncHelperHint);
                 }
 
-                message = TextBounds.Truncate(withHints.ToString(), options.MaxDiagnosticChars, "diagnostics");
+                message = TextBounds.Truncate(withHints.ToString(), options.MaxDiagnosticBytes, "diagnostics");
             }
 
-            return Failed(cacheKey, sourceHash, message);
+            return Failed(message);
         }
 
         var model = compilation.GetSemanticModel(tree);
         var violations = ScriptSecurityAnalyzer.Analyze(model, options.MaxDiagnosticCount, ct);
         if (violations.Count > 0)
         {
-            return Failed(cacheKey, sourceHash, ApiViolationText.Format(ViolationHeadline, violations, options.MaxDiagnosticChars));
+            return Failed(ApiViolationText.Format(ViolationHeadline, violations, options.MaxDiagnosticBytes));
         }
 
         var bytes = image.ToArray();
@@ -319,7 +302,7 @@ public sealed class ScriptCodeCompiler
             ScriptArtifact.GlobalsMvid,
             ScriptArtifact.Sha256(bytes),
             bytes.Length);
-        return CompiledScript.Success(new ScriptCompilation(true, cacheKey, sourceHash, bytes, descriptor, null));
+        return new ScriptCompilation(true, bytes, descriptor, null);
     }
 
     private static bool IsMissingReferenceDiagnostic(string id) =>
@@ -459,8 +442,8 @@ public sealed class ScriptCodeCompiler
         return false;
     }
 
-    private static CompiledScript Failed(string cacheKey, string sourceHash, string error) =>
-        CompiledScript.Failed(new ScriptCompilation(false, cacheKey, sourceHash, null, null, error));
+    private static ScriptCompilation Failed(string error) =>
+        new(false, null, null, error);
 
     /// <summary>Parses the generated wrapper as a regular (non-script) compilation unit.</summary>
     private static SyntaxTree ParseWrapper(string source, CancellationToken ct) =>
@@ -477,12 +460,10 @@ public sealed class ScriptCodeCompiler
             ? diagnostic.Location.GetMappedLineSpan().StartLinePosition
             : default;
         return new ScriptDiagnostic(
-            ScriptDiagnosticSeverity.Error,
             diagnostic.Id,
             diagnostic.GetMessage(CultureInfo.InvariantCulture).Trim(),
             inSource ? span.Line + 1 : 0,
-            inSource ? span.Character + 1 : 0,
-            diagnostic.Location.SourceTree?.FilePath)
+            inSource ? span.Character + 1 : 0)
         {
             SourceLine = DiagnosticText.LineAt(diagnostic.Location),
         };

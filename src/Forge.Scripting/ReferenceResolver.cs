@@ -4,8 +4,8 @@ using Microsoft.CodeAnalysis;
 
 namespace Forge.Scripting;
 
-/// <summary>Maps reference specifications to assembly paths and caches the <see cref="MetadataReference"/> for each path,
-/// so a recompile never re-reads metadata.</summary>
+/// <summary>Resolves platform assembly paths and caches the <see cref="MetadataReference"/> for each path, so a
+/// recompile never re-reads metadata.</summary>
 internal static class ReferenceResolver
 {
     private static readonly ConcurrentDictionary<string, MetadataReference> MetadataByPath =
@@ -15,29 +15,6 @@ internal static class ReferenceResolver
         new(IndexPlatformAssemblies, LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static IReadOnlyDictionary<string, string> PlatformAssemblies => PlatformBySimpleName.Value;
-
-    public static bool TryResolve(string? reference, out string path)
-    {
-        path = string.Empty;
-        if (string.IsNullOrWhiteSpace(reference))
-        {
-            return false;
-        }
-
-        if (Path.IsPathRooted(reference) || reference.Contains('/') || reference.Contains('\\'))
-        {
-            var full = Path.GetFullPath(reference);
-            if (!File.Exists(full))
-            {
-                return false;
-            }
-
-            path = full;
-            return true;
-        }
-
-        return PlatformAssemblies.TryGetValue(reference, out path!);
-    }
 
     public static MetadataReference Get(string path) =>
         MetadataByPath.GetOrAdd(path, static p => MetadataReference.CreateFromFile(p));

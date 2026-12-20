@@ -138,10 +138,10 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
             lines.Add(new SettingLine(CoreStrings.SettingsPathPreferences, preferencesProblem));
         }
 
-        var hostProblem = composition.HostProblem;
-        if (!hostProblem.IsEmpty)
+        var workerProblem = composition.WorkerProblem;
+        if (!workerProblem.IsEmpty)
         {
-            lines.Add(new SettingLine(CoreStrings.SettingsPathHost, hostProblem.Resolve()));
+            lines.Add(new SettingLine(CoreStrings.SettingsPathHost, workerProblem.Resolve()));
         }
 
         if (composition.ApprovalsDatabasePath is { Length: > 0 } approvalsDatabase)

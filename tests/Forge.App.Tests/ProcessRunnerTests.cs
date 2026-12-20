@@ -26,8 +26,11 @@ public sealed class ProcessRunnerTests : IDisposable
         Timeout = TimeSpan.FromSeconds(30),
     };
 
-    private static Task<ProcessResult> RunAsync(ProcessRequest request) =>
-        new ProcessRunner().ExecuteAsync(request, CancellationToken.None);
+    private static async Task<ProcessResult> RunAsync(ProcessRequest request)
+    {
+        using var runner = new ProcessRunner();
+        return await runner.ExecuteAsync(request, CancellationToken.None).ConfigureAwait(false);
+    }
 
     [Fact]
     public async Task TheChildsOwnExitCodeIsReportedWithoutASignal()
@@ -306,7 +309,7 @@ public sealed class ProcessRunnerTests : IDisposable
             : Command("/bin/cat", big)) with
         {
             MaxStdoutBytes = 1024,
-            FullOutputDirectory = Path.Combine(workspace, "full"),
+            StdoutOutputPath = Path.Combine(workspace, "full", "stdout.log"),
         };
 
         var result = await RunAsync(request);
@@ -332,13 +335,37 @@ public sealed class ProcessRunnerTests : IDisposable
             WorkingDirectory = workspace,
             Timeout = TimeSpan.FromSeconds(30),
             MaxStdoutBytes = 4096,
-            FullOutputDirectory = Path.Combine(workspace, "full"),
+            StdoutOutputPath = Path.Combine(workspace, "full", "stdout.log"),
         };
 
         var result = await RunAsync(request);
 
         Assert.Equal("hello", result.Stdout.Trim());
         Assert.False(result.StdoutTruncated);
+        Assert.Null(result.StdoutFile);
+        Assert.False(Directory.Exists(Path.Combine(workspace, "full")));
+    }
+
+    [Fact]
+    public async Task A_stream_past_half_the_cap_but_within_it_is_not_truncated()
+    {
+        var payload = new string('x', 900);
+        var file = Path.Combine(workspace, "nine-hundred.txt");
+        File.WriteAllText(file, payload);
+        var request = (OperatingSystem.IsWindows()
+            ? Command("cmd.exe", "/c", "type", file)
+            : Command("/bin/cat", file)) with
+        {
+            MaxStdoutBytes = 1000,
+            StdoutOutputPath = Path.Combine(workspace, "full", "stdout.log"),
+        };
+
+        var result = await RunAsync(request);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.False(result.StdoutTruncated);
+        Assert.Equal(900, result.StdoutBytes);
+        Assert.Equal(payload, result.Stdout);
         Assert.Null(result.StdoutFile);
         Assert.False(Directory.Exists(Path.Combine(workspace, "full")));
     }
@@ -354,7 +381,7 @@ public sealed class ProcessRunnerTests : IDisposable
             : Command("/bin/cat", big)) with
         {
             MaxStdoutBytes = 1024,
-            FullOutputDirectory = Path.Combine(workspace, "full"),
+            StdoutOutputPath = Path.Combine(workspace, "full", "stdout.log"),
         };
 
         var result = await RunAsync(request);
@@ -376,7 +403,7 @@ public sealed class ProcessRunnerTests : IDisposable
             : Command("/bin/cat", big)) with
         {
             MaxStdoutBytes = 1024,
-            FullOutputDirectory = Path.Combine(workspace, "full"),
+            StdoutOutputPath = Path.Combine(workspace, "full", "stdout.log"),
             FullOutputMaxBytes = 4096,
         };
 

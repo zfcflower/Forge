@@ -310,7 +310,7 @@ public sealed class ComposerHistoryTests : IDisposable
             new AgentRuntimeServices(
                 // Nothing sends here: the history flyout is the whole subject.
                 ProviderFactory: static _ => throw new InvalidOperationException("no turn is run here"),
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

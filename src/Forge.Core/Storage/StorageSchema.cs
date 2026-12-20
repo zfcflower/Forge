@@ -223,10 +223,8 @@ internal static partial class StorageSchema
     /// <summary>
     /// Every timestamp column of <c>forge.db</c>, with the columns that identify its row. The v3 step repairs stored
     /// values against this list and builds the write guards from it, so a column added to the schema later has one
-    /// place to register. A table the ladder itself never creates - <c>artifacts</c>, which
-    /// <see cref="FileArtifactStore"/> creates on its first use, normally long after the database reached
-    /// <see cref="Version"/> - is registered here all the same and guarded by its owner through
-    /// <see cref="EnsureOwnedTimestampsAsync"/>.
+    /// place to register. A legacy table the ladder itself never creates - <c>artifacts</c> from older databases - is
+    /// registered here all the same and guarded by its owner through <see cref="EnsureOwnedTimestampsAsync"/>.
     /// </summary>
     private static readonly (string Table, string[] Key, string[] Columns)[] TimestampColumns =
     [
@@ -1372,11 +1370,11 @@ internal static partial class StorageSchema
     /// <summary>
     /// Repairs and guards the timestamp columns of a table its owner creates outside the ladder, from the same
     /// <see cref="TimestampColumns"/> registration, with the same normalization and the same trigger names a migration
-    /// step would use. <c>artifacts</c> is created by <see cref="FileArtifactStore"/> on its first write, which is
-    /// normally after the database already reached <see cref="Version"/>, so no step is left to install its guard - and
-    /// a step that ran before the table existed could not have. The repair goes first for the reason it does in v3:
-    /// the guards would reject the very history they are installed over. Re-runnable and a no-op once the guards are
-    /// there, so opening the table again stays a read.
+    /// step would use. A legacy <c>artifacts</c> table from an older database is normally created after the database
+    /// already reached <see cref="Version"/>, so no step is left to install its guard - and a step that ran before the
+    /// table existed could not have. The repair goes first for the reason it does in v3: the guards would reject the very
+    /// history they are installed over. Re-runnable and a no-op once the guards are there, so opening the table again
+    /// stays a read.
     /// </summary>
     internal static async Task EnsureOwnedTimestampsAsync(SqliteConnection connection, string table, CancellationToken ct)
     {

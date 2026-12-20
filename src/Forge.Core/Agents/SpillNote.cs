@@ -1,190 +1,206 @@
-using System.Globalization;
+using System.Text.RegularExpressions;
 using Forge.Abstractions;
-using System.Text;
 
 namespace Forge.Core.Agents;
 
 /// <summary>
-/// The one line a spilled tool result closes with: what was kept of what, where the whole text is, and the call that
-/// continues it. Rendered and read back through this pair, because the transcript only ever holds the text - the app
-/// offers the stored full output by parsing this line rather than by carrying a second copy of the same facts through a
-/// new event field (a parse that fails only costs the button, while the model keeps the same text either way).
-/// <para>Every number is the real one: a cut that does not say how much it cut, or how to get the rest, is the shape this
-/// contract exists to rule out.</para>
+/// The loop's view of OpenCode's oversized-output shape: <see cref="OutputSpill"/> owns the head/tail view, cut note and
+/// retained-file write; this type reads the saved path back out of a tool result for the transcript and stats.
 /// </summary>
-public static class SpillNote
+public static partial class SpillNote
 {
-    /// <summary>The fact marker's own opening, so render and parse cannot drift: <c>[--- truncated · kept </c>. It is this
-    /// pair of first parts, not the bare word <c>truncated</c>, that names a spill receipt: a nested answer's own cut note
-    /// inside a command's output opens with the same word, and only this full prefix tells the two apart.</summary>
-    internal const string Prefix = HarnessMarkers.FactStart + "truncated" + HarnessMarkers.FactSeparator + "kept ";
-    private const string ArtifactMarker = "full text: artifact '";
-    private const string OfMarker = " of ";
+    internal const string SavedMarker = OutputSpill.SavedMarker;
+    internal const string SaveFailedMarker = OutputSpill.SaveFailedMarker;
 
-    /// <summary>
-    /// How many characters were dropped are reported in characters (the unit the spill threshold is set in), not in bytes:
-    /// the same text is up to three times as many bytes in Chinese, and a model comparing two units is being misled.
-    /// </summary>
-    public static string Render(string artifactId, int keptHead, int keptTail, int totalChars, int totalLines, int nextOffset)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(artifactId);
-        // The five parts go through the one renderer rather than being concatenated here: the marker's own brackets and
-        // separators have a single spelling, and the content is folded to one line like any other fact's.
-        return HarnessMarkers.FactJoin(
-            "truncated",
-            "kept " + Number(keptHead) + " + " + Number(keptTail) + OfMarker + Number(totalChars) + " characters",
-            Number(totalLines) + " lines",
-            ArtifactMarker + artifactId + "'",
-            Continuation.Next(
-                ReadArtifactTool.Name,
-                Continuation.Arguments(
-                    Continuation.Json("artifactId", artifactId),
-                    Continuation.Json("offset", nextOffset))));
-    }
-
-    /// <summary>Lines as the artifact reader counts them: a trailing newline does not open a further empty line.</summary>
+    /// <summary>Lines in <paramref name="text"/>: a trailing newline does not open a further empty line.</summary>
     public static int LineCount(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (text.Length == 0)
-        {
-            return 0;
-        }
-
-        var breaks = 0;
-        foreach (var ch in text)
-        {
-            if (ch == '\n')
-            {
-                breaks++;
-            }
-        }
-
-        return text[^1] == '\n' ? breaks : breaks + 1;
+        return OutputText.LineCount(text);
     }
 
     /// <summary>
-    /// Reads the artifact id and the stored size back out of a result. The whole note has to match its own leading marker:
-    /// tool output that merely quotes this shape stays ordinary text.
+    /// Reads the first retained file path and the total bytes stored in the distinct retained files named by a spilled result.
+    /// Each path must point at one of the generated <c>tool_&lt;12 hex&gt;</c> files and exist; an unsaved cut or tool text
+    /// quoting the shape does not match. A shell result can name a stdout and a stderr file; the first path is the one to open
+    /// and the byte total counts both.
     /// </summary>
-    public static bool TryParse(string? text, out string artifactId, out int storedChars)
+    public static bool TryParse(string? text, out string path, out int storedBytes)
     {
-        artifactId = string.Empty;
-        storedChars = 0;
-        if (text is null || !text.Contains(Prefix, StringComparison.Ordinal))
+        path = string.Empty;
+        storedBytes = 0;
+        if (text is null)
         {
             return false;
         }
 
-        var artifact = text.IndexOf(ArtifactMarker, StringComparison.Ordinal);
-        if (artifact < 0)
+        var found = false;
+        var totalBytes = 0L;
+        var paths = new HashSet<string>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var search = 0;
+        while (true)
+        {
+            var marker = text.IndexOf(SavedMarker, search, StringComparison.Ordinal);
+            if (marker < 0)
+            {
+                break;
+            }
+
+            search = marker + SavedMarker.Length;
+
+            // Both shapes name the path inside one bracketed fact on one line: the loop's cut note
+            // (`[... cut; full output saved to path]`) and a shell fact line
+            // (`[--- full output saved to path ---]`, optionally followed by ` · partial · N bytes kept`). The path is read
+            // to the line's closing bracket, so brackets or ` · ` inside a directory name do not truncate it.
+            var lineStart = marker == 0
+                ? 0
+                : Math.Max(text.LastIndexOf('\n', marker - 1), text.LastIndexOf('\r', marker - 1)) + 1;
+            var start = marker + SavedMarker.Length;
+            var lineEnd = text.IndexOfAny(['\r', '\n'], start);
+            if (lineEnd < 0)
+            {
+                lineEnd = text.Length;
+            }
+
+            int candidateEnd;
+            if (marker == lineStart + HarnessMarkers.FactStart.Length
+                && string.CompareOrdinal(text, lineStart, HarnessMarkers.FactStart, 0, HarnessMarkers.FactStart.Length) == 0)
+            {
+                if (lineEnd <= start
+                    || !text.AsSpan(lineStart, lineEnd - lineStart).EndsWith(HarnessMarkers.FactEnd, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                candidateEnd = lineEnd - HarnessMarkers.FactEnd.Length;
+                if (TryStripPartialSuffix(text.AsSpan(start, candidateEnd - start), out var pathLength))
+                {
+                    candidateEnd = start + pathLength;
+                }
+            }
+            else
+            {
+                if (marker == lineStart
+                    || text.LastIndexOf('[', marker - 1, marker - lineStart) < lineStart
+                    || lineEnd <= start
+                    || text[lineEnd - 1] != ']')
+                {
+                    continue;
+                }
+
+                candidateEnd = lineEnd - 1;
+            }
+
+            var candidate = text[start..candidateEnd];
+            try
+            {
+                if (candidate.Length == 0
+                    || !Path.IsPathFullyQualified(candidate)
+                    || !IsRetainedOutputPath(candidate)
+                    || !GeneratedName().IsMatch(Path.GetFileName(candidate)))
+                {
+                    continue;
+                }
+
+                var info = new FileInfo(candidate);
+                if (!info.Exists || info.Length > int.MaxValue)
+                {
+                    continue;
+                }
+
+                if (!found)
+                {
+                    path = candidate;
+                    found = true;
+                }
+
+                if (paths.Add(candidate))
+                {
+                    totalBytes += info.Length;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                continue;
+            }
+        }
+
+        storedBytes = (int)Math.Min(totalBytes, int.MaxValue);
+        return found;
+    }
+
+    /// <summary>
+    /// Saves <paramref name="text"/> to <paramref name="outputs"/> when it exceeds the inline budget in UTF-8 bytes or lines,
+    /// and returns the bounded head+tail view with the cut note. A text within the budget is returned unchanged. A missing
+    /// or failing store still returns the bounded view, with the failure named in the cut note.
+    /// </summary>
+    internal static Task<string> SpillTextAsync(
+        string text,
+        OutputBudget budget,
+        IToolOutputStore? outputs,
+        CancellationToken ct) =>
+        OutputSpill.SaveAndPreviewAsync(text, budget, outputs, ct);
+
+    private static bool TryStripPartialSuffix(ReadOnlySpan<char> content, out int pathLength)
+    {
+        const string Partial = " · partial · ";
+        const string Kept = " bytes kept";
+        pathLength = content.Length;
+        var marker = content.LastIndexOf(Partial.AsSpan(), StringComparison.Ordinal);
+        if (marker < 0)
         {
             return false;
         }
 
-        var start = artifact + ArtifactMarker.Length;
-        var end = text.IndexOf('\'', start);
-        if (end <= start)
+        var tail = content[(marker + Partial.Length)..];
+        if (!tail.EndsWith(Kept.AsSpan(), StringComparison.Ordinal))
         {
             return false;
         }
 
-        var id = text[start..end];
-        foreach (var ch in id)
+        var digits = tail[..^Kept.Length];
+        if (digits.IsEmpty)
         {
-            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_' or '.'))
+            return false;
+        }
+
+        foreach (var character in digits)
+        {
+            if (!char.IsAsciiDigit(character))
             {
                 return false;
             }
         }
 
-        var sizeStart = text.IndexOf(OfMarker, text.IndexOf(Prefix, StringComparison.Ordinal), StringComparison.Ordinal);
-        if (sizeStart < 0)
-        {
-            return false;
-        }
-
-        sizeStart += OfMarker.Length;
-        var sizeEnd = sizeStart;
-        while (sizeEnd < text.Length && (char.IsAsciiDigit(text[sizeEnd]) || text[sizeEnd] == ','))
-        {
-            sizeEnd++;
-        }
-
-        if (!int.TryParse(text[sizeStart..sizeEnd], NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out storedChars))
-        {
-            return false;
-        }
-
-        artifactId = id;
+        pathLength = marker;
         return true;
     }
 
-    /// <summary>
-    /// Stores <paramref name="text"/> as artifact <paramref name="name"/> in <paramref name="sessionId"/> when it is longer
-    /// than the inline budget, and returns a bounded preview with the spill receipt. A text within the budget is returned
-    /// unchanged; the caller has already checked the budget permits spilling and the result is not an error.
-    /// </summary>
-    internal static async Task<string> SpillTextAsync(
-        string sessionId,
-        string name,
-        string text,
-        OutputBudget budget,
-        IArtifactStore artifacts,
-        CancellationToken ct)
+    private static bool IsRetainedOutputPath(string path)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(artifacts);
-        if (!budget.Spills || text.Length <= budget.InlineChars)
+        var directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(directory))
         {
-            return text;
+            return false;
         }
 
-        var bytes = Encoding.UTF8.GetBytes(text);
-        var info = await artifacts.PutAsync(sessionId, name, bytes, ct).ConfigureAwait(false);
-        // Never the whole result: the note below describes a real cut, and a preview that covered everything would store a
-        // second copy nobody needs while claiming nothing was left out.
-        var preview = Math.Clamp(budget.PreviewChars, 0, text.Length - 1);
-
-        // Head and tail: the end of a command's output (an error summary, a result line) is as useful as its start.
-        var head = preview - preview / 2;
-        var tail = preview / 2;
-        // Cut on character boundaries - half a surrogate pair arrives at the provider as an escape it cannot decode.
-        if (head > 0 && char.IsLowSurrogate(text[head]))
+        var runDirectory = Path.GetFileName(directory);
+        if (string.Equals(runDirectory, "tool-output", StringComparison.OrdinalIgnoreCase))
         {
-            head--;
+            return true;
         }
 
-        var tailStart = text.Length - tail;
-        if (tail > 0 && char.IsLowSurrogate(text[tailStart]))
-        {
-            tailStart--;
-        }
-
-        if (tailStart < head)
-        {
-            tailStart = head;
-        }
-
-        var lines = LineCount(text);
-        var builder = new StringBuilder(preview + 256);
-        builder.Append(text, 0, head);
-        if (tailStart > head)
-        {
-            builder.Append('\n').Append(HarnessMarkers.Fact("cut")).Append('\n').Append(text, tailStart, text.Length - tailStart);
-        }
-
-        builder.Append("\n\n").Append(Render(
-            info.Id,
-            head,
-            text.Length - tailStart,
-            text.Length,
-            lines,
-            lines > 400 ? -400 : 1));
-        return builder.ToString();
+        var shellDirectory = Path.GetDirectoryName(directory);
+        return !string.IsNullOrEmpty(shellDirectory)
+            && string.Equals(Path.GetFileName(shellDirectory), "shell", StringComparison.OrdinalIgnoreCase)
+            && runDirectory is not null
+            && ScratchRunName().IsMatch(runDirectory);
     }
 
-    private static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
+    [GeneratedRegex("^tool_[0-9a-f]{12}$", RegexOptions.CultureInvariant)]
+    private static partial Regex GeneratedName();
+
+    [GeneratedRegex(@"^\d{8}-\d{6}-\d+$", RegexOptions.CultureInvariant)]
+    private static partial Regex ScratchRunName();
 }

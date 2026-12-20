@@ -29,10 +29,9 @@ public sealed class ScriptArtifactTests
         var exception = Assert.Throws<ScriptArtifactException>(() => ScriptArtifact.ValidateDescriptor(descriptor));
 
         Assert.Equal(
-            "The script was compiled against script runtime 11111111-1111-1111-1111-111111111111; this executor runs "
-            + $"{ScriptArtifact.GlobalsModuleVersionId:D}. The extension host that compiled the script and this executor "
-            + "loaded different builds of it, which happens when Forge is rebuilt or updated while it is running: restart "
-            + "Forge, then run the script again.",
+            "The script was compiled against script runtime 11111111-1111-1111-1111-111111111111; this worker runs "
+            + $"{ScriptArtifact.GlobalsModuleVersionId:D}. The compiler and this script worker loaded different builds of the script runtime, which happens when "
+            + "Forge is rebuilt or updated while it is running: restart Forge, then run the script again.",
             exception.Message);
     }
 }

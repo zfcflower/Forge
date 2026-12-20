@@ -9,5 +9,9 @@
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/MarkdownStyles.axaml" />
   </UserControl.Styles>
-  <markdown:MarkdownBlockPanel x:Name="Body" Spacing="8" />
+  <!-- The transparent surface makes the gaps between blocks and the empty lines of a block hit-testable:
+       the selection region's pointer handlers sit on the view above the panel. -->
+  <Border Background="Transparent">
+    <markdown:MarkdownBlockPanel x:Name="Body" Spacing="8" />
+  </Border>
 </UserControl>

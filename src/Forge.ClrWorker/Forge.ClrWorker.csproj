@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Forge.ClrWorker</AssemblyName>
+    <RootNamespace>Forge.ClrWorker</RootNamespace>
+    <!-- The JIT side targets net11.0 and runs on a higher major too (see Forge.App docs). -->
+    <RollForward>Major</RollForward>
+    <!-- Keep only the English Roslyn resource set: the worker returns English diagnostics and does not ship UI text. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Forge.App.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
+    <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Plugin.Sdk\Forge.Plugin.Sdk.csproj" />
+    <ProjectReference Include="..\Forge.Script.Contracts\Forge.Script.Contracts.csproj" />
+    <ProjectReference Include="..\Forge.Scripting\Forge.Scripting.csproj" />
+    <ProjectReference Include="..\Forge.ScriptRuntime\Forge.ScriptRuntime.csproj" />
+  </ItemGroup>
+</Project>

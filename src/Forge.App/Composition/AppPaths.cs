@@ -2,8 +2,8 @@ namespace Forge.App.Composition;
 
 /// <summary>
 /// Every directory the app owns, resolved once at startup. The data root holds <c>forge.db</c>, <c>settings.json</c>,
-/// <c>reviews/</c> and <c>extension-host/</c>; the extension-host data directory is the same one
-/// <c>HostOptions.DefaultDataDirectory</c> computes, so the approval database the UI reads is the one the host enforces.
+/// <c>reviews/</c> and <c>extension-host/</c> (the directory name is kept for existing installations); that data directory
+/// holds the plugin runtime's approval database, packages, staged drafts and worker state.
 /// </summary>
 internal sealed record AppPaths
 {
@@ -51,7 +51,7 @@ internal sealed record AppPaths
     /// <summary>The one workbench database: sessions, messages, projects, todos, UI state and turn checkpoints.</summary>
     public string DatabasePath => Path.Combine(UserDataDirectory, "forge.db");
 
-    /// <summary>Approval database shared with the extension host.</summary>
+    /// <summary>Approval database owned by the plugin runtime.</summary>
     public string ApprovalsDatabasePath => Path.Combine(HostDataDirectory, "approvals.db");
 
     public static AppPaths Create()

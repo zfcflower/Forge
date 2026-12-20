@@ -206,8 +206,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task The_answer_budget_is_the_inline_budget_the_user_edits()
     {
-        // the five tools read ToolOptions.ReadMaxChars - the one number the settings page edits
-        // (chatArtifactSpillChars) and the loop spills at - instead of a constant of their own, and a cut answer says how many
+        // the five tools read ToolOptions.ReadMaxBytes - the one number the settings page edits
+        // (chatArtifactSpillBytes) and the loop spills at - instead of a constant of their own, and a cut answer says how many
         // were left out. A private cap would cut an answer the user had already paid for, and the two numbers would disagree
         // with nothing to notice.
         var (_, server, pool) = await StartAsync(new FakeLspServer
@@ -226,18 +226,32 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         // Two readings of one budget, over one server: a second pool would start a second process on the same pipes.
         var call = new ToolCall("call", "find_symbol", """{"query":"Member"}""");
         ITool Tight() => Tool(
-            CodeIntelligenceTools.Create(pool, () => ToolOptions.Default with { ReadMaxChars = 1_000 }),
+            CodeIntelligenceTools.Create(pool, () => ToolOptions.Default with { ReadMaxBytes = 1_000 }),
             "find_symbol");
         ITool Roomy() => Tool(
-            CodeIntelligenceTools.Create(pool, () => ToolOptions.Default with { ReadMaxChars = 100_000 }),
+            CodeIntelligenceTools.Create(pool, () => ToolOptions.Default with { ReadMaxBytes = 100_000 }),
             "find_symbol");
 
         var cut = await Tight().InvokeAsync(call, Context(workspace), TestContext.Current.CancellationToken);
         var whole = await Roomy().InvokeAsync(call, Context(workspace), TestContext.Current.CancellationToken);
+        var loopCut = await Tool(
+                CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default),
+                "find_symbol")
+            .InvokeAsync(
+                call,
+                Context(workspace) with { Budget = OutputBudget.Create(1_000, OutputBudget.DefaultMaxLines) },
+                TestContext.Current.CancellationToken);
 
         Assert.False(cut.IsError, cut.Content);
         Assert.False(whole.IsError, whole.Content);
+        Assert.False(loopCut.IsError, loopCut.Content);
+        Assert.True(cut.SelfBounded);
+        Assert.True(whole.SelfBounded);
+        Assert.True(loopCut.SelfBounded);
         Assert.Matches(@"\[--- \d+ more not shown · narrow the question ---\]$", cut.Content.ReplaceLineEndings("\n"));
+        Assert.True(OutputText.ByteCount(cut.Content) <= 1_000, $"bytes {OutputText.ByteCount(cut.Content)}");
+        Assert.True(OutputText.LineCount(cut.Content) <= OutputBudget.DefaultMaxLines);
+        Assert.Equal(cut.Content, loopCut.Content);
         Assert.DoesNotContain("more not shown", whole.Content, StringComparison.Ordinal);
         Assert.False(server.Requests.Count == 0);
     }

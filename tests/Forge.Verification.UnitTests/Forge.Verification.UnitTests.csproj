@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Forge.Verification\Forge.Verification.csproj" />
+    <ProjectReference Include="..\..\src\Forge.Workspace\Forge.Workspace.csproj" />
+  </ItemGroup>
+</Project>

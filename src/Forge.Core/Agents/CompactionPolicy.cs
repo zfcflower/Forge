@@ -141,10 +141,10 @@ public sealed partial record CompactionPolicy
     /// <summary>The model's prompt-cache lifetime, such as <c>"5m"</c> or <c>"1h"</c>; null uses the five-minute default.</summary>
     public Func<ModelSettings, string?>? CacheTtl { get; init; }
 
-    /// <summary>The <c>idle_compaction</c> flag: prepare a summary for an idle large session before its prompt cache expires.</summary>
+    /// <summary>The <c>idle_compaction</c> setting: prepare a summary for an idle large session before its prompt cache expires.</summary>
     public bool IdleCompaction { get; init; }
 
-    /// <summary>The <c>compaction_jobs</c> flag: list direct subagents and background jobs in the checkpoint itself.</summary>
+    /// <summary>The <c>compaction_jobs</c> setting: list direct subagents and background jobs in the checkpoint itself.</summary>
     public bool CompactionJobs { get; init; }
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;

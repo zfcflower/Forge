@@ -2,8 +2,8 @@
 name: writing-specs
 description: >-
   Use before creating/editing a spec or promoting durable rules from a task spec: the spec quality bar, status
-  lifecycle, ownership, numbered rule lines in the body, and the `spec_*` tools. Not for deciding what to build
-  (`brainstorming`) or non-spec edits.
+  lifecycle, ownership, numbered tagged rule lines in the body, verification layers/bindings, the `spec_*` tools and
+  `verify_specs` contract workflow. Not for deciding what to build (`brainstorming`) or non-spec edits.
 ---
 
 # Writing specs
@@ -38,19 +38,35 @@ A spec is a Markdown file whose frontmatter declares **both `id` and `type`** (f
 
 ## Rule lines in the body
 
-There is no dedicated rules section: a rule is a **single-line list item in the spec body whose first token is its own backticked identifier**:
+There is no dedicated rules section: a rule is a **single-line list item in the spec body whose first token is its own backticked identifier followed by a bracketed verification tag**:
 
 ```md
-- `billing-core-3` An invoice is closed at most once; a second close is a no-op, never a second ledger entry.
-- `billing-core-4` Refunds above the review limit require an approver — checked manually by walking the refund form with two accounts. (manual)
+- `billing-core-3` [formal:cscheck] An invoice is closed at most once; a second close is a no-op, never a second ledger entry.
+- `billing-core-4` [e2e] The close boundary exposes the closed state through the public service entry.
+- `billing-core-5` [manual] Refunds above the review limit require an approver — checked manually by walking the refund form with two accounts.
 ```
 
 - The identifier is `<spec-id>-<n>` with `n >= 1`; the number is never reused and never duplicated within a spec, and a rule line outside fenced code blocks is the only place the identifier is declared.
 - **Never reuse a deleted rule's number**, and never reuse a deleted spec's `id`: the identifier is the permanent address that tests cite, so a reused one silently points an existing test at a different rule.
-- Every rule is protected by either:
-  - an automated test citing `<spec-id>-<n>` in a comment (e.g., `billing-core-3`), or
-  - the literal suffix `(manual)` on the rule line when no automated test can check it, with the manual check criteria stated in the body.
-- For rule ids, `spec_validate` checks only the identifier shape (it must start with `<spec-id>-` and end in a canonical number) and uniqueness within the spec — it does not scan the workspace for test citations.
+- The tag on every rule is required and one of:
+  - `[invariant]` — a shared invariant module (a `*.Specs` project) plus **both** a `*.FormalTests` and a `*.E2ETests` binding;
+  - `[formal:cscheck]`, `[formal:coyote]`, `[formal:z3]`, `[formal:dafny]` — formal verification in `*.FormalTests`;
+  - `[e2e]` — a real end-to-end test in `*.E2ETests`;
+  - `[unit]` — in `Hybrid` mode a zero-Mock golden test in `*.UnitTests`; in `FormalE2E` mode it is upgraded and must bind `*.FormalTests` or `*.E2ETests` (the unit layer is disabled);
+  - `[manual]` — a human checklist item with its check criteria stated in the body (the legacy trailing `(manual)` suffix is accepted as `[manual]`).
+- Automated rules are protected by a `[SpecRule("<spec-id>-<n>")]` attribute on a `[Fact]`/`[Theory]` test method in the required layer; a deterministic regression reduced from a counterexample/seed also carries `[ReducedRegression("<spec-id>-<n>")]`. Tests never satisfy a rule through a comment, a non-test member, or a skipped test: `verify_specs` traces test-method attributes only.
+- Formal tests must actually invoke a formal engine (CsCheck/Coyote/Z3/Dafny) or carry `[ReducedRegression]`; Mock frameworks (`Moq`, `NSubstitute`, `FakeItEasy`, …), `InternalsVisibleTo` leaks from product code into verification layers, and E2E tests that construct internal stores instead of driving the public entry are rejected by the static audit.
+- For rule ids, `spec_validate` checks the identifier shape, uniqueness within the spec, and that every rule carries a valid tag — it does not scan test bindings; `verify_specs` performs traceability.
+
+## Verification contract workflow
+
+When `verify_specs` is available (active verification workspace), the Spec rules form the frozen contract:
+
+1. Edit Specs, shared invariants and bound layer tests while the contract is unlocked; run `verify_specs {"action":"contract"}` to audit Spec structure, static anti-cheat and rule coverage.
+2. Lock the contract with `verify_specs {"action":"lock"}`; it asks the user for approval, freezes contract files, then allows product-code edits. Product edits before the lock are blocked.
+3. To change a frozen Spec, invariant or bound test while locked, call `request_contract_change` with a non-empty reason (and the intended rule ids); wait for user approval, edit, and re-lock. Never edit frozen files through shell/tool workarounds — drift marks the contract tampered and blocks further writes.
+4. After changing product code, run `verify_specs {"action":"verify"}` (optionally with `rules`/`seed` for a targeted inner loop). A full passing run issues a receipt tied to the workspace fingerprint and policy; the turn completion gate requires that receipt.
+5. In `FormalE2E` mode never create or modify unit tests or Mock packages; legacy unit-test projects stay frozen and exempt. `[manual]` items are reported in the tool's manual checklist for the user.
 
 ## What goes in
 
@@ -109,10 +125,13 @@ When `run_code` is active, the non-direct spec tools (`spec_graph`, `spec_search
 - `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.
 - `spec_search` — `query` (words, or an array of phrasings that are ranked and fused) ranks sections; `pattern` greps bodies (`regex`, `ignoreCase`); narrow either with `type`/`tag`/`parent`/`dependsOn`. Active specs only.
 - `spec_edit` — `create` (frontmatter plus a heading-only stub for its type; fails when the file exists or the id is in use), `update` (frontmatter only: `set`, `remove`, `addList`, `removeList`; changing `id` rewrites every `<old-id>-<n>` citation and link in the workspace's non-ignored text files), `delete` (removes the file and reports rule ids still cited elsewhere). Prose goes through `write`/`edit`.
-- `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, plus rule id shape and uniqueness, over the active specs.
+- `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, rule id shape/uniqueness, and `missing-rule-tag`/`invalid-rule-tag` over the active specs.
+- `verify_specs` — the verification gate (`action`: `verify` default, `contract` audit only, `lock` with user approval; optional `rules`/`seed` for a targeted run); returns compact JSON with mode, stage, coverage, gaps, diagnostics, manual checklist and layer runs.
+- `request_contract_change` — asks the user to unlock a locked/tampered contract (`reason` required, optional `rules`); never self-approves.
 
 ## Before finishing
 
 1. Run `spec_validate` (through `run_code` when non-direct) and fix every issue it reports.
-2. Check what `spec_validate` cannot see: each rule line's identifier matches its spec id, is not reused from a deleted rule, and is protected by a test citation or `(manual)` with its criteria in the body; file line limits.
-3. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.
+2. Check what `spec_validate` cannot see: each rule line's identifier matches its spec id, is not reused from a deleted rule, carries its valid `[tag]`, and is protected by a `[SpecRule("<id>")]` binding in the required layer (or `[manual]` with its criteria in the body); file line limits.
+3. In a verification workspace run `verify_specs {"action":"contract"}`; once the contract is ready to lock, call `verify_specs {"action":"lock"}` and wait for user approval before product edits. Before finishing implementation run a full `verify_specs {"action":"verify"}` and resolve every gap/diagnostic.
+4. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.

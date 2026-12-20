@@ -75,8 +75,7 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     private int? usableTokens;
     private int? triggerTokens;
     private int spilledResults;
-    private int retrievedArtifacts;
-    private long spilledCharacters;
+    private long spilledBytes;
 
     private ContextLevel contextLevel;
     private bool disposed;
@@ -786,37 +785,27 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
             : UsageStrings.UsageSummaryUnknown;
 
     /// <summary>
-    /// What this session's tool output cost the context: how many results the loop had to move into a stored artifact, the
-    /// text it moved, and how often the model came back for part of it. Counted from the tool-finished events themselves - a
-    /// result's own text says it was spilled - so no new event field carries a second copy of the same fact.
+    /// What this session's tool output cost the context: how many results the loop had to save to a retained file and the
+    /// text it moved. Counted from the tool-finished events themselves - a result's own text names the saved file - so no
+    /// new event field carries a second copy of the same fact.
     /// </summary>
-    public string ToolOutputText => UsageStrings.UsageSummaryToolOutputValue(        spilledResults,         Scale(spilledCharacters),         retrievedArtifacts);
+    public string ToolOutputText => UsageStrings.UsageSummaryToolOutputValue(spilledResults, Scale(spilledBytes));
 
-    /// <summary>
-    /// One finished tool call, as the reading sees it. A read back is counted by tool name; a spill is recognised by the note a
-    /// spilled result carries, which is also what names the artifact to the model.
-    /// </summary>
-    public void NoteToolFinished(string toolName, string? content)
+    /// <summary>One finished tool call, as the reading sees it: a spill is recognised by the note the spilled result carries.</summary>
+    public void NoteToolFinished(string? content)
     {
         if (disposed)
         {
             return;
         }
 
-        if (string.Equals(toolName, ReadArtifactTool.Name, StringComparison.Ordinal))
-        {
-            retrievedArtifacts++;
-        }
-        else if (SpillNote.TryParse(content, out _, out var stored) && stored > 0)
-        {
-            spilledResults++;
-            spilledCharacters += stored;
-        }
-        else
+        if (!SpillNote.TryParse(content, out _, out var stored) || stored <= 0)
         {
             return;
         }
 
+        spilledResults++;
+        spilledBytes += stored;
         RaiseUsageSummary();
     }
 
@@ -1108,3 +1097,4 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         _ => "$" + value.ToString("0.0000", CultureInfo.InvariantCulture),
     };
 }
+

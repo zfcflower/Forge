@@ -59,11 +59,6 @@
                       Command="{Binding DownloadCommand}"
                       IsVisible="{Binding HasDownload}"
                       AutomationProperties.AutomationId="environment-download" />
-              <Button Classes="ghost"
-                      Content="{Binding OpenFolderText}"
-                      Command="{Binding OpenFolderCommand}"
-                      IsVisible="{Binding HasOpenFolder}"
-                      AutomationProperties.AutomationId="environment-open-folder" />
             </StackPanel>
           </StackPanel>
         </DataTemplate>

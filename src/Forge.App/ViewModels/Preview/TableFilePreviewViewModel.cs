@@ -79,21 +79,22 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
             // Cancellable while it streams: counting the rows past the limit of a large file is the slow part.
             var parsed = TablePreviewReader.Parse(reader, maxRows, separator, ct);
 
-            var widths = ColumnWidths(parsed.Rows);
+            var widths = ColumnWidths(parsed.Grid);
             var columns = new TableColumnViewModel[widths.Length];
             for (var column = 0; column < columns.Length; column++)
             {
                 columns[column] = new TableColumnViewModel(widths[column] * charWidth + CellPadding);
             }
 
-            var hasHeader = TablePreviewReader.HasHeaderRow(parsed.Rows);
+            var hasHeader = TablePreviewReader.HasHeaderRow(parsed.Grid);
             // The header is row -1 in the file's own terms: it is not a data row, so a comment on it stores no row of the region.
-            var header = hasHeader ? new TablePreviewRowViewModel(-1, CellsFor(parsed.Rows[0], columns.Length, -1)) : null;
+            var header = hasHeader ? new TablePreviewRowViewModel(-1, parsed.Grid, 0) : null;
 
-            var rows = new TablePreviewRowViewModel[parsed.Rows.Count - (hasHeader ? 1 : 0)];
+            var dataStart = hasHeader ? 1 : 0;
+            var rows = new TablePreviewRowViewModel[parsed.Grid.RowCount - dataStart];
             for (var r = 0; r < rows.Length; r++)
             {
-                rows[r] = new TablePreviewRowViewModel(r, CellsFor(parsed.Rows[r + (hasHeader ? 1 : 0)], columns.Length, r));
+                rows[r] = new TablePreviewRowViewModel(r, parsed.Grid, r + dataStart);
             }
 
             return new TableFilePreviewViewModel(path, name, byteSize, header, rows, rows.Length, parsed.SkippedRows, format) { Columns = columns };
@@ -106,70 +107,46 @@ internal sealed class TableFilePreviewViewModel : FilePreviewViewModel
         }
     }
 
-    private static int[] ColumnWidths(IReadOnlyList<IReadOnlyList<string>> rows)
+    private static int[] ColumnWidths(TablePreviewGrid grid)
     {
-        if (rows.Count == 0)
+        if (grid.RowCount == 0 || grid.ColumnCount == 0)
         {
             return [];
         }
 
-        var widths = new int[rows[0].Count];
-        var sample = Math.Min(rows.Count, WidthSampleRows);
+        var widths = new int[grid.ColumnCount];
+        var sample = Math.Min(grid.RowCount, WidthSampleRows);
         for (var r = 0; r < sample; r++)
         {
-            var row = rows[r];
-            for (var column = 0; column < row.Count; column++)
+            for (var column = 0; column < grid.ColumnCount; column++)
             {
-                widths[column] = Math.Max(widths[column], Math.Min(TablePreviewReader.DisplayWidth(row[column]), MaxCellChars));
+                widths[column] = Math.Max(widths[column], Math.Min(TablePreviewReader.DisplayWidth(grid.GetCellSpan(r, column)), MaxCellChars));
             }
         }
 
         return widths;
     }
-
-    private static IReadOnlyList<TablePreviewCellViewModel> CellsFor(IReadOnlyList<string> row, int count, int rowIndex)
-    {
-        var cells = new TablePreviewCellViewModel[count];
-        for (var column = 0; column < count; column++)
-        {
-            cells[column] = new TablePreviewCellViewModel(rowIndex, column, column < row.Count ? row[column] : string.Empty);
-        }
-
-        return cells;
-    }
 }
 
-/// <summary>One table row: one cell per column.</summary>
+/// <summary>One table row backed directly by a slice into the parsed <see cref="TablePreviewGrid"/>.</summary>
 internal sealed class TablePreviewRowViewModel
 {
-    public TablePreviewRowViewModel(int index, IReadOnlyList<TablePreviewCellViewModel> cells)
+    private readonly TablePreviewGrid grid;
+    private readonly int gridRow;
+
+    public TablePreviewRowViewModel(int index, TablePreviewGrid grid, int gridRow)
     {
         Index = index;
-        Cells = cells;
+        this.grid = grid;
+        this.gridRow = gridRow;
     }
 
     /// <summary>The row's zero-based position among the data rows, which is the coordinate a region comment stores.</summary>
     public int Index { get; }
 
-    public IReadOnlyList<TablePreviewCellViewModel> Cells { get; }
-}
+    public int ColumnCount => grid.ColumnCount;
 
-/// <summary>One table cell: the text a row shows in one column.</summary>
-internal sealed class TablePreviewCellViewModel
-{
-    public TablePreviewCellViewModel(int row, int column, string text)
-    {
-        Row = row;
-        Column = column;
-        Text = text;
-    }
-
-    /// <summary>The zero-based row and column this cell sits at: the two numbers a region comment stores.</summary>
-    public int Row { get; }
-
-    public int Column { get; }
-
-    public string Text { get; }
+    public string CellText(int column) => grid.GetCellText(gridRow, column);
 }
 
 /// <summary>One table column: the content width the view starts the column at (a pixel width, scaled up to fill the view until the user drags a separator).</summary>

@@ -4,22 +4,22 @@ using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.App.ViewModels.Settings;
 using Forge.Approval;
-using Forge.HostClient;
-using Forge.Plugin.Sdk;
+using Forge.Core.Tools;
+using Forge.PluginRuntime;
 
 namespace Forge.App.Approval;
 
 /// <summary>
 /// The <c>extensions</c> settings section (<see cref="Preferences.SettingsSectionIds.Extensions"/>): the installed
 /// extensions with their state and the enable/disable/delete actions, the staged drafts that can be opened as an approval
-/// card, and the repository browser. Everything the host answers is read in the background - the section is built from a
-/// snapshot on the UI thread - and a host that is missing or not running is shown as exactly that, never as "no
+/// card, and the repository browser. Everything the plugin runtime answers is read in the background - the section is
+/// built from a snapshot on the UI thread - and a runtime that is unavailable is shown as exactly that, never as "no
 /// extensions".
 /// </summary>
 internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDisposable, Preferences.IReloadableSettingsSection
 {
     private readonly IExtensionsAdmin? admin;
-    private readonly IExtensionHostState host;
+    private readonly IExtensionRuntimeState runtime;
     private readonly Func<string, CancellationToken, Task<bool>> openPendingCard;
     private readonly IApprovalDispatcher dispatcher;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -37,7 +37,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     public ExtensionsSettingsSectionViewModel(
         IExtensionsAdmin? admin,
-        IExtensionHostState host,
+        IExtensionRuntimeState runtime,
         Func<string, CancellationToken, Task<bool>> openPendingCard,
         IApprovalDispatcher dispatcher,
         AppPreferences? preferences = null,
@@ -46,21 +46,21 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     {
         Approvals = new ApprovalsRecordsViewModel(approvalsDatabasePath);
         this.admin = admin;
-        this.host = host ?? throw new ArgumentNullException(nameof(host));
+        this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         this.openPendingCard = openPendingCard ?? throw new ArgumentNullException(nameof(openPendingCard));
         this.dispatcher = dispatcher ?? UiThreadDispatcher.Instance;
         this.preferences = preferences;
         repositoryUrl = preferences?.ExtensionRepositoryUrl ?? string.Empty;
         repository = new ExtensionRepositoryService(repositoryHttp);
 
-        // A run that was killed mid-download leaves extractions under the host data directory that no host will ever
-        // accept; the root is transient by contract, so it is emptied once here (startup) instead of being trusted.
+        // A run that was killed mid-download leaves extractions under the host data directory that no runtime call will
+        // ever consume; the root is transient by contract, so it is emptied once here (startup) instead of being trusted.
         ExtensionRepositoryService.ClearInstallTempRoot();
 
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !isRefreshing, OnCommandFailed);
         BrowseRepositoryCommand = new AsyncRelayCommand(BrowseRepositoryAsync, () => !IsBrowsingRepository && admin is not null, OnCommandFailed);
 
-        host.Changed += OnHostChanged;
+        runtime.Changed += OnRuntimeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         Approvals.Reload();
     }
@@ -81,7 +81,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     /// </summary>
     public ApprovalsRecordsViewModel Approvals { get; }
 
-    /// <summary>Re-reads what the page shows when it is selected: the approval records here, the host snapshot by its own command.</summary>
+    /// <summary>Re-reads what the page shows when it is selected: the approval records here, the plugin runtime snapshot by its own command.</summary>
     public void Reload() => Approvals.Reload();
 
     public string InstalledTitle => ExtensionsStrings.ExtensionsSettingsInstalled;
@@ -158,8 +158,8 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     public bool ShowRepositoryEmpty => !IsBrowsingRepository && repositoryProblem is null && Repository.Count == 0;
 
     /// <summary>
-    /// Why the extension blocks cannot be shown: no host at all, a host that is not running, or a failed read. Null while
-    /// the registry is readable; the remembered rules stay visible either way because they live in this process.
+    /// Why the extension blocks cannot be shown: no plugin runtime at all or a failed read. Null while the registry is
+    /// readable; the remembered rules stay visible either way because they live in this process.
     /// </summary>
     public string? UnavailableText
     {
@@ -167,15 +167,9 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         {
             if (admin is null)
             {
-                var reason = host.HostProblem;
+                var reason = runtime.ExtensionsProblem;
                 return ExtensionsStrings.ExtensionsSettingsNoHost +
                        (string.IsNullOrWhiteSpace(reason) ? string.Empty : " " + reason);
-            }
-
-            if (host.Status != HostStatus.Running)
-            {
-                var detail = string.IsNullOrWhiteSpace(host.StatusDetail) ? host.Status.ToString() : host.StatusDetail;
-                return ExtensionsStrings.ExtensionsSettingsUnavailable(detail);
             }
 
             return problem is null ? null : ExtensionsStrings.ExtensionsSettingsUnavailable(problem);
@@ -197,7 +191,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     /// <summary>
     /// Re-reads the registry and the staged drafts. Runs from the settings view when the section becomes
-    /// visible, from the refresh button and after every action; the host calls are asynchronous and the collections are
+    /// visible, from the refresh button and after every action; the runtime calls are asynchronous and the collections are
     /// replaced on the UI thread only.
     /// </summary>
     public async Task RefreshAsync(CancellationToken ct)
@@ -303,8 +297,8 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
     }
 
-    /// <summary>Downloads, verifies and installs one package; progress is reported as a text snapshot on the row and the
-    /// host install runs in the background. Cancellation aborts the download and removes its temporary files.</summary>
+    /// <summary>Downloads, verifies and stages one package; progress is reported as a text snapshot on the row and the
+    /// runtime install runs in the background. Cancellation aborts the download and removes its temporary files.</summary>
     private async Task InstallPackageAsync(RepositoryPackageViewModel row, CancellationToken ct)
     {
         if (admin is null)
@@ -330,8 +324,8 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     new Progress<RepositoryDownloadProgress>(snapshot => dispatcher.Post(() => row.ReportProgress(snapshot))),
                     ct)
                 .ConfigureAwait(false);
-            await admin.InstallAsync(sourceDir, ExtensionOrigins.Installed, ct).ConfigureAwait(false);
-            sourceDir = null; // the host moved it into place
+            await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
+            // The runtime copied the extracted files into its pending draft; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -339,7 +333,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            SetActionProblem(exception.Message);
+            await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
         }
         finally
         {
@@ -353,7 +347,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     }
 
     /// <summary>Installs a local zip file the user picked: extract with the zip-safety bounds into the install temp root,
-    /// then hand the extracted directory to the host. The file itself is never moved.</summary>
+    /// then hand the extracted directory to the plugin runtime. The file itself is never moved.</summary>
     public async Task InstallLocalZipAsync(string zipPath, CancellationToken ct)
     {
         if (admin is null)
@@ -369,8 +363,8 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     ExtensionRepositoryService.DefaultInstallTempRoot(),
                     ct)
                 .ConfigureAwait(false);
-            await admin.InstallAsync(sourceDir, ExtensionOrigins.Installed, ct).ConfigureAwait(false);
-            sourceDir = null;
+            await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
+            // The runtime copied the extracted files into its pending draft; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -378,7 +372,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            SetActionProblem(exception.Message);
+            await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
         }
         finally
         {
@@ -421,7 +415,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
 
         disposed = true;
-        host.Changed -= OnHostChanged;
+        runtime.Changed -= OnRuntimeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         Approvals.Dispose();
         foreach (var row in Repository)
@@ -476,7 +470,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         var rows = snapshot?.Rows ?? [];
         var items = new List<InstalledExtensionViewModel>(rows.Count);
         foreach (var row in rows
-                     .OrderBy(static row => string.Equals(row.Status.Status, "Approved", StringComparison.Ordinal) ? 0 : 1)
+                     .OrderBy(static row => row.Status.Status == PluginStatus.Approved ? 0 : 1)
                      .ThenBy(static row => row.Status.PluginId, StringComparer.Ordinal))
         {
             items.Add(new InstalledExtensionViewModel(row, OnInstalledActionAsync));
@@ -497,7 +491,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         Pending.ReplaceAll(items);
     }
 
-    /// <summary>One "open the approval card" click; a draft the host no longer has is reported instead of opening nothing.</summary>
+    /// <summary>One "open the approval card" click; a draft the runtime no longer has is reported instead of opening nothing.</summary>
     private async Task OpenCardAsync(PendingExtensionViewModel row)
     {
         try
@@ -550,7 +544,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            SetActionProblem(exception.Message);
+            await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
         }
     }
 
@@ -561,9 +555,18 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         OnPropertyChanged(nameof(HasActionProblem));
     }
 
-    private void OnCommandFailed(Exception exception) => SetActionProblem(exception.Message);
+    private void OnCommandFailed(Exception exception)
+    {
+        if (dispatcher.CheckAccess())
+        {
+            SetActionProblem(exception.Message);
+            return;
+        }
 
-    private void OnHostChanged()
+        _ = dispatcher.InvokeAsync(() => SetActionProblem(exception.Message));
+    }
+
+    private void OnRuntimeChanged()
     {
         if (disposed)
         {
@@ -579,7 +582,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 }
 
                 NotifyAvailability();
-                if (host.Status == HostStatus.Running)
+                if (runtime.HasExtensions)
                 {
                     _ = RefreshAsync(CancellationToken.None);
                 }
@@ -648,7 +651,7 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
 
     public string Version => row.Status.Version;
 
-    public string StatusText => ApprovalText.Status(row.Status.Status);
+    public string StatusText => ApprovalText.Status(row.Status.Status.ToString());
 
     /// <summary>Where this extension came from (Installed, Bundled, BuiltIn), shown as a badge.</summary>
     public string OriginText => Loc.Instance[row.Origin switch
@@ -666,18 +669,18 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
 
     public bool HasTools => row.ToolNames.Count > 0;
 
-    public string? ErrorText => row.Status.Error;
+    public string? ErrorText => row.Status.IsRunnable ? null : row.Status.StatusReason;
 
-    public bool HasError => !string.IsNullOrWhiteSpace(row.Status.Error);
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
     /// <summary>Only an approved version runs, so only it can be disabled; a built-in plugin never offers it.</summary>
-    public bool CanDisable => string.Equals(row.Status.Status, "Approved", StringComparison.Ordinal) && !IsBuiltIn;
+    public bool CanDisable => row.Status.Status == PluginStatus.Approved && !IsBuiltIn;
 
-    /// <summary>A disabled version can be re-enabled; the host re-checks the approved hashes when it runs.</summary>
-    public bool CanEnable => string.Equals(row.Status.Status, "Disabled", StringComparison.Ordinal);
+    /// <summary>A disabled version can be re-enabled; the runtime re-checks the approved hashes when it runs.</summary>
+    public bool CanEnable => row.Status.Status == PluginStatus.Disabled;
 
     /// <summary>An uninstalled version has nothing left to delete, and a built-in plugin is part of the app payload.</summary>
-    public bool CanDelete => !string.Equals(row.Status.Status, "Uninstalled", StringComparison.Ordinal) && !IsBuiltIn;
+    public bool CanDelete => row.Status.Status != PluginStatus.Uninstalled && !IsBuiltIn;
 
     public bool IsConfirmingDelete
     {
@@ -716,10 +719,10 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
 /// <summary>One staged draft in the settings section; opening it puts the approval card on screen.</summary>
 internal sealed class PendingExtensionViewModel : ObservableObject
 {
-    private readonly StagedExtension staged;
+    private readonly StagedPlugin staged;
 
     public PendingExtensionViewModel(
-        StagedExtension staged,
+        StagedPlugin staged,
         Func<PendingExtensionViewModel, Task> open)
     {
         this.staged = staged ?? throw new ArgumentNullException(nameof(staged));
@@ -731,11 +734,16 @@ internal sealed class PendingExtensionViewModel : ObservableObject
 
     public string Version => staged.Version;
 
-    public string KindText => ApprovalText.Kind(staged.Kind);
+    public string KindText => ApprovalText.Kind(ExtensionDraftKinds.Plugin);
 
     public bool HasDiagnostics => staged.Diagnostics.Count > 0;
 
-    public string DiagnosticsText => string.Join(Environment.NewLine, staged.Diagnostics);
+    public string DiagnosticsText => string.Join(
+        Environment.NewLine,
+        staged.Diagnostics.Select(static diagnostic =>
+            diagnostic.Severity + " " + diagnostic.Code
+            + (diagnostic.Line > 0 ? " (" + diagnostic.Line + ":" + diagnostic.Column + ")" : string.Empty)
+            + ": " + diagnostic.Message));
 
     public AsyncRelayCommand OpenCommand { get; }
 }
@@ -816,7 +824,7 @@ internal sealed class RepositoryPackageViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand InstallCommand { get; }
 
-    /// <summary>Cancels this row's install (download, extraction and the host call): separate from
+    /// <summary>Cancels this row's install (download, extraction and the runtime call): separate from
     /// <see cref="InstallCommand"/> because <see cref="AsyncRelayCommand"/> has no token of its own to cancel.</summary>
     public RelayCommand CancelCommand { get; }
 

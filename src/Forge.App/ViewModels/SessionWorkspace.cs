@@ -187,9 +187,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>Characters of tool result text the root agent's calls returned this turn: what entered the conversation.
     /// Kept apart from <see cref="turnToolCalls"/> because the two answer different questions — a turn with two calls that
-    /// returned 30 000 characters each cost far more context than five that returned 200 — and because shaping in the file
-    /// tools is judged on characters, not on call counts.</summary>
-    private long turnResultChars;
+    /// returned 30,000 bytes each cost far more context than five that returned 200 — and because shaping in the file
+    /// tools is judged on bytes, not on call counts.</summary>
+    private long turnResultBytes;
 
     /// <summary>This turn's <c>run_code</c> calls. The point of the count is the ratio to <see cref="turnToolCalls"/>: a
     /// session that investigates with scripts and one that investigates with typed calls look identical in a total.</summary>
@@ -199,16 +199,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// the scripts, not the reads and edits inside them; this is the other half of the same total.</summary>
     private int turnInnerCalls;
 
-    /// <summary>Results the loop moved into an artifact this turn, and the characters it moved. Together with
-    /// <see cref="turnResultChars"/> (what stayed inline) this is the only per-turn measurement of the problem the per-turn
+    /// <summary>Results the loop moved into a retained file this turn, and the bytes it moved. Together with
+    /// <see cref="turnResultBytes"/> (what stayed inline) this is the only per-turn measurement of the problem the per-turn
     /// output budget exists for - the session totals in the usage popover cannot say whether one turn carried the weight.</summary>
     private int turnSpillCalls;
 
-    private long turnSpilledChars;
-
-    /// <summary>Times the model read a spilled result back this turn: the other half of the answer, whether spent room was
-    /// recoverable or just lost.</summary>
-    private int turnArtifactReads;
+    private long turnSpilledBytes;
 
     /// <summary>This turn's <c>session_read</c> calls by the root agent, failed ones included: the retrieval counter beside the
     /// spill numbers, telling how often the model had to go back to older stored messages.</summary>
@@ -3288,10 +3284,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         turnToolCalls = 0;
         Interlocked.Exchange(ref turnScriptCalls, 0);
         Interlocked.Exchange(ref turnInnerCalls, 0);
-        Interlocked.Exchange(ref turnResultChars, 0);
+        Interlocked.Exchange(ref turnResultBytes, 0);
         Interlocked.Exchange(ref turnSpillCalls, 0);
-        Interlocked.Exchange(ref turnSpilledChars, 0);
-        Interlocked.Exchange(ref turnArtifactReads, 0);
+        Interlocked.Exchange(ref turnSpilledBytes, 0);
         Interlocked.Exchange(ref turnHistoryReads, 0);
         Interlocked.Exchange(ref turnSearchReads, 0);
         turnRetryReason = null;
@@ -3845,20 +3840,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             CountToolCall(finished.Call.Name);
             if (string.Equals(finished.AgentId, "root", StringComparison.Ordinal))
             {
-                Interlocked.Add(ref turnResultChars, ResultChars(finished.Result));
+                Interlocked.Add(ref turnResultBytes, ResultBytes(finished.Result));
                 if (string.Equals(finished.Call.Name, "run_code", StringComparison.Ordinal))
                 {
                     Interlocked.Increment(ref turnScriptCalls);
                 }
 
-                if (string.Equals(finished.Call.Name, Core.Agents.ReadArtifactTool.Name, StringComparison.Ordinal))
-                {
-                    Interlocked.Increment(ref turnArtifactReads);
-                }
-                else if (Core.Agents.SpillNote.TryParse(finished.Result.Content, out _, out var spilled))
+                if (Core.Agents.SpillNote.TryParse(finished.Result.Content, out _, out var spilled))
                 {
                     Interlocked.Increment(ref turnSpillCalls);
-                    Interlocked.Add(ref turnSpilledChars, spilled);
+                    Interlocked.Add(ref turnSpilledBytes, spilled);
                 }
 
                 // Retrieval is what the shaping is judged against: the reads say whether the model found its way back through
@@ -4160,9 +4151,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // A successful delivery to a session this message pointed at marks the bubble with the number the receipt
                 // will open with; anything else leaves the target on the turn-end list.
                 mentionDelivery?.Delivered(finishedTool.Call, finishedTool.Result);
-                // The strip's numbers read the same result the row does: a spill note names its artifact, a read_artifact call
-                // names itself. A sub-agent without a strip of its own simply has none to tell.
-                InstrumentsOf(finishedTool.AgentId)?.NoteToolFinished(finishedTool.Call.Name, finishedTool.Result.Content);
+                // The strip's numbers read the same result the row does: a spill note names its saved file. A sub-agent
+                // without a strip of its own simply has none to tell.
+                InstrumentsOf(finishedTool.AgentId)?.NoteToolFinished(finishedTool.Result.Content);
                 break;
             case AgentTurnCompleted completed:
                 // The turn-start snapshots, read before AddTurnUsage replaces the instance counters: the child's turn row
@@ -4675,15 +4666,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// is a log line rather than a <c>turn_metrics</c> column on purpose: the columns need a schema migration and the
     /// contract around them, and the number is useful today without either. <c>scripts</c> is also the adoption signal the
     /// CodeMode question was missing — a ratio, not a total. The retrieval tail (<c>history_reads</c>/<c>search_reads</c>) is
-    /// the other half of the spill numbers: <c>artifact_reads</c> says how often a cut result was fetched back, these say how
-    /// often the model had to go find context at all.
+    /// the other half of the spill numbers: <c>history_reads</c>/<c>search_reads</c> say how often the model had to go find
+    /// context at all.
     /// </summary>
     private void LogTurnToolUsage(int turn) =>
         AppLogs.Usage.ZLogInformation(
             $"turn tools session={SessionId} turn={turn} calls={turnToolCalls} "
-            + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_chars={Interlocked.Read(ref turnResultChars)} "
-            + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_chars={Interlocked.Read(ref turnSpilledChars)} "
-            + $"artifact_reads={Volatile.Read(ref turnArtifactReads)} "
+            + $"scripts={Volatile.Read(ref turnScriptCalls)} inner_calls={Volatile.Read(ref turnInnerCalls)} result_bytes={Interlocked.Read(ref turnResultBytes)} "
+            + $"spills={Volatile.Read(ref turnSpillCalls)} spilled_bytes={Interlocked.Read(ref turnSpilledBytes)} "
             + $"history_reads={Volatile.Read(ref turnHistoryReads)} search_reads={Volatile.Read(ref turnSearchReads)}");
 
     /// <summary>
@@ -4736,20 +4726,20 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    /// <summary>The characters of text a tool result carried into the conversation, without flattening images into
+    /// <summary>The UTF-8 bytes of text a tool result carried into the conversation, without flattening images into
     /// placeholders first: this runs on the event thread for every finished call.</summary>
-    private static int ResultChars(ToolResult result)
+    private static int ResultBytes(ToolResult result)
     {
-        var chars = 0;
+        var bytes = 0;
         foreach (var block in result.Blocks)
         {
             if (block is TextBlock text)
             {
-                chars += text.Text.Length;
+                bytes += OutputText.ByteCount(text.Text);
             }
         }
 
-        return chars;
+        return bytes;
     }
 
     /// <summary>
@@ -6053,3 +6043,4 @@ internal sealed class FinishedSubAgentsViewModel : ObservableObject
         OnPropertyChanged(nameof(Title));
     }
 }
+

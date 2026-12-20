@@ -3,6 +3,7 @@ using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
+using Forge.Verification;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -23,7 +24,8 @@ public sealed class AcpProviderLoopTests : IDisposable
         string sessionId,
         FakeAcpAgent agent,
         IApprovalHandler? approvals = null,
-        IWorkingTreeChanges? workingTree = null)
+        IWorkingTreeChanges? workingTree = null,
+        IToolGuard? toolGuard = null)
     {
         var channel = new AcpChannel(
             new AcpSessionOptions
@@ -46,6 +48,7 @@ public sealed class AcpProviderLoopTests : IDisposable
             Store = store,
             ApprovalHandler = approvals,
             WorkingTree = workingTree,
+            ToolGuard = toolGuard,
         });
         var root = host.CreateRoot(
             sessionId,
@@ -121,6 +124,52 @@ public sealed class AcpProviderLoopTests : IDisposable
         Assert.Equal("s-1", state!.AgentSessionId);
         Assert.Equal("acp-test", state.ProviderId);
         Assert.Equal(AcpPaths.Normalize(directory), state.Cwd);
+    }
+
+    [Fact]
+    public async Task A_provider_owned_permission_is_denied_by_the_verification_guard_before_any_approval_card()
+    {
+        Directory.CreateDirectory(directory);
+        var specDirectory = Path.Combine(directory, "src", "Demo");
+        Directory.CreateDirectory(specDirectory);
+        await File.WriteAllTextAsync(
+            Path.Combine(specDirectory, "SPEC.md"),
+            """
+            ---
+            id: demo
+            type: module-design
+            title: Demo
+            status: active
+            ---
+
+            ## Rules
+
+            - `demo-1` [manual] Human check.
+            """,
+            TestContext.Current.CancellationToken);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "acp", TestContext.Current.CancellationToken);
+        var target = Path.Combine(directory, "a.txt");
+        await using var agent = new FakeAcpAgent();
+        string? permission = null;
+        agent.PromptHandler = async prompt =>
+        {
+            await prompt.ToolCallAsync("c1", "write a.txt", "edit", "pending", locations: new[] { new { path = target } }, args: new { path = target });
+            permission = await prompt.AskAsync("c1", "write a.txt", "edit", locations: new[] { new { path = target } });
+            await prompt.FinishAsync();
+        };
+        var cards = new RecordingApproval(ApprovalDecision.Allow);
+        var policy = VerificationPolicy.Default;
+        var engine = new VerificationEngine(Path.Combine(directory, "verify-data"));
+        var guard = new VerificationToolGuard(engine, _ => policy);
+
+        var (_, messages) = await RunTurnAsync(store, row.Id, agent, cards, toolGuard: guard);
+
+        Assert.Equal("deny", permission);
+        Assert.Empty(cards.Requests);
+        var result = Assert.Single(messages.SelectMany(static message => message.Message.Content).OfType<ToolResultBlock>());
+        Assert.True(result.IsError);
+        Assert.Contains("Provider-owned tool calls are disabled", result.Content, StringComparison.Ordinal);
     }
 
     [Fact]

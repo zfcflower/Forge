@@ -1103,7 +1103,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、read_artifact、session_read、session_search、ask_user、todo、set_title、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。扩展宿主运行时，持有 run_code 的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search）、会话/harness 工具和 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。实验性 full_codemode 开关还会把 read/write/edit/patch/shell/web_search 移入脚本并隐藏 find/grep/web_fetch。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo、set_title、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search）、会话/harness 工具和 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -1111,11 +1111,11 @@
   <data name="codeMode.settings.concurrencyHint" feature="codeMode" xml:space="preserve">
     <value>一段脚本同时最多有多少个 Tools.CallAsync 在飞(1–32)。调高扇出更快,也更快用完提供商的配额。</value>
   </data>
-  <data name="codeMode.settings.innerResultChars" feature="codeMode" xml:space="preserve">
-    <value>单次调用结果上限</value>
+  <data name="codeMode.settings.innerResultBytes" feature="codeMode" xml:space="preserve">
+    <value>单次调用结果上限（UTF-8 字节）</value>
   </data>
-  <data name="codeMode.settings.innerResultCharsHint" feature="codeMode" xml:space="preserve">
-    <value>脚本内一次 Tools.CallAsync 的结果最多多少字符(500–400000),超出部分被截断。控件下限就是会话的内联输出上限:脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次,而脚本没有 artifact 可以把剩下那段读回来。只有一个数,也填不进不会生效的值。</value>
+  <data name="codeMode.settings.innerResultBytesHint" feature="codeMode" xml:space="preserve">
+    <value>脚本内一次 Tools.CallAsync 的结果最多多少 UTF-8 字节(500–400000),超出部分被截断。控件下限就是会话的内联输出上限:脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次。只有一个数,也填不进不会生效的值。</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>可见工具名单</value>
@@ -1178,16 +1178,16 @@
     <value>请输入 1% 到 99% 的百分比（如 15%）、非负 tokens 数量，或留空使用默认预留。</value>
   </data>
   <data name="compaction.settings.idleCompaction" feature="compaction" xml:space="preserve">
-    <value>空闲时预生成摘要（实验性）</value>
+    <value>空闲时预生成摘要</value>
   </data>
   <data name="compaction.settings.idleCompactionHint" feature="compaction" xml:space="preserve">
-    <value>需手动开启的实验开关（idle_compaction；所有构建默认关闭）：在较大的空闲会话提示缓存过期前预生成摘要。</value>
+    <value>开启后，在较大的空闲会话提示缓存过期前预生成摘要。</value>
   </data>
   <data name="compaction.settings.compactionJobs" feature="compaction" xml:space="preserve">
-    <value>检查点包含 Agent 与任务（实验性）</value>
+    <value>检查点包含 Agent 与任务</value>
   </data>
   <data name="compaction.settings.compactionJobsHint" feature="compaction" xml:space="preserve">
-    <value>实验开关（compaction_jobs；本地/开发构建默认开启，发布构建默认关闭）：在检查点中列出直接子 Agent 和后台任务。</value>
+    <value>开启后，在检查点中列出直接子 Agent 和后台任务。</value>
   </data>
   <data name="compaction.settings.saveFailed" feature="compaction" xml:space="preserve">
     <value>无法写入 settings.json：{0}</value>
@@ -1268,13 +1268,13 @@
     <value>常规工作区</value>
   </data>
   <data name="settings.path.hostData" feature="core" xml:space="preserve">
-    <value>扩展宿主数据</value>
+    <value>工作进程数据</value>
   </data>
   <data name="settings.path.plugins" feature="core" xml:space="preserve">
     <value>插件</value>
   </data>
   <data name="settings.path.host" feature="core" xml:space="preserve">
-    <value>扩展宿主</value>
+    <value>CLR 工作进程</value>
   </data>
   <data name="settings.path.approvals" feature="core" xml:space="preserve">
     <value>审批数据库</value>
@@ -1591,10 +1591,16 @@
   <data name="extensions.extension.kindPlugin" feature="extensions" xml:space="preserve">
     <value>C# 插件</value>
   </data>
-  <data name="extensions.extension.kindWorkflow" feature="extensions" xml:space="preserve">
-    <value>声明式工作流</value>
-  </data>
 
+  <data name="extensions.extension.tools" feature="extensions" xml:space="preserve">
+    <value>工具</value>
+  </data>
+  <data name="extensions.extension.commands" feature="extensions" xml:space="preserve">
+    <value>命令</value>
+  </data>
+  <data name="extensions.extension.assemblyHash" feature="extensions" xml:space="preserve">
+    <value>程序集哈希</value>
+  </data>
   <data name="extensions.extension.permissions" feature="extensions" xml:space="preserve">
     <value>权限</value>
   </data>
@@ -1685,10 +1691,10 @@
     <value>正在读取扩展…</value>
   </data>
   <data name="extensions.settings.unavailable" feature="extensions" xml:space="preserve">
-    <value>扩展宿主不可用：{0}</value>
+    <value>扩展功能不可用：{0}</value>
   </data>
   <data name="extensions.settings.noHost" feature="extensions" xml:space="preserve">
-    <value>没有找到扩展宿主，扩展功能不可用。</value>
+    <value>没有找到 CLR 工作进程，扩展功能不可用。</value>
   </data>
   <data name="extensions.settings.noInstalled" feature="extensions" xml:space="preserve">
     <value>还没有安装任何扩展。</value>
@@ -3641,7 +3647,7 @@
     <value>产品的全部工具。内置工具可逐个关闭，从下一回合起对每个会话的主 Agent 与子 Agent 生效；扩展工具随插件启停，MCP 工具随服务器启停。某个会话实际注册了哪些工具，见资源窗口。</value>
   </data>
   <data name="settings.tools.inventory" feature="instruments" xml:space="preserve">
-    <value>应用内扩展宿主：插件 {0} · 工具 {1} · 命令 {2}</value>
+    <value>插件运行时：插件 {0} · 工具 {1} · 命令 {2}</value>
   </data>
   <data name="settings.tools.group.files" feature="instruments" xml:space="preserve">
     <value>内置 · 文件与命令</value>
@@ -4618,7 +4624,7 @@
     <value>读取 Git 状态失败</value>
   </data>
   <data name="notifications.title.hostUnavailable" feature="notifications" xml:space="preserve">
-    <value>扩展宿主不可用</value>
+    <value>CLR 工作进程不可用</value>
   </data>
   <data name="notifications.title.pluginProblem" feature="notifications" xml:space="preserve">
     <value>插件问题</value>
@@ -4658,9 +4664,6 @@
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · 退出码 {1}</value>
-  </data>
-  <data name="notifications.body.pluginWorkflowTerminated" feature="notifications" xml:space="preserve">
-    <value>「{0}」被撤销或停用，{1} 个在途工作流运行已终止。</value>
   </data>
   <data name="notifications.body.pluginWorkerDisabled" feature="notifications" xml:space="preserve">
     <value>「{0}」连续失败 {1} 次，已停止，直到刷新插件。</value>
@@ -7597,19 +7600,19 @@
     <value>关闭其他标签</value>
   </data>
   <data name="status.host.starting" feature="shell" xml:space="preserve">
-    <value>扩展宿主：启动中</value>
+    <value>CLR 工作进程：启动中</value>
   </data>
   <data name="status.host.running" feature="shell" xml:space="preserve">
-    <value>扩展宿主：运行中</value>
+    <value>CLR 工作进程：运行中</value>
   </data>
   <data name="status.host.stopped" feature="shell" xml:space="preserve">
-    <value>扩展宿主：已停止</value>
+    <value>CLR 工作进程：已停止</value>
   </data>
   <data name="status.host.failed" feature="shell" xml:space="preserve">
-    <value>扩展宿主：失败</value>
+    <value>CLR 工作进程：失败</value>
   </data>
   <data name="status.host.name" feature="shell" xml:space="preserve">
-    <value>扩展宿主</value>
+    <value>CLR 工作进程</value>
   </data>
   <data name="status.plugins.unknown" feature="shell" xml:space="preserve">
     <value>插件：未知</value>
@@ -7675,13 +7678,10 @@
     <value>编辑器服务不可用：{0}</value>
   </data>
   <data name="diag.hostStartFailed" feature="shell" xml:space="preserve">
-    <value>扩展宿主未能启动：{0}</value>
+    <value>CLR 工作进程未能启动：{0}</value>
   </data>
-  <data name="diag.jitHostMissing" feature="shell" xml:space="preserve">
-    <value>找不到 {0}.dll。请先构建 JIT 部分(dotnet build Forge.slnx)，或把 {1} 指向它所在的目录。</value>
-  </data>
-  <data name="diag.jitComponentMissing" feature="shell" xml:space="preserve">
-    <value>找不到 {0}.dll；请先构建 JIT 部分，或设置 {1}。</value>
+  <data name="diag.workerMissing" feature="shell" xml:space="preserve">
+    <value>找不到 CLR 工作进程可执行文件：请构建 Forge.ClrWorker，或设置 FORGE_CLR_WORKER_PATH。</value>
   </data>
   <data name="diag.gitInitFailed" feature="shell" xml:space="preserve">
     <value>在常规工作区执行 git init 失败：{0}</value>
@@ -7752,7 +7752,7 @@
     <value>终端已停止：{0}</value>
   </data>
   <data name="terminal.failure.host" feature="terminal" xml:space="preserve">
-    <value>扩展宿主未运行，无法启动终端。</value>
+    <value>终端宿主不可用，无法启动终端。</value>
   </data>
   <data name="terminal.failure.noSession" feature="terminal" xml:space="preserve">
     <value>没有打开的会话，无法新建终端。</value>
@@ -7936,16 +7936,10 @@
     <value>按目录名跳过构建产物，逗号分隔。只作用于搜索起点之下的目录：直接搜 obj 仍然搜它。默认 bin, obj, .vs, node_modules, target, .gradle, .venv, venv, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .tox, .turbo, .next, .nuxt, .dart_tool, .zig-cache, .idea。</value>
   </data>
   <data name="tools.limits.spill" feature="toolsLimits" xml:space="preserve">
-    <value>内联输出上限（read 单次 / spill）</value>
+    <value>内联输出上限（UTF-8 字节 / spill）</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>工具结果超过此值就存成 artifact，上下文只留首尾预览 + id，模型可用 read_artifact 分次取回；read 的单次返回也按此值截断并用 offset 续读。find 与 ls 的条数同样由它推出——read/grep/find/ls 各自把回答压在这个数内，超过即转存的是 shell、web 与 MCP。默认 32000。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层 Tools.CallAsync 的结果上限不会低于此值。</value>
-  </data>
-  <data name="tools.limits.preview" feature="toolsLimits" xml:space="preserve">
-    <value>artifact 预览（字符）</value>
-  </data>
-  <data name="tools.limits.previewHint" feature="toolsLimits" xml:space="preserve">
-    <value>溢出后留在上下文里的字符数（头尾各半），最多为阈值的一半。默认 2000。太小模型会反复重读，太大等于没溢出。</value>
+    <value>工具结果超过此 UTF-8 字节数或 2000 行时，全文保存到保留 7 天的文件，上下文只留头尾视图，切分注记里给出文件路径，模型可从该文件读取剩余内容；read、grep、find、ls 和工具错误结果都受同一字节/行数上限约束。默认 51200 字节（50 KiB）与 2000 行。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层 Tools.CallAsync 的结果上限不会低于此字节限制。</value>
   </data>
   <data name="transcript.follow" feature="transcriptScroll" xml:space="preserve">
     <value>跟随回复</value>
@@ -8121,7 +8115,7 @@
     <value>安装并重启</value>
   </data>
   <data name="updates.install.confirmMessage" feature="updates" xml:space="preserve">
-    <value>将关闭 Forge，把当前安装目录替换为已下载并校验的 {0}，然后重新启动。扩展宿主等子进程会一并关闭。继续？</value>
+    <value>将关闭 Forge，把当前安装目录替换为已下载并校验的 {0}，然后重新启动。工作进程等子进程会一并关闭。继续？</value>
   </data>
   <data name="updates.install.confirmAction" feature="updates" xml:space="preserve">
     <value>安装并重启</value>
@@ -8280,7 +8274,7 @@
     <value>工具输出</value>
   </data>
   <data name="usage.summary.toolOutput.value" feature="usage" xml:space="preserve">
-    <value>{0} 次转存 · {1} 字符 · 取回 {2} 次</value>
+    <value>{0} 次转存 · {1} 字节</value>
   </data>
   <data name="usage.summary.cacheWrite.split" feature="usage" xml:space="preserve">
     <value>{0}（5m {1} · 1h {2}）</value>
@@ -8449,12 +8443,6 @@
   <data name="environment.level.optional" feature="environment" xml:space="preserve">
     <value>可选</value>
   </data>
-  <data name="environment.item.jit" feature="environment" xml:space="preserve">
-    <value>扩展运行组件</value>
-  </data>
-  <data name="environment.item.runtime" feature="environment" xml:space="preserve">
-    <value>.NET 运行时</value>
-  </data>
   <data name="environment.item.git" feature="environment" xml:space="preserve">
     <value>Git</value>
   </data>
@@ -8466,12 +8454,6 @@
   </data>
   <data name="environment.item.fonts" feature="environment" xml:space="preserve">
     <value>中日韩字体</value>
-  </data>
-  <data name="environment.impact.jit" feature="environment" xml:space="preserve">
-    <value>缺少它:终端、插件、run_code 与工作流不可用。整个安装目录必须一起保留,只能重新下载完整包。</value>
-  </data>
-  <data name="environment.impact.runtime" feature="environment" xml:space="preserve">
-    <value>缺少它:终端、插件、run_code 与工作流不可用。会话、文件工具与编辑器照常工作。</value>
   </data>
   <data name="environment.impact.git" feature="environment" xml:space="preserve">
     <value>缺少它:无法添加项目、新建会话、查看改动或提交;常规对话照常。</value>
@@ -8784,5 +8766,93 @@
   </data>
   <data name="session.stop.unconfirmedBody" feature="session" xml:space="preserve">
     <value>回合尚未确认停止，仍在运行。</value>
+  </data>
+  <data name="verification.section" feature="verification" xml:space="preserve">
+    <value>验证策略</value>
+  </data>
+  <data name="verification.intro" feature="verification" xml:space="preserve">
+    <value>选择此工作区的验证方式。策略全局保存在 settings.json，可被当前工作区的 .forge/verification.json 覆盖。</value>
+  </data>
+  <data name="verification.phaseNotice" feature="verification" xml:space="preserve">
+    <value>本页已支持策略持久化与热刷新；工具拦截与验证门禁尚未接入执行层。</value>
+  </data>
+  <data name="verification.scope" feature="verification" xml:space="preserve">
+    <value>作用域</value>
+  </data>
+  <data name="verification.scope.global" feature="verification" xml:space="preserve">
+    <value>全局默认</value>
+  </data>
+  <data name="verification.scope.workspace" feature="verification" xml:space="preserve">
+    <value>当前工作区</value>
+  </data>
+  <data name="verification.scope.workspacePath" feature="verification" xml:space="preserve">
+    <value>工作区：{0}</value>
+  </data>
+  <data name="verification.scope.inherited" feature="verification" xml:space="preserve">
+    <value>当前跟随全局策略。修改任一值将为该工作区创建 .forge/verification.json。</value>
+  </data>
+  <data name="verification.scope.clear" feature="verification" xml:space="preserve">
+    <value>清除工作区覆盖</value>
+  </data>
+  <data name="verification.mode" feature="verification" xml:space="preserve">
+    <value>验证模式</value>
+  </data>
+  <data name="verification.mode.hybrid" feature="verification" xml:space="preserve">
+    <value>综合验证（默认）</value>
+  </data>
+  <data name="verification.mode.hybridHint" feature="verification" xml:space="preserve">
+    <value>禁止 Mock 框架与内部可见性泄露；高风险不变量走形式验证，真实边界走 E2E，纯函数黄金样本可留在零 Mock 单元测试层。</value>
+  </data>
+  <data name="verification.mode.formalE2e" feature="verification" xml:space="preserve">
+    <value>形式验证 + E2E</value>
+  </data>
+  <data name="verification.mode.formalE2eHint" feature="verification" xml:space="preserve">
+    <value>禁止新增或修改单元测试，禁止引入 Mock 依赖；逻辑收敛到形式验证，边界收敛到真实 E2E；历史单元测试冻结且不计入自动门禁。</value>
+  </data>
+  <data name="verification.guardrails" feature="verification" xml:space="preserve">
+    <value>高级护栏</value>
+  </data>
+  <data name="verification.freezeSpecs" feature="verification" xml:space="preserve">
+    <value>冻结 Spec 与不变量</value>
+  </data>
+  <data name="verification.freezeSpecsHint" feature="verification" xml:space="preserve">
+    <value>实现与修复阶段 Spec 文件及共享不变量模块只读；修改必须经过显式的契约变更审批。</value>
+  </data>
+  <data name="verification.traceability" feature="verification" xml:space="preserve">
+    <value>强制全条目追溯</value>
+  </data>
+  <data name="verification.traceabilityHint" feature="verification" xml:space="preserve">
+    <value>所有非 manual 的编号条目都必须绑定到允许层级中的可执行检查，缺失条目会阻止任务完成。</value>
+  </data>
+  <data name="verification.vacuous" feature="verification" xml:space="preserve">
+    <value>开启防空真校验</value>
+  </data>
+  <data name="verification.vacuousHint" feature="verification" xml:space="preserve">
+    <value>形式验证不得靠未触发的分类通过（检查 CsCheck 分类覆盖命中），Coyote 使用严格探索模式。</value>
+  </data>
+  <data name="verification.legacyExemption" feature="verification" xml:space="preserve">
+    <value>历史单元测试豁免</value>
+  </data>
+  <data name="verification.legacyExemptionHint" feature="verification" xml:space="preserve">
+    <value>Formal+E2E 模式下，既有单元测试工程保持冻结且不计入条目覆盖率；新增或触碰的条目不得使用单元测试层。</value>
+  </data>
+  <data name="verification.problem" feature="verification" xml:space="preserve">
+    <value>验证设置问题：{0}</value>
+  </data>
+  <data name="verification.badge.hybrid" feature="verification" xml:space="preserve">
+    <value>验证：Hybrid</value>
+  </data>
+  <data name="verification.badge.formalE2e" feature="verification" xml:space="preserve">
+    <value>验证：Formal+E2E</value>
+  </data>
+  <data name="verification.badge.sourceGlobal" feature="verification" xml:space="preserve">
+    <value>全局默认</value>
+  </data>
+  <data name="verification.badge.sourceWorkspace" feature="verification" xml:space="preserve">
+    <value>工作区覆盖</value>
+  </data>
+  <data name="verification.badge.tooltip" feature="verification" xml:space="preserve">
+    <value>验证模式：{0}
+工作区：{1}</value>
   </data>
 </root>

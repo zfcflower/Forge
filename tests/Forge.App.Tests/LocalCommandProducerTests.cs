@@ -115,7 +115,7 @@ public sealed class LocalCommandProducerTests : IDisposable
     {
         var services = new AgentRuntimeServices(
             ProviderFactory: static _ => throw new InvalidOperationException("no turn is run here"),
-            HostClient: null,
+            RunCode: null,
             Store: store,
             Catalog: store,
             Todos: TempDirectories.Todos(directory),

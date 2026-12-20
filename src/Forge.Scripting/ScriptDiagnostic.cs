@@ -4,22 +4,13 @@ using Microsoft.CodeAnalysis;
 
 namespace Forge.Scripting;
 
-public enum ScriptDiagnosticSeverity
-{
-    Info = 0,
-    Warning = 1,
-    Error = 2,
-}
-
 /// <summary>One compiler diagnostic. <see cref="Line"/> and <see cref="Column"/> are 1-based; both are 0 when
 /// the diagnostic has no source location (for example an unresolvable assembly reference).</summary>
 public sealed record ScriptDiagnostic(
-    ScriptDiagnosticSeverity Severity,
     string Code,
     string Message,
     int Line,
-    int Column,
-    string? Path = null)
+    int Column)
 {
     /// <summary>The source line <see cref="Line"/> points at, when the compiler that produced this diagnostic had
     /// the script text. Carried so the formatted text can show what the compiler saw; never part of the message.</summary>
@@ -30,18 +21,8 @@ public sealed record ScriptDiagnostic(
         : $"{Code}: {Message}";
 }
 
-/// <summary>Codes the compiler emits itself, on top of the Roslyn <c>CSxxxx</c> codes.</summary>
-public static class ScriptDiagnosticCodes
-{
-    public const string MissingReference = "FORGE0001";
-    public const string UnknownUsing = "FORGE0002";
-    public const string InvalidAssemblyName = "FORGE0003";
-
-    public const string SourceHashMismatch = "FORGE0004";
-}
-
-/// <summary>Formats diagnostics as bounded text: at most <c>maxCount</c> entries and <c>maxChars</c> characters,
-/// with a trailing note when entries or characters were dropped. An entry whose <see cref="ScriptDiagnostic.SourceLine"/>
+/// <summary>Formats diagnostics as bounded text: at most <c>maxCount</c> entries and <c>maxBytes</c> UTF-8 bytes,
+/// with a trailing note when entries or bytes were dropped. An entry whose <see cref="ScriptDiagnostic.SourceLine"/>
 /// is known also shows that line and a <c>^</c> under the reported column, so a reader can tell what the parser saw
 /// without counting columns into the escaping of a nested literal.</summary>
 public static class DiagnosticText
@@ -56,7 +37,7 @@ public static class DiagnosticText
         string headline,
         IReadOnlyList<ScriptDiagnostic> diagnostics,
         int maxCount,
-        int maxChars,
+        int maxBytes,
         int? totalCount = null)
     {
         ArgumentNullException.ThrowIfNull(headline);
@@ -85,7 +66,7 @@ public static class DiagnosticText
                 .Append(" more");
         }
 
-        return TextBounds.Truncate(text.ToString(), maxChars, "diagnostics");
+        return TextBounds.Truncate(text.ToString(), maxBytes, "diagnostics");
     }
 
     /// <summary>The text of the line <paramref name="location"/> points at, read from the tree that produced it (the

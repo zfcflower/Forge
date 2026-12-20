@@ -14,7 +14,7 @@ namespace Forge.App.ViewModels;
 // call shares with the resource inspector (wave W8); Transcript.ToolImages.cs holds the result image blocks and thumbnails
 // (wave W4). Transcript.Question.cs holds the ask_user card.
 /// <summary>
-/// One tool call: "▸ name · argument summary · ✓" collapsed. The row keeps only its facts (summary, path, artifact, images,
+/// One tool call: "▸ name · argument summary · ✓" collapsed. The row keeps only its facts (summary, path, saved output, images,
 /// script ledger rows) - the arguments and result text themselves are dropped once the stored message they live in is known
 /// and read back from the store by the drawer on demand (<see cref="TranscriptMessageSource"/>).
 /// </summary>
@@ -50,10 +50,10 @@ internal sealed partial class ToolRowViewModel(
 
     private string? targetPath;
     private bool argumentsRead;
-    private RelayCommand? openArtifactCommand;
+    private RelayCommand? openSavedOutputCommand;
 
-    /// <summary>The artifact the loop stored this result's full text in; empty when the tool answered within its own size.</summary>
-    private string artifactId = string.Empty;
+    /// <summary>The retained file the loop saved this result's full text in; empty when the tool answered within its own size.</summary>
+    private string savedOutputPath = string.Empty;
 
     private bool hasResult;
     private bool hasOutputBody;
@@ -179,21 +179,20 @@ internal sealed partial class ToolRowViewModel(
     }
 
     /// <summary>
-    /// Whether the row offers the stored full output: the result names an artifact (the loop spilled it) and the shell can open
-    /// one. A parsed id that no shell can open draws no entry, the same rule a receipt follows.
+    /// Whether the row offers the saved full output: the result names a retained file (the loop saved it) and the shell can
+    /// open it.
     /// </summary>
-    public bool HasArtifact => artifactId.Length > 0 && ArtifactOpener.Handler is not null;
+    public bool HasSavedOutput => savedOutputPath.Length > 0 && SavedOutputOpener.Handler is not null;
 
-    public string OpenArtifactLabel => SessionStrings.TurnToolOpenFullResult;
+    public string OpenSavedOutputLabel => SessionStrings.TurnToolOpenFullResult;
 
-    public RelayCommand OpenArtifactCommand => openArtifactCommand ??= new RelayCommand(OpenArtifact);
+    public RelayCommand OpenSavedOutputCommand => openSavedOutputCommand ??= new RelayCommand(OpenSavedOutput);
 
-    /// <summary>The stored text is a log, not a report: the preview tab it opens should not render it as markdown.</summary>
-    private void OpenArtifact()
+    private void OpenSavedOutput()
     {
-        if (artifactId.Length > 0)
+        if (savedOutputPath.Length > 0)
         {
-            ArtifactOpener.Handler?.Invoke(artifactId, "output.log");
+            SavedOutputOpener.Handler?.Invoke(savedOutputPath);
         }
     }
 
@@ -329,21 +328,21 @@ internal sealed partial class ToolRowViewModel(
 
         localizedContent = null;
         CompleteCore(line ?? content, toolResult.IsError, synthesized: false, stored: resultSeq > 0);
-        CaptureArtifact(content);
+        CaptureSavedOutput(content);
         CaptureImages(toolResult.Blocks);
     }
 
     private long resultSeq;
 
     /// <summary>
-    /// Reads the artifact id out of a spilled result. Parsed rather than carried on the event: the transcript rebuilt from
-    /// stored messages has the same text and no event, so one parse covers both, and a format drift costs the button - never
-    /// the model's own view of the result.
+    /// Reads the retained-file path out of a spilled result. Parsed rather than carried on the event: the transcript rebuilt
+    /// from stored messages has the same text and no event, so one parse covers both, and a format drift costs the button -
+    /// never the model's own view of the result.
     /// </summary>
-    private void CaptureArtifact(string content)
+    private void CaptureSavedOutput(string content)
     {
-        artifactId = SpillNote.TryParse(content, out var id, out _) ? id : string.Empty;
-        OnPropertyChanged(nameof(HasArtifact));
+        savedOutputPath = SpillNote.TryParse(content, out var path, out _) ? path : string.Empty;
+        OnPropertyChanged(nameof(HasSavedOutput));
     }
 
     /// <summary>
@@ -618,7 +617,7 @@ internal sealed partial class ToolRowViewModel(
     {
         OnPropertyChanged(nameof(Result));
         OnPropertyChanged(nameof(OutputBody));
-        OnPropertyChanged(nameof(OpenArtifactLabel));
+        OnPropertyChanged(nameof(OpenSavedOutputLabel));
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(UnlistedCallsText));
         RaiseQuestionCard();

@@ -19,7 +19,7 @@ public class ScriptGlobals
     private int blocks;
 
     /// <summary>Public, and not sealed, so the compiled script type (a separate assembly) can derive from it and see
-    /// <c>Tools</c>, <c>Log</c> and <c>Cancellation</c> as its own members, exactly as the old script engine exposed them.</summary>
+    /// <c>Tools</c>, <c>Log</c> and <c>Cancellation</c> as its own members.</summary>
     public ScriptGlobals(ToolsFacade tools, Action<object?> log, CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(tools);

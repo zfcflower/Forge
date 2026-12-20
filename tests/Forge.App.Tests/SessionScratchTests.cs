@@ -121,7 +121,7 @@ public sealed class SessionScratchTests : IDisposable
         var session = await store.CreateAsync(new SessionCreate(workspace, "Session"), TestContext.Current.CancellationToken);
         var services = new AgentRuntimeServices(
             ProviderFactory: _ => throw new InvalidOperationException("this test never runs a turn"),
-            HostClient: null,
+            RunCode: null,
             Store: store,
             Catalog: store,
             Todos: TempDirectories.Todos(workspace),

@@ -8,29 +8,11 @@ using Forge.IO;
 
 namespace Forge.App.Agents;
 
-internal static class BuildChannel
-{
-    /// <summary>The build's release channel: Debug builds are local development builds; Release builds are releases.</summary>
-#if DEBUG
-    public const string Current = "local";
-
-    /// <summary>Local/dev builds turn regular flags on by default, as OpenCode's channel rule does.</summary>
-    public const bool FlagsOnByDefault = true;
-#else
-    public const string Current = "release";
-
-    /// <summary>Release builds leave regular flags off by default.</summary>
-    public const bool FlagsOnByDefault = false;
-#endif
-}
-
 /// <summary>
 /// The OpenCode-shaped compaction settings: <c>auto</c> (default true), <c>background</c> (default true),
 /// <c>keep.tokens</c> (default 15 000), <c>buffer</c> (a percentage from <c>"1%"</c> to <c>"99%"</c> or a token count;
-/// unset keeps 15% of the window free, at least 16 000 tokens when the window allows it), plus the
-/// <c>idle_compaction</c>, <c>compaction_jobs</c> and <c>full_codemode</c> feature flags (<c>experimental.&lt;key&gt;</c>,
-/// <c>all_flags</c>, or <c>FORGE_FLAGS</c>). <c>idle_compaction</c> is opt-in on every build; <c>compaction_jobs</c> and
-/// <c>full_codemode</c> are regular flags, on in local/dev builds and off in release builds unless configured.
+/// unset keeps 15% of the window free, at least 16 000 tokens when the window allows it), <c>idle_compaction</c>
+/// (default false) and <c>compaction_jobs</c> (default true).
 /// </summary>
 internal sealed record CompactionSettings(
     bool Auto = true,
@@ -38,14 +20,9 @@ internal sealed record CompactionSettings(
     int KeepTokens = CompactionSettings.DefaultKeepTokens,
     CompactionBuffer? Buffer = null,
     bool IdleCompaction = false,
-    bool CompactionJobs = CompactionSettings.DefaultCompactionJobs,
-    bool FullCodeMode = CompactionSettings.DefaultFullCodeMode)
+    bool CompactionJobs = true)
 {
     public const int DefaultKeepTokens = 15_000;
-
-    public const bool DefaultCompactionJobs = BuildChannel.FlagsOnByDefault;
-
-    public const bool DefaultFullCodeMode = BuildChannel.FlagsOnByDefault;
 
     public static CompactionSettings Default { get; } = new();
 
@@ -90,18 +67,16 @@ internal sealed record CompactionSettings(
 }
 
 /// <summary>
-/// The <c>compaction</c> section plus the <c>experimental</c> flag block of <c>settings.json</c>:
-/// <c>{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":"15%"},"experimental":{"idle_compaction":false,"compaction_jobs":true,"full_codemode":false}}</c>.
+/// The <c>compaction</c> section of <c>settings.json</c>:
+/// <c>{"compaction":{"auto":true,"background":true,"keep":{"tokens":15000},"buffer":"15%","idle_compaction":false,"compaction_jobs":true}}</c>.
 /// Hand edits are read from the file when the session next resolves its host (see <see cref="Refresh"/>); missing or invalid
 /// fields fall back individually, so one bad value never discards the valid settings beside it. Writes take
-/// <see cref="SettingsFileMutex"/>, replace only the <c>compaction</c> and <c>experimental</c> nodes (preserving the rest of
-/// the file and unrelated experimental flags) and go through <see cref="AtomicFile"/>.
+/// <see cref="SettingsFileMutex"/>, replace only the <c>compaction</c> node (preserving the rest of the file) and go through
+/// <see cref="AtomicFile"/>.
 /// </summary>
 internal sealed class CompactionSettingsStore
 {
     private const string SectionName = "compaction";
-    private const string ExperimentalSectionName = "experimental";
-    private const string FlagsEnvironment = "FORGE_FLAGS";
 
     private readonly Lock gate = new();
     private readonly string settingsPath;
@@ -131,7 +106,7 @@ internal sealed class CompactionSettingsStore
                     {
                         lastLength = -1;
                         lastWriteUtc = default;
-                        Volatile.Write(ref current, FlagDefaults());
+                        Volatile.Write(ref current, Parse(new JsonObject()));
                     }
 
                     return;
@@ -148,7 +123,7 @@ internal sealed class CompactionSettingsStore
                 ForgeLog.Warn("compaction", $"compaction settings could not be inspected; defaults apply: {exception.Message}");
                 lastLength = -1;
                 lastWriteUtc = default;
-                Volatile.Write(ref current, FlagDefaults());
+                Volatile.Write(ref current, Parse(new JsonObject()));
                 return;
             }
 
@@ -165,10 +140,10 @@ internal sealed class CompactionSettingsStore
     }
 
     /// <summary>
-    /// Writes the compaction and experimental flag sections, preserving every other section and unrelated experimental
-    /// flags. Throws <see cref="ArgumentException"/> for invalid settings (a negative keep count or an invalid buffer) and
-    /// <see cref="InvalidOperationException"/> when <c>settings.json</c> is not a JSON object, so a damaged file is never
-    /// overwritten. Raises <see cref="Changed"/> after the write and the in-memory refresh.
+    /// Writes the compaction section, preserving every other section. Throws <see cref="ArgumentException"/> for invalid
+    /// settings (a negative keep count or an invalid buffer) and <see cref="InvalidOperationException"/> when
+    /// <c>settings.json</c> is not a JSON object, so a damaged file is never overwritten. Raises <see cref="Changed"/>
+    /// after the write and the in-memory refresh.
     /// </summary>
     public void Save(CompactionSettings settings)
     {
@@ -192,6 +167,8 @@ internal sealed class CompactionSettingsStore
                 ["auto"] = settings.Auto,
                 ["background"] = settings.Background,
                 ["keep"] = new JsonObject { ["tokens"] = settings.KeepTokens },
+                ["idle_compaction"] = settings.IdleCompaction,
+                ["compaction_jobs"] = settings.CompactionJobs,
             };
             if (settings.Buffer is { } savedBuffer)
             {
@@ -206,24 +183,13 @@ internal sealed class CompactionSettingsStore
             }
 
             root[SectionName] = section;
-            // Keep unrelated experimental flags (all_flags, a future flag) by editing the existing object rather than
-            // replacing it.
-            if (root[ExperimentalSectionName] is not JsonObject experimental)
-            {
-                experimental = new JsonObject();
-                root[ExperimentalSectionName] = experimental;
-            }
-
-            experimental["idle_compaction"] = settings.IdleCompaction;
-            experimental["compaction_jobs"] = settings.CompactionJobs;
-            experimental["full_codemode"] = settings.FullCodeMode;
 
             var json = root.ToJsonString(SettingsJson.Indented);
             AtomicFile.WriteAllBytes(settingsPath, Encoding.UTF8.GetBytes(json));
             var info = new FileInfo(settingsPath);
             lastWriteUtc = info.LastWriteTimeUtc;
             lastLength = info.Length;
-            Volatile.Write(ref current, Parse(root, Environment.GetEnvironmentVariable(FlagsEnvironment)));
+            Volatile.Write(ref current, Parse(root));
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -234,8 +200,7 @@ internal sealed class CompactionSettingsStore
 
     private void ReloadLocked()
     {
-        var flags = Environment.GetEnvironmentVariable(FlagsEnvironment);
-        var loaded = Parse(new JsonObject(), flags);
+        var loaded = Parse(new JsonObject());
         try
         {
             if (!File.Exists(settingsPath))
@@ -251,7 +216,7 @@ internal sealed class CompactionSettingsStore
                 var length = info.Length;
                 if (JsonNode.Parse(text) is JsonObject root)
                 {
-                    loaded = Parse(root, flags);
+                    loaded = Parse(root);
                 }
                 else
                 {
@@ -265,7 +230,7 @@ internal sealed class CompactionSettingsStore
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             ForgeLog.Warn("compaction", $"compaction settings could not be read; defaults apply: {exception.Message}");
-            loaded = Parse(new JsonObject(), flags);
+            loaded = Parse(new JsonObject());
             lastLength = -1;
             lastWriteUtc = default;
         }
@@ -273,14 +238,8 @@ internal sealed class CompactionSettingsStore
         Volatile.Write(ref current, loaded);
     }
 
-    private static CompactionSettings FlagDefaults() =>
-        Parse(new JsonObject(), Environment.GetEnvironmentVariable(FlagsEnvironment));
-
-    /// <summary>
-    /// Parses a settings root (or an empty object for defaults). <paramref name="flagsEnvironment"/> is the
-    /// <c>FORGE_FLAGS</c> value; tests pass it explicitly.
-    /// </summary>
-    internal static CompactionSettings Parse(JsonObject root, string? flagsEnvironment = null)
+    /// <summary>Parses a settings root (or an empty object for defaults).</summary>
+    internal static CompactionSettings Parse(JsonObject root)
     {
         ArgumentNullException.ThrowIfNull(root);
         var section = root[SectionName] as JsonObject;
@@ -321,44 +280,9 @@ internal sealed class CompactionSettingsStore
         var legacyBuffer = ParseBuffer(section?["reserved"]);
         var buffer = nativeBuffer ?? legacyBuffer;
 
-        var experimental = root[ExperimentalSectionName] as JsonObject;
-        var allFlags = ReadBool(experimental?["all_flags"]) == true;
-        var env = ParseFlagsEnvironment(flagsEnvironment);
-        bool Resolve(string key, bool optInOnly, bool channelDefault)
-        {
-            if (env.TryGetValue(key, out var overridden))
-            {
-                return overridden;
-            }
-
-            if (!optInOnly && env.GetValueOrDefault("all"))
-            {
-                return true;
-            }
-
-            if (ReadBool(experimental?[key]) is { } configured)
-            {
-                return configured;
-            }
-
-            if (!optInOnly && allFlags)
-            {
-                return true;
-            }
-
-            return !optInOnly && channelDefault;
-        }
-
-        var idleCompaction = Resolve("idle_compaction", optInOnly: true, channelDefault: false);
-        var compactionJobs = Resolve(
-            "compaction_jobs",
-            optInOnly: false,
-            channelDefault: CompactionSettings.DefaultCompactionJobs);
-        var fullCodeMode = Resolve(
-            "full_codemode",
-            optInOnly: false,
-            channelDefault: CompactionSettings.DefaultFullCodeMode);
-        return new CompactionSettings(auto, background, keepTokens, buffer, idleCompaction, compactionJobs, fullCodeMode);
+        var idleCompaction = ReadBool(section?["idle_compaction"]) ?? CompactionSettings.Default.IdleCompaction;
+        var compactionJobs = ReadBool(section?["compaction_jobs"]) ?? CompactionSettings.Default.CompactionJobs;
+        return new CompactionSettings(auto, background, keepTokens, buffer, idleCompaction, compactionJobs);
     }
 
     private static CompactionBuffer? ParseBuffer(JsonNode? node)
@@ -376,34 +300,6 @@ internal sealed class CompactionSettingsStore
         return ReadInt(node) is { } tokens && tokens >= 0
             ? new CompactionBuffer { Tokens = tokens }
             : null;
-    }
-
-    private static Dictionary<string, bool> ParseFlagsEnvironment(string? raw)
-    {
-        var values = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var item in (raw ?? string.Empty).Split(','))
-        {
-            var token = item.Trim();
-            if (token.Length == 0)
-            {
-                continue;
-            }
-
-            if (token[0] == '-')
-            {
-                var key = token[1..].Trim();
-                if (key.Length > 0)
-                {
-                    values[key] = false;
-                }
-            }
-            else
-            {
-                values[token] = true;
-            }
-        }
-
-        return values;
     }
 
     private static bool? ReadBool(JsonNode? node) =>

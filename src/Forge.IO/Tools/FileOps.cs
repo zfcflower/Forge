@@ -100,7 +100,7 @@ internal static class FileOps
 
     /// <summary>
     /// The line that closes a truncated <c>ls</c>/<c>find</c> listing: what was shown, and the one way to see the rest. Neither
-    /// bound behind it is an argument the caller can raise - the entry guard is memory, and the character budget is already the
+    /// bound behind it is an argument the caller can raise - the entry guard is memory, and the byte budget is already the
     /// session's inline budget when it is reached - so the sentence never says "raise limit".
     /// <paramref name="narrow"/> is the tool's own narrowing hint ("narrow path", "narrow glob").
     /// </summary>

@@ -18,7 +18,7 @@ internal static class CodeModeTools
     private static readonly FrozenSet<string> NotCallable = FrozenSet.Create(
         StringComparer.Ordinal,
         [
-            "run_code", "read_artifact", "session_read", "session_search",
+            "run_code", "session_read", "session_search",
             "ask_user", "todo", "set_title", "skill", "spawn_agent",
             "subagent", "message_session", "wait", "cancel",
             "mcp_tool_search", "git_diff", "git_commit", "extension",

@@ -5,7 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Drives the real session runtime (SessionRuntime, the provider catalog, the extension host) headless. -->
+    <!-- Drives the real session runtime (SessionRuntime, the provider catalog, the CLR worker runtime) headless. -->
     <ProjectReference Include="../../src/Forge.App/Forge.App.csproj" />
   </ItemGroup>
 </Project>

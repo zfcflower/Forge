@@ -44,10 +44,10 @@ public sealed class WebFetchTool : ITool
     public const string Name = "web_fetch";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http(s) URL."},"maxChars":{"type":"integer","minimum":0,"description":"Max chars to return (0 or omit = whole page)."}},"required":["url"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"url":{"type":"string","description":"Absolute http(s) URL."},"maxBytes":{"type":"integer","minimum":0,"description":"Max UTF-8 bytes of page text to return (0 or omit = whole page; a nonzero value cuts the text and is lossy)."}},"required":["url"],"additionalProperties":false}""";
 
     private const string Description =
-        "Fetch an http(s) URL as readable text (HTML -> Markdown-like text; JSON/plain text as-is). Refuses binary content and loopback/private networks by default (unless enabled in Web tools settings).";
+        "Fetch an http(s) URL as readable text (HTML -> Markdown-like text; JSON/plain text as-is). Refuses binary content and loopback/private networks by default (unless enabled in Web tools settings). Large pages may be saved to a retained file and returned as a bounded preview.";
 
     private readonly HttpClient http;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> resolve;
@@ -75,20 +75,20 @@ public sealed class WebFetchTool : ITool
     {
         ArgumentNullException.ThrowIfNull(call);
         string? urlText;
-        int maxChars = 0;
+        int maxBytes = 0;
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
             urlText = doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
-            if (doc.RootElement.TryGetProperty("maxChars", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var mc))
+            if (doc.RootElement.TryGetProperty("maxBytes", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var mc))
             {
                 // Below zero is a malformed call, not "the whole page": the schema's floor is 0.
                 if (mc < 0)
                 {
-                    return Error($"maxChars is {mc}; it must be at least 0 (0 or omitted means the whole page).");
+                    return Error($"maxBytes is {mc}; it must be at least 0 (0 or omitted means the whole page).");
                 }
 
-                maxChars = mc;
+                maxBytes = mc;
             }
         }
         catch (JsonException)
@@ -105,7 +105,7 @@ public sealed class WebFetchTool : ITool
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
-            return await FetchAsync(uri, maxChars, linked.Token).ConfigureAwait(false);
+            return await FetchAsync(uri, maxBytes, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -125,7 +125,7 @@ public sealed class WebFetchTool : ITool
         }
     }
 
-    private async Task<ToolResult> FetchAsync(Uri start, int maxChars, CancellationToken ct)
+    private async Task<ToolResult> FetchAsync(Uri start, int maxBytes, CancellationToken ct)
     {
         var current = start;
         for (var hop = 0; ; hop++)
@@ -159,11 +159,11 @@ public sealed class WebFetchTool : ITool
                 return Error($"HTTP {status} {response.ReasonPhrase}".TrimEnd() + $" for {current}.");
             }
 
-            return await ReadResponseAsync(response, current, maxChars, ct).ConfigureAwait(false);
+            return await ReadResponseAsync(response, current, maxBytes, ct).ConfigureAwait(false);
         }
     }
 
-    private async Task<ToolResult> ReadResponseAsync(HttpResponseMessage response, Uri final, int maxChars, CancellationToken ct)
+    private async Task<ToolResult> ReadResponseAsync(HttpResponseMessage response, Uri final, int maxBytes, CancellationToken ct)
     {
         var headers = response.Content.Headers;
         if (headers.ContentLength is { } declared && declared > options.MaxBodyBytes)
@@ -197,12 +197,17 @@ public sealed class WebFetchTool : ITool
             text = HtmlToText.Convert(text, final, out title);
         }
 
-        if (maxChars > 0 && text.Length > maxChars)
+        if (maxBytes > 0)
         {
-            text = string.Concat(
-                text.AsSpan(0, maxChars),
-                "\n\n",
-                HarnessMarkers.Fact($"truncated · showing {maxChars} of {text.Length} characters"));
+            var totalBytes = OutputText.ByteCount(text);
+            if (totalBytes > maxBytes)
+            {
+                var kept = OutputText.PrefixWithinBytes(text, maxBytes, out var keptBytes);
+                text = string.Concat(
+                    text.AsSpan(0, kept),
+                    "\n\n",
+                    HarnessMarkers.Fact($"truncated · showing {keptBytes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} of {totalBytes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} bytes"));
+            }
         }
 
         var sb = new StringBuilder();

@@ -73,7 +73,7 @@ internal sealed class ApprovalSessionDirectory
 /// user-driven child session (forge-app "Agent 会话的界面与接线") keeps its own id and its tab's title. The tool set and the
 /// policy stay the root's either way: a child run shares this host.</para>
 /// <para>Several requests of one session can be open at once: Core's approval gate serializes the agent loop's own calls, but
-/// plugin and workflow <c>host.tool_call</c> steps reach this handler through <see cref="SessionToolCallRouter"/> without it.
+/// plugin and script <c>host.tool_call</c> steps reach this handler through <see cref="SessionToolCallRouter"/> without it.
 /// Each request owns its card and its own wait, so decisions and cancellations never touch another request's card.</para>
 /// <para>A call that leaves the workspace is the one thing that repeats: a rule names a tool, not the places it touches, so
 /// remembering one would hand out that tool everywhere. What the user can allow instead is a directory - the card lists the

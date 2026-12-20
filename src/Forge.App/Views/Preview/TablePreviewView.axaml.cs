@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using HAlign = Avalonia.Layout.HorizontalAlignment;
@@ -27,8 +28,13 @@ public partial class TablePreviewView : UserControl
     /// </summary>
     private const double MinColumnWidth = 40;
 
-    private readonly IDataTemplate? cellTemplate;
     private readonly List<TableViewColumn> watched = [];
+
+    private sealed class CellHost : Border
+    {
+        public int Row;
+        public int Column;
+    }
 
     /// <summary>The control's scroll viewer: its viewport is the width the columns really get. Replaced with the template.</summary>
     private ScrollViewer? scroller;
@@ -52,7 +58,6 @@ public partial class TablePreviewView : UserControl
     public TablePreviewView()
     {
         InitializeComponent();
-        cellTemplate = ResolveCellTemplate();
         Table.TemplateApplied += (_, _) =>
         {
             // The viewport belongs to the control's template: a re-applied template replaces it.
@@ -105,9 +110,6 @@ public partial class TablePreviewView : UserControl
     private void OnContainerPrepared(object? sender, ContainerPreparedEventArgs e)
         => e.Container.Classes.Set("alt", e.Index % 2 == 1);
 
-    private IDataTemplate? ResolveCellTemplate()
-        => this.TryFindResource("TableCellTemplate", out var resource) ? resource as IDataTemplate : null;
-
     private void BuildColumns()
     {
         UnwatchColumns();
@@ -128,7 +130,7 @@ public partial class TablePreviewView : UserControl
             var column = index;
             // A file whose first row was not recognized as a header (the reader only claims one over a numeric column) still
             // gets the band, because the separators that resize a column live in it: it shows spreadsheet column letters.
-            var title = header is not null && column < header.Cells.Count ? header.Cells[column].Text : ColumnLetters(column);
+            var title = header is not null && column < header.ColumnCount ? header.CellText(column) : ColumnLetters(column);
             columns.Add(new TableViewColumn
             {
                 Header = title,
@@ -146,8 +148,7 @@ public partial class TablePreviewView : UserControl
     }
 
     /// <summary>
-    /// One column's cells. The shared template draws one cell from its view model, so the visual markup stays in XAML while
-    /// only the column index (which a table's shape supplies at run time) is wired up here.
+    /// One column's cells: built directly without a cell view model or XAML binding per cell.
     /// </summary>
     private IDataTemplate BuildCellTemplate(int column)
         => new FuncDataTemplate<TablePreviewRowViewModel>((row, _) => BuildCell(row, column));
@@ -158,21 +159,28 @@ public partial class TablePreviewView : UserControl
     /// </summary>
     private Control BuildCell(TablePreviewRowViewModel? row, int column)
     {
-        if (row is null || column >= row.Cells.Count)
+        if (row is null || column >= row.ColumnCount)
         {
             return new TextBlock();
         }
 
-        var cell = row.Cells[column];
-        if (cellTemplate is null)
+        var host = new CellHost
         {
-            return new TextBlock { Text = cell.Text };
-        }
-
-        // Build takes a data context; a template built by hand does not get one from a presenter.
-        var control = cellTemplate.Build(cell) ?? new TextBlock();
-        control.DataContext = cell;
-        return control;
+            Row = row.Index,
+            Column = column,
+            Height = 24,
+            Background = Brushes.Transparent,
+            Child = new TextBlock
+            {
+                Text = row.CellText(column),
+                Padding = new Thickness(6, 2),
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            },
+        };
+        host.Classes.Add("table-cell");
+        host.PointerPressed += OnCellPressed;
+        return host;
     }
 
     /// <summary>
@@ -368,11 +376,25 @@ public partial class TablePreviewView : UserControl
         model.RegionReview.SelectTableBlock(selected.FirstRow, selected.LastRow, selected.FirstColumn, selected.LastColumn);
     }
 
-    /// <summary>The cell view model behind a press, from the template's own data context.</summary>
-    private static TablePreviewCellViewModel? CellAt(object? source) =>
-        source is Control { DataContext: TablePreviewCellViewModel cell } ? cell : null;
+    /// <summary>The cell host behind a press or move, walking up from the hit visual.</summary>
+    private static CellHost? CellAt(object? source)
+    {
+        for (var visual = source as Visual; visual is not null; visual = visual.GetVisualParent())
+        {
+            if (visual is CellHost cell)
+            {
+                return cell;
+            }
 
-    /// <summary>The cell under a pointer event, found by walking to the control the event reached.</summary>
-    private TablePreviewCellViewModel? CellUnder(Avalonia.Input.PointerEventArgs e) =>
-        e.Source is Control control && control.DataContext is TablePreviewCellViewModel cell ? cell : null;
+            if (visual is TablePreviewView)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The cell under a pointer event, found by walking up from the control the event reached.</summary>
+    private static CellHost? CellUnder(Avalonia.Input.PointerEventArgs e) => CellAt(e.Source);
 }

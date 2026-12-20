@@ -5,6 +5,6 @@
     <AssemblyVersion>3.0.0.0</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="MessagePack" Version="4.1.1" />
+    <ProjectReference Include="..\Forge.Script.Contracts\Forge.Script.Contracts.csproj" />
   </ItemGroup>
 </Project>

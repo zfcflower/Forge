@@ -11,23 +11,17 @@ namespace Forge.App.Settings;
 /// <summary>
 /// The <c>environment</c> settings section: one row per prerequisite the app needs, in the order the probe reports them, and
 /// the two things a user can do about a missing one — install it into the data root (no elevation, no PATH edit, no restart)
-/// or open the official download page. A download is always confirmed first, shows its progress, and can be cancelled;
-/// removing an installed tree stops the extension host first, because Windows will not delete files it is running.
+/// or open the official download page. A download is always confirmed first, shows its progress, and can be cancelled.
 /// </summary>
 internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDisposable, IReloadableSettingsSection
 {
-    private const string RuntimeDownloadUrl = "https://dotnet.microsoft.com/download/dotnet/11.0";
-
     private const string GitDownloadUrl = "https://git-scm.com/downloads";
 
     private const string PowerShellDownloadUrl = "https://github.com/PowerShell/PowerShell/releases";
 
     private const string GitHubCliDownloadUrl = "https://cli.github.com/";
 
-    private const string PackageDownloadUrl = "https://github.com/zfcflower/Forge/releases/latest";
-
     private readonly PrerequisiteService service;
-    private readonly string installDirectory;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private CancellationTokenSource? installCancellation;
     private PendingInstall? pending;
@@ -36,12 +30,10 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     private string installStatus = string.Empty;
     private double progressPercent;
 
-    public EnvironmentSettingsSectionViewModel(PrerequisiteService service, string installDirectory)
+    public EnvironmentSettingsSectionViewModel(PrerequisiteService service)
     {
         ArgumentNullException.ThrowIfNull(service);
-        ArgumentException.ThrowIfNullOrWhiteSpace(installDirectory);
         this.service = service;
-        this.installDirectory = installDirectory;
         RecheckCommand = new AsyncRelayCommand(_ => service.Refresh());
         ConfirmInstallCommand = new AsyncRelayCommand(InstallAsync, () => !isInstalling);
         DismissInstallCommand = new RelayCommand(() => SetPending(null), () => !isInstalling);
@@ -206,10 +198,8 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
         {
             Rows.Add(new EnvironmentRowViewModel(
                 item,
-                installDirectory,
                 DownloadUrlFor(item.Kind),
                 Open,
-                ShowInFolder,
                 CanInstall(item.Kind) ? () => BeginInstall(item.Kind) : null));
         }
 
@@ -231,7 +221,7 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     }
 
     private static bool CanInstall(PrerequisiteKind kind) =>
-        kind is PrerequisiteKind.DotNetRuntime or PrerequisiteKind.Git;
+        kind == PrerequisiteKind.Git;
 
     private void BeginInstall(PrerequisiteKind kind)
     {
@@ -268,9 +258,7 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     }
 
     private static DependencyEntry? EntryFor(DependencyCatalog catalog, PrerequisiteKind kind) =>
-        kind == PrerequisiteKind.DotNetRuntime
-            ? catalog.Runtime(DependencyInstaller.Rid)
-            : catalog.Tool("git", DependencyInstaller.Rid);
+        kind == PrerequisiteKind.Git ? catalog.Tool("git", DependencyInstaller.Rid) : null;
 
     /// <summary>The confirmed action: install what the catalog offers, then let the re-probe publish the new state.</summary>
     private async Task InstallAsync(CancellationToken ct)
@@ -338,7 +326,6 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
 
     private async Task RemoveAsync(InstalledDependencyViewModel installed)
     {
-        // The service stops the extension host around a runtime removal; a tree still in use is refused whole and reported.
         try
         {
             await service.RemoveAsync(installed.Model, CancellationToken.None).ConfigureAwait(true);
@@ -376,18 +363,17 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
 
     private static string NameOf(PrerequisiteKind kind) => kind switch
     {
-        PrerequisiteKind.DotNetRuntime => EnvironmentStrings.EnvironmentItemRuntime,
         PrerequisiteKind.Git => EnvironmentStrings.EnvironmentItemGit,
-        _ => EnvironmentStrings.EnvironmentItemJit,
+        PrerequisiteKind.PowerShell => EnvironmentStrings.EnvironmentItemPwsh,
+        PrerequisiteKind.GitHubCli => EnvironmentStrings.EnvironmentItemGh,
+        _ => EnvironmentStrings.EnvironmentItemFonts,
     };
 
     private static string? DownloadUrlFor(PrerequisiteKind kind) => kind switch
     {
-        PrerequisiteKind.DotNetRuntime => RuntimeDownloadUrl,
         PrerequisiteKind.Git => GitDownloadUrl,
         PrerequisiteKind.PowerShell => PowerShellDownloadUrl,
         PrerequisiteKind.GitHubCli => GitHubCliDownloadUrl,
-        PrerequisiteKind.ExtensionHostComponents => PackageDownloadUrl,
         _ => null,
     };
 
@@ -405,14 +391,6 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
             // A machine without a browser or a desktop session simply does not open the page; the row keeps its text.
-        }
-    }
-
-    private void ShowInFolder(string directory)
-    {
-        if (Directory.Exists(directory))
-        {
-            Open(directory);
         }
     }
 
@@ -445,15 +423,12 @@ internal sealed class EnvironmentRowViewModel
 {
     public EnvironmentRowViewModel(
         PrerequisiteItem item,
-        string installDirectory,
         string? downloadUrl,
         Action<string> open,
-        Action<string> showInFolder,
         Action? install)
     {
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(open);
-        ArgumentNullException.ThrowIfNull(showInFolder);
 
         IsReady = item.State == PrerequisiteState.Ready;
         IsBlocking = item.Level == PrerequisiteLevel.Blocking && !IsReady;
@@ -463,7 +438,6 @@ internal sealed class EnvironmentRowViewModel
         Impact = ImpactOf(item.Kind);
         Required = item.Kind switch
         {
-            PrerequisiteKind.DotNetRuntime => EnvironmentStrings.EnvironmentSettingsRequired("11.0+"),
             PrerequisiteKind.Git => EnvironmentStrings.EnvironmentSettingsRequired("2.25+"),
             _ => string.Empty,
         };
@@ -499,9 +473,6 @@ internal sealed class EnvironmentRowViewModel
 
         InstallCommand = install is null ? null : new RelayCommand(install);
         DownloadCommand = downloadUrl is { Length: > 0 } url ? new RelayCommand(() => open(url)) : null;
-        OpenFolderCommand = item.Kind == PrerequisiteKind.ExtensionHostComponents
-            ? new RelayCommand(() => showInFolder(installDirectory))
-            : null;
     }
 
     public string Title { get; }
@@ -528,24 +499,16 @@ internal sealed class EnvironmentRowViewModel
 
     public string DownloadText => EnvironmentStrings.EnvironmentActionDownload;
 
-    public string OpenFolderText => EnvironmentStrings.EnvironmentActionOpenFolder;
-
     public RelayCommand? InstallCommand { get; }
 
     public RelayCommand? DownloadCommand { get; }
-
-    public RelayCommand? OpenFolderCommand { get; }
 
     public bool HasInstall => InstallCommand is not null && !IsReady;
 
     public bool HasDownload => DownloadCommand is not null;
 
-    public bool HasOpenFolder => OpenFolderCommand is not null;
-
     private static string NameOf(PrerequisiteKind kind) => kind switch
     {
-        PrerequisiteKind.ExtensionHostComponents => EnvironmentStrings.EnvironmentItemJit,
-        PrerequisiteKind.DotNetRuntime => EnvironmentStrings.EnvironmentItemRuntime,
         PrerequisiteKind.Git => EnvironmentStrings.EnvironmentItemGit,
         PrerequisiteKind.PowerShell => EnvironmentStrings.EnvironmentItemPwsh,
         PrerequisiteKind.GitHubCli => EnvironmentStrings.EnvironmentItemGh,
@@ -557,7 +520,6 @@ internal sealed class EnvironmentRowViewModel
         PrerequisiteState.Ready => EnvironmentStrings.EnvironmentStateReady,
         PrerequisiteState.NotOnPath => EnvironmentStrings.EnvironmentStateNotOnPath,
         PrerequisiteState.TooOld => EnvironmentStrings.EnvironmentStateTooOld,
-        PrerequisiteState.Unusable => EnvironmentStrings.EnvironmentStateUnusable,
         PrerequisiteState.Unknown => EnvironmentStrings.EnvironmentStateUnknown,
         _ => EnvironmentStrings.EnvironmentStateNotInstalled,
     };
@@ -571,8 +533,6 @@ internal sealed class EnvironmentRowViewModel
 
     private static string ImpactOf(PrerequisiteKind kind) => kind switch
     {
-        PrerequisiteKind.ExtensionHostComponents => EnvironmentStrings.EnvironmentImpactJit,
-        PrerequisiteKind.DotNetRuntime => EnvironmentStrings.EnvironmentImpactRuntime,
         PrerequisiteKind.Git => EnvironmentStrings.EnvironmentImpactGit,
         PrerequisiteKind.PowerShell => EnvironmentStrings.EnvironmentImpactPwsh,
         PrerequisiteKind.GitHubCli => EnvironmentStrings.EnvironmentImpactGh,

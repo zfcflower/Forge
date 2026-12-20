@@ -369,7 +369,7 @@ public sealed class SessionTitleNamingTests : IDisposable
         new(
             new AgentRuntimeServices(
                 ProviderFactory: _ => provider,
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),
@@ -484,7 +484,7 @@ public sealed class SessionTitleAutomationTurnTests : IDisposable
         var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => provider,
-                HostClient: null,
+                RunCode: null,
                 Store: store,
                 Catalog: store,
                 Todos: TempDirectories.Todos(directory),

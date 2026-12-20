@@ -18,7 +18,6 @@ using Forge.App.Workbench;
 using Forge.App.Lifecycle;
 using Forge.Core.Storage;
 using Forge.Editor.Lsp;
-using Forge.HostClient;
 using Forge.Workspace;
 using Forge.App.Logging;
 using ZLogger;
@@ -355,7 +354,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         terminals = new TerminalWorkbench(
             Workbench,
             composition.Preferences,
-            composition.Host?.Client,
+            composition.TerminalHost,
             () => RevealBottomGroup(activeSession));
         composition.GitSettings.AttachPlatform(composition.Gh, () => activeSession?.WorkDir, RunInNewTerminal);
         if (ApprovalServices.Current is { } questionServices)
@@ -425,11 +424,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         layoutSaveTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = LayoutSaveDelay };
         layoutSaveTimer.Tick += OnLayoutSaveTick;
 
-        if (composition.Host is { } host)
+        if (composition.PluginTools is { } pluginTools)
         {
-            host.StatusChanged += OnHostStatusChanged;
-            host.SurfaceChanged += OnHostSurfaceChanged;
-            host.Start();
+            pluginTools.Changed += OnPluginSurfaceChanged;
+            RefreshInventory();
+        }
+
+        if (composition.Approvals is { } approvals)
+        {
+            // The inventory also covers a plugin with no tools (or only commands), where the tool snapshot is unchanged.
+            approvals.Changed += OnPluginSurfaceChanged;
         }
 
         if (composition.Mcp is { } mcp)
@@ -524,6 +528,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 OnPropertyChanged(nameof(ActiveSessionTitle));
                 ApplyPanelContext();
                 SyncProblemsWorkspace();
+                Status.Verification.Refresh();
                 terminals.OnActiveSessionChanged(activeSession?.SessionId, activeSession?.WorkDir);
                 questionPanels?.OnActiveSessionChanged(activeSession?.SessionId);
                 if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
@@ -597,8 +602,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             session.TrimIdleSubAgents();
         }
-
-        composition.Host?.RequestMemoryRelief();
     }
 
     public string ActiveSessionTitle => activeSession?.Title ?? ShellStrings.ShellNoOpenSession;
@@ -3503,18 +3506,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         }
     }
 
-    private void OnHostStatusChanged(HostStatus status, LocText? detail) =>
-        Dispatcher.UIThread.Post(() =>
-        {
-            Status.SetHost(status, detail);
-            Status.SetHostProcess(composition.Host?.HostProcessId);
-            if (status == HostStatus.Running)
-            {
-                RefreshInventory();
-            }
-        });
-
-    private void OnHostSurfaceChanged() => Dispatcher.UIThread.Post(RefreshInventory);
+    private void OnPluginSurfaceChanged() => Dispatcher.UIThread.Post(RefreshInventory);
 
     /// <summary>
     /// Only the texts this view model computes have to be re-raised: the workbench titles belong to
@@ -3567,7 +3559,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
 
     private void RefreshInventory()
     {
-        if (composition.Host is not { } host)
+        if (composition.PluginTools is not { } pluginTools)
         {
             return;
         }
@@ -3575,7 +3567,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         _ = Task.Run(
             async () =>
             {
-                var inventory = await host.ReadInventoryAsync(CancellationToken.None).ConfigureAwait(false);
+                var inventory = await pluginTools.ReadInventoryAsync(CancellationToken.None).ConfigureAwait(false);
                 Dispatcher.UIThread.Post(() =>
                 {
                     Status.SetInventory(inventory);
@@ -3614,17 +3606,21 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         layoutSaveTimer.Stop();
 
         // Terminals are ended before the final layout capture, so no terminal tab can end up in a snapshot, and before the
-        // composition root tears the extension host down.
+        // composition root tears the worker runtime down.
         ShutdownTerminals();
         SaveLayoutOnShutdown();
 
         disposed = true;
         DisposePlan();
 
-        if (composition.Host is { } host)
+        if (composition.PluginTools is { } pluginTools)
         {
-            host.StatusChanged -= OnHostStatusChanged;
-            host.SurfaceChanged -= OnHostSurfaceChanged;
+            pluginTools.Changed -= OnPluginSurfaceChanged;
+        }
+
+        if (composition.Approvals is { } approvals)
+        {
+            approvals.Changed -= OnPluginSurfaceChanged;
         }
 
         // The overlay reads every open session's live work; it goes before the sessions it reads do.
@@ -3691,8 +3687,8 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
     }
 
     /// <summary>
-    /// Ends every terminal with a bounded wait. The extension host is stopped right after this, so the wait is only about
-    /// letting the graceful <c>terminal.stop</c> finish; a host that does not answer cannot hold the window open.
+    /// Ends every terminal with a bounded wait. The terminal host is disposed right after this, so the wait is only about
+    /// letting the graceful stop finish; a host that does not answer cannot hold the window open.
     /// </summary>
     private void ShutdownTerminals()
     {

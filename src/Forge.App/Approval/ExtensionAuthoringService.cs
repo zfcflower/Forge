@@ -1,28 +1,25 @@
-using System.Diagnostics;
 using Forge.Abstractions;
-using Forge.App.Composition;
 using Forge.App.Localization;
+using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.Approval;
 using Forge.Core.Tools;
-using Forge.HostClient;
-using Forge.Ipc;
-using Forge.Plugin.Sdk;
-using Forge.App.Logging;
+using Forge.PluginRuntime;
+using Forge.Worker.Contracts;
 using ZLogger;
 
 namespace Forge.App.Approval;
 
-/// <summary>One installed or staged extension as the extensions settings section lists it.</summary>
-internal sealed record ExtensionRow(PluginStatusInfo Status, IReadOnlyList<string> ToolNames, PluginOrigin Origin = PluginOrigin.Installed);
+/// <summary>One installed extension as the extensions settings section lists it.</summary>
+internal sealed record ExtensionRow(InstalledPlugin Status, IReadOnlyList<string> ToolNames, PluginOrigin Origin = PluginOrigin.Installed);
 
 /// <summary>
-/// What the settings section read from the host: the registry rows, the staged drafts and, when the read failed, the
-/// sentence that says why. A failed read is never an empty successful answer.
+/// What the settings section read from the plugin runtime: the registry rows, the staged drafts and, when the read
+/// failed, the sentence that says why. A failed read is never an empty successful answer.
 /// </summary>
 internal sealed record ExtensionSnapshot(
     IReadOnlyList<ExtensionRow> Rows,
-    IReadOnlyList<StagedExtension> Pending,
+    IReadOnlyList<StagedPlugin> Pending,
     string? Problem)
 {
     public bool IsAvailable => Problem is null;
@@ -32,62 +29,60 @@ internal sealed record ExtensionSnapshot(
 
 /// <summary>
 /// The administration surface the extensions settings section drives: read the registry, enable/disable a version, delete
-/// one. Nothing here reports failure as text - the view model turns the exception into its own localized sentence.
+/// one, install a package. Nothing here reports failure as text - the view model turns the exception into its own
+/// localized sentence.
 /// </summary>
 internal interface IExtensionsAdmin
 {
     Task<ExtensionSnapshot> ReadAsync(CancellationToken ct);
 
-    Task<StagedExtension?> FindPendingAsync(string pluginId, CancellationToken ct);
+    Task<StagedPlugin?> FindPendingAsync(string pluginId, CancellationToken ct);
 
     Task SetEnabledAsync(string pluginId, string version, bool enabled, CancellationToken ct);
 
     Task DeleteAsync(string pluginId, string version, CancellationToken ct);
 
-    /// <summary>Installs an extracted package directory; the host validates the manifest and swaps it in (wave W10a).</summary>
-    Task InstallAsync(string sourceDir, string origin, CancellationToken ct);
+    /// <summary>Installs an extracted package directory as a staged draft; the user still approves it on a card.</summary>
+    Task InstallAsync(string sourceDir, CancellationToken ct);
 }
 
 /// <summary>
 /// The app's implementation of Core's <see cref="IExtensionAuthoring"/>: the only place that can turn an agent's draft into
-/// a live extension, and only through the user. <see cref="SubmitAsync"/> validates and stages the draft, puts a plugin
+/// a live extension, and only through the user. <see cref="SubmitAsync"/> validates and stages the draft, puts an extension
 /// approval card in the queue and waits; approving commits exactly the hashes the card showed, rejecting discards the
-/// draft, cancelling withdraws the card and leaves the draft staged for the settings section.
-/// <para>What the settings section needs (the registry, enable/disable/delete, staged drafts) is also here. Host failures
-/// become model-facing text for the agent tools and exceptions for the UI.</para>
+/// draft, cancelling withdraws the card and leaves the draft staged for the settings section. Packages installed from the
+/// repository or a local zip are staged and put on the same approval card queue.
+/// <para>What the settings section needs (the registry, enable/disable/delete, staged drafts) is also here. Runtime
+/// failures become model-facing text for the agent tools and exceptions for the UI.</para>
 /// </summary>
 internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensionsAdmin
 {
     private const string PendingStatus = "Pending";
-    private const string UninstalledStatus = "Uninstalled";
-    private const string UnknownStatus = "Unavailable";
 
-    private readonly IExtensionAuthoringClient authoring;
-    private readonly IExtensionContributionClient contributions;
-    private readonly Func<string, IReadOnlyList<string>> pluginToolNames;
+    private readonly PluginRuntimeService runtime;
+    private readonly Func<CancellationToken, Task> refreshTools;
+    private readonly Action? changed;
     private readonly ApprovalQueue queue;
     private readonly ApprovalSessionDirectory sessions;
+    private readonly INotifications? notifications;
     private readonly Lock gate = new();
     private readonly HashSet<string> inFlight = new(StringComparer.Ordinal);
 
     public ExtensionAuthoringService(
-        IExtensionAuthoringClient authoring,
-        IExtensionContributionClient contributions,
-        Func<string, IReadOnlyList<string>> pluginToolNames,
+        PluginRuntimeService runtime,
+        Func<CancellationToken, Task> refreshTools,
         ApprovalQueue queue,
         ApprovalSessionDirectory sessions,
-        INotifications? notifications = null)
+        INotifications? notifications = null,
+        Action? changed = null)
     {
-        this.authoring = authoring ?? throw new ArgumentNullException(nameof(authoring));
-        this.contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
-        this.pluginToolNames = pluginToolNames ?? throw new ArgumentNullException(nameof(pluginToolNames));
+        this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+        this.refreshTools = refreshTools ?? throw new ArgumentNullException(nameof(refreshTools));
         this.queue = queue ?? throw new ArgumentNullException(nameof(queue));
         this.sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         this.notifications = notifications;
+        this.changed = changed;
     }
-
-    /// <summary>The shell's notification entry; null in an authoring service built on its own.</summary>
-    private readonly INotifications? notifications;
 
     // ---------------------------------------------------------------- agent-facing (IExtensionAuthoring)
 
@@ -95,26 +90,26 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     {
         try
         {
-            var statuses = await contributions.GetPluginStatusesAsync(ct).ConfigureAwait(false);
-            var pending = await authoring.GetPendingExtensionsAsync(ct).ConfigureAwait(false);
+            var installed = await runtime.ListInstalledAsync(ct).ConfigureAwait(false);
+            var pending = await runtime.ListPendingAsync(ct).ConfigureAwait(false);
             var pendingIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var staged in pending)
             {
                 pendingIds.Add(staged.PluginId);
             }
 
-            var summaries = new List<ExtensionSummary>(statuses.Count + pending.Count);
+            var summaries = new List<ExtensionSummary>(installed.Count + pending.Count);
             var listed = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var status in statuses)
+            foreach (var plugin in installed)
             {
-                listed.Add(status.PluginId);
+                listed.Add(plugin.PluginId);
                 summaries.Add(new ExtensionSummary(
-                    status.PluginId,
-                    status.Version,
-                    status.Status,
-                    pluginToolNames(status.PluginId),
-                    pendingIds.Contains(status.PluginId),
-                    status.Error));
+                    plugin.PluginId,
+                    plugin.Version,
+                    plugin.Status.ToString(),
+                    plugin.ToolNames,
+                    pendingIds.Contains(plugin.PluginId),
+                    plugin.IsRunnable ? null : plugin.StatusReason));
             }
 
             foreach (var staged in pending)
@@ -130,7 +125,7 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         catch (Exception exception) when (!IsCallerCancellation(exception, ct))
         {
             // The tool gets one row that says the registry is unknown, never an empty list that reads as "no extensions".
-            return [new ExtensionSummary("-", "-", UnknownStatus, [], false, Describe(exception))];
+            return [new ExtensionSummary("-", "-", "Unavailable", [], false, Describe(exception))];
         }
     }
 
@@ -148,34 +143,34 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
 
         // The registry decides create vs update. An uninstalled id counts as absent: after a delete the same id and version
         // stay blocked, so a fresh version is submitted as a new extension.
-        IReadOnlyList<PluginStatusInfo> statuses;
+        IReadOnlyList<InstalledPlugin> installed;
         try
         {
-            statuses = await contributions.GetPluginStatusesAsync(ct).ConfigureAwait(false);
+            installed = await runtime.ListInstalledAsync(ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (!IsCallerCancellation(exception, ct))
         {
             return Invalid("the plugin registry could not be read: " + Describe(exception));
         }
 
-        var exists = false;
-        foreach (var status in statuses)
+        InstalledPlugin? existing = null;
+        foreach (var plugin in installed)
         {
-            if (string.Equals(status.PluginId, pluginId, StringComparison.Ordinal) &&
-                !string.Equals(status.Status, UninstalledStatus, StringComparison.Ordinal))
+            if (string.Equals(plugin.PluginId, pluginId, StringComparison.Ordinal) &&
+                plugin.Status != PluginStatus.Uninstalled)
             {
-                exists = true;
+                existing = plugin;
                 break;
             }
         }
 
-        if (draft.IsUpdate && !exists)
+        if (draft.IsUpdate && existing is null)
         {
             return Invalid(
                 $"extension '{pluginId}' is not installed, so there is nothing to update; stage it with mode \"create\".");
         }
 
-        if (!draft.IsUpdate && exists)
+        if (!draft.IsUpdate && existing is not null)
         {
             return Invalid(
                 $"extension '{pluginId}' already exists; stage the change with mode \"update\".");
@@ -191,48 +186,60 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
 
         try
         {
-            StagedExtension staged;
+            PluginStageResult stageResult;
             try
             {
-                staged = await authoring.StageExtensionAsync(request, ct).ConfigureAwait(false);
+                stageResult = await runtime.StageSourceAsync(request, ct).ConfigureAwait(false);
             }
             catch (Exception exception) when (!IsCallerCancellation(exception, ct))
             {
                 return Invalid("the draft could not be staged: " + Describe(exception));
             }
 
-            if (staged.Diagnostics.Count > 0)
+            if (!stageResult.Success || stageResult.Staged is null)
             {
-                // A draft that does not compile never reaches the user; the agent gets the diagnostics and can fix it.
-                return new ExtensionSubmitResult(
-                    ExtensionSubmitOutcome.Invalid,
-                    "the draft has diagnostics and was not shown to the user: " + JoinDiagnostics(staged.Diagnostics),
-                    []);
+                var detail = stageResult.Diagnostics.Count > 0
+                    ? JoinDiagnostics(stageResult.Diagnostics)
+                    : stageResult.ErrorText ?? "the plugin did not compile.";
+                return Invalid("the draft was not staged: " + detail);
             }
 
+            var staged = stageResult.Staged;
+            NotifyChanged();
             var card = new ExtensionApprovalCardViewModel(
                 staged,
                 context.SessionId,
                 sessions.TitleOf(context.SessionId),
                 fromPreviousRun: false,
-                queue.Dispatcher);
+                existing?.Version);
 
             // A card for the same plugin (typically one restored at startup) is superseded by this newer draft; it must not
             // discard the draft this submission just staged.
-            if (await queue.FindAsync(card.Id).ConfigureAwait(false) is { } existing)
+            if (await queue.FindAsync(card.Id).ConfigureAwait(false) is { } existingCard)
             {
                 await queue
-                    .WithdrawAsync(existing, new ApprovalCardOutcome(ApprovalCardDecision.Superseded))
+                    .WithdrawAsync(existingCard, new ApprovalCardOutcome(ApprovalCardDecision.Superseded))
                     .ConfigureAwait(false);
             }
 
-            if (!await queue.EnqueueAsync(card, ct).ConfigureAwait(false))
+            bool enqueued;
+            try
+            {
+                enqueued = await queue.EnqueueAsync(card, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                card.Dispose();
+                throw;
+            }
+
+            if (!enqueued)
             {
                 card.Dispose();
                 return Invalid($"another approval for extension '{pluginId}' is already on screen.");
             }
 
-            notifications.Notify(
+            notifications?.Notify(
                 NotificationLevel.Warning,
                 NotificationsStrings.NotificationsTitleApprovalText(),
                 NotificationsStrings.NotificationsBodyApprovalText(sessions.TitleOf(context.SessionId), pluginId),
@@ -296,16 +303,16 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     {
         try
         {
-            var statuses = await contributions.GetPluginStatusesAsync(ct).ConfigureAwait(false);
-            var pending = await authoring.GetPendingExtensionsAsync(ct).ConfigureAwait(false);
+            var installed = await runtime.ListInstalledAsync(ct).ConfigureAwait(false);
+            var pending = await runtime.ListPendingAsync(ct).ConfigureAwait(false);
             var origins = await ReadOriginsAsync(ct).ConfigureAwait(false);
-            var rows = new List<ExtensionRow>(statuses.Count);
-            foreach (var status in statuses)
+            var rows = new List<ExtensionRow>(installed.Count);
+            foreach (var plugin in installed)
             {
                 rows.Add(new ExtensionRow(
-                    status,
-                    pluginToolNames(status.PluginId),
-                    origins.TryGetValue((status.PluginId, status.Version), out var origin)
+                    plugin,
+                    plugin.ToolNames,
+                    origins.TryGetValue((plugin.PluginId, plugin.Version), out var origin)
                         ? origin
                         : PluginOrigin.Installed));
             }
@@ -318,9 +325,9 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         }
     }
 
-    public async Task<StagedExtension?> FindPendingAsync(string pluginId, CancellationToken ct)
+    public async Task<StagedPlugin?> FindPendingAsync(string pluginId, CancellationToken ct)
     {
-        var pending = await authoring.GetPendingExtensionsAsync(ct).ConfigureAwait(false);
+        var pending = await runtime.ListPendingAsync(ct).ConfigureAwait(false);
         foreach (var staged in pending)
         {
             if (string.Equals(staged.PluginId, pluginId, StringComparison.Ordinal))
@@ -335,11 +342,73 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     public Task SetEnabledAsync(string pluginId, string version, bool enabled, CancellationToken ct) =>
         enabled ? EnableCoreAsync(pluginId, version, ct) : DisableCoreAsync(pluginId, version, ct);
 
-    public Task InstallAsync(string sourceDir, string origin, CancellationToken ct)
+    public async Task InstallAsync(string sourceDir, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDir);
-        ArgumentException.ThrowIfNullOrWhiteSpace(origin);
-        return authoring.InstallExtensionAsync(new ExtensionInstallRequest(sourceDir, origin), ct);
+        var result = await runtime.InstallPackageAsync(sourceDir, ct).ConfigureAwait(false);
+        if (!result.Success || result.Staged is null)
+        {
+            throw new PluginRuntimeException(
+                "install_failed",
+                result.ErrorText ?? "The package could not be installed.");
+        }
+
+        var staged = result.Staged;
+        try
+        {
+            var liveVersion = await FindInstalledVersionAsync(staged.PluginId, ct).ConfigureAwait(false);
+            await EnqueueInstallCardAsync(staged, liveVersion, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            NotifyChanged();
+        }
+    }
+
+    /// <summary>Puts a freshly staged repository/local package on screen as an approval card.</summary>
+    private async Task EnqueueInstallCardAsync(StagedPlugin staged, string? liveVersion, CancellationToken ct)
+    {
+        var card = new ExtensionApprovalCardViewModel(
+            staged,
+            sessionId: string.Empty,
+            sessionTitle: string.Empty,
+            fromPreviousRun: false,
+            liveVersion);
+
+        // A draft staged through the repository or local zip replaces any card already waiting for the same plugin;
+        // the older card's hashes would no longer match the staged bytes.
+        if (await queue.FindAsync(card.Id).ConfigureAwait(false) is { } existingCard)
+        {
+            await queue
+                .WithdrawAsync(existingCard, new ApprovalCardOutcome(ApprovalCardDecision.Superseded))
+                .ConfigureAwait(false);
+        }
+
+        bool enqueued;
+        try
+        {
+            enqueued = await queue.EnqueueAsync(card, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            card.Dispose();
+            throw;
+        }
+
+        if (!enqueued)
+        {
+            card.Dispose();
+            throw new PluginRuntimeException(
+                "install_failed",
+                $"another approval for extension '{staged.PluginId}' is already on screen.");
+        }
+
+        notifications?.Notify(
+            NotificationLevel.Warning,
+            NotificationsStrings.NotificationsTitleApprovalText(),
+            NotificationsStrings.NotificationsBodyApprovalRestoredText(staged.PluginId),
+            "approval:" + card.Id);
+        _ = CompleteQueuedCardAsync(card);
     }
 
     Task IExtensionsAdmin.DeleteAsync(string pluginId, string version, CancellationToken ct) =>
@@ -348,15 +417,15 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     // ---------------------------------------------------------------- restored drafts
 
     /// <summary>
-    /// Re-queues the drafts the host still has staged after a restart as "submitted before the restart" cards. They block
+    /// Re-queues the drafts the runtime still has staged after a restart as "submitted before the restart" cards. They block
     /// no agent: approving commits exactly the shown hashes and rejecting discards the draft, both on a pool task.
     /// </summary>
     public async Task RestorePendingAsync(CancellationToken ct)
     {
-        IReadOnlyList<StagedExtension> pending;
+        IReadOnlyList<StagedPlugin> pending;
         try
         {
-            pending = await authoring.GetPendingExtensionsAsync(ct).ConfigureAwait(false);
+            pending = await runtime.ListPendingAsync(ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (!IsCallerCancellation(exception, ct))
         {
@@ -364,16 +433,45 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             return;
         }
 
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<InstalledPlugin> installed;
+        try
+        {
+            installed = await runtime.ListInstalledAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!IsCallerCancellation(exception, ct))
+        {
+            AppLogs.Approval.ZLogWarning($"staged extensions could not be read: {Describe(exception)}");
+            return;
+        }
+
+        var liveVersions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var plugin in installed)
+        {
+            liveVersions[plugin.PluginId] = plugin.Version;
+        }
+
         foreach (var staged in pending)
         {
-            await EnqueueRestoredCardAsync(staged, ct).ConfigureAwait(false);
+            liveVersions.TryGetValue(staged.PluginId, out var liveVersion);
+            await EnqueueRestoredCardAsync(staged, liveVersion, ct).ConfigureAwait(false);
         }
     }
 
     /// <summary>Puts one staged draft on screen as a restored card; false when it is already queued or being submitted.</summary>
-    public async Task<bool> EnqueueRestoredCardAsync(StagedExtension staged, CancellationToken ct)
+    public async Task<bool> EnqueueRestoredCardAsync(StagedPlugin staged, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(staged);
+        var liveVersion = await FindInstalledVersionAsync(staged.PluginId, ct).ConfigureAwait(false);
+        return await EnqueueRestoredCardAsync(staged, liveVersion, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> EnqueueRestoredCardAsync(StagedPlugin staged, string? liveVersion, CancellationToken ct)
+    {
         var cardId = "extension:" + staged.PluginId;
         if (await queue.ContainsAsync(cardId).ConfigureAwait(false))
         {
@@ -393,20 +491,79 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             sessionId: string.Empty,
             sessionTitle: string.Empty,
             fromPreviousRun: true,
-            queue.Dispatcher);
-        if (!await queue.EnqueueAsync(card, ct).ConfigureAwait(false))
+            liveVersion);
+        bool enqueued;
+        try
+        {
+            enqueued = await queue.EnqueueAsync(card, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            card.Dispose();
+            throw;
+        }
+
+        if (!enqueued)
         {
             card.Dispose();
             return false;
         }
 
-        notifications.Notify(
+        notifications?.Notify(
             NotificationLevel.Warning,
             NotificationsStrings.NotificationsTitleApprovalText(),
             NotificationsStrings.NotificationsBodyApprovalRestoredText(staged.PluginId),
             "approval:" + card.Id);
-        _ = CompleteRestoredCardAsync(card);
+        _ = CompleteQueuedCardAsync(card);
         return true;
+    }
+
+    private async Task<string?> FindInstalledVersionAsync(string pluginId, CancellationToken ct)
+    {
+        try
+        {
+            var installed = await runtime.ListInstalledAsync(ct).ConfigureAwait(false);
+            foreach (var plugin in installed)
+            {
+                if (string.Equals(plugin.PluginId, pluginId, StringComparison.Ordinal))
+                {
+                    return plugin.Version;
+                }
+            }
+        }
+        catch (Exception exception) when (!IsCallerCancellation(exception, ct))
+        {
+            AppLogs.Approval.ZLogWarning($"the installed version of '{pluginId}' could not be read: {Describe(exception)}");
+        }
+
+        return null;
+    }
+
+    /// <summary>Refuses a lifecycle action whose version does not match the active installed version.</summary>
+    private async Task RequireActiveVersionAsync(string pluginId, string version, CancellationToken ct)
+    {
+        var installed = await runtime.ListInstalledAsync(ct).ConfigureAwait(false);
+        InstalledPlugin? active = null;
+        foreach (var plugin in installed)
+        {
+            if (string.Equals(plugin.PluginId, pluginId, StringComparison.Ordinal))
+            {
+                active = plugin;
+                break;
+            }
+        }
+
+        if (active is null)
+        {
+            throw new PluginRuntimeException("unknown_plugin", $"No plugin '{pluginId}' is installed.");
+        }
+
+        if (!string.Equals(active.Version, version, StringComparison.Ordinal))
+        {
+            throw new PluginRuntimeException(
+                "version_mismatch",
+                $"Plugin '{pluginId}' is installed at version '{active.Version}', not '{version}'.");
+        }
     }
 
     /// <summary>Number of submissions currently waiting for the user.</summary>
@@ -424,8 +581,9 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     // ---------------------------------------------------------------- core steps
 
     /// <summary>Validates the draft into a stage request; a permission name that does not parse makes the draft invalid.</summary>
-    public static bool TryMap(ExtensionDraft draft, out ExtensionStageRequest request, out string problem)
+    public static bool TryMap(ExtensionDraft draft, out PluginStageRequest request, out string problem)
     {
+        ArgumentNullException.ThrowIfNull(draft);
         request = null!;
         problem = string.Empty;
 
@@ -441,34 +599,38 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             return false;
         }
 
-        var kind = draft.Kind switch
+        if (!string.Equals(draft.Kind, ExtensionDraftKinds.Plugin, StringComparison.Ordinal))
         {
-            ExtensionDraftKinds.Plugin => ExtensionKinds.Plugin,
-            ExtensionDraftKinds.Workflow => ExtensionKinds.Workflow,
-            _ => string.Empty,
-        };
-        if (kind.Length == 0)
-        {
-            problem = $"'{draft.Kind}' is not a supported extension kind; use '{ExtensionDraftKinds.Plugin}' or '{ExtensionDraftKinds.Workflow}'.";
+            problem = $"'{draft.Kind}' is not a supported extension kind; use '{ExtensionDraftKinds.Plugin}'.";
             return false;
         }
 
-        var permissions = new List<Permission>(draft.Permissions.Count);
+        var permissions = new List<WorkerPermissionSpec>(draft.Permissions.Count);
         foreach (var permission in draft.Permissions)
         {
-            if (!Enum.TryParse<PermissionKind>(permission.Kind, ignoreCase: true, out var parsed) ||
-                !Enum.IsDefined(parsed))
+            if (!TryPermissionKind(permission.Kind, out var kind))
             {
                 problem =
                     $"'{permission.Kind}' is not a known permission; use one of " +
-                    string.Join(", ", Enum.GetNames<PermissionKind>()) + ".";
+                    "ReadFile, WriteFile, ExecuteCommand, Network, Database.";
                 return false;
             }
 
-            permissions.Add(new Permission(parsed, string.IsNullOrWhiteSpace(permission.Scope) ? null : permission.Scope));
+            string? scope = null;
+            if (permission.Scope is not null)
+            {
+                scope = permission.Scope.Trim();
+                if (scope.Length == 0)
+                {
+                    problem = $"the scope of permission '{permission.Kind}' must not be empty.";
+                    return false;
+                }
+            }
+
+            permissions.Add(new WorkerPermissionSpec { Kind = kind, Scope = scope });
         }
 
-        var dependencies = new List<ExtensionDependency>(draft.Dependencies.Count);
+        var dependencies = new List<PluginDependencySpec>(draft.Dependencies.Count);
         foreach (var dependency in draft.Dependencies)
         {
             if (string.IsNullOrWhiteSpace(dependency.Name))
@@ -477,40 +639,69 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
                 return false;
             }
 
-            dependencies.Add(new ExtensionDependency(dependency.Name, dependency.Version ?? string.Empty));
+            dependencies.Add(new PluginDependencySpec
+            {
+                Name = dependency.Name.Trim(),
+                Version = dependency.Version?.Trim() ?? string.Empty,
+            });
         }
 
-        if (draft.Files.Count == 0)
+        var sources = new List<string>(2);
+        foreach (var file in draft.Files)
         {
-            problem = "the draft has no files.";
+            if (file.Key.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                sources.Add(file.Key);
+            }
+        }
+
+        if (sources.Count != 1)
+        {
+            problem = $"a plugin draft needs exactly one .cs source file in 'files', found {sources.Count}.";
             return false;
         }
 
-        ExtensionToolSpec? tool = null;
-        if (draft.Tool is { } draftTool)
+        if (draft.Files.Count != 1)
         {
-            tool = new ExtensionToolSpec(draftTool.Name, draftTool.Description, draftTool.InputSchemaJson);
-        }
-
-        if (kind == ExtensionKinds.Workflow && tool is null)
-        {
-            problem = "a workflow extension must declare the one tool it exposes.";
+            problem = "a plugin draft must contain only its single .cs source file.";
             return false;
         }
 
-        request = new ExtensionStageRequest(draft.Id, draft.Version, kind, draft.Files, permissions, dependencies, tool);
+        var source = draft.Files[sources[0]];
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            problem = $"the source file '{sources[0]}' is empty.";
+            return false;
+        }
+
+        request = new PluginStageRequest
+        {
+            PluginId = draft.Id,
+            Version = draft.Version,
+            Source = source,
+            Permissions = permissions,
+            Dependencies = dependencies,
+        };
         return true;
     }
 
     /// <summary>Commits exactly the hashes the card showed; the approval is for this content, not for the plugin's name.</summary>
-    private async Task<ExtensionSubmitResult> CommitAsync(StagedExtension staged)
+    private async Task<ExtensionSubmitResult> CommitAsync(StagedPlugin staged)
     {
-        ExtensionCommitResult committed;
+        InstalledPlugin committed;
         try
         {
-            committed = await authoring
-                .CommitExtensionAsync(
-                    new ExtensionCommitRequest(staged.PluginId, staged.SourceHash, staged.DependencyHash, staged.SdkVersion),
+            committed = await runtime
+                .CommitAsync(
+                    new PluginCommitRequest
+                    {
+                        PluginId = staged.PluginId,
+                        Version = staged.Version,
+                        SourceHash = staged.SourceHash,
+                        AssemblySha256 = staged.AssemblySha256,
+                        DependencyHash = staged.DependencyHash,
+                        SdkVersion = staged.SdkVersion,
+                    },
                     CancellationToken.None)
                 .ConfigureAwait(false);
         }
@@ -518,6 +709,9 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         {
             return Invalid("the user approved, but the extension could not be committed: " + Describe(exception));
         }
+
+        await RefreshToolsAsync().ConfigureAwait(false);
+        NotifyChanged();
 
         // ExtensionTool.Report formats the standard Approved line from draft + ToolNames; leave Message empty
         // so the confirmation is not repeated twice.
@@ -528,11 +722,11 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     }
 
     /// <summary>Drops the staged draft; the live version (if any) is untouched.</summary>
-    private async Task<ExtensionSubmitResult> DiscardAsync(StagedExtension staged)
+    private async Task<ExtensionSubmitResult> DiscardAsync(StagedPlugin staged)
     {
         try
         {
-            await authoring.DiscardExtensionAsync(staged.PluginId, CancellationToken.None).ConfigureAwait(false);
+            await runtime.DiscardStagedAsync(staged.PluginId, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -543,13 +737,14 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
                 []);
         }
 
+        NotifyChanged();
         return new ExtensionSubmitResult(
             ExtensionSubmitOutcome.Rejected,
             string.Empty,
             []);
     }
 
-    private async Task CompleteRestoredCardAsync(ExtensionApprovalCardViewModel card)
+    private async Task CompleteQueuedCardAsync(ExtensionApprovalCardViewModel card)
     {
         try
         {
@@ -563,53 +758,100 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
 
             if (outcome.IsAllowed)
             {
-                await CommitAsync(card.Staged).ConfigureAwait(false);
+                var result = await CommitAsync(card.Staged).ConfigureAwait(false);
+                if (result.Outcome != ExtensionSubmitOutcome.Approved)
+                {
+                    AppLogs.Approval.ZLogWarning($"approving '{card.Staged.PluginId}' {card.Staged.Version} failed: {result.Message}");
+                }
             }
             else
             {
-                await DiscardAsync(card.Staged).ConfigureAwait(false);
+                var result = await DiscardAsync(card.Staged).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(result.Message))
+                {
+                    AppLogs.Approval.ZLogWarning($"rejecting '{card.Staged.PluginId}' {card.Staged.Version} failed: {result.Message}");
+                }
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            AppLogs.Approval.ZLogWarning($"a restored extension card failed: {exception.Message}");
+            AppLogs.Approval.ZLogWarning($"an extension approval card failed: {exception.Message}");
         }
         finally
         {
-            await queue.WithdrawAsync(card).ConfigureAwait(false);
+            try
+            {
+                await queue.WithdrawAsync(card).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.Approval.ZLogWarning($"an extension approval card could not be withdrawn: {exception.Message}");
+            }
         }
     }
 
-    private Task EnableCoreAsync(string pluginId, string version, CancellationToken ct)
+    private async Task EnableCoreAsync(string pluginId, string version, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
-        return authoring.EnablePluginAsync(pluginId, version, ct);
+        await RequireActiveVersionAsync(pluginId, version, ct).ConfigureAwait(false);
+        await runtime.EnablePluginAsync(pluginId, ct).ConfigureAwait(false);
+        await RefreshToolsAsync().ConfigureAwait(false);
+        NotifyChanged();
     }
 
-    private Task DisableCoreAsync(string pluginId, string version, CancellationToken ct)
+    private async Task DisableCoreAsync(string pluginId, string version, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
-        return authoring.DisablePluginAsync(pluginId, version, ct);
+        await RequireActiveVersionAsync(pluginId, version, ct).ConfigureAwait(false);
+        await runtime.DisablePluginAsync(pluginId, ct).ConfigureAwait(false);
+        await RefreshToolsAsync().ConfigureAwait(false);
+        NotifyChanged();
     }
 
-    private Task DeleteCoreAsync(string pluginId, string version, CancellationToken ct)
+    private async Task DeleteCoreAsync(string pluginId, string version, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
-        return authoring.DeletePluginAsync(pluginId, version, ct);
+        await RequireActiveVersionAsync(pluginId, version, ct).ConfigureAwait(false);
+        await runtime.DeletePluginAsync(pluginId, ct).ConfigureAwait(false);
+        await RefreshToolsAsync().ConfigureAwait(false);
+        NotifyChanged();
     }
 
-    /// <summary>Reads the persisted origin of each approval record over a read-only connection. The app never holds a
-    /// writable approval store; a database that cannot be read falls back to Installed (the badge is not worth hiding the
-    /// whole registry).</summary>
-    private static async Task<IReadOnlyDictionary<(string PluginId, string Version), PluginOrigin>> ReadOriginsAsync(
-        CancellationToken ct)
+    private async Task RefreshToolsAsync()
     {
         try
         {
-            var records = await ApprovalStore.ListReadOnlyAsync(AppPaths.Create().ApprovalsDatabasePath, ct)
+            await refreshTools(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Approval.ZLogWarning($"the plugin tool surface could not be refreshed: {exception.Message}");
+        }
+    }
+
+    private void NotifyChanged()
+    {
+        try
+        {
+            changed?.Invoke();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Approval.ZLogWarning($"an extensions subscriber failed: {exception.Message}");
+        }
+    }
+
+    /// <summary>Reads the persisted origin of each approval record over a read-only connection.</summary>
+    private async Task<IReadOnlyDictionary<(string PluginId, string Version), PluginOrigin>> ReadOriginsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var records = await ApprovalStore.ListReadOnlyAsync(
+                    Path.Combine(runtime.DataDirectory, ApprovalStore.FileName),
+                    ct)
                 .ConfigureAwait(false);
             var origins = new Dictionary<(string, string), PluginOrigin>();
             foreach (var record in records)
@@ -622,6 +864,7 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         catch (Exception exception) when (exception is Microsoft.Data.Sqlite.SqliteException or InvalidDataException
             or IOException or UnauthorizedAccessException or ArgumentException)
         {
+            AppLogs.Approval.ZLogWarning($"the plugin origins could not be read: {exception.Message}");
             return new Dictionary<(string, string), PluginOrigin>();
         }
     }
@@ -630,7 +873,7 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     /// The card went away without a user decision (session released, app closing). The draft is deliberately kept: it
     /// reappears as a "submitted before restart" card, so the agent must not report a rejection.
     /// </summary>
-    private static ExtensionSubmitResult Withdrawn(StagedExtension staged) =>
+    private static ExtensionSubmitResult Withdrawn(StagedPlugin staged) =>
         new(
             ExtensionSubmitOutcome.Withdrawn,
             $"the approval for '{staged.PluginId}' {staged.Version} was withdrawn before the user decided (the session closed or " +
@@ -641,30 +884,61 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
     private static ExtensionSubmitResult Invalid(string problem) =>
         new(ExtensionSubmitOutcome.Invalid, problem, []);
 
-    private static string JoinDiagnostics(IReadOnlyList<string> diagnostics) =>
-        string.Join(Environment.NewLine, diagnostics);
+    private static bool TryPermissionKind(string? name, out int kind)
+    {
+        switch (name?.Trim().ToLowerInvariant())
+        {
+            case "readfile":
+                kind = 0;
+                return true;
+            case "writefile":
+                kind = 1;
+                return true;
+            case "executecommand":
+                kind = 2;
+                return true;
+            case "network":
+                kind = 3;
+                return true;
+            case "database":
+                kind = 4;
+                return true;
+            default:
+                kind = -1;
+                return false;
+        }
+    }
+
+    private static string JoinDiagnostics(IReadOnlyList<WorkerDiagnostic> diagnostics) =>
+        string.Join(Environment.NewLine, diagnostics.Select(FormatDiagnostic));
+
+    private static string FormatDiagnostic(WorkerDiagnostic diagnostic)
+    {
+        var location = diagnostic.Line > 0
+            ? $" ({diagnostic.Line}:{diagnostic.Column})"
+            : string.Empty;
+        return diagnostic.Severity + " " + diagnostic.Code + location + ": " + diagnostic.Message;
+    }
 
     private static bool IsCallerCancellation(Exception exception, CancellationToken ct) =>
         exception is OperationCanceledException && ct.IsCancellationRequested;
 
-    /// <summary>Model-facing text for a host failure; the host's error code keeps its documented meaning.</summary>
+    /// <summary>Model-facing text for a runtime failure; the runtime's error code keeps its documented meaning.</summary>
     public static string Describe(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
         return exception switch
         {
-            IpcRemoteException remote => remote.Code switch
+            PluginRuntimeException runtimeException => runtimeException.Code switch
             {
                 "approval_mismatch" =>
                     "the staged files no longer match what the approval card showed, so nothing was applied; submit the draft again",
-                "extension_blocked" =>
-                    "the host refuses this extension id and version (a deleted version stays blocked); submit a new version number",
-                "invalid_extension" => remote.Message,
-                _ => remote.Message,
+                "plugin_blocked" =>
+                    "the plugin runtime refuses this extension id and version (a deleted version stays blocked); submit a new version number",
+                "worker_missing" => runtimeException.Message,
+                _ => runtimeException.Message,
             },
-            IpcTimeoutException => "the extension host did not answer in time",
-            IpcVersionMismatchException mismatch => mismatch.Message,
-            OperationCanceledException => "the extension host cancelled the request",
+            OperationCanceledException => "the plugin runtime cancelled the request",
             _ => exception.Message,
         };
     }

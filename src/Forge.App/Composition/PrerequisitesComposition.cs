@@ -19,7 +19,7 @@ internal static class PrerequisitesComposition
         ArgumentNullException.ThrowIfNull(settings);
 
         SectionViewTemplate.Register<EnvironmentSettingsSectionViewModel>(static () => new EnvironmentSettingsSectionView());
-        var section = new EnvironmentSettingsSectionViewModel(composition.Prerequisites, AppContext.BaseDirectory);
+        var section = new EnvironmentSettingsSectionViewModel(composition.Prerequisites);
         composition.EnvironmentSection = section;
 
         // Avalonia's font manager only answers on the UI thread, so the CJK row starts as "not checked" and the

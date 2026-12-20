@@ -26,14 +26,19 @@ using Forge.Approval;
 using Forge.App.Prompts;
 using Forge.App.Providers;
 using Forge.App.Settings;
+using Forge.App.Terminal;
+using Forge.App.Verification;
 using Forge.Core.Agents;
+using Forge.Verification;
 using Forge.Core.Net;
 using Forge.Core.Prompts.Templates;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
-using Forge.HostClient;
 using Forge.IO;
 using Forge.IO.Tools;
+using Forge.PluginRuntime;
+using Forge.RunCodeHost;
+using Forge.WorkerHost;
 using Forge.Workspace;
 using ZLogger;
 
@@ -46,6 +51,9 @@ namespace Forge.App.Composition;
 /// </summary>
 internal sealed class AppComposition : IAsyncDisposable
 {
+    /// <summary>Heap ceiling of one script worker process (a fresh Roslyn process per script).</summary>
+    private const long ScriptWorkerGcHeapLimitBytes = 512L * 1024 * 1024;
+
     /// <summary>The platform settings the language subscription hangs on; null when the app has none (tests, headless).</summary>
     private readonly IPlatformSettings? platformSettings;
 
@@ -54,10 +62,15 @@ internal sealed class AppComposition : IAsyncDisposable
 
     private readonly HttpClient httpClient;
     private readonly HttpClient metadataHttpClient;
+    private readonly HttpClient prerequisiteHttp;
     private readonly WorkspaceServices? workspace;
     private readonly McpServices? mcp;
     private readonly EditorServices? editor;
-    private readonly ExtensionHostSupervisor? host;
+    private readonly ScriptWorkerSupervisor? scriptWorkers;
+    private readonly RunCodeService? runCode;
+    private readonly PluginRuntimeService? plugins;
+    private readonly PluginToolCatalog? pluginTools;
+    private readonly TerminalHostAdapter terminalHost;
     private readonly SqliteSessionStore sessions;
     private readonly SqliteProjectRegistry projects;
     private readonly SqliteTodoStore todos;
@@ -84,9 +97,14 @@ internal sealed class AppComposition : IAsyncDisposable
         AppearanceFeature appearance,
         HttpClient httpClient,
         HttpClient metadataHttpClient,
+        HttpClient prerequisiteHttp,
         string approvalsDatabasePath,
-        ExtensionHostSupervisor? host,
-        LocText hostProblem,
+        ScriptWorkerSupervisor? scriptWorkers,
+        RunCodeService? runCode,
+        PluginRuntimeService? plugins,
+        PluginToolCatalog? pluginTools,
+        TerminalHostAdapter terminalHost,
+        LocText workerProblem,
         WorkspaceServices? workspace,
         LocText workspaceProblem,
         McpServices? mcp,
@@ -115,9 +133,14 @@ internal sealed class AppComposition : IAsyncDisposable
         this.appearance = appearance;
         this.httpClient = httpClient;
         this.metadataHttpClient = metadataHttpClient;
+        this.prerequisiteHttp = prerequisiteHttp;
         ApprovalsDatabasePath = approvalsDatabasePath;
-        this.host = host;
-        HostProblem = hostProblem;
+        this.scriptWorkers = scriptWorkers;
+        this.runCode = runCode;
+        this.plugins = plugins;
+        this.pluginTools = pluginTools;
+        this.terminalHost = terminalHost;
+        WorkerProblem = workerProblem;
         this.workspace = workspace;
         WorkspaceProblem = workspaceProblem;
         this.mcp = mcp;
@@ -173,8 +196,16 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public ProviderServices Providers { get; }
 
-    /// <summary>Why the extension host is not running (it could not be located), or empty. Resolved when it is shown.</summary>
-    public LocText HostProblem { get; }
+    /// <summary>Why the CLR worker is unavailable (missing executable or failed start), or empty.</summary>
+    public LocText WorkerProblem { get; }
+
+    public RunCodeService? RunCode => runCode;
+
+    public PluginRuntimeService? Plugins => plugins;
+
+    public PluginToolCatalog? PluginTools => pluginTools;
+
+    public ITerminalHost TerminalHost => terminalHost;
 
     public LocText WorkspaceProblem { get; }
 
@@ -210,13 +241,10 @@ internal sealed class AppComposition : IAsyncDisposable
     public Forge.Core.Agents.ISessionMessageEndpoint? SessionMessagingEndpoint { get; set; }
 
     /// <summary>
-    /// What the extension host last reported it registered (plugins, tools, commands), or null before it answered. The
-    /// window status bar used to show this; it now has a line in the tools settings section.
+    /// What the plugin runtime last reported it registered (plugins, tools, commands), or null before it answered. The
+    /// window status bar reads this after the surface refresh.
     /// </summary>
-    public PluginInventory? Inventory { get; set; }
-
-    /// <summary>Null when the JIT side was not found; the status bar then says so instead of the app failing to start.</summary>
-    public ExtensionHostSupervisor? Host => host;
+    public ExtensionInventory? Inventory { get; set; }
 
     public WorkspaceServices? Workspace => workspace;
 
@@ -224,13 +252,13 @@ internal sealed class AppComposition : IAsyncDisposable
 
     public EditorServices? Editor => editor;
 
-    /// <summary>The approval database the extension host owns; the App only reads its record count.</summary>
+    /// <summary>The approval database the plugin runtime owns; the App only reads its record count.</summary>
     public string ApprovalsDatabasePath { get; }
 
     /// <summary>
     /// The status bar's approval record count, read over a read-only connection. Counting is the only thing the App
-    /// reads the approval database for; every decision comes from <c>plugins.status</c>.
-    /// </summary>
+    /// reads the approval database for; every decision comes from the plugin runtime.</summary>
+    ///
     public IApprovalCounter ApprovalsCounter { get; }
 
     public GitCli Git { get; }
@@ -259,12 +287,6 @@ internal sealed class AppComposition : IAsyncDisposable
     /// <see cref="ITurnMetricsStore.ExistsAsync"/>.
     /// </summary>
     public ITurnMetricsStore TurnMetrics => turnMetrics;
-
-    /// <summary>
-    /// Where oversized output is stored (tool results Core spills, and the full report a receipt's caps cut away). The receipt
-    /// card's "open the full report" entry reads one artifact through it; set by <see cref="Create"/>.
-    /// </summary>
-    public IArtifactStore? Artifacts { get; private set; }
 
     /// <summary>Each checklist step's last review verdict (<c>reviews.db</c>); the plan panel shows it beside the step. Set by <see cref="Create"/>.</summary>
     public Forge.Core.Tools.IStepReviewStore? StepReviews { get; private set; }
@@ -391,6 +413,9 @@ internal sealed class AppComposition : IAsyncDisposable
     /// <summary>The <c>compaction</c> store: its settings live in <c>settings.json</c> and each session host refreshes them when it resolves.</summary>
     public CompactionSettingsStore? CompactionSettings { get; private set; }
 
+    /// <summary>The one verification policy source: global settings section plus each workspace's optional override.</summary>
+    public VerificationPolicyService Verification { get; private set; } = null!;
+
     public static AppComposition Create()
     {
         // 0. Preferences own the `preferences` section of the same settings.json the provider reads. Constructed
@@ -398,6 +423,11 @@ internal sealed class AppComposition : IAsyncDisposable
         //    is created here too: a feature adds its section below, once the service it edits exists.
         var paths = AppPaths.Create();
         var preferences = new PreferencesStore(paths.SettingsPath);
+        // The verification policy source, engine and shared guard exist before the worker/plugin runtimes because their
+        // inner calls must pass the same guard as direct agent calls; the receipt/baseline store lives in user data.
+        var verificationPolicies = new VerificationPolicyService(paths.SettingsPath);
+        var verificationEngine = new VerificationEngine(paths.UserDataDirectory);
+        var verificationGuard = new VerificationToolGuard(verificationEngine, workspace => verificationPolicies.EffectiveFor(workspace));
 
         // The editor options every open editor reads are a projection of the preferences, so they exist as soon as the
         // preferences do: the first file tab binds them, and the settings section below edits the same instance.
@@ -456,45 +486,94 @@ internal sealed class AppComposition : IAsyncDisposable
             SettingsGroups.System,
             "IconGlobe"));
 
-        // 1. The approval database is owned by the extension host; the shell only reads its record count.
+        // 1. The approval database lives in the host data directory and is read by the shell only for its record count.
         var approvalsDatabasePath = Path.Combine(paths.HostDataDirectory, ApprovalStore.FileName);
 
-        // 2. Extension host client (AOT side of the JIT boundary; the client owns the child process).
-        ExtensionHostSupervisor? host = null;
+        // 2. The CLR worker runs scripts and declarative plugins out of process. Without it the app stays up and simply
+        //    offers neither run_code nor plugin tools; the terminal host runs in-process and is unaffected.
         var toolRouter = new SessionToolCallRouter();
-        var hostProblem = default(LocText);
-        var layout = JitHostLayout.Locate(out var locateProblem);
-        if (layout is null)
+        var workerProblem = default(LocText);
+        ScriptWorkerSupervisor? scriptWorkers = null;
+        RunCodeService? runCode = null;
+        PluginRuntimeService? plugins = null;
+        PluginToolCatalog? pluginTools = null;
+        string? workerPath = null;
+        try
         {
-            hostProblem = locateProblem;
-            // Without the host every session silently lacks plugins and run_code; the session's "codemode host=absent" line
-            // says that it happened, this one says why.
-            AppLogs.Shell.ZLogWarning($"extension host unavailable: {locateProblem.Resolve()}");
+            workerPath = WorkerHostOptions.Locate();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            workerProblem = LocText.Literal($"The CLR worker could not be located: {exception.Message}");
+            AppLogs.Shell.ZLogWarning($"clr worker unavailable: {exception.Message}");
         }
 
-        // 2a. The environment report: which runtime the host will run on, whether git has to be adopted onto the process
-        //     PATH, and the rows the settings page shows. Probed in the background — the app must be up before the answer
-        //     is, and a host start waits for it only briefly (PrerequisiteService.ResolveRuntimeMuxer).
-        // The dependency downloads share the one network stack (proxy, certificates, private-address filter) with every other
-        // outbound connection; the data root is where the installed trees live, so updating the install directory never
-        // touches them.
+        if (workerPath is null)
+        {
+            if (workerProblem.IsEmpty)
+            {
+                workerProblem = new LocText(ShellStrings.Keys.DiagWorkerMissing);
+                AppLogs.Shell.ZLogWarning($"clr worker unavailable: {workerProblem.Resolve()}");
+            }
+        }
+        else
+        {
+            scriptWorkers = new ScriptWorkerSupervisor(
+                workerPath,
+                paths.HostDataDirectory,
+                gcHeapHardLimitBytes: ScriptWorkerGcHeapLimitBytes);
+            runCode = new RunCodeService(
+                scriptWorkers,
+                (sessionId, request, ct) => toolRouter.ApproveAsync(sessionId, request, ct),
+                toolGuard: verificationGuard);
+
+            try
+            {
+                plugins = new PluginRuntimeService(new PluginRuntimeOptions
+                {
+                    PluginsDirectory = paths.PluginsDirectory,
+                    DataDirectory = paths.HostDataDirectory,
+                    WorkerExecutablePath = workerPath,
+                });
+                pluginTools = new PluginToolCatalog(
+                    plugins,
+                    toolRouter,
+                    () => ToolPreferences.ReadMaxBytes(preferences.Current),
+                    verificationGuard);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or InvalidDataException or PluginRuntimeException or ArgumentException or NotSupportedException
+                or System.Security.SecurityException)
+            {
+                workerProblem = LocText.Literal(exception.Message);
+                AppLogs.Shell.ZLogWarning($"plugin runtime unavailable: {exception.Message}");
+                plugins = null;
+                pluginTools = null;
+                if (exception is PluginRuntimeException { Code: "worker_missing" })
+                {
+                    // The executable vanished or became unusable after Locate; scripts cannot start a worker either.
+                    runCode = null;
+                }
+            }
+        }
+
+        var terminalHost = new TerminalHostAdapter();
+
+        // 2a. The environment report: whether git has to be adopted onto the process PATH and the rows the settings
+        //     page shows. Probed in the background - the app must be up before the answer is.
+        // The dependency downloads share the one network stack (proxy, certificates, private-address filter) with every
+        // other outbound connection; the data root is where the installed trees live, so updating the install directory
+        // never touches them.
         var dependencyHttp = new HttpClient(network.CreateHandler(new NetworkHandlerOptions()));
         var prerequisites = PrerequisiteService.Start(
             paths.UserDataDirectory,
-            layout is not null,
-            locateProblem,
             new DependencyInstaller(dependencyHttp, paths.UserDataDirectory),
             dependencyHttp);
-        if (layout is not null)
-        {
-            host = ExtensionHostSupervisor.Create(layout, paths, toolRouter, notifications, prerequisites.ResolveRuntimeMuxer);
-            // A runtime that just landed takes effect at the next host start, not at the next app launch.
-            prerequisites.AttachHost(host.StopAsync, host.Start);
-        }
 
-        // 2b. Approvals: the remembered rules, the queue and the host adapter that turns a plugin draft into an approval
-        //     card. Created before the agent runtimes because every session handler and the extension tools come from it,
-        //     and before the window so the queue overlay finds it.
+        // 2b. Approvals: the remembered rules, the queue and the plugin runtime adapter that turns a staged draft into an
+        //     approval card. Created before the agent runtimes because every session handler and the extension tools come
+        //     from it, and before the window so the queue overlay finds it.
         //     The extensions-repository client goes through the one network stack and decompresses (repository zips are
         //     served gzip-encoded); it has no whole-response timeout because a package download is bounded by the user's
         //     cancel and the size limit, not by a timer. Ownership moves into this graph: the settings section disposes
@@ -509,7 +588,14 @@ internal sealed class AppComposition : IAsyncDisposable
         ApprovalServices approvals;
         try
         {
-            approvals = ApprovalServices.Create(paths, host, hostProblem, notifications, preferences.Current, repositoryHttp);
+            approvals = ApprovalServices.Create(
+                paths,
+                plugins,
+                pluginTools,
+                workerProblem,
+                notifications,
+                preferences.Current,
+                repositoryHttp);
         }
         catch
         {
@@ -620,6 +706,8 @@ internal sealed class AppComposition : IAsyncDisposable
         var agentDefaults = new AgentDefaultsStore(paths.SettingsPath);
         // The `compaction` section: file edits are picked up when a session next resolves its host.
         var compactionSettings = new CompactionSettingsStore(paths.SettingsPath);
+        // The global/workspace verification policy source and engine created in step 0 are shared by the settings page,
+        // the title-row badge, the guard and the verification tools.
         // One template service: the settings pages edit it, the runtimes, PR tool and automations resolve it per use.
         var promptTemplates = new PromptTemplateService(AgentRuntimeServices.UserDirectory());
         settings.Add(new SettingsSection(
@@ -674,10 +762,10 @@ internal sealed class AppComposition : IAsyncDisposable
             uiState);
         updates.Start();
 
-        // Artifacts (Core SPEC "循环"): oversized tool output lands in forge.db's artifacts table and <UserData>/artifacts,
-        // and a permanent delete removes one session's share of both. Not disposed with the composition: disposing it
-        // clears every SQLite pool of the process, and it holds nothing else.
-        var artifacts = new FileArtifactStore(Path.Combine(paths.UserDataDirectory, "artifacts"), sessions.ConnectionString);
+        // Retained tool-output files: oversized results and receipt reports save their full text under
+        // <UserData>/tool-output/tool_<id>, swept after seven days. The startup sweep clears what earlier runs left.
+        var outputs = new FileToolOutputStore(Path.Combine(paths.UserDataDirectory, FileToolOutputStore.FolderName));
+        outputs.SweepExpired();
         var commitScopes = new SessionCommitScopeSource(sessions, turnCheckpoints, git);
         var checkpoints = new TurnCheckpointService(
             git,
@@ -697,12 +785,15 @@ internal sealed class AppComposition : IAsyncDisposable
         IReadOnlyList<ITool> reviewTools = ReviewCommentTools.Create(git, workspace?.Reviews);
         var runtimeServices = new AgentRuntimeServices(
             providers.CreateProvider,
-            host?.Client,
+            runCode,
             sessions,
             sessions,
             todos,
             providers.Catalog.DefaultModelSettings,
-            Git: gitTools);
+            Git: gitTools)
+        {
+            PluginTools = pluginTools,
+        };
         // `promptCacheTtl` is per provider, so it is resolved through the catalog at host build rather than baked into one runtime
         // value; the loop then applies the "auto" policy (short until the session pauses, hour afterwards) on top of it.
         runtimeServices.PromptCacheTtl = providerId => providers.Catalog.Providers
@@ -791,14 +882,9 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.ToolPermissionMode = () => preferences.Current.ToolsPermission == AppPreferences.ToolsPermissionAll
             ? ToolPermissionMode.All
             : ToolPermissionMode.Workspace;
-        // Artifact spill and preview sizes: read when a session host is built (both live in AgentOptions), so a change
-        // applies to the next host. The preview is also capped at half the spill budget, so raising one never makes the
-        // preview larger than what stays inline.
-        runtimeServices.ArtifactLimits = () =>
-        {
-            var spread = preferences.Current.ChatArtifactSpillChars;
-            return (spread, Math.Min(preferences.Current.ChatArtifactPreviewChars, spread / 2));
-        };
+        // The inline output byte budget: read when a session host is built (it lives in AgentOptions), so a change applies
+        // to the next host. The loop keeps half the budget from the head and half from the tail of an oversized result.
+        runtimeServices.OutputInlineBytes = () => preferences.Current.ChatArtifactSpillBytes;
         // The two sub-agent dials of the `agents` section: the cap is applied to every host as it is built and again before
         // each turn (a raised cap wakes agents already queued), and switching spawning off takes spawn_agent out of the tools.
         runtimeServices.SubAgents = () => SubAgentLimits.From(preferences.Current);
@@ -852,7 +938,12 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.ReviewGuideWriter = reviewFindings;
         runtimeServices.Mcp = mcp;
         runtimeServices.ToolRouter = toolRouter;
-        runtimeServices.Artifacts = artifacts;
+        Func<string, VerificationPolicy> verificationPolicy = workspace => verificationPolicies.EffectiveFor(workspace);
+        runtimeServices.Verification = verificationEngine;
+        runtimeServices.VerificationPolicy = verificationPolicy;
+        runtimeServices.ToolGuard = verificationGuard;
+        runtimeServices.CompletionGate = new VerificationTurnGate(verificationEngine, verificationPolicy);
+        runtimeServices.ToolOutputs = outputs;
         // Late-bound like the step committer above: the window (which runs the root turns and owns the transcripts) is only
         // created after this composition, and the host reads the seam when a delivery actually happens.
         runtimeServices.SessionMessages = () => created?.SessionMessagingEndpoint;
@@ -876,9 +967,14 @@ internal sealed class AppComposition : IAsyncDisposable
             appearance,
             httpClient,
             metadataHttpClient,
+            dependencyHttp,
             approvalsDatabasePath,
-            host,
-            hostProblem,
+            scriptWorkers,
+            runCode,
+            plugins,
+            pluginTools,
+            terminalHost,
+            workerProblem,
             workspace,
             workspaceProblem,
             mcp,
@@ -901,7 +997,6 @@ internal sealed class AppComposition : IAsyncDisposable
             prerequisites,
             initialization);
         composition.Approvals = approvals;
-        composition.Artifacts = artifacts;
         composition.StepReviews = runtimeServices.StepReviewStore;
         composition.ReviewComments = reviewStore;
         composition.Network = network;
@@ -913,6 +1008,7 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.AgentDefaults = runtimeServices.AgentDefaults;
         composition.AgentDefaultsStore = agentDefaults;
         composition.CompactionSettings = compactionSettings;
+        composition.Verification = verificationPolicies;
         composition.TodoStepCommitter = stepCommitter;
         composition.CommitScopes = commitScopes;
         composition.Gh = gh;
@@ -925,7 +1021,6 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.PurgeCleanup = new PurgeCleanup(
             new PurgeCleanupJournal(Path.Combine(paths.UserDataDirectory, "purge-pending.txt")),
             (record, ct) => PurgeSessionFilesAsync(
-                artifacts,
                 purgeReviews,
                 (target, token) => composition.Trash.MoveToTrashAsync(target, token),
                 record,
@@ -1003,15 +1098,13 @@ internal sealed class AppComposition : IAsyncDisposable
         Providers.ReloadAsync(cancellationToken);
 
     /// <summary>
-    /// What a session removal deletes besides the catalog rows (7.2): the session's artifacts (their <c>artifacts</c> rows
-    /// and its <c>&lt;UserData&gt;/artifacts/&lt;id&gt;</c> folder), its review marks and comments, its stored composer draft,
+    /// What a session removal deletes besides the catalog rows (7.2): its review marks and comments, its stored composer draft,
     /// and (when the plan carries one) its workspace <c>.forge/context</c> outputs - the whole folder when no surviving session
     /// uses the directory, otherwise only the files the removed session named and no survivor named. Each part runs even when
     /// another failed, so one stuck file does not leave the rest behind; every failure is then reported in one exception, which
     /// <see cref="RemovalFlow"/> shows as a partial cleanup. Every part deletes by session id only and is idempotent.
     /// </summary>
     internal static async Task PurgeSessionFilesAsync(
-        IArtifactStore artifacts,
         ReviewStore reviews,
         Func<string, CancellationToken, Task> moveToTrash,
         PurgeCleanupRecord record,
@@ -1021,16 +1114,6 @@ internal sealed class AppComposition : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(record);
         var sessionId = record.SessionId;
         List<Exception>? failures = null;
-        try
-        {
-            await artifacts.DeleteSessionAsync(sessionId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            (failures ??= []).Add(exception);
-        }
-
-        ct.ThrowIfCancellationRequested();
         try
         {
             await reviews.DeleteSessionAsync(sessionId, ct).ConfigureAwait(false);
@@ -1137,8 +1220,8 @@ internal sealed class AppComposition : IAsyncDisposable
     }
 
     /// <summary>
-    /// Shuts the graph down in reverse construction order. The host client kills and waits for the child process tree
-    /// here, and the shell never held a writable approval connection that could outlive it.
+    /// Shuts the graph down in reverse construction order. The worker supervisors kill and wait for their child process
+    /// trees here, and the shell never held a writable approval connection that could outlive it.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
@@ -1173,6 +1256,8 @@ internal sealed class AppComposition : IAsyncDisposable
             await approvals.DisposeAsync().ConfigureAwait(false);
         }
 
+        pluginTools?.Dispose();
+
         // The metrics writer first: it drains what it already holds (bounded) and only then does the store it writes through
         // go away. Reverse construction order otherwise.
         await metricsRecorder.DisposeAsync().ConfigureAwait(false);
@@ -1200,14 +1285,36 @@ internal sealed class AppComposition : IAsyncDisposable
         workspace?.Dispose();
         purgeReviews?.Dispose();
 
-        if (host is not null)
+        if (plugins is not null)
         {
-            await host.DisposeAsync().ConfigureAwait(false);
+            await plugins.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (runCode is not null)
+        {
+            await runCode.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (scriptWorkers is not null)
+        {
+            await scriptWorkers.DisposeAsync().ConfigureAwait(false);
+        }
+
+        try
+        {
+            await terminalHost.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The terminal host reports process trees it could not verify as stopped; shutdown still has to release
+            // the rest of the graph.
+            AppLogs.Terminal.ZLogWarning($"the terminal host did not shut down cleanly: {exception.Message}");
         }
 
         // The prerequisite service's real teardown: unhooking it from the process-wide Loc (it would otherwise stay
-        // rooted with the graph gone) and closing the installer's gate. Nothing after this can start a host start.
+        // rooted with the graph gone) and closing the installer's gate.
         Prerequisites.Dispose();
+        prerequisiteHttp.Dispose();
 
         modelCatalogRefresh?.Dispose();
 
@@ -1235,24 +1342,32 @@ internal sealed class AppComposition : IAsyncDisposable
     }
 
     /// <summary>
-    /// Last-resort teardown from <see cref="AppDomain.ProcessExit"/>, where nothing can be awaited. Bounded, and only the
-    /// child process matters: an orphaned extension host would outlive the window. This covers a graceful exit only - a
-    /// crash or a forced kill never runs it, which is what <c>ProcessStartInfo.KillOnParentExit</c> on the host start is for.
+    /// Last-resort teardown from <see cref="AppDomain.ProcessExit"/>, where nothing can be awaited. Bounded: worker
+    /// processes must not outlive a window torn down without a shutdown request.
     /// </summary>
     public void Abort()
     {
-        if (host is null)
+        pluginTools?.Dispose();
+        WaitForShutdown(plugins?.DisposeAsync().AsTask());
+        WaitForShutdown(runCode?.DisposeAsync().AsTask());
+        WaitForShutdown(scriptWorkers?.DisposeAsync().AsTask());
+        WaitForShutdown(terminalHost.DisposeAsync().AsTask());
+    }
+
+    private static void WaitForShutdown(Task? task)
+    {
+        if (task is null)
         {
             return;
         }
 
         try
         {
-            host.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+            task.Wait(TimeSpan.FromSeconds(15));
         }
         catch (Exception exception) when (exception is AggregateException or ObjectDisposedException)
         {
-            // Shutdown: a host that will not dispose cleanly is abandoned with the process, and there is no UI left to show it to.
+            AppLogs.Shell.ZLogWarning($"shutdown fallback did not complete cleanly: {exception.GetBaseException().Message}");
         }
     }
 

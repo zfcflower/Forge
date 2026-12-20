@@ -49,6 +49,27 @@ public sealed class SessionMessagingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_report_past_the_receipt_caps_is_saved_to_a_retained_file_and_named_in_the_receipt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var outputDirectory = Path.Combine(directory, FileToolOutputStore.FolderName);
+        var outputs = new FileToolOutputStore(outputDirectory);
+        await using var harness = await Harness.CreateAsync(directory, ct, outputs);
+        await harness.AddSessionAsync("Worker", ct);
+        var report = string.Join('\n', Enumerable.Range(1, 400).Select(static line => "report line " + line + " " + new string('r', 40)));
+        harness.Endpoint.OnRun = (_, _) => Task.FromResult<SessionTurnOutcome?>(
+            new SessionTurnOutcome(report, SessionReplyStatus.Completed, null));
+
+        Assert.False((await harness.SendAsync("Worker", "summarize", ct)).IsError);
+        var receipt = await harness.Endpoint.FirstReceipt.Task.WaitAsync(Watchdog, ct);
+
+        var path = Assert.Single(Directory.GetFiles(outputDirectory));
+        Assert.Contains("full report saved to " + path, receipt, StringComparison.Ordinal);
+        Assert.DoesNotContain("read_artifact", receipt, StringComparison.Ordinal);
+        Assert.Equal(report, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Target_resolution_rejects_self_missing_archived_ambiguous_and_cross_workspace_sessions()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -281,7 +302,7 @@ public sealed class SessionMessagingTests : IDisposable
 
         public FakeEndpoint Endpoint { get; }
 
-        public static async Task<Harness> CreateAsync(string directory, CancellationToken ct)
+        public static async Task<Harness> CreateAsync(string directory, CancellationToken ct, IToolOutputStore? outputs = null)
         {
             Directory.CreateDirectory(directory);
             var store = TempDirectories.Sessions(directory);
@@ -294,6 +315,7 @@ public sealed class SessionMessagingTests : IDisposable
                 Layers = new PromptLayers("sys", null, null),
                 Store = store,
                 SessionMessages = () => endpoint,
+                ToolOutputs = outputs,
             });
             _ = host.CreateRoot(root.Id, root.WorkspacePath);
             return new Harness(store, host, root, endpoint);

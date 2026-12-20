@@ -3,7 +3,7 @@ using Forge.App.Agents;
 using Forge.App.ViewModels.Settings;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
-using Forge.HostClient;
+using Forge.RunCodeHost;
 using CodeExecutionOptions = Forge.Plugin.Sdk.CodeExecutionOptions;
 using Xunit;
 
@@ -35,11 +35,11 @@ public sealed class ToolCatalogTests : IDisposable
             ValueTask.FromResult(new ToolResult("ok"));
     }
 
-    /// <summary>Services with no session behind them: no extension host, no git, no MCP, no web services and no providers.</summary>
+    /// <summary>Services with no session behind them: no plugin runtime, no git, no MCP, no web services and no providers.</summary>
     private AgentRuntimeServices Services(ISessionStore store) =>
         new(
             ProviderFactory: _ => throw new InvalidOperationException("no provider is built in this test"),
-            HostClient: null,
+            RunCode: null,
             Store: store,
             Catalog: (ISessionCatalog)store,
             Todos: TempDirectories.Todos(directory),
@@ -71,7 +71,7 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.Equal(ToolGroups.Retrieval, byName["spec_graph"].Group);
         Assert.Equal(ToolGroups.Retrieval, byName["spec_validate"].Group);
 
-        // Nothing that this installation cannot register: no extension host means no plugin tools, no run_code and no
+        // Nothing that this installation cannot register: no plugin runtime means no plugin tools, no run_code and no
         // extension authoring tools, and no web services means no web group at all.
         Assert.DoesNotContain(descriptors, static descriptor => descriptor.Origin == ToolOrigin.Extension);
         Assert.DoesNotContain("run_code", byName.Keys);
@@ -158,21 +158,21 @@ public sealed class ToolCatalogTests : IDisposable
 
         var byName = ToolCatalog.Describe(Services(store)).ToDictionary(static descriptor => descriptor.Name, StringComparer.Ordinal);
 
-        // read_artifact is how the model reads back a spilled result, the sub-agent control tools are its only handle on
-        // the children it already spawned, and skill is how the orchestration's index is made good on: switching any of
-        // them off leaves a feature with no entry point, so the page offers no switch.
-        Assert.False(byName["read_artifact"].CanDisable);
+        // The sub-agent control tools are its only handle on the children it already spawned, and skill is how the
+        // orchestration's index is made good on: switching any of them off leaves a feature with no entry point, so the
+        // page offers no switch.
         Assert.False(byName["subagent"].CanDisable);
         Assert.False(byName["skill"].CanDisable);
+        Assert.DoesNotContain("read_artifact", byName.Keys);
 
-        // The five names are pinned here independently: deriving the expectation from HarnessRetrievalTools itself would let
+        // The two names are pinned here independently: deriving the expectation from HarnessRetrievalTools itself would let
         // a tool drop out of both lists without this test noticing.
         Assert.Equal(
-            ["read_artifact", "session_read", "session_search"],
+            ["session_read", "session_search"],
             ToolRegistry.HarnessRetrievalTools);
 
-        // Retrieval is a session's own past; the loop writes read_artifact into a spill note and session_read into a receipt
-        // pointer, so none of the three may be switched off.
+        // Retrieval is a session's own past; the loop writes session_read into a receipt pointer, so neither may be
+        // switched off.
         foreach (var name in ToolRegistry.HarnessRetrievalTools)
         {
             Assert.False(byName[name].CanDisable, $"{name} must have no switch: it is how the session's own past is read back.");

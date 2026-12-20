@@ -5,7 +5,7 @@ namespace Forge.Bench;
 
 /// <summary>
 /// The shaped <c>grep</c> (wave W1): one query whose answer is capped per file and in total, against the same query
-/// uncapped. Its <see cref="OpResult.Signature"/> is the character count of the answer — the tool's own cost is
+/// uncapped. Its <see cref="OpResult.Signature"/> is the UTF-8 byte count of the answer — the tool's own cost is
 /// microseconds either way, and what the model pays is what comes back.
 /// </summary>
 internal static class ShapingScenarios
@@ -27,10 +27,10 @@ internal static class ShapingScenarios
         File.WriteAllText(path, content);
     }
 
-    /// <summary>One <c>grep</c> held to a character budget against the same query uncapped.</summary>
+    /// <summary>One <c>grep</c> held to a UTF-8 byte budget against the same query uncapped.</summary>
     private static BenchScenario GrepShaped(Fixtures fixtures) =>
         new(
-            "shaping.grep.totalChars",
+            "shaping.grep.totalBytes",
             "grep",
             Heavy: false,
             PrepareAsync: _ =>
@@ -52,7 +52,7 @@ internal static class ShapingScenarios
                 var tool = new GrepTool(new ToolOptions { RipgrepPath = null });
                 const string plain = """{"pattern":"ApprovalRequest","path":"shaping/grep"}""";
                 const string shaped =
-                    """{"pattern":"ApprovalRequest","path":"shaping/grep","totalChars":4000}""";
+                    """{"pattern":"ApprovalRequest","path":"shaping/grep","totalBytes":4000}""";
 
                 return Task.FromResult(new BenchCase
                 {
@@ -61,20 +61,22 @@ internal static class ShapingScenarios
                         var result = await tool
                             .InvokeAsync(new ToolCall("call", "grep", shaped), new ToolContext("bench", root), ct)
                             .ConfigureAwait(false);
-                        return new OpResult(result.Content.Length, GrepFiles, result.Content.Length, $"chars={result.Content.Length}");
+                        var bytes = OutputText.ByteCount(result.Content);
+                        return new OpResult(bytes, GrepFiles, bytes, $"bytes={bytes}");
                     },
                     Baseline = async ct =>
                     {
                         var result = await tool
                             .InvokeAsync(new ToolCall("call", "grep", plain), new ToolContext("bench", root), ct)
                             .ConfigureAwait(false);
-                        return new OpResult(result.Content.Length, GrepFiles, result.Content.Length, $"chars={result.Content.Length}");
+                        var bytes = OutputText.ByteCount(result.Content);
+                        return new OpResult(bytes, GrepFiles, bytes, $"bytes={bytes}");
                     },
                     BaselineName = "uncapped grep",
                     ProcessWideAllocation = true,
                     Check = comparison => comparison.Implementation.Signature <= 4_600
-                        ? new Verdict("shaped grep stays inside totalChars", $"{comparison.Implementation.Signature} chars", true)
-                        : new Verdict("shaped grep stays inside totalChars", $"{comparison.Implementation.Signature} chars", false),
+                        ? new Verdict("shaped grep stays inside totalBytes", $"{comparison.Implementation.Signature} bytes", true)
+                        : new Verdict("shaped grep stays inside totalBytes", $"{comparison.Implementation.Signature} bytes", false),
                 });
             });
 }

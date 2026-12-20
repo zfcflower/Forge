@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using Microsoft.CodeAnalysis;
 
 namespace Forge.Scripting;
@@ -17,7 +16,7 @@ namespace Forge.Scripting;
 internal static class ScriptSurface
 {
     /// <summary>Bump when the whitelist, the imports or the compiler settings change in a way that alters compiled output.</summary>
-    private const string SurfaceVersion = "forge-scripting-script/v5";
+    private const string SurfaceVersion = "forge-scripting-script/v6";
 
     public const string FilePath = "script.csx";
 
@@ -81,13 +80,15 @@ internal static class ScriptSurface
             }
         }
 
-        // The globals surface a script binds to (Forge.ScriptRuntime) and the SDK it calls tools through.
+        // The globals surface a script binds to (Forge.ScriptRuntime), the AOT tool/script contracts and the plugin SDK
+        // facade it calls tools through.
         AddOwnReference(references, typeof(ScriptGlobals).Assembly);
         AddOwnReference(references, typeof(Forge.Plugin.Sdk.ToolDeclaration).Assembly);
+        AddOwnReference(references, typeof(Forge.Plugin.Sdk.IHostFacade).Assembly);
 
-        // This assembly stays referenced so the rest of it is nameable and therefore refusable by the semantic walk
-        // instead of silently disappearing; the walk bans every type of it except the three script-facing ones, so no
-        // compiled script ever binds to it.
+        // The compiler assembly stays referenced so its types are nameable and refused by the semantic walk instead of
+        // silently disappearing. The only Forge.Scripting-namespace types a script may bind are the three script-facing
+        // ones in Forge.ScriptRuntime; everything else is a banned API.
         AddOwnReference(references, typeof(ScriptSurface).Assembly);
 
         return [.. references];
@@ -116,7 +117,14 @@ internal static class ScriptSurface
         // The identity of the assemblies the script compiles against is part of the surface: a new SDK, runtime or
         // compiler build must not reuse a script compiled against the previous one.
         builder.Add(typeof(ScriptGlobals).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
-        builder.Add(typeof(Forge.Plugin.Sdk.ToolDeclaration).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
+        var scriptContracts = typeof(Forge.Plugin.Sdk.ToolDeclaration).Assembly;
+        var pluginSdk = typeof(Forge.Plugin.Sdk.IHostFacade).Assembly;
+        builder.Add(scriptContracts.ManifestModule.ModuleVersionId.ToString("N"));
+        if (!ReferenceEquals(scriptContracts, pluginSdk))
+        {
+            builder.Add(pluginSdk.ManifestModule.ModuleVersionId.ToString("N"));
+        }
+
         builder.Add(typeof(ScriptSurface).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
 
         var platform = ReferenceResolver.PlatformAssemblies;

@@ -1,9 +1,10 @@
 namespace Forge.Abstractions;
 
 /// <summary>
-/// The extension host's state directory — one folder shared by the host, its plugin workers and its script executors.
-/// The host is told where it is (<c>--data</c>) and passes the same value on to every process it spawns, so a custom root
-/// never splits one incident across two directories; <see cref="Resolve"/> is the single place that default lives.
+/// The runtime data directory (the folder name is kept for existing installations) — one folder shared by the app's
+/// plugin/script runtime and its CLR worker processes. The app passes its host data directory to each worker as
+/// <c>--data</c>, so a custom data root keeps worker state and logs beside the app's data; <see cref="Resolve"/> is the
+/// single place that default lives for a worker started by hand.
 /// </summary>
 public static class HostDataDirectory
 {

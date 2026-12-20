@@ -12,7 +12,7 @@ namespace Forge.App.Tests;
 /// The window title row is one cluster of icon buttons - one box, one gap - from the search button to the close button.
 /// The defects this pins: the row used to carry two gaps (18 px for search / prompt reload / plan, 2 px for
 /// terminal / settings / the caption buttons) and two box widths (30 and 34), so the same row read as two rows with
-/// different rhythms (SPEC 控件形态「一行里的图标按钮是一个簇」); the extension host readout used to sit inside that cluster,
+/// different rhythms (SPEC 控件形态「一行里的图标按钮是一个簇」); the CLR worker readout used to sit inside that cluster,
 /// between the plan button and the terminal, which made a background state read as one of the window's own tools. The plan
 /// button left the row for the TODO panel's input row (forge-app-editor「TODO 与计划面板」) and the prompt-reload button left
 /// it for the resource window (forge-app-sessions「提示词重载」), so the cluster starts at search.<para>

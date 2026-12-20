@@ -17,7 +17,7 @@ public sealed class GrepTool : ToolBase
     private const int MaxContextLines = ToolOptions.MaxGrepContextLines;
 
     private const string Schema =
-        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex (`regex: true`)."},"path":{"type":"string","description":"Directory or file to search (default: workspace root)."},"glob":{"type":"string","description":"Filter paths (`*` segment, `**` recursive, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Interpret `pattern` as .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Case-sensitive match (default true)."},"context":{"type":"integer","description":"Context lines before/after match (default 0, max 5).","maximum":5},"limit":{"type":"integer","description":"Max matching lines (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return only `path: N matching line(s)` per file (default false)."},"totalChars":{"type":"integer","description":"Char budget for whole answer (default/max: session inline budget; trims densest file first)."},"includeIgnored":{"type":"boolean","description":"Search `.gitignore`/build-output directories too (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex (`regex: true`)."},"path":{"type":"string","description":"Directory or file to search (default: workspace root)."},"glob":{"type":"string","description":"Filter paths (`*` segment, `**` recursive, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Interpret `pattern` as .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Case-sensitive match (default true)."},"context":{"type":"integer","description":"Context lines before/after match (default 0, max 5).","maximum":5},"limit":{"type":"integer","description":"Max matching lines (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return only `path: N matching line(s)` per file (default false)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget for whole answer (default/max: session inline budget; trims densest file first; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Search `.gitignore`/build-output directories too (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
     private readonly IProcessRunner? runner;
@@ -37,7 +37,7 @@ public sealed class GrepTool : ToolBase
             "grep",
             "Search files for a literal string (default) or .NET regex (`regex: true`); returns sorted `path:line:text` (context: `path-line-text`). "
             + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped), skips binary/oversized files with counts. "
-            + "Zero hits is not an error (reports scanned count). Shape large output with `filesOnly` or `totalChars` (trims densest file first with omitted counts).",
+            + "Zero hits is not an error (reports scanned count). Shape large output with `filesOnly` or `totalBytes` (trims densest file first with omitted counts; answer stays within the budget and 2000 lines).",
             Schema,
             ToolSideEffect.ReadOnly)
     {
@@ -70,24 +70,30 @@ public sealed class GrepTool : ToolBase
                 1,
                 int.MaxValue),
             ToolOptions.MaxGrepMaxResults);
-        // The answer budget of one grep is the session's inline budget: grep pages itself (it never spills), so a number of
-        // its own would put a result in the context that is larger than the loop's own limit. A value under the floor is
-        // raised to it and reported rather than refused - the tool can lift the number itself.
-        var answerBudget = Math.Clamp(bounds.ReadMaxChars, ToolOptions.MinAnswerChars, ToolOptions.MaxReadMaxChars);
-        var totalChars = ToolNumber.Bounded(
-            "totalChars",
-            ToolJson.OptionalInt(arguments, "totalChars", answerBudget, int.MinValue, int.MaxValue),
-            ToolOptions.MinAnswerChars,
+        // The answer budget of one grep is the loop's inline output budget (the same number the loop would shorten at):
+        // grep pages itself and marks the result self-bounded, so a result can never be larger than the loop's own limit. A
+        // configured value under the tool's floor is raised to it and reported rather than refused.
+        var active = context.Budget is { Spills: true } loopBudget ? loopBudget : (OutputBudget?)null;
+        var answerBudget = active is { } budget
+            ? Math.Max(1, budget.InlineBytes)
+            : Math.Clamp(bounds.ReadMaxBytes, ToolOptions.MinAnswerBytes, ToolOptions.MaxReadMaxBytes);
+        var maxLines = Math.Max(1, active?.MaxLines ?? OutputBudget.DefaultMaxLines);
+        var floor = Math.Min(ToolOptions.MinAnswerBytes, answerBudget);
+        var totalBytes = ToolNumber.Bounded(
+            "totalBytes",
+            ToolJson.OptionalInt(arguments, "totalBytes", answerBudget, int.MinValue, int.MaxValue),
+            floor,
             answerBudget);
         // Which files lose lines when the budget is reached is decided by FitBudget alone (densest file first): a second,
         // per-file knob was the same rule by hand and the two could contradict each other.
         var shaping = new Shaping(
             FilesOnly: ToolJson.OptionalBool(arguments, "filesOnly", false),
-            TotalChars: totalChars.Value);
+            TotalBytes: totalBytes.Value,
+            MaxLines: maxLines);
         var capNotes = new List<string>(2);
-        if (totalChars.Note is { } totalCharsNote)
+        if (totalBytes.Note is { } totalBytesNote)
         {
-            capNotes.Add(totalCharsNote);
+            capNotes.Add(totalBytesNote);
         }
 
         if (contextNote is not null)
@@ -147,7 +153,11 @@ public sealed class GrepTool : ToolBase
             result = await GrepEngine.SearchAsync(request, ct).ConfigureAwait(false);
         }
 
-        return new ToolResult(Format(result, request, fallback, capNotes, limit, absolute ? anchor : null, shaping));
+        var text = Format(result, request, fallback, capNotes, limit, absolute ? anchor : null, shaping);
+        return new ToolResult(text)
+        {
+            SelfBounded = !OutputText.Exceeds(text, shaping.TotalBytes, shaping.MaxLines),
+        };
     }
 
     /// <summary>
@@ -164,8 +174,8 @@ public sealed class GrepTool : ToolBase
         return (Math.Clamp(lines.Value, 0, MaxContextLines), lines.Note);
     }
 
-    /// <summary>What the caller asked the answer to look like: a file list, and a total character budget.</summary>
-    private readonly record struct Shaping(bool FilesOnly, int TotalChars);
+    /// <summary>What the caller asked the answer to look like: a file list, and the total UTF-8 byte and line budgets.</summary>
+    private readonly record struct Shaping(bool FilesOnly, int TotalBytes, int MaxLines);
 
     /// <summary>
     /// The result: one line per match, and for a query with no hit the facts that make it actionable — how many files were
@@ -206,28 +216,16 @@ public sealed class GrepTool : ToolBase
             }
         }
 
-        else if (shaping.FilesOnly)
-        {
-            AppendFilesOnly(lines, result, absoluteRoot, shaping, shapingNotes);
-        }
-        else
-        {
-            AppendHits(lines, result, absoluteRoot, shaping, shapingNotes);
-        }
-
-        var hits = lines.Count;
-        foreach (var note in shapingNotes)
-        {
-            lines.Add(HarnessMarkers.Fact(note));
-        }
-
+        // Every fact that follows the hits is collected first, so the hit-shaping pass counts its UTF-8 bytes and lines
+        // against the answer budget instead of appending them past it.
+        var afterShaping = new List<string>(4);
         if (result.Truncated)
         {
             // The count alone said how much was left out, not what to do about it: raising `limit` or narrowing with a glob is
-            // the next step, and saying it costs a few characters. A limit already at its ceiling is not something to raise,
+            // the next step, and saying it costs a few bytes. A limit already at its ceiling is not something to raise,
             // so that line reports the cap instead of pointing at a value the caller already exceeded.
             var next = limit.Note is null ? "raise limit or narrow with glob" : limit.Note + " · narrow with glob";
-            lines.Add(HarnessMarkers.FactJoin(
+            afterShaping.Add(HarnessMarkers.FactJoin(
                 "truncated",
                 result.TotalMatches is { } total
                     ? $"showing {request.Limit} of {total} matching lines"
@@ -236,36 +234,66 @@ public sealed class GrepTool : ToolBase
         }
         else if (limit.Note is { } limitNote)
         {
-            lines.Add(HarnessMarkers.Fact(limitNote));
+            afterShaping.Add(HarnessMarkers.Fact(limitNote));
         }
 
         foreach (var note in notes)
         {
-            lines.Add(HarnessMarkers.Fact(note));
+            afterShaping.Add(HarnessMarkers.Fact(note));
         }
-
 
         if (result.FilesSkippedTooLarge > 0)
         {
-            lines.Add(HarnessMarkers.Fact($"{result.FilesSkippedTooLarge} file(s) skipped: larger than {request.MaxFileBytes} bytes"));
+            afterShaping.Add(HarnessMarkers.Fact($"{result.FilesSkippedTooLarge} file(s) skipped: larger than {request.MaxFileBytes} bytes"));
         }
 
         if (result.FilesSkippedBinary > 0)
         {
-            lines.Add(HarnessMarkers.Fact($"{result.FilesSkippedBinary} file(s) skipped: binary"));
+            afterShaping.Add(HarnessMarkers.Fact($"{result.FilesSkippedBinary} file(s) skipped: binary"));
         }
 
         foreach (var file in result.RegexTimeoutFiles)
         {
-            lines.Add(HarnessMarkers.Fact($"regex match timeout: {(absoluteRoot is null ? file : Shown(absoluteRoot, file))}"));
+            afterShaping.Add(HarnessMarkers.Fact($"regex match timeout: {(absoluteRoot is null ? file : Shown(absoluteRoot, file))}"));
         }
 
         if (fallback is not null)
         {
-            lines.Add(HarnessMarkers.Fact($"ripgrep not used: {fallback}"));
+            afterShaping.Add(HarnessMarkers.Fact($"ripgrep not used: {fallback}"));
         }
 
-        return BoundedOutput.Join(lines, "Narrow with `path`, `glob` or a more specific `pattern`.", shaping.TotalChars, lines.Count - hits);
+        var tailBytes = 0;
+        foreach (var line in afterShaping)
+        {
+            tailBytes += LineCost(line);
+        }
+
+        var tailLines = afterShaping.Count;
+        if (result.Lines.Count != 0)
+        {
+            if (shaping.FilesOnly)
+            {
+                AppendFilesOnly(lines, result, absoluteRoot, shaping, shapingNotes, tailBytes, tailLines);
+            }
+            else
+            {
+                AppendHits(lines, result, absoluteRoot, shaping, shapingNotes, tailBytes, tailLines);
+            }
+        }
+
+        var hits = lines.Count;
+        foreach (var note in shapingNotes)
+        {
+            lines.Add(HarnessMarkers.Fact(note));
+        }
+
+        lines.AddRange(afterShaping);
+        return BoundedOutput.Join(
+            lines,
+            "Narrow with `path`, `glob` or a more specific `pattern`.",
+            shaping.TotalBytes,
+            lines.Count - hits,
+            shaping.MaxLines);
     }
 
     /// <summary>
@@ -277,7 +305,9 @@ public sealed class GrepTool : ToolBase
         GrepResult result,
         string? absoluteRoot,
         Shaping shaping,
-        List<string> notes)
+        List<string> notes,
+        int tailBytes,
+        int tailLines)
     {
         var groups = new List<(string Path, List<GrepLine> Lines)>();
         foreach (var line in Ordered(result.Lines))
@@ -297,28 +327,68 @@ public sealed class GrepTool : ToolBase
             rendered.Add(Render(group.Path, group.Lines, absoluteRoot, ref cutPointer));
         }
 
-        var overBudget = new int[groups.Count];
-        FitBudget(rendered, shaping.TotalChars, overBudget);
-
-        foreach (var file in rendered)
-        {
-            lines.AddRange(file);
-        }
-
         if (cutPointer is not null)
         {
             // The count alone would leave the model with a prefix and no address to the rest of the line: the one thing a
             // minified file needs is where to continue, and `read` already takes that column.
             notes.Add(cutPointer);
+            tailBytes += LineCost(HarnessMarkers.Fact(cutPointer));
+            tailLines++;
         }
 
-        var trimmed = overBudget.Sum();
-        if (trimmed > 0)
+        var hitBytes = 0;
+        var hitLines = 0;
+        foreach (var file in rendered)
         {
-            notes.Add(
-                $"totalChars={shaping.TotalChars} · {trimmed} more line(s) left out · raise totalChars or narrow with glob");
+            foreach (var line in file)
+            {
+                hitBytes += LineCost(line);
+                hitLines++;
+            }
         }
+
+        var maxLines = shaping.MaxLines;
+        if (hitBytes <= shaping.TotalBytes - tailBytes && hitLines <= maxLines - tailLines)
+        {
+            foreach (var file in rendered)
+            {
+                lines.AddRange(file);
+            }
+
+            return;
+        }
+
+        var lineBudget = Math.Max(0, maxLines - tailLines - 1);
+        var noteReserve = Math.Max(
+            LineCost(HarnessMarkers.Fact(TrimNote(false, hitLines, shaping.TotalBytes, maxLines))),
+            LineCost(HarnessMarkers.Fact(TrimNote(true, hitLines, shaping.TotalBytes, maxLines))));
+        var overBudget = new int[groups.Count];
+        FitBudget(rendered, shaping.TotalBytes - tailBytes - noteReserve, lineBudget, overBudget);
+        var trimmed = overBudget.Sum();
+        var keptLines = hitLines - trimmed;
+        foreach (var file in rendered)
+        {
+            lines.AddRange(file);
+        }
+
+        notes.Add(TrimNote(keptLines >= lineBudget, trimmed, shaping.TotalBytes, maxLines));
     }
+
+    private static int LineCost(string line) => OutputText.ByteCount(line) + 1;
+
+    private static string TrimNote(bool lineLimited, int trimmed, int budgetBytes, int maxLines) =>
+        lineLimited
+            ? string.Concat(
+                maxLines.ToString(CultureInfo.InvariantCulture),
+                " lines reached · ",
+                trimmed.ToString(CultureInfo.InvariantCulture),
+                " more line(s) left out · narrow with glob")
+            : string.Concat(
+                "totalBytes=",
+                budgetBytes.ToString(CultureInfo.InvariantCulture),
+                " · ",
+                trimmed.ToString(CultureInfo.InvariantCulture),
+                " more line(s) left out · raise totalBytes or narrow with glob");
 
 
     /// <summary>One file's lines as the model reads them: <c>path:line:text</c>, <c>path-line-text</c> for context.</summary>
@@ -356,23 +426,25 @@ public sealed class GrepTool : ToolBase
     }
 
     /// <summary>
-    /// Trims the answer to <paramref name="budget"/> characters by taking lines from the files that have the most of them,
-    /// so a dense file cannot eat the budget on its own and the files that disappear first are the ones with the most lines
-    /// rather than the ones that came last. Ties take the later file: path order is what the answer reads in, and the files
-    /// the caller named first keep the benefit of the doubt.
+    /// Trims the answer to <paramref name="budgetBytes"/> UTF-8 bytes and <paramref name="maxLines"/> lines by taking lines
+    /// from the files that have the most of them, so a dense file cannot eat the budget on its own and the files that
+    /// disappear first are the ones with the most lines rather than the ones that came last. Ties take the later file: path
+    /// order is what the answer reads in, and the files the caller named first keep the benefit of the doubt.
     /// </summary>
-    private static void FitBudget(List<List<string>> rendered, int budget, int[] dropped)
+    private static void FitBudget(List<List<string>> rendered, int budgetBytes, int maxLines, int[] dropped)
     {
-        var total = 0;
+        long totalBytes = 0;
+        var totalLines = 0;
         foreach (var file in rendered)
         {
             foreach (var line in file)
             {
-                total += line.Length + 1;
+                totalBytes += LineCost(line);
+                totalLines++;
             }
         }
 
-        if (total <= budget)
+        if (totalBytes <= budgetBytes && totalLines <= maxLines)
         {
             return;
         }
@@ -386,7 +458,7 @@ public sealed class GrepTool : ToolBase
             }
         }
 
-        while (total > budget && queue.TryDequeue(out var target, out _))
+        while ((totalBytes > budgetBytes || totalLines > maxLines) && queue.TryDequeue(out var target, out _))
         {
             var file = rendered[target];
             if (file.Count == 0)
@@ -394,7 +466,8 @@ public sealed class GrepTool : ToolBase
                 continue;
             }
 
-            total -= file[^1].Length + 1;
+            totalBytes -= LineCost(file[^1]);
+            totalLines--;
             file.RemoveAt(file.Count - 1);
             dropped[target]++;
             if (file.Count > 0)
@@ -406,15 +479,17 @@ public sealed class GrepTool : ToolBase
 
     /// <summary>
     /// The file list alone: what a caller wants when the next step is "read these", and the answer that costs a few hundred
-    /// characters instead of the matching lines' text. It honours <c>totalChars</c> as well, so the list can never grow
-    /// past the budget either.
+    /// bytes instead of the matching lines' text. It honours <c>totalBytes</c> and the line ceiling as well, so the list can
+    /// never grow past the budget either.
     /// </summary>
     private static void AppendFilesOnly(
         List<string> lines,
         GrepResult result,
         string? absoluteRoot,
         Shaping shaping,
-        List<string> notes)
+        List<string> notes,
+        int tailBytes,
+        int tailLines)
     {
         var order = new List<string>();
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -436,30 +511,65 @@ public sealed class GrepTool : ToolBase
             }
         }
 
-        var used = 0;
-        var listed = 0;
-        while (listed < order.Count)
+        var entries = new List<string>(order.Count);
+        var totalBytes = 0;
+        foreach (var path in order)
         {
-            var path = order[listed];
             var shown = absoluteRoot is null ? path : Shown(absoluteRoot, path);
             var count = counts[path];
             var entry = $"{shown}: {count} matching line{(count == 1 ? string.Empty : "s")}";
-            if (used + entry.Length + 1 > shaping.TotalChars)
+            entries.Add(entry);
+            totalBytes += LineCost(entry);
+        }
+
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var maxLines = shaping.MaxLines;
+        if (totalBytes <= shaping.TotalBytes - tailBytes && entries.Count <= maxLines - tailLines)
+        {
+            lines.AddRange(entries);
+            return;
+        }
+
+        var lineBudget = Math.Max(0, maxLines - tailLines - 1);
+        var noteReserve = Math.Max(
+            LineCost(HarnessMarkers.Fact(FileTrimNote(false, entries.Count, shaping.TotalBytes, maxLines))),
+            LineCost(HarnessMarkers.Fact(FileTrimNote(true, entries.Count, shaping.TotalBytes, maxLines))));
+        var byteLimit = shaping.TotalBytes - tailBytes - noteReserve;
+        var used = 0;
+        var listed = 0;
+        while (listed < entries.Count && listed < lineBudget)
+        {
+            var cost = LineCost(entries[listed]);
+            if (used + cost > byteLimit)
             {
                 break;
             }
 
-            lines.Add(entry);
-            used += entry.Length + 1;
+            lines.Add(entries[listed]);
+            used += cost;
             listed++;
         }
 
-        if (listed < order.Count)
-        {
-            notes.Add(
-                $"totalChars={shaping.TotalChars} · {order.Count - listed} more file(s) not listed · raise totalChars or narrow with glob");
-        }
+        notes.Add(FileTrimNote(listed >= lineBudget, entries.Count - listed, shaping.TotalBytes, maxLines));
     }
+
+    private static string FileTrimNote(bool lineLimited, int notListed, int budgetBytes, int maxLines) =>
+        lineLimited
+            ? string.Concat(
+                maxLines.ToString(CultureInfo.InvariantCulture),
+                " lines reached · ",
+                notListed.ToString(CultureInfo.InvariantCulture),
+                " more file(s) not listed · narrow with glob")
+            : string.Concat(
+                "totalBytes=",
+                budgetBytes.ToString(CultureInfo.InvariantCulture),
+                " · ",
+                notListed.ToString(CultureInfo.InvariantCulture),
+                " more file(s) not listed · raise totalBytes or narrow with glob");
 
     /// <summary>An outside search's own directory put back in front of the relative path the engine reported.</summary>
     private static string Shown(string root, string relative) =>

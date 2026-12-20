@@ -215,14 +215,6 @@
           "Sugiyama": "0.20.2"
         }
       },
-      "MessagePack": {
-        "type": "Transitive",
-        "resolved": "4.1.1",
-        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
-        "dependencies": {
-          "SerializerFoundation": "1.4.2"
-        }
-      },
       "MicroCom.Runtime": {
         "type": "Transitive",
         "resolved": "0.11.7",
@@ -249,26 +241,6 @@
         "contentHash": "3Yh1eSLhMvki0prAEsJPJpp4dl+k3XrGpWwF9mc5aZXJmoHgnM72WoW8rRr+GpYe+L7+tw6mnI36PCR8Q8Fj+w==",
         "dependencies": {
           "Microsoft.CodeAnalysis.Analyzers": "5.9.0"
-        }
-      },
-      "Microsoft.CodeAnalysis.CSharp.Scripting": {
-        "type": "Transitive",
-        "resolved": "5.13.0",
-        "contentHash": "0VRTVVZ7MFsyQq3XoKrKyjSuISapf08m05W9H/701VSVuUiqWLDU2V2Q1aK4VUBRkdkURVd8SMJjr/8+po+dfA==",
-        "dependencies": {
-          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
-          "Microsoft.CodeAnalysis.CSharp": "[5.13.0]",
-          "Microsoft.CodeAnalysis.Common": "[5.13.0]",
-          "Microsoft.CodeAnalysis.Scripting.Common": "[5.13.0]"
-        }
-      },
-      "Microsoft.CodeAnalysis.Scripting.Common": {
-        "type": "Transitive",
-        "resolved": "5.13.0",
-        "contentHash": "GXVsgf2h6MKU4oskAycNsBKGOYX+yNG6cPeyVLw763ni6/QBMg/Fzb9zFQIaM24mtchmeMWpjw2xDsE1SHM5og==",
-        "dependencies": {
-          "Microsoft.CodeAnalysis.Analyzers": "5.9.0",
-          "Microsoft.CodeAnalysis.Common": "[5.13.0]"
         }
       },
       "Microsoft.Data.Sqlite": {
@@ -346,11 +318,6 @@
         "type": "Transitive",
         "resolved": "1.0.10",
         "contentHash": "eujNEpEhCl4UiqHTG0CeG/sWS8v/iYXGqUpaVkgBmYRZp3Utmz/aw38fuFL2rcnhj1FNfHwHaxGDeLY34a3nEA=="
-      },
-      "SerializerFoundation": {
-        "type": "Transitive",
-        "resolved": "1.4.2",
-        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
       },
       "ShimSkiaSharp": {
         "type": "Transitive",
@@ -625,8 +592,13 @@
           "Forge.Approval": "[0.0.3, )",
           "Forge.Core": "[0.0.3, )",
           "Forge.Editor": "[0.0.3, )",
-          "Forge.HostClient": "[0.0.3, )",
           "Forge.Mcp": "[0.0.3, )",
+          "Forge.PluginRuntime": "[0.0.3, )",
+          "Forge.RunCodeHost": "[0.0.3, )",
+          "Forge.TerminalHost": "[0.0.3, )",
+          "Forge.Verification": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )",
+          "Forge.WorkerHost": "[0.0.3, )",
           "Forge.Workspace": "[0.0.3, )",
           "Mermaider": "[0.20.2, )",
           "Microsoft.Extensions.Logging": "[11.*, )",
@@ -642,6 +614,17 @@
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       },
+      "forge.clrworker": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Plugin.Sdk": "[3.0.0, )",
+          "Forge.Script.Contracts": "[0.0.3, )",
+          "Forge.ScriptRuntime": "[0.0.3, )",
+          "Forge.Scripting": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )"
+        }
+      },
       "forge.core": {
         "type": "Project",
         "dependencies": {
@@ -655,34 +638,11 @@
           "Forge.IO": "[0.0.3, )"
         }
       },
-      "forge.hostclient": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Ipc": "[0.0.3, )",
-          "Forge.Ipc.Protocol": "[0.0.3, )",
-          "Forge.Plugin.Sdk": "[3.0.0, )"
-        }
-      },
       "forge.io": {
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "System.IO.Hashing": "[11.0.1, )"
-        }
-      },
-      "forge.ipc": {
-        "type": "Project",
-        "dependencies": {
-          "MessagePack": "[4.1.1, )"
-        }
-      },
-      "forge.ipc.protocol": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Ipc": "[0.0.3, )",
-          "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.1.1, )"
         }
       },
       "forge.localization.generator": {
@@ -697,16 +657,37 @@
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "MessagePack": "[4.1.1, )"
+          "Forge.Script.Contracts": "[0.0.3, )"
         }
+      },
+      "forge.pluginruntime": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Approval": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )",
+          "Forge.WorkerHost": "[0.0.3, )"
+        }
+      },
+      "forge.runcodehost": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Script.Contracts": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )",
+          "Forge.WorkerHost": "[0.0.3, )"
+        }
+      },
+      "forge.script.contracts": {
+        "type": "Project"
       },
       "forge.scripting": {
         "type": "Project",
         "dependencies": {
           "Forge.Plugin.Sdk": "[3.0.0, )",
+          "Forge.Script.Contracts": "[0.0.3, )",
           "Forge.ScriptRuntime": "[0.0.3, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.13.0, )",
-          "Microsoft.CodeAnalysis.CSharp.Scripting": "[5.13.0, )"
+          "Microsoft.CodeAnalysis.CSharp": "[5.13.0, )"
         }
       },
       "forge.scriptruntime": {
@@ -714,7 +695,31 @@
         "dependencies": {
           "Forge.Abstractions": "[0.0.3, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "MessagePack": "[4.1.1, )"
+          "Forge.Script.Contracts": "[0.0.3, )"
+        }
+      },
+      "forge.terminalhost": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )"
+        }
+      },
+      "forge.verification": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.IO": "[0.0.3, )",
+          "Forge.Workspace": "[0.0.3, )"
+        }
+      },
+      "forge.worker.contracts": {
+        "type": "Project"
+      },
+      "forge.workerhost": {
+        "type": "Project",
+        "dependencies": {
+          "Forge.Abstractions": "[0.0.3, )",
+          "Forge.Worker.Contracts": "[0.0.3, )"
         }
       },
       "forge.workspace": {

@@ -57,18 +57,18 @@
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label"
                      VerticalAlignment="Center"
-                     Text="{Binding [codeMode.settings.innerResultChars], Source={x:Static loc:Loc.Instance}}" />
+                     Text="{Binding [codeMode.settings.innerResultBytes], Source={x:Static loc:Loc.Instance}}" />
           <!-- The floor is the session's inline output limit, so a value that would not run cannot be typed in. -->
           <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinCodeScriptInnerResultChars}"
-                         Maximum="{Binding MaxCodeScriptInnerResultChars}"
-                         Value="{Binding CodeScriptInnerResultChars, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-code-inner-result-chars"
-                         AutomationProperties.Name="{Binding [codeMode.settings.innerResultChars], Source={x:Static loc:Loc.Instance}}" />
+                         Minimum="{Binding MinCodeScriptInnerResultBytes}"
+                         Maximum="{Binding MaxCodeScriptInnerResultBytes}"
+                         Value="{Binding CodeScriptInnerResultBytes, Mode=TwoWay}"
+                         AutomationProperties.AutomationId="settings-code-inner-result-bytes"
+                         AutomationProperties.Name="{Binding [codeMode.settings.innerResultBytes], Source={x:Static loc:Loc.Instance}}" />
         </Grid>
         <TextBlock Classes="caption"
                    TextWrapping="Wrap"
-                   Text="{Binding [codeMode.settings.innerResultCharsHint], Source={x:Static loc:Loc.Instance}}" />
+                   Text="{Binding [codeMode.settings.innerResultBytesHint], Source={x:Static loc:Loc.Instance}}" />
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label"
                      VerticalAlignment="Center"
@@ -85,7 +85,7 @@
       </StackPanel>
       <Separator Margin="0,4,0,0" />
       <!-- Context footprint: what one tool result may put into the conversation. Read per call (bash, grep) or when a
-           session host is built (artifact spill and preview). -->
+           session host is built (inline output limit). -->
       <StackPanel Spacing="6">
         <TextBlock Classes="h2" Text="{Binding LimitsTitle}" />
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
@@ -100,25 +100,14 @@
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding SpillLabel}" />
           <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinSpillChars}"
-                         Maximum="{Binding MaxSpillChars}"
-                         Increment="4000"
-                         Value="{Binding SpillChars, Mode=TwoWay}"
+                         Minimum="{Binding MinSpillBytes}"
+                         Maximum="{Binding MaxSpillBytes}"
+                         Increment="1024"
+                         Value="{Binding SpillBytes, Mode=TwoWay}"
                          AutomationProperties.AutomationId="settings-artifact-spill"
                          AutomationProperties.Name="{Binding SpillLabel}" />
         </Grid>
         <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SpillHint}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding PreviewLabel}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinPreviewChars}"
-                         Maximum="{Binding MaxPreviewChars}"
-                         Increment="500"
-                         Value="{Binding PreviewChars, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-artifact-preview"
-                         AutomationProperties.Name="{Binding PreviewLabel}" />
-        </Grid>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PreviewHint}" />
         <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
           <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding InspectorTailLinesLabel}" />
           <NumericUpDown Grid.Column="1"

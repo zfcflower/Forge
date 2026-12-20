@@ -80,45 +80,6 @@ public sealed class ScriptPlacementTests
     }
 
     [Fact]
-    public async Task A_mid_run_full_code_mode_toggle_invalidates_the_cached_selection()
-    {
-        AgentHost? host = null;
-        var read = new StubTool("read");
-        var shell = new StubTool("shell");
-        var provider = new CapturingProvider(index =>
-        {
-            if (index == 1)
-            {
-                host!.SetFullCodeMode(true);
-                return new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "run_code", """{"code":"1"}""")]);
-            }
-
-            return new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]);
-        });
-        host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => provider,
-            Tools = [],
-            Layers = new PromptLayers("sys", null, null),
-        });
-        using var hostDisposable = host;
-        host.ReplaceExternalTools(Tools(new StubTool("run_code"), read, shell, new StubTool("find")));
-        var root = host.CreateRoot("session-full-codemode", Directory.GetCurrentDirectory());
-
-        await foreach (var _ in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
-        {
-        }
-
-        Assert.Contains(provider.Requests[0].Tools, static tool => tool.Name == "read");
-        Assert.Contains(provider.Requests[0].Tools, static tool => tool.Name == "find");
-        var after = provider.Requests[1].Tools;
-        Assert.DoesNotContain(after, static tool => tool.Name is "read" or "shell" or "find");
-        var runCode = Assert.Single(after, static tool => tool.Name == "run_code");
-        Assert.Contains("- read", runCode.Description, StringComparison.Ordinal);
-        Assert.Contains("- shell", runCode.Description, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Only_an_agent_holding_run_code_reaches_its_script_only_tools_through_scripts()
     {
         var surface = new ToolSurface([]);

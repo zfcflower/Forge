@@ -10,10 +10,13 @@ public sealed record GitToolSettings
     public Func<TimeSpan> NetworkTimeout { get; init; } = static () => TimeSpan.FromMinutes(2);
 
     /// <summary>
-    /// The session's inline answer budget: how much text one tool answer carries (see <see cref="OutputBudget"/>). The git tools
-    /// have no budget of their own - a diff read shows what one answer holds, which is the same number for every tool.
+    /// The session's inline answer budget: how many UTF-8 bytes one tool answer carries (see <see cref="OutputBudget"/>). The
+    /// git tools have no budget of their own - a diff read shows what one answer holds, which is the same number for every tool.
     /// </summary>
-    public Func<int> InlineChars { get; init; } = static () => OutputBudget.DefaultInlineChars;
+    public Func<int> InlineBytes { get; init; } = static () => OutputBudget.DefaultInlineBytes;
+
+    /// <summary>The session's answer line ceiling, read on every call like <see cref="InlineBytes"/>.</summary>
+    public Func<int> MaxLines { get; init; } = static () => OutputBudget.DefaultMaxLines;
 }
 
 /// <summary>
@@ -45,7 +48,7 @@ public sealed class GitTools
 
         Status = new GitStatusTool(git);
         Log = new GitLogTool(git);
-        Diff = new GitDiffTool(git, settings.InlineChars);
+        Diff = new GitDiffTool(git, settings.InlineBytes, settings.MaxLines);
         Fetch = new GitFetchTool(git, settings);
         Branch = new GitBranchTool(git);
         Sync = new GitSyncTool(git, settings);
@@ -71,8 +74,8 @@ public sealed class GitTools
     /// <c>{"base"?: string, "paths"?: string[], "statOnly"?: bool}</c> → <c>git diff &lt;base&gt;...HEAD</c> followed by the
     /// uncommitted working-tree diff (untracked files included). <c>base</c> defaults to the repository's default branch.
     /// The tool caps its own text (<see cref="GitDiffTool"/>): whole-file diffs are shown while they fit and the files left
-    /// out are named, so nothing is spilled to an artifact except a single file larger than the budget, which arrives as
-    /// a preview to be read with <c>read_artifact</c>; the model knows what it has not seen.
+    /// out are named, so nothing is spilled except a single file larger than the budget, which arrives as a preview (the
+    /// loop saves the full text to a file when the answer still exceeds the session budget); the model knows what it has not seen.
     /// </summary>
     public ITool Diff { get; }
 

@@ -43,8 +43,8 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         // A committed fix is re-reviewed by the session's own host. The runtime that holds the reviewer lives in this window, so
         // the commit (which knows only a session id) asks here; a session whose tab is closed answers false and its commit stands.
         composition.StepReviewStarter = StartAutoRereviewAsync;
-        // A receipt's "open the full report" entry: the card is a leaf and knows nothing of preview tabs or artifact stores.
-        ArtifactOpener.Handler = OpenArtifact;
+        // A spilled tool result's "open the full output" entry: the row names the retained file and the shell opens it.
+        SavedOutputOpener.Handler = path => OpenFile(path, newTab: false);
     }
 
     // ---------------------------------------------------------------- ISessionMessageEndpoint
@@ -266,54 +266,6 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
         await keepInStore().ConfigureAwait(false);
         return false;
     }
-
-    /// <summary>
-    /// The receipt card's "open the full report": the part of a report past the receipt's caps lives in an artifact whose id
-    /// the receipt carries. The preview tab opens files, so the stored bytes are written to the temp folder first and opened
-    /// from there - the route the transcript's pictures take. A pointer whose artifact is gone (a purged session) says so
-    /// instead of doing nothing visible.
-    /// </summary>
-    private void OpenArtifact(string artifactId, string fileName) => _ = OpenArtifactAsync(artifactId, fileName);
-
-    private async Task OpenArtifactAsync(string artifactId, string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(artifactId) || composition.Artifacts is not { } artifacts)
-        {
-            return;
-        }
-
-        try
-        {
-            if (await artifacts.GetInfoAsync(artifactId, CancellationToken.None).ConfigureAwait(true) is not { } info)
-            {
-                NoteMissingReport(artifactId);
-                return;
-            }
-
-            var content = await artifacts.ReadAsync(artifactId, 0, null, CancellationToken.None).ConfigureAwait(true);
-            var path = await Task.Run(() => ReceiptReport.Materialize(info, content, fileName), CancellationToken.None).ConfigureAwait(true);
-            if (path is null)
-            {
-                NoteMissingReport(artifactId);
-                return;
-            }
-
-            OpenFile(path, newTab: false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Session.ZLogWarning($"artifact '{artifactId}' of a receipt not opened: {exception.GetType().Name}: {exception.Message}");
-            NoteMissingReport(artifactId);
-        }
-    }
-
-    /// <summary>One toast for a pointer that leads nowhere; the artifact id is the body, since that is what the receipt names.</summary>
-    private void NoteMissingReport(string artifactId) =>
-        composition.Notifications.Notify(
-            NotificationLevel.Warning,
-            NotificationsStrings.NotificationsTitleArtifactMissingText(),
-            LocText.Literal(artifactId),
-            "receipt-report:" + artifactId);
 
     /// <summary>
     /// A receipt that sat in its tab's queue and never ran because the tab is closing: the row a later reopen replays. The seam
