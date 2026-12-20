@@ -153,8 +153,9 @@ public partial class ChatMarkdownView : UserControl
             // Promote any matching live prefix controls already rendered in place before truncating & adding the rest.
             while (committed < stable.Count
                    && committed < Body.Count
-                   && StreamingMarkdown.SameBlock(Body[committed].Block, stable[committed]))
+                   && Promotable(Body[committed], stable[committed]))
             {
+                Body[committed].Block = stable[committed];
                 committed++;
             }
 
@@ -209,6 +210,15 @@ public partial class ChatMarkdownView : UserControl
 
         Truncate(committed + live.Count);
     }
+
+    /// <summary>
+    /// Whether the control rendered for a live block can stand for the committed block that replaces it: the same block,
+    /// and every line of it had ended when that control was rendered. A block still fed by the unfinished line shows only
+    /// the text up to where that line stood, so a flush carrying the rest of the line together with the blank line that
+    /// commits the paragraph would otherwise promote that shorter prefix and keep it rendered for the rest of the reply.
+    /// </summary>
+    private static bool Promotable(MarkdownBlockEntry entry, MdBlock committed) =>
+        entry.Block.EndLine <= entry.CompleteLines && StreamingMarkdown.SameBlock(entry.Block, committed);
 
     /// <summary>
     /// Whether a rendered block can serve the next parse of the same block. Everything but the tail must be the identical
