@@ -22,6 +22,7 @@ internal sealed class TraceBridge : TraceListener
     private const int MaxCachedLoggers = 256;
 
     private static readonly ConcurrentDictionary<string, ILogger> Loggers = new(StringComparer.Ordinal);
+    private static int cachedLoggerCount;
 
     private readonly Lock gate = new();
     private readonly StringBuilder pending = new();
@@ -184,14 +185,42 @@ internal sealed class TraceBridge : TraceListener
         }
 
         var (category, text) = Parse(line);
-        var logger = Loggers.TryGetValue(category, out var cached)
-            ? cached
-            : Loggers.Count < MaxCachedLoggers
-                ? Loggers.GetOrAdd(category, static name => ForgeLog.Create(name))
-                : ForgeLog.Create(category);
-        if (logger.IsEnabled(level))
+        var logger = GetOrCreateLogger(category);
+        try
         {
-            logger.Log(level, default, text, null, static (state, _) => state);
+            if (logger.IsEnabled(level))
+            {
+                logger.Log(level, default, text, null, static (state, _) => state);
+            }
         }
+        catch (ObjectDisposedException)
+        {
+            // Factory disposed concurrently during shutdown: drop the line.
+        }
+    }
+
+    private static ILogger GetOrCreateLogger(string category)
+    {
+        if (Loggers.TryGetValue(category, out var cached))
+        {
+            return cached;
+        }
+
+        if (Volatile.Read(ref cachedLoggerCount) < MaxCachedLoggers)
+        {
+            var created = ForgeLog.Create(category);
+            if (Loggers.TryAdd(category, created))
+            {
+                Interlocked.Increment(ref cachedLoggerCount);
+                return created;
+            }
+
+            if (Loggers.TryGetValue(category, out cached))
+            {
+                return cached;
+            }
+        }
+
+        return ForgeLog.Create(category);
     }
 }

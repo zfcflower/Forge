@@ -341,7 +341,14 @@ public static class ForgeLogStart
             ArgumentNullException.ThrowIfNull(categoryName);
             if (Volatile.Read(ref phase) == PhaseReady)
             {
-                return Volatile.Read(ref inner)!.CreateLogger(categoryName);
+                try
+                {
+                    return Volatile.Read(ref inner)!.CreateLogger(categoryName);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return NullLogger.Instance;
+                }
             }
 
             lock (gate)

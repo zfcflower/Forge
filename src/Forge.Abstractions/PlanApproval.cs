@@ -93,6 +93,7 @@ public static class PlanApproval
                     if (rented is not null)
                     {
                         ArrayPool<byte>.Shared.Return(rented);
+                        rented = null;
                     }
 
                     rented = ArrayPool<byte>.Shared.Rent(byteCount);

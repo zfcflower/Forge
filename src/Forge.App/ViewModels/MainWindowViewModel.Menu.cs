@@ -192,7 +192,7 @@ internal sealed partial class MainWindowViewModel
     private async Task<string?> RenameHeldAsync(WorkspaceTarget target, string oldName, string newName)
     {
         var git = composition.Git;
-        var catalog = composition.Catalog;
+        var lifecycle = composition.SessionLifecycle;
         var directory = target.Directory;
         try
         {
@@ -218,7 +218,7 @@ internal sealed partial class MainWindowViewModel
         try
         {
             // No row changed is not a failure: the workspace's sessions may record no branch (linked on a detached HEAD).
-            await Task.Run(() => ((ISessionLifecycleStore)catalog).RenameBranchAsync(target.Project.Id, directory, oldName, newName, CancellationToken.None))
+            await Task.Run(() => lifecycle.RenameBranchAsync(target.Project.Id, directory, oldName, newName, CancellationToken.None))
                 .ConfigureAwait(true);
             return null;
         }

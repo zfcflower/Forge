@@ -603,13 +603,18 @@ internal sealed class RemovalFlow(
         SessionInfo session,
         CancellationToken ct)
     {
+        if (catalog is not ISessionLifecycleStore lifecycle)
+        {
+            return ([], null, RemovalStrings.LifecyclePurgeFailed(session.Title, "Session lifecycle operations are not supported by this store."));
+        }
+
         IReadOnlyDictionary<string, PurgeCleanupRecord> plans;
         IReadOnlyList<string> purged;
         try
         {
             var all = await AllSessionsAsync(session.ProjectId, ct).ConfigureAwait(false);
             plans = await PlanPurgeCleanupAsync(session, all, ct).ConfigureAwait(false);
-            purged = await ((ISessionLifecycleStore)catalog).PurgeAsync(session.Id, ct).ConfigureAwait(false);
+            purged = await lifecycle.PurgeAsync(session.Id, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

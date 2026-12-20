@@ -21,6 +21,7 @@ public static class ForgeLog
 
     private static readonly Lock Gate = new();
     private static readonly ConcurrentDictionary<string, ILogger> AreaLoggers = new(StringComparer.Ordinal);
+    private static int cachedAreaLoggerCount;
     private static ILoggerFactory current = NullLoggerFactory.Instance;
 
     /// <summary>The category of the logger <see cref="Scope"/> pushes through; no line is ever written under it.</summary>
@@ -126,11 +127,7 @@ public static class ForgeLog
         var category = string.IsNullOrWhiteSpace(area) ? InvalidArea : area;
         try
         {
-            var logger = AreaLoggers.TryGetValue(category, out var cached)
-                ? cached
-                : AreaLoggers.Count < MaxCachedAreaLoggers
-                    ? AreaLoggers.GetOrAdd(category, static name => new ForwardingLogger(name))
-                    : Current.CreateLogger(category);
+            var logger = GetOrCreateAreaLogger(category);
             if (!logger.IsEnabled(level))
             {
                 return;
@@ -143,6 +140,31 @@ public static class ForgeLog
             // A disposed factory, a broken sink, a formatter that threw: none of it may turn into an exception on a
             // caller that was already reporting a failure.
         }
+    }
+
+    private static ILogger GetOrCreateAreaLogger(string category)
+    {
+        if (AreaLoggers.TryGetValue(category, out var cached))
+        {
+            return cached;
+        }
+
+        if (Volatile.Read(ref cachedAreaLoggerCount) < MaxCachedAreaLoggers)
+        {
+            var created = new ForwardingLogger(category);
+            if (AreaLoggers.TryAdd(category, created))
+            {
+                Interlocked.Increment(ref cachedAreaLoggerCount);
+                return created;
+            }
+
+            if (AreaLoggers.TryGetValue(category, out cached))
+            {
+                return cached;
+            }
+        }
+
+        return Current.CreateLogger(category);
     }
 
     private sealed class Restore(ILoggerFactory installed, ILoggerFactory previous) : IDisposable
@@ -202,14 +224,34 @@ public static class ForgeLog
             }
 
             var created = new Binding(factory, logger);
-            Volatile.Write(ref binding, created);
+            Interlocked.CompareExchange(ref binding, created, cached);
             return created.Logger;
         }
 
         public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => Inner().BeginScope(state);
+            where TState : notnull
+        {
+            try
+            {
+                return Inner().BeginScope(state);
+            }
+            catch (ObjectDisposedException)
+            {
+                return null;
+            }
+        }
 
-        public bool IsEnabled(LogLevel logLevel) => Inner().IsEnabled(logLevel);
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            try
+            {
+                return Inner().IsEnabled(logLevel);
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+        }
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {

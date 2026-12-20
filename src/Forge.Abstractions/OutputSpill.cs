@@ -81,7 +81,7 @@ public static class OutputSpill
             return text;
         }
 
-        if (totalBytes > Math.Max(maxBytes * 2, WindowedPreviewMinBytes))
+        if ((long)totalBytes > Math.Max((long)maxBytes * 2, WindowedPreviewMinBytes))
         {
             return BuildWindowedPreview(text, totalBytes, maxBytes, maxLines, countLines ? OutputText.LineCount(text) : -1, saved);
         }
@@ -133,9 +133,11 @@ public static class OutputSpill
                 }
             }
 
-            var start = StartEnd(headWindow, headSize, (maxLines + 1) / 2, whole: false);
+            var headLines = maxLines <= 0 ? int.MaxValue : (maxLines + 1) / 2;
+            var tailLines = maxLines <= 0 ? int.MaxValue : maxLines / 2;
+            var start = StartEnd(headWindow, headSize, headLines, whole: false);
             var localTailStart = Math.Max(0, tailWindow.Length - tailBudget);
-            var localFrom = EndStart(tailWindow, localTailStart, maxLines / 2);
+            var localFrom = EndStart(tailWindow, localTailStart, tailLines);
             var endCutsLine = localFrom < tailWindow.Length && localFrom > 0 && tailWindow[localFrom - 1] != (byte)'\n';
             var keptTailBytes = tailWindow.Length - localFrom;
             var cut = Math.Max(0, totalBytes - start - keptTailBytes);
@@ -168,7 +170,15 @@ public static class OutputSpill
         catch (Exception exception) when (exception is not OutOfMemoryException
             && !(exception is OperationCanceledException && ct.IsCancellationRequested))
         {
-            onSaveFailure?.Invoke(exception);
+            try
+            {
+                onSaveFailure?.Invoke(exception);
+            }
+            catch (Exception)
+            {
+                // A failing diagnostic callback must not turn a handled save failure into an unhandled exception.
+            }
+
             return SaveFailedMarker + Describe(exception);
         }
     }
@@ -246,8 +256,10 @@ public static class OutputSpill
         }
 
         var tailStart = Math.Max(0, size - tailBudget);
-        var start = StartEnd(bytes, headSize, (maxLines + 1) / 2, whole: headSize == size);
-        var from = EndStart(bytes, tailStart, maxLines / 2);
+        var headLines = maxLines <= 0 ? int.MaxValue : (maxLines + 1) / 2;
+        var tailLines = maxLines <= 0 ? int.MaxValue : maxLines / 2;
+        var start = StartEnd(bytes, headSize, headLines, whole: headSize == size);
+        var from = EndStart(bytes, tailStart, tailLines);
         var endCutsLine = from < size && from > 0 && bytes[from - 1] != (byte)'\n';
         var cut = Math.Max(0, from - start);
         return new Ends(start, from, endCutsLine, cut);
@@ -306,7 +318,7 @@ public static class OutputSpill
     private static int EndStart(ReadOnlySpan<byte> bytes, int from, int count)
     {
         var minFrom = Math.Min(Math.Max(0, from), bytes.Length);
-        if (count == 0 || minFrom >= bytes.Length)
+        if (count <= 0 || minFrom >= bytes.Length)
         {
             return bytes.Length;
         }

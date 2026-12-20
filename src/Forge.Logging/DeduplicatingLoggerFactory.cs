@@ -18,8 +18,9 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
     private readonly Lock gate = new();
     private readonly Dictionary<Key, Counted> seen = new(OrdinalKeyComparer.Instance);
     private readonly Dictionary<string, (ILogger Inner, Folding Wrapper)> loggers = new(StringComparer.Ordinal);
-    private readonly long windowTicks = (long)(window.TotalSeconds * time.TimestampFrequency);
+    private readonly long windowTicks = ComputeWindowTicks(window, time.TimestampFrequency);
     private long nextSweep = time.GetTimestamp();
+    private int disposed;
 
     public ILogger CreateLogger(string categoryName)
     {
@@ -41,6 +42,11 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+        {
+            return;
+        }
+
         Flush();
         inner.Dispose();
     }
@@ -51,10 +57,28 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
     /// </summary>
     internal bool Admit(string category, LogLevel level, string text, out int folded)
     {
+        if (Volatile.Read(ref disposed) != 0)
+        {
+            folded = 0;
+            return false;
+        }
+
+        if (windowTicks <= 0)
+        {
+            folded = 0;
+            return true;
+        }
+
         var key = new Key(category, level, text);
-        var now = time.GetTimestamp();
         lock (gate)
         {
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                folded = 0;
+                return false;
+            }
+
+            var now = time.GetTimestamp();
             if (now >= nextSweep)
             {
                 Sweep(now);
@@ -146,6 +170,17 @@ internal sealed class DeduplicatingLoggerFactory(ILoggerFactory inner, TimeSpan 
             // themselves were written; only their fold counts are forgotten.
             seen.Clear();
         }
+    }
+
+    private static long ComputeWindowTicks(TimeSpan window, long frequency)
+    {
+        if (window <= TimeSpan.Zero || frequency <= 0)
+        {
+            return 0;
+        }
+
+        var ticks = window.TotalSeconds * frequency;
+        return ticks >= long.MaxValue ? long.MaxValue : (long)ticks;
     }
 
     private readonly record struct Key(string Category, LogLevel Level, string Text);

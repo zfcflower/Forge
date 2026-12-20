@@ -77,7 +77,7 @@ public static class OutputText
                 }
             }
 
-            if (byteCount + bytes > maxBytes)
+            if (bytes > maxBytes - byteCount)
             {
                 break;
             }
@@ -125,7 +125,7 @@ public static class OutputText
                 }
             }
 
-            if (byteCount + bytes > maxBytes)
+            if (bytes > maxBytes - byteCount)
             {
                 break;
             }
