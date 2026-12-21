@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using Forge.Logging;
 using Forge.Worker.Contracts;
@@ -21,13 +20,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
     private readonly TimeSpan idleTimeout;
     private readonly Lock sync = new();
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ToolDispatch> active = new(StringComparer.Ordinal);
+    private readonly HostToolRelay hostTools = new("plugin", "plugin call", "worker.plugin.tool_call");
     private readonly SemaphoreSlim compileGate = new(1, 1);
+    private readonly CompileWorkerSlot compileSlot;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Timer idleTimer;
-    private WorkerHandle? compileWorker;
-    private long compileLastUsed;
-    private bool compileBusy;
     private int disposed;
 
     public PluginWorkerSupervisor(
@@ -45,6 +42,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         this.maxLive = maxLive;
         this.maxConcurrentPerPlugin = maxConcurrentPerPlugin;
         this.idleTimeout = idleTimeout is { } timeout && timeout > TimeSpan.Zero ? timeout : TimeSpan.FromMinutes(5);
+        compileSlot = new CompileWorkerSlot(sync, this, () => Volatile.Read(ref disposed) != 0, executable, dataDirectory);
         idleTimer = new Timer(static state => ((PluginWorkerSupervisor)state!).OnIdleTick(), this, this.idleTimeout, this.idleTimeout);
     }
 
@@ -57,13 +55,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         {
             for (var attempt = 0; ; attempt++)
             {
-                var handle = await GetCompileWorkerAsync(ct).ConfigureAwait(false);
-                lock (sync)
-                {
-                    compileBusy = true;
-                    compileLastUsed = Stopwatch.GetTimestamp();
-                }
-
+                var handle = await compileSlot.AcquireAsync(ct).ConfigureAwait(false);
                 try
                 {
                     return await handle.Channel.RequestAsync<CompilePluginRequest, CompilePluginResponse>(
@@ -76,15 +68,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 catch (Exception ex) when (attempt == 0 &&
                     ex is WorkerProtocolException or IOException or ObjectDisposedException or WorkerHostException)
                 {
-                    await DropCompileWorkerAsync(handle).ConfigureAwait(false);
+                    await compileSlot.DropAsync(handle).ConfigureAwait(false);
                 }
                 finally
                 {
-                    lock (sync)
-                    {
-                        compileBusy = false;
-                        compileLastUsed = Stopwatch.GetTimestamp();
-                    }
+                    compileSlot.Release();
                 }
             }
         }
@@ -92,75 +80,6 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         {
             compileGate.Release();
         }
-    }
-
-    private async Task<WorkerHandle> GetCompileWorkerAsync(CancellationToken ct)
-    {
-        WorkerHandle? stale;
-        lock (sync)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-            if (compileWorker is { HasExited: false } live && !live.Channel.IsClosed)
-            {
-                return live;
-            }
-
-            stale = compileWorker;
-            compileWorker = null;
-        }
-
-        if (stale is not null)
-        {
-            await stale.DisposeAsync().ConfigureAwait(false);
-        }
-
-        var created = await WorkerHandle.StartAsync(
-            new WorkerHostOptions
-            {
-                PipeName = WorkerHostOptions.NewPipeName(),
-                Mode = WorkerProtocol.ModeCompile,
-                ExecutablePath = executable,
-                DataDirectory = dataDirectory,
-            },
-            static (type, _, _) => Task.FromException<WorkerPayload>(
-                new WorkerRpcException("unsupported_operation", $"The compile worker sent an unexpected request '{type}'.")),
-            ct).ConfigureAwait(false);
-        WorkerHandle? replaced = null;
-        lock (sync)
-        {
-            if (Volatile.Read(ref disposed) == 0)
-            {
-                replaced = compileWorker;
-                compileWorker = created;
-                compileLastUsed = Stopwatch.GetTimestamp();
-            }
-        }
-
-        if (Volatile.Read(ref disposed) != 0)
-        {
-            await created.DisposeAsync().ConfigureAwait(false);
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-        }
-
-        if (replaced is not null)
-        {
-            await replaced.DisposeAsync().ConfigureAwait(false);
-        }
-
-        return created;
-    }
-
-    private async Task DropCompileWorkerAsync(WorkerHandle handle)
-    {
-        lock (sync)
-        {
-            if (ReferenceEquals(compileWorker, handle))
-            {
-                compileWorker = null;
-            }
-        }
-
-        await handle.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>Loads an approved plugin into its own process; reuses an existing process for the same id and version.</summary>
@@ -215,8 +134,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
             throw new WorkerHostException("A plugin tool invocation requires the run id assigned by the control plane.");
         }
 
-        var dispatch = new ToolDispatch(context, hostToolCall);
-        if (!active.TryAdd(context.RunId, dispatch))
+        if (!hostTools.TryRegister(context, hostToolCall))
         {
             return new ExecutePluginToolResponse { Content = $"Run '{context.RunId}' already has a live plugin call.", IsError = true };
         }
@@ -228,11 +146,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         }
         catch
         {
-            active.TryRemove(context.RunId, out _);
+            hostTools.Unregister(context.RunId);
             throw;
         }
 
-        return await ExecuteToolCoreAsync(entry, pluginId, context.RunId, request, hostToolCall, ct).ConfigureAwait(false);
+        return await ExecuteToolCoreAsync(entry, pluginId, context.RunId, request, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -260,8 +178,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
             throw new WorkerHostException("A plugin tool invocation requires the run id assigned by the control plane.");
         }
 
-        var dispatch = new ToolDispatch(context, hostToolCall);
-        if (!active.TryAdd(context.RunId, dispatch))
+        if (!hostTools.TryRegister(context, hostToolCall))
         {
             return new ExecutePluginToolResponse { Content = $"Run '{context.RunId}' already has a live plugin call.", IsError = true };
         }
@@ -273,11 +190,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         }
         catch
         {
-            active.TryRemove(context.RunId, out _);
+            hostTools.Unregister(context.RunId);
             throw;
         }
 
-        return await ExecuteToolCoreAsync(entry, pluginId, context.RunId, request, hostToolCall, ct).ConfigureAwait(false);
+        return await ExecuteToolCoreAsync(entry, pluginId, context.RunId, request, ct).ConfigureAwait(false);
     }
 
     private async Task<ExecutePluginToolResponse> ExecuteToolCoreAsync(
@@ -285,7 +202,6 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         string pluginId,
         string runId,
         ExecutePluginToolRequest request,
-        Func<ToolCallRequest, WorkerCallContext, CancellationToken, Task<ToolCallResponse>> hostToolCall,
         CancellationToken ct)
     {
         var executionHeld = false;
@@ -334,7 +250,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 entry.Executions.Release();
             }
 
-            active.TryRemove(runId, out _);
+            hostTools.Unregister(runId);
             ReleaseEntry(entry);
         }
     }
@@ -356,8 +272,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
             throw new WorkerHostException("A plugin command invocation requires the run id assigned by the control plane.");
         }
 
-        var dispatch = new ToolDispatch(context, hostToolCall);
-        if (!active.TryAdd(context.RunId, dispatch))
+        if (!hostTools.TryRegister(context, hostToolCall))
         {
             return new ExecutePluginCommandResponse { Output = $"Run '{context.RunId}' already has a live plugin call.", IsError = true };
         }
@@ -369,11 +284,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         }
         catch
         {
-            active.TryRemove(context.RunId, out _);
+            hostTools.Unregister(context.RunId);
             throw;
         }
 
-        return await ExecuteCommandCoreAsync(entry, pluginId, context.RunId, request, hostToolCall, ct).ConfigureAwait(false);
+        return await ExecuteCommandCoreAsync(entry, pluginId, context.RunId, request, ct).ConfigureAwait(false);
     }
 
     /// <summary>Invokes a plugin command with the same lazy package loading as <see cref="InvokeToolAsync(string, string, PluginManifest, Func{CancellationToken, ValueTask{LoadPluginRequest}}, ExecutePluginToolRequest, Func{ToolCallRequest, WorkerCallContext, CancellationToken, Task{ToolCallResponse}}, CancellationToken)"/>.</summary>
@@ -398,8 +313,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
             throw new WorkerHostException("A plugin command invocation requires the run id assigned by the control plane.");
         }
 
-        var dispatch = new ToolDispatch(context, hostToolCall);
-        if (!active.TryAdd(context.RunId, dispatch))
+        if (!hostTools.TryRegister(context, hostToolCall))
         {
             return new ExecutePluginCommandResponse { Output = $"Run '{context.RunId}' already has a live plugin call.", IsError = true };
         }
@@ -411,11 +325,11 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         }
         catch
         {
-            active.TryRemove(context.RunId, out _);
+            hostTools.Unregister(context.RunId);
             throw;
         }
 
-        return await ExecuteCommandCoreAsync(entry, pluginId, context.RunId, request, hostToolCall, ct).ConfigureAwait(false);
+        return await ExecuteCommandCoreAsync(entry, pluginId, context.RunId, request, ct).ConfigureAwait(false);
     }
 
     private async Task<ExecutePluginCommandResponse> ExecuteCommandCoreAsync(
@@ -423,7 +337,6 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         string pluginId,
         string runId,
         ExecutePluginCommandRequest request,
-        Func<ToolCallRequest, WorkerCallContext, CancellationToken, Task<ToolCallResponse>> hostToolCall,
         CancellationToken ct)
     {
         var executionHeld = false;
@@ -472,7 +385,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 entry.Executions.Release();
             }
 
-            active.TryRemove(runId, out _);
+            hostTools.Unregister(runId);
             ReleaseEntry(entry);
         }
     }
@@ -781,7 +694,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 ExecutablePath = executable,
                 DataDirectory = dataDirectory,
             },
-            HandleHostCall,
+            hostTools.HandleRequest,
             ct).ConfigureAwait(false);
         try
         {
@@ -841,44 +754,6 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         await handle.DisposeAsync().ConfigureAwait(false);
     }
 
-    private Task<WorkerPayload> HandleHostCall(string type, WorkerPayload payload, CancellationToken token)
-    {
-        if (!string.Equals(type, WorkerProtocol.OperationHostToolCall, StringComparison.Ordinal))
-        {
-            throw new WorkerRpcException("unsupported_operation", $"The plugin worker sent an unknown request '{type}'.");
-        }
-
-        var call = payload.DeserializeToolCall();
-        if (string.IsNullOrWhiteSpace(call.RunId) || !active.TryGetValue(call.RunId, out var dispatch))
-        {
-            return Task.FromResult(WorkerPayload.From(
-                new ToolCallResponse
-                {
-                    Content = $"The control plane has no active run '{call.RunId}' for this plugin call.",
-                    IsError = true,
-                },
-                WorkerJsonContext.Default.ToolCallResponse));
-        }
-
-        return RelayAsync();
-
-        async Task<WorkerPayload> RelayAsync()
-        {
-            try
-            {
-                var answer = await dispatch.Handler(call, dispatch.Context, token).ConfigureAwait(false);
-                return WorkerPayload.From(answer, WorkerJsonContext.Default.ToolCallResponse);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                ForgeLog.Report("worker.plugin.tool_call", ex);
-                return WorkerPayload.From(
-                    new ToolCallResponse { Content = $"The control plane failed '{call.ToolName}': {ex.Message}", IsError = true },
-                    WorkerJsonContext.Default.ToolCallResponse);
-            }
-        }
-    }
-
     private void OnIdleTick()
     {
         if (Volatile.Read(ref disposed) != 0)
@@ -887,7 +762,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         }
 
         var stale = new List<(Entry Entry, WorkerHandle? Handle)>();
-        WorkerHandle? staleCompile = null;
+        WorkerHandle? staleCompile;
         lock (sync)
         {
             if (Volatile.Read(ref disposed) != 0)
@@ -895,14 +770,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 return;
             }
 
-            if (compileWorker is { } idleCompile &&
-                !compileBusy &&
-                Stopwatch.GetElapsedTime(compileLastUsed) >= idleTimeout)
-            {
-                staleCompile = idleCompile;
-                compileWorker = null;
-            }
-
+            staleCompile = compileSlot.TryTakeIdleLocked(idleTimeout);
             foreach (var entry in entries.Values)
             {
                 if (entry.InFlight != 0 || entry.Removed ||
@@ -928,31 +796,17 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         {
             if (staleCompile is not null)
             {
-                try
-                {
-                    await staleCompile.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    ForgeLog.Warn("worker.plugin.evict", "an idle compile worker failed to stop cleanly", ex);
-                }
+                await WorkerDisposal.SafeDisposeAsync(staleCompile, "worker.plugin.evict", "an idle compile worker failed to stop cleanly").ConfigureAwait(false);
             }
 
             foreach (var (entry, handle) in stale)
             {
-                try
+                if (handle is not null)
                 {
-                    if (handle is not null)
-                    {
-                        await handle.DisposeAsync().ConfigureAwait(false);
-                    }
+                    await WorkerDisposal.SafeDisposeAsync(handle, "worker.plugin.evict", $"An idle plugin worker of '{entry.Manifest.PluginId}' failed to stop cleanly.").ConfigureAwait(false);
+                }
 
-                    DisposeGateIfUnused(entry);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    ForgeLog.Warn("worker.plugin.evict", $"An idle plugin worker of '{entry.Manifest.PluginId}' failed to stop cleanly.", ex);
-                }
+                DisposeGateIfUnused(entry);
             }
         });
     }
@@ -977,8 +831,7 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
                 entry.Removed = true;
             }
 
-            compile = compileWorker;
-            compileWorker = null;
+            compile = compileSlot.TakeForDisposeLocked();
         }
 
         if (compile is not null)
@@ -1006,12 +859,9 @@ public sealed class PluginWorkerSupervisor : IAsyncDisposable
         await compileGate.WaitAsync().ConfigureAwait(false);
         compileGate.Release();
         compileGate.Dispose();
+        await compileSlot.DisposeAsync().ConfigureAwait(false);
         lifetime.Dispose();
     }
-
-    private sealed record ToolDispatch(
-        WorkerCallContext Context,
-        Func<ToolCallRequest, WorkerCallContext, CancellationToken, Task<ToolCallResponse>> Handler);
 
     private sealed class Entry
     {

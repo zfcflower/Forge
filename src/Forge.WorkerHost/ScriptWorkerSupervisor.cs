@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using Forge.Logging;
 using Forge.Worker.Contracts;
@@ -44,19 +43,16 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
     private readonly int prewarmTarget;
     private readonly TimeSpan prewarmIdleTimeout;
     private readonly SemaphoreSlim slots;
-    private readonly SemaphoreSlim compileStartGate = new(1, 1);
     private readonly Lock gate = new();
     private readonly Queue<WorkerHandle> ready = new();
     private readonly List<Prewarm> inflightPrewarms = [];
     private readonly List<WorkerHandle> activeHandles = [];
     private readonly List<RetiringWorker> retiringWorkers = [];
     private readonly HostCompileCache compileCache = new();
-    private readonly ConcurrentDictionary<string, ToolDispatch> active = new(StringComparer.Ordinal);
+    private readonly HostToolRelay hostTools = new("script", "tool call", "worker.script.tool_call");
+    private readonly CompileWorkerSlot compileSlot;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Timer idleTimer;
-    private WorkerHandle? compileWorker;
-    private long compileLastUsed;
-    private int compileBusy;
     private int used;
     private int activeRuns;
     private TaskCompletionSource? activeDrained;
@@ -89,6 +85,14 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             : TimeSpan.FromMinutes(3);
         slots = new SemaphoreSlim(maxConcurrent, maxConcurrent);
         idleTimer = new Timer(static state => ((ScriptWorkerSupervisor)state!).OnIdleTick(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        compileSlot = new CompileWorkerSlot(
+            gate,
+            this,
+            () => Volatile.Read(ref disposed) != 0,
+            executable,
+            dataDirectory,
+            gcHeapHardLimitBytes,
+            ArmIdleTimerLocked);
     }
 
     public async Task<ScriptRunResult> ExecuteAsync(
@@ -117,7 +121,6 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         var timeout = Math.Clamp(request.TimeoutMilliseconds, 1, MaxTimeoutMilliseconds);
         using var runLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token);
         var context = request.Context;
-        var dispatch = new ToolDispatch(context, toolHandler);
         var accepted = false;
         var slotsHeld = false;
         var retireInBackground = false;
@@ -131,7 +134,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                 accepted = true;
             }
 
-            if (!active.TryAdd(context.RunId, dispatch))
+            if (!hostTools.TryRegister(context, toolHandler))
             {
                 return new ScriptRunResult(true, $"The script was not run: run '{context.RunId}' already has a live execution.");
             }
@@ -259,7 +262,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         }
         finally
         {
-            active.TryRemove(context.RunId, out _);
+            hostTools.Unregister(context.RunId);
             if (handle is not null)
             {
                 lock (gate)
@@ -309,13 +312,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         };
         for (var attempt = 0; ; attempt++)
         {
-            var handle = await GetCompileWorkerAsync(ct).ConfigureAwait(false);
-            lock (gate)
-            {
-                compileBusy++;
-                compileLastUsed = Stopwatch.GetTimestamp();
-            }
-
+            var handle = await compileSlot.AcquireAsync(ct).ConfigureAwait(false);
             try
             {
                 try
@@ -342,14 +339,14 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                 {
                     if (!ex.RemoteCompleted)
                     {
-                        await DropCompileWorkerAsync(handle).ConfigureAwait(false);
+                        await compileSlot.DropAsync(handle).ConfigureAwait(false);
                     }
 
                     throw;
                 }
                 catch (WorkerRpcException ex)
                 {
-                    await DropCompileWorkerAsync(handle).ConfigureAwait(false);
+                    await compileSlot.DropAsync(handle).ConfigureAwait(false);
                     return new CompileScriptResponse
                     {
                         Ok = false,
@@ -359,7 +356,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             }
             catch (Exception ex) when (ex is WorkerProtocolException or IOException or WorkerHostException or ObjectDisposedException)
             {
-                await DropCompileWorkerAsync(handle).ConfigureAwait(false);
+                await compileSlot.DropAsync(handle).ConfigureAwait(false);
                 if (attempt == 0)
                 {
                     continue;
@@ -369,103 +366,9 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             }
             finally
             {
-                lock (gate)
-                {
-                    compileBusy--;
-                    compileLastUsed = Stopwatch.GetTimestamp();
-                    try
-                    {
-                        idleTimer.Change(prewarmIdleTimeout, Timeout.InfiniteTimeSpan);
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                    }
-                }
+                compileSlot.Release();
             }
         }
-    }
-
-    private async Task<WorkerHandle> GetCompileWorkerAsync(CancellationToken ct)
-    {
-        await compileStartGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            WorkerHandle? stale;
-            lock (gate)
-            {
-                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-                if (compileWorker is { HasExited: false } live && !live.Channel.IsClosed)
-                {
-                    return live;
-                }
-
-                stale = compileWorker;
-                compileWorker = null;
-            }
-
-            if (stale is not null)
-            {
-                await stale.DisposeAsync().ConfigureAwait(false);
-            }
-
-            var created = await WorkerHandle.StartAsync(
-                new WorkerHostOptions
-                {
-                    PipeName = WorkerHostOptions.NewPipeName(),
-                    Mode = WorkerProtocol.ModeCompile,
-                    ExecutablePath = executable,
-                    DataDirectory = dataDirectory,
-                    ScriptGcHeapHardLimitBytes = gcHeapHardLimitBytes,
-                },
-                static (type, _, _) => Task.FromException<WorkerPayload>(
-                    new WorkerRpcException("unsupported_operation", $"The compile worker sent an unexpected request '{type}'.")),
-                ct).ConfigureAwait(false);
-            var disposedDuringStart = false;
-            lock (gate)
-            {
-                if (Volatile.Read(ref disposed) == 0)
-                {
-                    compileWorker = created;
-                    compileLastUsed = Stopwatch.GetTimestamp();
-                    try
-                    {
-                        idleTimer.Change(prewarmIdleTimeout, Timeout.InfiniteTimeSpan);
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                    }
-                }
-                else
-                {
-                    disposedDuringStart = true;
-                }
-            }
-
-            if (disposedDuringStart)
-            {
-                await created.DisposeAsync().ConfigureAwait(false);
-                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-            }
-
-            return created;
-        }
-        finally
-        {
-            compileStartGate.Release();
-        }
-    }
-
-    private async Task DropCompileWorkerAsync(WorkerHandle handle)
-    {
-        lock (gate)
-        {
-            if (ReferenceEquals(compileWorker, handle))
-            {
-                compileWorker = null;
-            }
-        }
-
-        await handle.DisposeAsync().ConfigureAwait(false);
     }
 
     private async Task<WorkerHandle> AcquireAsync(CancellationToken ct)
@@ -555,44 +458,6 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
 
     private async Task<WorkerHandle> StartScriptWorkerAsync(CancellationToken ct)
     {
-        Task<WorkerPayload> HandleHostCall(string type, WorkerPayload payload, CancellationToken token)
-        {
-            if (!string.Equals(type, WorkerProtocol.OperationHostToolCall, StringComparison.Ordinal))
-            {
-                throw new WorkerRpcException("unsupported_operation", $"The script worker sent an unknown request '{type}'.");
-            }
-
-            var call = payload.DeserializeToolCall();
-            if (string.IsNullOrWhiteSpace(call.RunId) || !active.TryGetValue(call.RunId, out var dispatch))
-            {
-                return Task.FromResult(WorkerPayload.From(
-                    new ToolCallResponse
-                    {
-                        Content = $"The control plane has no active run '{call.RunId}' for this tool call.",
-                        IsError = true,
-                    },
-                    WorkerJsonContext.Default.ToolCallResponse));
-            }
-
-            return RelayAsync();
-
-            async Task<WorkerPayload> RelayAsync()
-            {
-                try
-                {
-                    var answer = await dispatch.Handler(call, dispatch.Context, token).ConfigureAwait(false);
-                    return WorkerPayload.From(answer, WorkerJsonContext.Default.ToolCallResponse);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    ForgeLog.Report("worker.script.tool_call", ex);
-                    return WorkerPayload.From(
-                        new ToolCallResponse { Content = $"The control plane failed '{call.ToolName}': {ex.Message}", IsError = true },
-                        WorkerJsonContext.Default.ToolCallResponse);
-                }
-            }
-        }
-
         var options = new WorkerHostOptions
         {
             PipeName = WorkerHostOptions.NewPipeName(),
@@ -601,7 +466,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             DataDirectory = dataDirectory,
             ScriptGcHeapHardLimitBytes = gcHeapHardLimitBytes,
         };
-        return await WorkerHandle.StartAsync(options, HandleHostCall, ct).ConfigureAwait(false);
+        return await WorkerHandle.StartAsync(options, hostTools.HandleRequest, ct).ConfigureAwait(false);
     }
 
     private void EnsurePrewarmed()
@@ -681,6 +546,17 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         }
     }
 
+    private void ArmIdleTimerLocked()
+    {
+        try
+        {
+            idleTimer.Change(prewarmIdleTimeout, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     private void OnIdleTick()
     {
         if (Volatile.Read(ref disposed) != 0)
@@ -703,13 +579,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                 ready.Clear();
             }
 
-            if (compileWorker is { } idleCompile &&
-                compileBusy == 0 &&
-                Stopwatch.GetElapsedTime(compileLastUsed) >= prewarmIdleTimeout)
-            {
-                staleCompile = idleCompile;
-                compileWorker = null;
-            }
+            staleCompile = compileSlot.TryTakeIdleLocked(prewarmIdleTimeout);
 
             if (Volatile.Read(ref disposed) == 0)
             {
@@ -723,13 +593,9 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
                     }
                 }
 
-                if (compileWorker is not null && compileBusy == 0)
+                if (compileSlot.TryGetIdleRemainingLocked(prewarmIdleTimeout, out var compileRemaining) && compileRemaining < next)
                 {
-                    var remaining = prewarmIdleTimeout - Stopwatch.GetElapsedTime(compileLastUsed);
-                    if (remaining < next)
-                    {
-                        next = remaining;
-                    }
+                    next = compileRemaining;
                 }
 
                 if (next != TimeSpan.MaxValue)
@@ -754,14 +620,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         {
             if (staleCompile is not null)
             {
-                try
-                {
-                    await staleCompile.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    ForgeLog.Warn("worker.script.idle", "an idle compile worker failed to stop cleanly", ex);
-                }
+                await WorkerDisposal.SafeDisposeAsync(staleCompile, "worker.script.idle", "an idle compile worker failed to stop cleanly").ConfigureAwait(false);
             }
 
             if (staleReady is null)
@@ -771,21 +630,10 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
 
             foreach (var handle in staleReady)
             {
-                try
-                {
-                    await handle.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    ForgeLog.Warn("worker.script.idle", "an idle script worker failed to stop cleanly", ex);
-                }
+                await WorkerDisposal.SafeDisposeAsync(handle, "worker.script.idle", "an idle script worker failed to stop cleanly").ConfigureAwait(false);
             }
         });
     }
-
-    private sealed record ToolDispatch(
-        WorkerCallContext Context,
-        Func<ToolCallRequest, WorkerCallContext, CancellationToken, Task<ToolCallResponse>> Handler);
 
     private sealed class Prewarm
     {
@@ -890,8 +738,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
         {
             toDispose = [.. ready, .. activeHandles];
             ready.Clear();
-            compile = compileWorker;
-            compileWorker = null;
+            compile = compileSlot.TakeForDisposeLocked();
         }
 
         if (compile is not null)
@@ -930,9 +777,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
             await drained.ConfigureAwait(false);
         }
 
-        await compileStartGate.WaitAsync().ConfigureAwait(false);
-        compileStartGate.Release();
-        compileStartGate.Dispose();
+        await compileSlot.DisposeAsync().ConfigureAwait(false);
         slots.Dispose();
         lifetime.Dispose();
     }
