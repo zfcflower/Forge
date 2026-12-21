@@ -273,18 +273,16 @@ public sealed class SpawnReviewerRoutingTests
     }
 
     /// <summary>
-    /// A branch review from a spawn is not bound to a worktree fingerprint: it answers no completion gate, so taking one would
-    /// be a probe nobody reads (the binding rule lives in <see cref="ReviewRunner.BranchReview"/>). It runs with the review
-    /// arguments switched off too: the Reviewer kind is a pipeline capability, not a review-argument one.
+    /// A branch review from a spawn runs with the review arguments switched off too: the Reviewer kind is a pipeline
+    /// capability, not a review-argument one.
     /// </summary>
     [Fact]
-    public async Task A_branch_review_from_a_spawn_binds_no_worktree_fingerprint()
+    public async Task A_branch_review_from_a_spawn_runs_with_review_arguments_off()
     {
         var ct = TestContext.Current.CancellationToken;
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
-        var probe = new CountingProbe();
-        var runner = new ReviewRunner(scheduler, new ChangeSets(), changeProbe: probe);
+        var runner = new ReviewRunner(scheduler, new ChangeSets());
         var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: false);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
@@ -304,8 +302,9 @@ public sealed class SpawnReviewerRoutingTests
         Assert.False(result.IsError, result.Content);
 
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
-        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-        Assert.Equal(0, probe.Calls);
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
+        Assert.StartsWith("verdict: approve", delivery.Report, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -394,20 +393,6 @@ public sealed class SpawnReviewerRoutingTests
                     +<TextBlock Text="7" TextAlignment="Center"/>
                     """,
             }));
-    }
-
-    /// <summary>A probe that records any use: a branch review must take no fingerprint at all.</summary>
-    private sealed class CountingProbe : IStepChangeProbe
-    {
-        private int calls;
-
-        public int Calls => Volatile.Read(ref calls);
-
-        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct)
-        {
-            Interlocked.Increment(ref calls);
-            return Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", "T1"));
-        }
     }
 
     private sealed class Conclusions : IReviewConclusionStore

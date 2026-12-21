@@ -11,9 +11,6 @@ internal interface ITodoPanelHost
     /// <summary>Opens the plan overlay of the panel's session (the plan button in the panel's input row).</summary>
     void OpenPlan();
 
-    /// <summary>True while the active session's plan waits for the user's approval; the plan button then shows its dot.</summary>
-    bool PlanAwaitsApproval { get; }
-
     /// <summary>True while a turn runs in the active session.</summary>
     bool IsRunning { get; }
 

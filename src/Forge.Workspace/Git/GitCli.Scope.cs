@@ -354,102 +354,6 @@ public sealed partial class GitCli
     }
 
     /// <summary>
-    /// Fingerprint for an <c>Own</c> scope: combines the tree of existing paths in
-    /// <paramref name="paths"/> with a marker tree of deleted/renamed-away tracked paths present in <paramref name="changes"/>
-    /// (<c>&lt;presentTree&gt;+&lt;deletedTree&gt;</c> when any tracked deletion exists), so deleting another tracked file changes the
-    /// fingerprint even though the file no longer exists on disk.
-    /// </summary>
-    public async Task<string> SnapshotOwnedFingerprintAsync(
-        string workingDirectory,
-        IReadOnlyList<string> paths,
-        IReadOnlyList<GitStatusEntry> changes,
-        CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-        ArgumentNullException.ThrowIfNull(paths);
-        ArgumentNullException.ThrowIfNull(changes);
-
-        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
-        var presentTree = await SnapshotPathsTreeAsync(root, paths, ct).ConfigureAwait(false);
-
-        var deletedSet = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in changes)
-        {
-            if ((entry.IndexStatus == GitEntryStatus.Deleted || entry.WorkTreeStatus == GitEntryStatus.Deleted)
-                && IsAbsentOnDisk(root, entry.Path))
-            {
-                deletedSet.Add(entry.Path.Replace('\\', '/'));
-            }
-
-            if (entry is { Kind: GitStatusKind.Renamed, OriginalPath: { Length: > 0 } original }
-                && IsAbsentOnDisk(root, original))
-            {
-                deletedSet.Add(original.Replace('\\', '/'));
-            }
-        }
-
-        if (deletedSet.Count == 0)
-        {
-            return presentTree;
-        }
-
-        var deletedList = deletedSet.ToList();
-        deletedList.Sort(StringComparer.Ordinal);
-        var deletedTree = await SnapshotPathMarkersTreeAsync(root, deletedList, ct).ConfigureAwait(false);
-        return presentTree + "+" + deletedTree;
-    }
-
-    /// <summary>
-    /// A deterministic tree object encoding only the sorted set of repository-relative <paramref name="paths"/> (each mapped to
-    /// the empty blob), used as the deletion-set component of an owned scope fingerprint.
-    /// </summary>
-    public async Task<string> SnapshotPathMarkersTreeAsync(
-        string workingDirectory,
-        IReadOnlyList<string> paths,
-        CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-        ArgumentNullException.ThrowIfNull(paths);
-        if (paths.Count == 0)
-        {
-            return EmptyTreeSha;
-        }
-
-        var root = await RequireRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false);
-        var hashArgs = Args("hash-object", "-w", "--stdin");
-        var hashResult = await RunCoreAsync(root, hashArgs, new GitRunOptions(), null, ct, standardInput: string.Empty)
-            .ConfigureAwait(false);
-        if (!hashResult.Success)
-        {
-            throw Failure(hashResult, hashArgs);
-        }
-
-        var emptyBlob = hashResult.StandardOutput.Trim();
-        var unique = new HashSet<string>(paths.Count, StringComparer.Ordinal);
-        var payload = new StringBuilder();
-        foreach (var path in paths)
-        {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                continue;
-            }
-
-            var normalized = path.Replace('\\', '/');
-            if (unique.Add(normalized))
-            {
-                payload.Append("100644 ").Append(emptyBlob).Append('\t').Append(normalized).Append('\0');
-            }
-        }
-
-        if (payload.Length == 0)
-        {
-            return EmptyTreeSha;
-        }
-
-        return await WriteTreeFromIndexInfoAsync(root, "forge-markers-", payload.ToString(), ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
     /// A tree object holding only the entries of <paramref name="paths"/> as they exist in <paramref name="revision"/> (or
     /// <see cref="EmptyTreeSha"/> when the revision does not resolve or contains none of those paths).
     /// </summary>
@@ -520,9 +424,6 @@ public sealed partial class GitCli
                 Args("rev-parse", "--show-toplevel"),
                 1,
                 string.Empty);
-
-    private static bool IsAbsentOnDisk(string root, string relativePath) =>
-        !File.Exists(Path.Combine(root, relativePath)) && !Directory.Exists(Path.Combine(root, relativePath));
 
     private Task<string> WriteTreeFromIndexInfoAsync(
         string root,

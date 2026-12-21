@@ -225,8 +225,7 @@ public sealed class SubAgentMemoryTrimTests
                 ownSessionId = ownInstance.SessionId;
 
                 clock.Now += TimeSpan.FromMinutes(30);
-                // A task sharing no path and fewer than two terms with BadgeTask: below the reuse threshold, so this
-                // really is a second, independent child and not an auto-reused Worker-1.
+                // A different model keeps this a second, independent child instead of an auto-reused Worker-1.
                 var later = await scheduler.SpawnAsync(
                     "Worker",
                     "List printer queue jobs and summarize failed jobs.",
@@ -235,6 +234,7 @@ public sealed class SubAgentMemoryTrimTests
                     new IgnoreSink(),
                     "main",
                     CancellationToken.None,
+                    model: new ModelSettings("m2"),
                     reuse: true);
                 Assert.False(later.IsError, later.Text);
                 laterId = later.AgentId;

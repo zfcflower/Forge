@@ -18,6 +18,13 @@ public sealed record AgentHostOptions
 {
     public required Func<ModelSettings, IChatProvider> Providers { get; init; }
 
+    /// <summary>
+    /// Optional instance-aware provider factory: when set, <see cref="AgentLoop"/> resolves providers per
+    /// <see cref="AgentInstance"/> so a loop-owning (ACP) provider can multiplex sub-agent sessions inside the root
+    /// session's shared channel without spawning a second agent process.
+    /// </summary>
+    public Func<AgentInstance, ModelSettings, IChatProvider>? InstanceProviders { get; init; }
+
     public required IEnumerable<ITool> Tools { get; init; }
 
     /// <summary>
@@ -80,13 +87,6 @@ public sealed record AgentHostOptions
     public IStepCommitter? StepCommitter { get; init; }
 
     /// <summary>
-    /// The git evidence the step completion gate reads (Core has no git, so the app implements this over its own git layer).
-    /// Null = no gate: without a probe the <c>todo</c> tool lets every step be marked done. Only used together with
-    /// <see cref="Todos"/> and <see cref="Reviews"/>: a host that cannot run a review cannot earn a verdict either.
-    /// </summary>
-    public IStepChangeProbe? StepChanges { get; init; }
-
-    /// <summary>
     /// The working tree's changed files, read around every call that runs a command, so files a command changed are pinned in
     /// the turn's evidence (Core has no git; the app implements it). Null = only argument-named files are pinned.
     /// </summary>
@@ -94,7 +94,7 @@ public sealed record AgentHostOptions
 
     /// <summary>
     /// Records the paths each batch of a session's own tool calls changed, so the app can keep another session's edits in a
-    /// shared worktree out of this session's commit scope, step gate and review narrowing (Core has no storage; the app
+    /// shared worktree out of this session's commit scope and review narrowing (Core has no storage; the app
     /// implements it). Null records nothing.
     /// </summary>
     public ISessionWriteJournal? SessionWrites { get; init; }
@@ -105,26 +105,13 @@ public sealed record AgentHostOptions
     /// </summary>
     public ISubAgentCheckpoint? SubAgentCheckpoint { get; init; }
 
-    /// <summary>
-    /// Reads the <c>stepReviewRequired</c> preference before every attempt to mark a step done, so a settings change
-    /// applies to the next attempt. Null means the gate is always on when <see cref="StepChanges"/> is set.
-    /// </summary>
-    public Func<bool>? StepGatesEnabled { get; init; }
-
-    /// <summary>
-    /// Reads the <c>planApprovalRequired</c> preference before every update that starts or finishes a step: true makes the
-    /// <c>todo</c> tool require the user's approval of the plan (<see cref="PlanApproval"/>). Null means no approval gate.
-    /// Only used together with <see cref="Todos"/>.
-    /// </summary>
-    public Func<bool>? PlanApprovalRequired { get; init; }
-
     /// <summary>The auto-fix loop settings the review pipeline reads on every result; null = defaults. Only used together with <see cref="Reviews"/>.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; init; }
 
     /// <summary>Provides the review pipeline when set; the app implements it over its git layer (Core has no git).</summary>
     /// <remarks>
     /// This is the whole review pipeline, not only the agent's way in: the host's <see cref="IReviewStarter"/> (the panel's
-    /// "review this step"), the step gate and <c>spawn_agent</c>'s Reviewer kind read it too, so a host whose agent is not offered
+    /// "review this step") and <c>spawn_agent</c>'s Reviewer kind read it too, so a host whose agent is not offered
     /// the review arguments still reviews a step when a person asks for it. Whether the model gets the review arguments is
     /// <see cref="AgentReview"/>.
     /// </remarks>
@@ -133,10 +120,6 @@ public sealed record AgentHostOptions
     /// <summary>
     /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (<c>preferences.reviewToolEnabled</c>), read once
     /// when the host is built because the tool definition is bytes of the cached prefix. Null means on.
-    /// <para>The review arguments and the step gate are one decision: a gate asks for a verdict the agent would earn with exactly
-    /// those arguments, so a host whose agent cannot earn one does not gate either - it would only make every code step impossible
-    /// to finish. Without them the Reviewer kind still reviews the branch, the panel's own review and a person's approval keep
-    /// working.</para>
     /// </summary>
     public Func<bool>? AgentReview { get; init; }
 
@@ -153,11 +136,11 @@ public sealed record AgentHostOptions
     public IReviewConclusionStore? ReviewConclusions { get; init; }
 
     /// <summary>
-    /// The step's unresolved blocking review findings, read by the step completion gate (a narrow seam: Core has no
-    /// database, so the app answers it over <c>reviews.db</c>). A non-empty answer refuses the step even on an approving
-    /// verdict - the verdict proves somebody read the content, the findings prove the problems that reading reported are
-    /// closed - and the refusal names each one. Null means this condition does not exist, which is what a host without the
-    /// store (a script, a test) gets: the gate then answers exactly as it did before findings were read.
+    /// The step's unresolved blocking review findings, read by the review pipeline before it records an approving verdict
+    /// (a narrow seam: Core has no database, so the app answers it over <c>reviews.db</c>). A non-empty answer keeps the
+    /// approval from being recorded - the verdict proves somebody read the content, the findings prove the problems that
+    /// reading reported are closed - and the report says so. Null means this condition does not exist, which is what a host
+    /// without the store (a script, a test) gets.
     /// </summary>
     public IReviewFindings? ReviewFindings { get; init; }
 
@@ -265,9 +248,6 @@ public sealed class AgentHost : IDisposable
     private readonly ReviewStarter? reviewStarter;
     private readonly Func<ReviewFixPolicy>? reviewFix;
     private readonly StepReviewLedger? stepLedger;
-    private readonly IStepChangeProbe? stepChangeProbe;
-    private readonly ITodoStore? stepTodos;
-    private readonly IReviewConclusionStore? reviewConclusions;
 
     /// <summary>
     /// The root session this host belongs to, recorded when the root agent is created or resumed: user-driven sessions
@@ -327,20 +307,11 @@ public sealed class AgentHost : IDisposable
         var agentReview = options.Reviews is not null && (options.AgentReview?.Invoke() ?? true);
         if (options.Todos is { } todos)
         {
-            // One ledger per host: the review pipeline writes a step's verdict into it and the gate reads it back, so both tools
-            // must hold the same instance. Without a store it is in memory only, so a restarted host asks for new reviews.
+            // One ledger per host: the review pipeline writes a step's verdict into it and the panel reads it back, so both
+            // tools must hold the same instance. Without a store it is in memory only, so a restarted host asks for new reviews.
             stepReviews = new StepReviewLedger(options.StepReviewStore);
             stepLedger = stepReviews;
-            stepChangeProbe = options.StepChanges;
-            stepTodos = options.Todos;
-            reviewConclusions = options.ReviewConclusions;
-            // The gate only exists where its own evidence can be obtained: a verdict is what the agent earns with exactly the
-            // tool it was not offered, so gating there would make every code step impossible to finish rather than safer. A
-            // person's own approval can still be recorded (ApproveStepReviewAsync); it just is not required by a gate.
-            var gate = agentReview
-                ? new StepGate(stepReviews, options.StepChanges, options.StepGatesEnabled, options.ReviewFindings)
-                : new StepGate(stepReviews);
-            builtIns.Add(new TodoTool(todos, options.StepCommitter, gate, options.PlanApprovalRequired));
+            builtIns.Add(new TodoTool(todos, options.StepCommitter, stepReviews));
         }
 
         if (options.QuestionHandler is { } questionHandler)
@@ -365,15 +336,15 @@ public sealed class AgentHost : IDisposable
         if (options.Reviews is { } reviews)
         {
             runner = new ReviewRunner(
-                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.StepChanges, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted, options.ReviewFindings);
+                scheduler, reviews, options.Todos, options.ReviewLimits, options.ReviewConclusions, stepReviews, options.ReviewFix, options.ReviewFindingWriter, options.ReviewGuideWriter, options.ReviewCompleted, options.ReviewFindings);
 
             // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
-            // the same ledger row a person's approval writes.
+            // the same ledger row the agent's own review writes.
             reviewStarter = new ReviewStarter(runner, scheduler);
         }
 
         // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare. The
-        // review arguments (step reviews, the gate) are a second, independent capability: with them off the Reviewer still
+        // review arguments (step reviews) are a second, independent capability: with them off the Reviewer still
         // reviews the branch, and the tool definition keeps the bytes of a host that never had them.
         builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview));
         builtIns.Add(new SubAgentControlTool(scheduler.ModelControl));
@@ -426,7 +397,8 @@ public sealed class AgentHost : IDisposable
             options.ModelFallback,
             options.ToolGuard,
             options.CompletionGate,
-            options.StableContext));
+            options.StableContext,
+            options.InstanceProviders));
         scheduler.Runner = loop.RunAsync;
         scheduler.PersistedRunner = loop.RunPersistedAsync;
         scheduler.HasOutstandingBackgroundWork = backgroundJobs.HasOutstanding;
@@ -602,7 +574,7 @@ public sealed class AgentHost : IDisposable
     /// a reply message in the session's conversation, exactly like a background child's.
     /// <para>One review at a time per working directory: a second start while one started this way is still running answers
     /// <see cref="ReviewStartStatus.Busy"/>. A review a model starts through <c>spawn_agent</c> is not counted here - it has its
-    /// own pending mark and the step completion gate.</para>
+    /// own pending mark in the review ledger.</para>
     /// <para>A host without a review change set source has no review arguments either, and refuses instead of throwing: the
     /// caller is a window whose button may still be there after a prompt reload dropped the seam.</para>
     /// </summary>
@@ -666,97 +638,6 @@ public sealed class AgentHost : IDisposable
 
         var started = await reviewStarter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct).ConfigureAwait(false);
         return started.IsStarted;
-    }
-
-    /// <summary>
-    /// A person's own approval of a step review: no reviewer runs, the host records an approving verdict bound to the worktree
-    /// the probe reads now - exactly the coverage a reviewer's approve would carry - so the step's gate opens on the same
-    /// evidence. Refused when the probe cannot name the content (unknown state, no fingerprint, or a session with nothing to
-    /// commit): approving content nobody can describe is not evidence.
-    /// </summary>
-    public async Task<StepReviewApproval> ApproveStepReviewAsync(
-        string sessionId,
-        string workingDirectory,
-        string stepId,
-        CancellationToken ct = default)
-    {
-        if (stepLedger is null || stepChangeProbe is null || stepTodos is null)
-        {
-            return new StepReviewApproval(false, "This host has no step review ledger, so an approval cannot be recorded.");
-        }
-
-        // Only a step this session is actually working on can be approved: a stale id (another session's step, or one already
-        // done) would otherwise write a ledger row nobody reads and answer "approved" for work that was never looked at.
-        var plan = await stepTodos.ListAsync(sessionId, ct).ConfigureAwait(false);
-        var step = plan.FirstOrDefault(item =>
-            string.Equals(item.Id, stepId, StringComparison.Ordinal) && item.Status == TodoStatus.InProgress);
-        if (step is null)
-        {
-            return new StepReviewApproval(false, "That step is not in progress in this session, so there is nothing to approve.");
-        }
-
-        // A review of this step is already reading it. Approving now would write the very ledger row that review's report is about
-        // to overwrite (or be overwritten by), and the person would be looking at a verdict the panel will not show them: the
-        // reviewer's answer is the one this round is waiting for, so the answer is to wait for it rather than race it.
-        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
-        if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
-        {
-            return new StepReviewApproval(
-                false,
-                "A review of this step is still running: wait for its report before approving the round by hand.");
-        }
-
-        StepChangeProbe probe;
-        try
-        {
-            probe = await stepChangeProbe.ProbeAsync(sessionId, workingDirectory, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            return new StepReviewApproval(false, "The worktree could not be read: " + exception.Message);
-        }
-
-        if (probe.Tree is null)
-        {
-            return new StepReviewApproval(
-                false,
-                probe.State == StepChangeState.Unknown
-                    ? probe.Detail ?? "The worktree state is unknown."
-                    : "There is no content fingerprint to bind this approval to.");
-        }
-
-        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
-        stepLedger.Record(sessionId, stepId, ReviewVerdict.Approve, null, probe.Tree);
-        if (reviewConclusions is not null)
-        {
-            // The audit trail for a human approval: the ledger row alone cannot say who approved, this row can.
-            try
-            {
-                await reviewConclusions.AddAsync(
-                    new NewReviewConclusion
-                    {
-                        WorkspacePath = workingDirectory,
-                        SessionId = sessionId,
-                        StepId = stepId,
-                        HeadCommit = null,
-                        Base = null,
-                        Outcome = ReviewConclusionOutcome.Approve,
-                        Text = "Approved by the user in the review panel (no reviewer ran).",
-                    },
-                    ct).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
-            {
-                // The approval is what the gate reads; a failed audit row must not undo it.
-                ForgeLog.Warn("review", $"the human approval of step '{stepId}' was not recorded in the conclusion log: {exception.Message}");
-            }
-        }
-
-        return new StepReviewApproval(true);
     }
 
     /// <summary>
@@ -1415,6 +1296,3 @@ public sealed class AgentHost : IDisposable
     /// <summary>The main session this host was built for; see <see cref="rootSession"/>.</summary>
     private sealed record RootSession(string SessionId, string WorkingDirectory);
 }
-
-/// <summary>The answer to a person's own step approval: recorded, or why not.</summary>
-public sealed record StepReviewApproval(bool Ok, string? Reason = null);

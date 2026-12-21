@@ -909,18 +909,6 @@ public sealed partial class GitCli
         CancellationToken ct = default) =>
         GetTreeDiffTextCoreAsync(workingDirectory, fromTree, toTree, 3, ct);
 
-    /// <summary>The unified diff between two tree hashes plus its parsed files, optionally narrowed to <paramref name="paths"/>.</summary>
-    public async Task<GitDiffSnapshot> GetTreeDiffSnapshotAsync(
-        string workingDirectory,
-        string fromTree,
-        string toTree,
-        IReadOnlyList<string>? paths = null,
-        CancellationToken ct = default)
-    {
-        var text = await GetTreeDiffTextCoreAsync(workingDirectory, fromTree, toTree, 3, ct, paths).ConfigureAwait(false);
-        return new GitDiffSnapshot(text, UnifiedDiffParser.Parse(text));
-    }
-
     /// <summary>The repository-relative paths of <paramref name="paths"/> that exist inside <paramref name="treeish"/> (or all paths when <paramref name="paths"/> is null).</summary>
     public async Task<IReadOnlyList<string>> ListTreePathsAsync(
         string workingDirectory,
@@ -971,35 +959,17 @@ public sealed partial class GitCli
         string fromTree,
         string toTree,
         int contextLines,
-        CancellationToken ct,
-        IReadOnlyList<string>? paths = null)
+        CancellationToken ct)
     {
-        var arguments = paths is { Count: > 0 }
-            ? Args(
-                "--literal-pathspecs",
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--unified=" + contextLines.ToString(CultureInfo.InvariantCulture),
-                "--find-renames",
-                "--end-of-options",
-                Reference(fromTree, nameof(fromTree)),
-                Reference(toTree, nameof(toTree)),
-                "--")
-            : Args(
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--unified=" + contextLines.ToString(CultureInfo.InvariantCulture),
-                "--find-renames",
-                "--end-of-options",
-                Reference(fromTree, nameof(fromTree)),
-                Reference(toTree, nameof(toTree)));
-        if (paths is { Count: > 0 })
-        {
-            arguments.AddRange(paths);
-        }
-
+        var arguments = Args(
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--unified=" + contextLines.ToString(CultureInfo.InvariantCulture),
+            "--find-renames",
+            "--end-of-options",
+            Reference(fromTree, nameof(fromTree)),
+            Reference(toTree, nameof(toTree)));
         return await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
     }
 

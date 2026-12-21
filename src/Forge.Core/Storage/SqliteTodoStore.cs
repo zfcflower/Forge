@@ -19,12 +19,9 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     private const string InsertColumns =
         "id, session_id, title, status, note, order_index, updated_at, group_id, origin";
 
-    private const string Columns = InsertColumns + ", commit_subject, summary, verification, commit_id, commit_error, baseline_tree, artifacts_json";
+    private const string Columns = InsertColumns + ", commit_subject, summary, verification, commit_id, commit_error, artifacts_json";
 
     private const string GroupColumns = "id, session_id, title, order_index, updated_at";
-
-    /// <summary>How many replaced plan summaries a session keeps; an older revision is dropped in the same write.</summary>
-    public const int PlanRevisionLimit = 50;
 
     private readonly SqliteWriter _writer;
     private readonly string _databasePath;
@@ -203,14 +200,13 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     Verification = MergeStepField(step?.Verification, existing.Verification),
                     CommitId = reopened ? null : existing.CommitId,
                     CommitError = reopened ? null : existing.CommitError,
-                    BaselineTree = MergeStepField(step?.BaselineTree, existing.BaselineTree),
                     Artifacts = artifacts,
                     UpdatedAt = DateTimeOffset.UtcNow,
                 };
                 await ExecuteAsync(
                     connection,
                     transaction,
-                    "UPDATE todos SET title = $title, status = $status, note = $note, commit_subject = $subject, summary = $summary, verification = $verification, commit_id = $commit, commit_error = $error, baseline_tree = $baseline, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
+                    "UPDATE todos SET title = $title, status = $status, note = $note, commit_subject = $subject, summary = $summary, verification = $verification, commit_id = $commit, commit_error = $error, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
                     ct,
                     ("$title", item.Title),
                     ("$status", StatusName(item.Status)),
@@ -220,7 +216,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     ("$verification", item.Verification ?? (object)DBNull.Value),
                     ("$commit", item.CommitId ?? (object)DBNull.Value),
                     ("$error", item.CommitError ?? (object)DBNull.Value),
-                    ("$baseline", item.BaselineTree ?? (object)DBNull.Value),
                     ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
                     ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
                     ("$id", item.Id)).ConfigureAwait(false);
@@ -584,7 +579,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                         await ExecuteAsync(
                             connection,
                             transaction,
-                            $"INSERT INTO todos ({Columns}) VALUES ($id, $session, $title, $status, $note, $order, $at, $group, $origin, $subject, $summary, $verification, $commit, $error, $baseline, $artifacts)",
+                            $"INSERT INTO todos ({Columns}) VALUES ($id, $session, $title, $status, $note, $order, $at, $group, $origin, $subject, $summary, $verification, $commit, $error, $artifacts)",
                             ct,
                             ("$id", item.Id),
                             ("$session", item.SessionId),
@@ -600,7 +595,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                             ("$verification", item.Verification ?? (object)DBNull.Value),
                             ("$commit", item.CommitId ?? (object)DBNull.Value),
                             ("$error", item.CommitError ?? (object)DBNull.Value),
-                            ("$baseline", item.BaselineTree ?? (object)DBNull.Value),
                             ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value)).ConfigureAwait(false);
                     }
                 }
@@ -635,7 +629,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             {
                 await using var command = StorageDb.Command(
                     connection,
-                    "SELECT session_id, text, updated_at, approved_text_hash, approved_steps_fp, approved_at FROM plan_summaries WHERE session_id = $session");
+                    "SELECT session_id, text, updated_at FROM plan_summaries WHERE session_id = $session");
                 command.Parameters.AddWithValue("$session", sessionId);
                 await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -644,7 +638,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                 }
 
                 var row = $"plan summary of session {sessionId}";
-                var approvedAt = StorageDb.ReadOptionalText(reader, 5, "approved_at", _databasePath, row);
                 return new PlanSummary(
                     StorageDb.ReadText(reader, 0, "session_id", _databasePath, row),
                     StorageDb.ReadText(reader, 1, "text", _databasePath, row),
@@ -652,139 +645,12 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                         StorageDb.ReadText(reader, 2, "updated_at", _databasePath, row),
                         "updated_at",
                         _databasePath,
-                        row),
-                    StorageDb.ReadOptionalText(reader, 3, "approved_text_hash", _databasePath, row),
-                    StorageDb.ReadOptionalText(reader, 4, "approved_steps_fp", _databasePath, row),
-                    approvedAt is null
-                        ? null
-                        : StorageDb.ParseCanonicalTimestamp(approvedAt, "approved_at", _databasePath, row));
+                        row));
             },
             ct);
     }
 
-    /// <summary>
-    /// Stores the approval only when the summary text and the plan's step set still hash to what the caller saw; the check
-    /// and the write share one transaction, so a plan that changed a moment ago is refused instead of approved unseen.
-    /// <c>updated_at</c> is left alone: an approval is not an edit of the summary.
-    /// </summary>
-    public async Task<bool> SetPlanApprovalAsync(
-        string sessionId,
-        string expectedTextHash,
-        string expectedStepsFingerprint,
-        CancellationToken ct)
-    {
-        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
-        ArgumentException.ThrowIfNullOrEmpty(expectedTextHash);
-        ArgumentException.ThrowIfNullOrEmpty(expectedStepsFingerprint);
-        var approved = await _writer.WriteAsync(
-            async (connection, transaction) =>
-            {
-                string? text;
-                await using (var read = StorageDb.Command(
-                    connection,
-                    transaction,
-                    "SELECT text FROM plan_summaries WHERE session_id = $session"))
-                {
-                    read.Parameters.AddWithValue("$session", sessionId);
-                    text = await read.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
-                }
-
-                if (text is null || !string.Equals(PlanApproval.TextHash(text), expectedTextHash, StringComparison.Ordinal))
-                {
-                    return false;
-                }
-
-                var steps = new List<TodoItem>();
-                await using (var list = StorageDb.Command(
-                    connection,
-                    transaction,
-                    $"SELECT {Columns} FROM todos WHERE session_id = $session AND group_id IS NOT NULL"))
-                {
-                    list.Parameters.AddWithValue("$session", sessionId);
-                    await using var reader = await list.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                    {
-                        steps.Add(ReadItem(reader));
-                    }
-                }
-
-                if (!string.Equals(PlanApproval.StepsFingerprint(steps), expectedStepsFingerprint, StringComparison.Ordinal))
-                {
-                    return false;
-                }
-
-                await ExecuteAsync(
-                    connection,
-                    transaction,
-                    "UPDATE plan_summaries SET approved_text_hash = $text, approved_steps_fp = $steps, approved_at = $at WHERE session_id = $session",
-                    ct,
-                    ("$session", sessionId),
-                    ("$text", expectedTextHash),
-                    ("$steps", expectedStepsFingerprint),
-                    ("$at", StorageDb.FormatTimestamp(DateTimeOffset.UtcNow))).ConfigureAwait(false);
-                return true;
-            },
-            ct);
-
-        if (approved)
-        {
-            RaiseChanged(sessionId);
-        }
-
-        return approved;
-    }
-
-    public async Task ClearPlanApprovalAsync(string sessionId, CancellationToken ct)
-    {
-        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
-        await _writer.WriteAsync(
-            async (connection, transaction) =>
-            {
-                await ExecuteAsync(
-                    connection,
-                    transaction,
-                    "UPDATE plan_summaries SET approved_text_hash = NULL, approved_steps_fp = NULL, approved_at = NULL WHERE session_id = $session",
-                    ct,
-                    ("$session", sessionId)).ConfigureAwait(false);
-                return true;
-            },
-            ct).ConfigureAwait(false);
-        RaiseChanged(sessionId);
-    }
-
-    /// <summary>
-    /// The session's replaced plan summaries, newest first, at most <paramref name="limit"/> (clamped to
-    /// 1..<see cref="PlanRevisionLimit"/>); empty when nothing was replaced yet.
-    /// </summary>
-    public Task<IReadOnlyList<PlanRevision>> ListPlanRevisionsAsync(string sessionId, int limit, CancellationToken ct)
-    {
-        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
-        var take = Math.Clamp(limit, 1, PlanRevisionLimit);
-        return _writer.ReadAsync(
-            async connection =>
-            {
-                await using var command = StorageDb.Command(
-                    connection,
-                    "SELECT session_id, text, replaced_at FROM plan_summary_revisions WHERE session_id = $session ORDER BY id DESC LIMIT $limit");
-                command.Parameters.AddWithValue("$session", sessionId);
-                command.Parameters.AddWithValue("$limit", take);
-                var revisions = new List<PlanRevision>(take);
-                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                {
-                    revisions.Add(ReadRevision(reader, sessionId));
-                }
-
-                return (IReadOnlyList<PlanRevision>)revisions;
-            },
-            ct);
-    }
-
-    /// <summary>
-    /// Upserts the session's plan summary and raises <see cref="Changed"/> after the commit. When the stored text is
-    /// replaced by a different one, the old text is recorded as a <see cref="PlanRevision"/> in the same write;
-    /// writing the same text records nothing.
-    /// </summary>
+    /// <summary>Upserts the session's plan summary and raises <see cref="Changed"/> after the commit.</summary>
     public async Task<PlanSummary> SetPlanSummaryAsync(string sessionId, string text, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
@@ -793,35 +659,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             async (connection, transaction) =>
             {
                 var written = new PlanSummary(sessionId, text, DateTimeOffset.UtcNow);
-                string? previous = null;
-                await using (var read = StorageDb.Command(
-                    connection,
-                    transaction,
-                    "SELECT text FROM plan_summaries WHERE session_id = $session"))
-                {
-                    read.Parameters.AddWithValue("$session", written.SessionId);
-                    previous = await read.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
-                }
-
-                if (previous is not null && !string.Equals(previous, text, StringComparison.Ordinal))
-                {
-                    await ExecuteAsync(
-                        connection,
-                        transaction,
-                        "INSERT INTO plan_summary_revisions (session_id, text, replaced_at) VALUES ($session, $text, $at)",
-                        ct,
-                        ("$session", written.SessionId),
-                        ("$text", previous),
-                        ("$at", StorageDb.FormatTimestamp(written.UpdatedAt))).ConfigureAwait(false);
-                    await ExecuteAsync(
-                        connection,
-                        transaction,
-                        "DELETE FROM plan_summary_revisions WHERE session_id = $session AND id NOT IN (SELECT id FROM plan_summary_revisions WHERE session_id = $session ORDER BY id DESC LIMIT $keep)",
-                        ct,
-                        ("$session", written.SessionId),
-                        ("$keep", PlanRevisionLimit)).ConfigureAwait(false);
-                }
-
                 await ExecuteAsync(
                     connection,
                     transaction,
@@ -1099,19 +936,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             null),
     };
 
-    private PlanRevision ReadRevision(SqliteDataReader reader, string sessionId)
-    {
-        var row = $"plan revision of session {sessionId}";
-        return new PlanRevision(
-            StorageDb.ReadText(reader, 0, "session_id", _databasePath, row),
-            StorageDb.ReadText(reader, 1, "text", _databasePath, row),
-            StorageDb.ParseCanonicalTimestamp(
-                StorageDb.ReadText(reader, 2, "replaced_at", _databasePath, row),
-                "replaced_at",
-                _databasePath,
-                row));
-    }
-
     private TodoItem ReadItem(SqliteDataReader reader)
     {
         // Ordinals follow Columns: the eight insert columns, then the five step columns; the record takes the step
@@ -1137,8 +961,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             StorageDb.ReadOptionalText(reader, 13, "commit_error", _databasePath, row),
             StorageDb.ReadOptionalText(reader, 7, "group_id", _databasePath, row),
             ParseOrigin(StorageDb.ReadOptionalText(reader, 8, "origin", _databasePath, row), _databasePath, row),
-            StorageDb.ReadOptionalText(reader, 14, "baseline_tree", _databasePath, row),
-            DeserializeArtifacts(StorageDb.ReadOptionalText(reader, 15, "artifacts_json", _databasePath, row)));
+            DeserializeArtifacts(StorageDb.ReadOptionalText(reader, 14, "artifacts_json", _databasePath, row)));
     }
 
     private static IReadOnlyList<TodoArtifact>? AppendArtifact(IReadOnlyList<TodoArtifact>? existing, TodoArtifact next)

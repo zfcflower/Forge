@@ -36,6 +36,10 @@ internal static partial class SessionStrings
     public static string ComposerPickedMentions(int count) =>
         SessionComposerPickedMentions(TextFormat.Number(count));
 
+    /// <summary>The hint pill of an active template placeholder session.</summary>
+    public static string ComposerSlotHint(int index, int count) =>
+        SessionComposerSlotHint(TextFormat.Number(index), TextFormat.Number(count));
+
     public static string ComposerEffortName(ThinkingEffort effort) => Loc.Instance[effort switch
     {
         ThinkingEffort.Minimal => Keys.SessionComposerEffortMinimal,

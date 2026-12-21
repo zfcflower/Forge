@@ -650,7 +650,7 @@ public sealed partial class SqliteSessionStore
 
             foreach (var table in new[]
                      {
-                         "session_compactions", "session_usage", "todos", "todo_groups", "plan_summaries", "plan_summary_revisions",
+                         "session_compactions", "session_usage", "todos", "todo_groups", "plan_summaries",
                          "turn_checkpoints", "background_jobs", "session_inbox", "session_reverts", "session_reads",
                          "api_inputs", "media_blobs", "remote_notifications", "typed_forms",
                      })

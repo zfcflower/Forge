@@ -198,28 +198,6 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         }
     }
 
-    public bool StepReviewRequired
-    {
-        get => preferences?.StepReviewRequired ?? false;
-        set
-        {
-            if (preferences is null) return;
-            preferences.StepReviewRequired = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public bool PlanApprovalRequired
-    {
-        get => preferences?.PlanApprovalRequired ?? false;
-        set
-        {
-            if (preferences is null) return;
-            preferences.PlanApprovalRequired = value;
-            OnPropertyChanged();
-        }
-    }
-
     public bool ReviewAutoFix
     {
         get => preferences?.ReviewAutoFix ?? true;
@@ -309,8 +287,6 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         workspaceDirectory = ResolveWorkspace();
         LoadState();
         OnPropertyChanged(nameof(ReviewToolEnabled));
-        OnPropertyChanged(nameof(StepReviewRequired));
-        OnPropertyChanged(nameof(PlanApprovalRequired));
         OnPropertyChanged(nameof(ReviewAutoFix));
         OnPropertyChanged(nameof(ReviewAutoRereview));
         OnPropertyChanged(nameof(ReviewAutoFixMaxRounds));

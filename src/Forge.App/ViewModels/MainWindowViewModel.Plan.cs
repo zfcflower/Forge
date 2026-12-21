@@ -29,129 +29,14 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
     /// <summary>The title-bar plan button: opens the panel, or closes it when it is already open.</summary>
     public RelayCommand OpenPlanCommand { get; private set; } = null!;
 
-    private bool planAwaitsApproval;
-    private int planBadgeGeneration;
-    private bool planDisposed;
-
-    /// <summary>
-    /// True while the active session's plan waits for the user's approval (the preference asks for it, a plan summary exists and
-    /// the approval does not match it); the title-bar plan button shows a dot. Re-read when the active session changes and
-    /// whenever its checklist or plan summary changes, so switching the preference on shows the dot at the next change.
-    /// </summary>
-    public bool PlanAwaitsApproval
-    {
-        get => planAwaitsApproval;
-        private set
-        {
-            if (Set(ref planAwaitsApproval, value))
-            {
-                // The TODO panel carries the plan button now: its reminder dot follows the same answer.
-                Todos.RefreshPlanBadge();
-            }
-        }
-    }
-
     /// <summary>Called once from the constructor, before the window binds the overlay.</summary>
     private void InitializePlan()
     {
         OpenPlanCommand = new RelayCommand(TogglePlan, () => activeSession is not null);
         PropertyChanged += OnPlanActiveSessionChanged;
-        composition.Todos.Changed += OnPlanTodosChanged;
-        composition.Preferences.PropertyChanged += OnPlanPreferencesChanged;
     }
 
-    private void DisposePlan()
-    {
-        composition.Todos.Changed -= OnPlanTodosChanged;
-        composition.Preferences.PropertyChanged -= OnPlanPreferencesChanged;
-        planDisposed = true;
-    }
-
-    private void OnPlanPreferencesChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (!planDisposed && e.PropertyName == nameof(Preferences.AppPreferences.PlanApprovalRequired))
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!planDisposed)
-                {
-                    _ = RefreshPlanBadgeAsync();
-                    plan?.RefreshApprovalPreference();
-                }
-            });
-        }
-    }
-
-    /// <summary>
-    /// Hard gate before opening a PR/MR from the app: when <c>planApprovalRequired</c> is on, the snapshotted session's plan
-    /// must be approved (even if no summary or steps exist yet). Returns a localized refusal message when blocked, or null.
-    /// </summary>
-    private Task<string?> CheckPullRequestPlanApprovalAsync(string sessionId, CancellationToken ct) =>
-        EvaluatePullRequestPlanApprovalAsync(composition.Preferences, composition.Todos, sessionId, ct);
-
-    internal static async Task<string?> EvaluatePullRequestPlanApprovalAsync(
-        Preferences.AppPreferences preferences,
-        ITodoStore todos,
-        string? sessionId,
-        CancellationToken ct)
-    {
-        if (!preferences.PlanApprovalRequired || string.IsNullOrWhiteSpace(sessionId))
-        {
-            return null;
-        }
-
-        var plans = todos as IPlanStore;
-        var state = await BackgroundRead.RunAsync(
-            async token => PlanApproval.Evaluate(
-                plans is not null ? await plans.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false) : null,
-                await todos.ListAsync(sessionId, token).ConfigureAwait(false)),
-            ct).ConfigureAwait(true);
-
-        return state == PlanApprovalState.Approved ? null : Localization.GitStrings.GitShipPlanApprovalRequired;
-    }
-
-    private void OnPlanTodosChanged(string changedSessionId)
-    {
-        // Raised from whichever thread wrote the store; the badge belongs to the UI thread.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!planDisposed && string.Equals(changedSessionId, activeSession?.SessionId, StringComparison.Ordinal))
-            {
-                _ = RefreshPlanBadgeAsync();
-            }
-        });
-    }
-
-    private async Task RefreshPlanBadgeAsync()
-    {
-        var generation = Interlocked.Increment(ref planBadgeGeneration);
-        var sessionId = activeSession?.SessionId;
-        var awaiting = false;
-        if (sessionId is not null && composition.Preferences.PlanApprovalRequired)
-        {
-            try
-            {
-                // The store reads run on the thread pool: forge.db is busy with the session store's writes, and the UI thread must not wait for it.
-                var todos = composition.Todos;
-                var plans = composition.Plans;
-                awaiting = await BackgroundRead.RunAsync(
-                    async token => PlanApproval.Evaluate(
-                        await plans.GetPlanSummaryAsync(sessionId, token).ConfigureAwait(false),
-                        await todos.ListAsync(sessionId, token).ConfigureAwait(false)) == PlanApprovalState.Pending,
-                    CancellationToken.None).ConfigureAwait(true);
-            }
-            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
-            {
-                AppLogs.Session.ZLogWarning($"could not read the plan approval of session '{sessionId}': {exception.Message}");
-            }
-        }
-
-        // A newer read, or a session switch while this one ran, owns the answer.
-        if (!planDisposed && generation == Volatile.Read(ref planBadgeGeneration))
-        {
-            PlanAwaitsApproval = awaiting;
-        }
-    }
+    private void DisposePlan() => PropertyChanged -= OnPlanActiveSessionChanged;
 
     /// <summary>
     /// A session switch closes the panel: it reads one session's plan, and leaving the previous session's plan on screen
@@ -167,7 +52,6 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
 
         OpenPlanCommand.NotifyCanExecuteChanged();
         ClosePlan();
-        _ = RefreshPlanBadgeAsync();
     }
 
     private void TogglePlan()
@@ -207,8 +91,6 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
         activeSession is { } session
             ? new PlanPanelSession(session.SessionId, session.Info.Title, session.IsReadOnlyView)
             : null;
-
-    bool IPlanPanelHost.PlanApprovalRequired => composition.Preferences.PlanApprovalRequired;
 
     /// <summary>
     /// The changed-file counts the plan panel shows, cached per (worktree, commit): a plan of ten committed steps costs ten git
@@ -309,28 +191,9 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
             : await runtime.StartStepReviewAsync(stepId, ct).ConfigureAwait(true);
     }
 
-    /// <summary>
-    /// The panel's "finish round": a person's own approval, recorded by the host against the worktree it reads now - the same
-    /// coverage a reviewer's approve leaves - so the panel can close a round nobody was going to re-review.
-    /// </summary>
-    private async Task<StepReviewApproval> ApproveStepReviewAsync(string? sessionId, string stepId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            return new StepReviewApproval(false, "This window shows no session, so there is no step to approve.");
-        }
-
-        var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
-        return runtime is null
-            ? new StepReviewApproval(false, $"Session '{sessionId}' has no runtime in this window, so its steps cannot be approved.")
-            : await runtime.ApproveStepReviewAsync(stepId, ct).ConfigureAwait(true);
-    }
-
     // ---------------------------------------------------------------- ITodoPanelHost
 
     void ITodoPanelHost.OpenPlan() => OpenPlanCommand.Execute(null);
-
-    bool ITodoPanelHost.PlanAwaitsApproval => PlanAwaitsApproval;
 
     bool ITodoPanelHost.IsRunning => activeSession is { IsRunning: true };
 
@@ -350,7 +213,7 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
     {
         if (activeSession is { IsRunning: true } session)
         {
-            session.Cancel();
+            session.Cancel(allowTakeBack: false);
         }
     }
 
@@ -374,6 +237,7 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
             return AgentHandoff.BlockedByDraft;
         }
 
+        session.Composer.ClearSlotSession();
         session.Draft = prompt;
         if (session.IsRunning)
         {

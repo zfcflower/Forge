@@ -389,55 +389,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Null(await reviews.GetLatestGuideAsync(Workspace, Session, ct));
     }
 
-    //  — an approval given by hand is refused while a reviewer is still reading the step: the two write
-    // the same ledger row, so the later one would silently replace the earlier.
-    [Fact]
-    public async Task A_hand_made_approval_is_refused_while_the_step_is_being_reviewed()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
-        await todos.UpdateAsync(step.Id, null, TodoStatus.InProgress, null, ct);
-        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var host = new AgentHost(
-            new AgentHostOptions
-            {
-                Providers = static _ => throw new InvalidOperationException("no model is asked here"),
-                Todos = todos,
-                Tools = [],
-                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))],
-                Layers = new PromptLayers(string.Empty, null, null),
-                Composer = new PromptComposer(),
-                Reviews = new OneFileChangeSets(),
-                StepChanges = new FixedProbe("T1"),
-                ReviewFix = () => new ReviewFixPolicy(AutoFix: false, MaxRounds: 3),
-                ReviewCompleted = notice => settled.TrySetResult(notice),
-            });
-        host.SubAgents.Runner = async (instance, message, sink, token) =>
-        {
-            instance.Add(message, 1);
-            var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
-            instance.Add(ChatMessage.Assistant(text), 2);
-            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
-        };
-
-        var started = await host.StartReviewAsync(Session, "wd", step.Id, ct);
-        Assert.Equal(ReviewStartStatus.Started, started.Status);
-
-        // The reviewer is reading: a hand-made approval of the same step would write the row its report is about to overwrite.
-        var refused = await host.ApproveStepReviewAsync(Session, "wd", step.Id, ct);
-        Assert.False(refused.Ok);
-        Assert.Contains("still running", refused.Reason, StringComparison.Ordinal);
-
-        // Once its report lands the pending mark is gone and a hand-made approval is accepted on the same content.
-        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"summary\":\"The badge is still wrong.\",\"findings\":[{\"severity\":\"major\",\"body\":\"The badge is still wrong.\"}]}\n```");
-        await settled.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-
-        var approved = await host.ApproveStepReviewAsync(Session, "wd", step.Id, ct);
-        Assert.True(approved.Ok, approved.Reason);
-    }
-
     // forge-core-sessions — the auto re-review stands down while a review of the same step is already reading it: two pending
     // marks over one content would give the step two verdicts, and the later would silently replace the earlier.
     [Fact]
@@ -459,11 +410,10 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Layers = new PromptLayers(string.Empty, null, null),
                 Composer = new PromptComposer(),
                 Reviews = new OneFileChangeSets(),
-                StepChanges = new FixedProbe("T1"),
                 // The verdict a fix answers is what the store holds from an earlier run: the host loads it, the same path a
                 // restarted app takes.
                 StepReviewStore = new SeededStepReviews(new StepReviewEntry(
-                    step.Id, new StepReviewRecord(ReviewVerdict.RequestChanges, "aaaaaaa", DateTimeOffset.UtcNow, "T1"), 1)),
+                    step.Id, new StepReviewRecord(ReviewVerdict.RequestChanges, "aaaaaaa", DateTimeOffset.UtcNow), 1)),
                 ReviewFix = () => new ReviewFixPolicy(AutoFix: false, MaxRounds: 3),
                 ReviewCompleted = notice => settled.TrySetResult(notice),
             });
@@ -502,7 +452,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
             Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)),
             new EmptyChangeSets(),
             todos,
-            changeProbe: new FixedProbe("T1"),
             reviewCompleted: notice =>
             {
                 lock (notices)
@@ -517,7 +466,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Brief = ReviewRunner.StepBrief(step, null),
                 ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = "wd" },
                 Step = step,
-                BindToTree = true,
                 Context = new ToolContext(Session, "wd"),
                 ParentAgentId = "main",
                 Sink = NoOpAgentEventSink.Instance,
@@ -545,7 +493,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
             Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)),
             new FailingChangeSets(),
             todos,
-            changeProbe: new FixedProbe("T1"),
             reviewCompleted: notice =>
             {
                 lock (notices)
@@ -560,7 +507,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Brief = ReviewRunner.StepBrief(step, null),
                 ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = "wd" },
                 Step = step,
-                BindToTree = true,
                 Context = new ToolContext(Session, "wd"),
                 ParentAgentId = "main",
                 Sink = NoOpAgentEventSink.Instance,
@@ -594,16 +540,16 @@ public sealed class ReviewRoundClosingTests : IDisposable
         // No verdict at all: nothing to re-review, and nothing claimed.
         Assert.False(ledger.TryClaimAutoRereview(Session, Step));
 
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "aaaaaaa", "T1");
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "aaaaaaa");
         Assert.True(ledger.TryClaimAutoRereview(Session, Step));
         // The same verdict is not worth a second review, however many commits it takes.
         Assert.False(ledger.TryClaimAutoRereview(Session, Step));
 
         // A new verdict is a new fix request, so it earns its own.
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "bbbbbbb", "T2");
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "bbbbbbb");
         Assert.True(ledger.TryClaimAutoRereview(Session, Step));
 
-        ledger.Record(Session, Step, ReviewVerdict.Approve, "ccccccc", "T3");
+        ledger.Record(Session, Step, ReviewVerdict.Approve, "ccccccc");
         Assert.False(ledger.TryClaimAutoRereview(Session, Step));
     }
 
@@ -623,12 +569,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
-    }
-
-    private sealed class FixedProbe(string tree) : IStepChangeProbe
-    {
-        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
-            Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", tree));
     }
 
     /// <summary>A change set of nothing at all: no files, no commits, no diff.</summary>

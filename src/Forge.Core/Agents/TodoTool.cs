@@ -11,9 +11,6 @@ namespace Forge.Core.Agents;
 /// writing the plan summary change state, so the approval policy sees the side effect of the call instead of the tool's
 /// worst case. When a step committer is configured, marking an item done also commits that step; the commit is a local,
 /// undoable write to the session's own worktree and so rides along with the <c>todo</c> call instead of asking again.
-/// When a <see cref="StepGate"/> is configured, marking an item done is first checked by it: a step that changed code needs
-/// an approving review verdict and a real verification, while a step that changed nothing is let through. A refused step
-/// keeps its state and is not committed.
 /// </summary>
 public sealed class TodoTool : ITool, IToolSideEffectResolver
 {
@@ -29,43 +26,28 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     private const string Description =
         "Manage this session's checklist (plan groups + loose queue) and plan summary.\n"
         + "- Prefer `write` to create or reconcile a plan group in one call (preserves existing ids, never touches loose items, never deletes `done` steps).\n"
-        + "- At most one `in_progress` step (starting another reverts the prior to `pending`). Marking a step `done` commits its changes (with `--no-verify`) or records a `change` artifact fallback; `done` steps cannot be removed.\n"
-        + "- Plan approval gate (if enabled): `list` opens with `plan approval is required`; write `planSummary` + steps and tell the user it awaits approval in the plan panel; do not start/reopen grouped steps until approved.";
+        + "- At most one `in_progress` step (starting another reverts the prior to `pending`). Marking a step `done` commits its changes (with `--no-verify`) or records a `change` artifact fallback; `done` steps cannot be removed.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;
     private readonly IPlanStore? planStore;
     private readonly IStepCommitter? committer;
-    private readonly StepGate? gate;
-    private readonly Func<bool>? planApprovalRequired;
-
-    // The gate is a reminder, not a wall: a step of the plan whose start was refused once by the plan-approval gate goes
-    // through on the next attempt. Kept per (session, step) in memory on purpose - it is not part of the checklist, and a
-    // host rebuilt from storage simply reminds that step once more.
-    private readonly HashSet<(string SessionId, string StepId)> reminded = [];
-    private readonly Lock remindedLock = new();
+    private readonly StepReviewLedger? ledger;
 
     /// <param name="store">The session's checklist.</param>
     /// <param name="committer">Commits a step when it is marked done; null leaves step commits to the host application.</param>
-    /// <param name="gate">Checks that a step changing code was reviewed and verified before it can be done; null = no gate.</param>
-    /// <param name="planApprovalRequired">
-    /// Asked before every update that starts or finishes a step: true makes that update need the user's approval of the plan
-    /// (<see cref="PlanApproval"/>), and makes <c>list</c> open with the line saying where the plan stands. Null or false =
-    /// no approval gate, behaving as before it existed.
-    /// </param>
+    /// <param name="ledger">The review verdict ledger: a step that leaves done clears its approving verdict there, preserving a request-changes record and its reviewed-SHAs watermark.</param>
     public TodoTool(
         ITodoStore store,
         IStepCommitter? committer = null,
-        StepGate? gate = null,
-        Func<bool>? planApprovalRequired = null)
+        StepReviewLedger? ledger = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
         groupStore = store as ITodoGroupStore;
         planStore = store as IPlanStore;
         this.committer = committer;
-        this.gate = gate;
-        this.planApprovalRequired = planApprovalRequired;
+        this.ledger = ledger;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
@@ -134,7 +116,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         {
             return operation switch
             {
-                "list" => await ListAsync(context.SessionId, context.AgentDepth, ct).ConfigureAwait(false),
+                "list" => await ListAsync(context.SessionId, ct).ConfigureAwait(false),
                 "write" => await WriteAsync(context.SessionId, group, writeItems, text, ct).ConfigureAwait(false),
                 "add" => await AddAsync(context.SessionId, title, note, afterId, group, text, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(
@@ -148,8 +130,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
                         verification,
                         artifacts,
                         text,
-                        context.WorkingDirectory,
-                        context.AgentDepth,
                         ct)
                     .ConfigureAwait(false),
                 "remove" => await RemoveAsync(context.SessionId, id, ct).ConfigureAwait(false),
@@ -191,7 +171,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
     }
 
-    private async ValueTask<ToolResult> ListAsync(string sessionId, int agentDepth, CancellationToken ct)
+    private async ValueTask<ToolResult> ListAsync(string sessionId, CancellationToken ct)
     {
         var groups = groupStore is not null
             ? await groupStore.ListGroupsAsync(sessionId, ct).ConfigureAwait(false)
@@ -199,13 +179,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         var items = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
 
         var builder = new StringBuilder((items.Count + groups.Count) * 64);
-
-        // The header is written before the empty case returns: a session with no step yet is exactly the one that has to
-        // learn it needs approval before it starts laying the plan out.
-        if (await ApprovalHeaderAsync(sessionId, agentDepth, items, ct).ConfigureAwait(false) is { } approval)
-        {
-            builder.Append(approval).Append('\n');
-        }
 
         if (items.Count == 0 && groups.Count == 0)
         {
@@ -307,15 +280,15 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
 
         var result = await store.ReconcileAsync(sessionId, groupTitle, writeItems, ct).ConfigureAwait(false);
-        if (gate is not null && result.ReopenedIds is { Count: > 0 } reopenedIds)
+        if (ledger is not null && result.ReopenedIds is { Count: > 0 } reopenedIds)
         {
             for (var index = 0; index < reopenedIds.Count; index++)
             {
                 var reopenedId = reopenedIds[index];
-                var existingVerdict = gate.Ledger.Find(sessionId, reopenedId);
+                var existingVerdict = ledger.Find(sessionId, reopenedId);
                 if (existingVerdict is null || existingVerdict.Verdict == ReviewVerdict.Approve)
                 {
-                    gate.Ledger.Forget(sessionId, reopenedId);
+                    ledger.Forget(sessionId, reopenedId);
                 }
             }
         }
@@ -358,12 +331,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         {
             var summary = await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
             summaryNote = $"\nPlan summary saved ({summary.Text.Length} characters).";
-        }
-        else if (intoGroup
-            && planApprovalRequired?.Invoke() == true
-            && (planStore is null || await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null))
-        {
-            summaryNote = "\nNote: plan approval is enabled and no planSummary is set yet; write one via update(planSummary) before starting steps.";
         }
 
         var item = await store.AddAsync(new TodoAddRequest(sessionId, title, note, afterId, target?.Id, TodoOrigin.Agent), ct)
@@ -412,8 +379,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         string? verification,
         IReadOnlyList<TodoArtifact>? artifacts,
         string? text,
-        string workingDirectory,
-        int agentDepth,
         CancellationToken ct)
     {
         // An update without an id only rewrites the plan summary: that is how the closing Summary/Changes/Testing text is
@@ -460,45 +425,18 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return NotInSession(id);
         }
 
-        // The approval gate runs first (evaluating against any summary text this call would write, without persisting yet):
-        // an unapproved plan refuses before any write, review, or git evidence is looked at.
-        if (await CheckPlanApprovalAsync(sessionId, before, parsed, title, text, agentDepth, ct).ConfigureAwait(false) is { } unapproved)
-        {
-            return unapproved;
-        }
-
         var finishes = parsed == TodoStatus.Done
                        && (before.Status != TodoStatus.Done || before.CommitError is not null);
 
-        // The gate runs before any write: a refusal leaves both the plan summary and the item exactly as they were, with no
-        // status change and no commit. The verification it judges is the one the step will hold, so an update that sets none
-        // is judged on the stored one.
-        if (gate is not null && finishes)
-        {
-            var decision = await gate.CheckAsync(before, verification ?? before.Verification, workingDirectory, ct).ConfigureAwait(false);
-            if (!decision.Allowed)
-            {
-                return new ToolResult(GateRefusal(decision), IsError: true);
-            }
-        }
-
-        // Both gates passed: persist the plan summary update (if supplied) before writing the item.
+        // Persist the plan summary update (if supplied) before writing the item.
         if (!string.IsNullOrWhiteSpace(text))
         {
             await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
         }
 
-        // A step that starts gets the fingerprint of the worktree it starts from, once: the gate later tells "nothing changed"
-        // and "code committed outside this step" apart with it. A reopened step keeps the baseline it already has.
-        string? baseline = null;
-        if (gate is not null && parsed == TodoStatus.InProgress && before.Status != TodoStatus.InProgress && before.BaselineTree is null)
-        {
-            baseline = await gate.CaptureBaselineAsync(sessionId, workingDirectory, ct).ConfigureAwait(false);
-        }
-
-        var step = commitSubject is null && summary is null && verification is null && baseline is null && artifacts is null
+        var step = commitSubject is null && summary is null && verification is null && artifacts is null
             ? null
-            : new TodoStepFields(commitSubject, summary, verification, baseline, artifacts);
+            : new TodoStepFields(commitSubject, summary, verification, artifacts);
         var item = await store.UpdateAsync(id, title, parsed, note, step, ct).ConfigureAwait(false);
         if (item is null)
         {
@@ -507,12 +445,12 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
 
         // A step that leaves done loses an existing approval (code is changing again), while preserving a RequestChanges
         // record, Rounds count, and ReviewedShas watermark so fixing + re-marking done triggers delta auto re-review.
-        if (gate is not null && before.Status == TodoStatus.Done && parsed is not null && parsed != TodoStatus.Done)
+        if (ledger is not null && before.Status == TodoStatus.Done && parsed is not null && parsed != TodoStatus.Done)
         {
-            var existingVerdict = gate.Ledger.Find(sessionId, item.Id);
+            var existingVerdict = ledger.Find(sessionId, item.Id);
             if (existingVerdict is null || existingVerdict.Verdict == ReviewVerdict.Approve)
             {
-                gate.Ledger.Forget(sessionId, item.Id);
+                ledger.Forget(sessionId, item.Id);
             }
         }
 
@@ -538,103 +476,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
 
         return new ToolResult(builder.ToString());
-    }
-
-    /// <summary>
-    /// The approval line the checklist carries while the host requires approval, or null when it carries none: the
-    /// preference is off, or this is a session the gate does not judge (a user-driven child, whose updates are never
-    /// refused). The state is judged over the very <paramref name="items"/> the checklist is about to print, so the header
-    /// and that list cannot disagree, and it is the state the refusal would give, so the two cannot tell different stories.
-    /// </summary>
-    private async ValueTask<string?> ApprovalHeaderAsync(
-        string sessionId,
-        int agentDepth,
-        IReadOnlyList<TodoItem> items,
-        CancellationToken ct)
-    {
-        if (agentDepth > 0 || planApprovalRequired is not { } required || !required())
-        {
-            return null;
-        }
-
-        var summary = planStore is not null ? await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) : null;
-        return PlanApproval.Status(PlanApproval.Evaluate(summary, items));
-    }
-
-    /// <summary>
-    /// The plan approval gate. It is a reminder, not a wall: a step of a group whose start it refused once goes through when
-    /// it is attempted again, so a model that ignored the reminder cannot be locked out of its own plan. Judged when the
-    /// update starts work - from pending or paused to in_progress or done, or a done step reopened; a step already in
-    /// progress may be finished, and a done step may say done again (the commit retry). The plan is judged as the update
-    /// would leave it, so a title changed in the same call cannot start a step under the approval of its old title. Loose
-    /// items are not part of the plan and are never judged. A session driven as a user's own child (<c>AgentDepth</c> above
-    /// 0) is not gated: the user is the one driving it. Returns the refusal, or null when the update may go on.
-    /// </summary>
-    private async ValueTask<ToolResult?> CheckPlanApprovalAsync(
-        string sessionId,
-        TodoItem before,
-        TodoStatus? target,
-        string? newTitle,
-        string? newSummaryText,
-        int agentDepth,
-        CancellationToken ct)
-    {
-        if (agentDepth > 0 || planApprovalRequired is not { } required || !required()
-            || target is not (TodoStatus.InProgress or TodoStatus.Done) || before.Status == target
-            || before.GroupId is null
-            || before.Status == TodoStatus.InProgress)
-        {
-            return null;
-        }
-
-        var summary = planStore is not null ? await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) : null;
-        if (!string.IsNullOrWhiteSpace(newSummaryText))
-        {
-            // Match SqliteTodoStore.SetPlanSummaryAsync verbatim (no Trim): the simulated hash must equal the exact text that
-            // will be persisted so trailing whitespace cannot silently invalidate or mismatch an existing approval.
-            summary = summary is null
-                ? new PlanSummary(sessionId, newSummaryText, DateTimeOffset.UtcNow)
-                : summary with { Text = newSummaryText };
-        }
-
-        var items = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
-        var state = PlanApproval.Evaluate(
-            summary,
-            newTitle is null
-                ? items
-                : [.. items.Select(item => string.Equals(item.Id, before.Id, StringComparison.Ordinal) ? item with { Title = newTitle } : item)]);
-        if (state == PlanApprovalState.Approved)
-        {
-            return null;
-        }
-
-        // The first attempt is refused and remembered; the second goes through. Remembering is keyed by the step, so a plan
-        // revised in between does not re-interrupt a step that was already told once.
-        lock (remindedLock)
-        {
-            if (!reminded.Add((sessionId, before.Id)))
-            {
-                return null;
-            }
-        }
-
-        return new ToolResult(PlanApproval.Refusal(state), IsError: true);
-    }
-
-    /// <summary>
-    /// The gate's refusal as the tool's error text: the reason, then what the model has to do instead. Both are already
-    /// model-facing English, so they are joined and never reworded here.
-    /// </summary>
-    private static string GateRefusal(StepGateDecision decision)
-    {
-        var builder = new StringBuilder(256);
-        builder.Append(decision.Reason ?? "The step gate refused to mark this step done.");
-        if (!string.IsNullOrWhiteSpace(decision.NextStep))
-        {
-            builder.Append('\n').Append(decision.NextStep);
-        }
-
-        return builder.ToString();
     }
 
     private async ValueTask AppendStepCommitAsync(StringBuilder builder, string sessionId, IStepCommitter stepCommitter, TodoItem item, CancellationToken ct)
@@ -721,13 +562,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         {
             return new ToolResult(
                 $"Cannot remove done step '#{id}': completed steps are kept as the session's record (reopen or add a follow-up step instead).",
-                IsError: true);
-        }
-
-        if (gate is not null && gate.Ledger.TryGetReviewPending(sessionId, existing.Id, out _))
-        {
-            return new ToolResult(
-                $"Cannot remove step '#{id}' while a review is currently running for it.",
                 IsError: true);
         }
 

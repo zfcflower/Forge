@@ -48,12 +48,6 @@ public sealed record ReviewRunRequest
     /// <summary>The checklist step this review answers, or null for a review of the branch; only a step review has a ledger entry.</summary>
     public TodoItem? Step { get; init; }
 
-    /// <summary>
-    /// Take the worktree fingerprint before the change set is read and bind the verdict to it, which is what the step gate
-    /// compares later. A review narrowed with <c>paths</c> saw only part of that worktree, so its caller leaves this false.
-    /// </summary>
-    public bool BindToTree { get; init; }
-
     /// <summary>The session asking for the review: the ledger key of a step review, and the session its report lands in.</summary>
     public required ToolContext Context { get; init; }
 
@@ -114,7 +108,6 @@ public sealed class ReviewRunner
     private readonly IReviewConclusionStore? conclusions;
     private readonly StepReviewLedger? ledger;
     private readonly Func<ReviewFixPolicy>? fixPolicy;
-    private readonly IStepChangeProbe? changeProbe;
     private readonly IReviewFindingWriter? findingWriter;
     private readonly IReviewGuideWriter? guideWriter;
     private readonly Action<ReviewCompletion>? reviewCompleted;
@@ -125,9 +118,8 @@ public sealed class ReviewRunner
     /// <param name="todos">The checklist, when the host has one; a step review needs it.</param>
     /// <param name="limits">Reads how much of a change set the package carries.</param>
     /// <param name="conclusions">Where each finished review is recorded; null records nothing.</param>
-    /// <param name="ledger">Where a step review's verdict is recorded for the step completion gate, and where its last one is read from for a delta re-review; null = nothing is recorded or read.</param>
+    /// <param name="ledger">Where a step review's verdict is recorded, and where its last one is read from for a delta re-review; null = nothing is recorded or read.</param>
     /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = the default wording without a round limit.</param>
-    /// <param name="changeProbe">Takes the worktree fingerprint a step review's verdict is bound to; null = the verdict carries none, which the step gate never accepts.</param>
     /// <param name="findingWriter">Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves the report and the verdict exactly as they were before findings were stored.</param>
     /// <param name="guideWriter">Where the reviewer's summary and suggested reading order are stored for the next person who opens this review; null stores no guide, which leaves the report and the verdict unchanged.</param>
     /// <param name="openFindings">Reads the step's still-open blocking/major findings, so an approving report that leaves earlier findings open is reported as not settled and does not record the approval; null treats every approval as settled.</param>
@@ -139,7 +131,6 @@ public sealed class ReviewRunner
         IReviewConclusionStore? conclusions = null,
         StepReviewLedger? ledger = null,
         Func<ReviewFixPolicy>? fixPolicy = null,
-        IStepChangeProbe? changeProbe = null,
         IReviewFindingWriter? findingWriter = null,
         IReviewGuideWriter? guideWriter = null,
         Action<ReviewCompletion>? reviewCompleted = null,
@@ -154,7 +145,6 @@ public sealed class ReviewRunner
         this.conclusions = conclusions;
         this.ledger = ledger;
         this.fixPolicy = fixPolicy;
-        this.changeProbe = changeProbe;
         this.findingWriter = findingWriter;
         this.guideWriter = guideWriter;
         this.reviewCompleted = reviewCompleted;
@@ -166,7 +156,7 @@ public sealed class ReviewRunner
 
     /// <summary>
     /// The request a review of the session's current work runs with: the branch plus the uncommitted tree, no step, so no
-    /// ledger entry and no gate to answer. <c>spawn_agent</c> builds it when its Reviewer kind carries no <c>review.stepId</c>,
+    /// ledger entry. <c>spawn_agent</c> builds it when its Reviewer kind carries no <c>review.stepId</c>,
     /// so a model's branch review reads one change set through one construction path.
     /// </summary>
     /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
@@ -200,9 +190,6 @@ public sealed class ReviewRunner
                 Paths = paths ?? [],
             },
             Step = null,
-            // A review without a step binds nothing: there is no gate to answer, so the worktree fingerprint the step
-            // path takes would be a probe nobody reads.
-            BindToTree = false,
             Context = context,
             ParentAgentId = parentAgentId,
             Sink = sink,
@@ -212,8 +199,7 @@ public sealed class ReviewRunner
     /// <summary>
     /// The request a review of one checklist step runs with: the step's own commit when it has one, otherwise the branch
     /// plus the uncommitted tree, with the step itself so the runner reserves its pending mark, reads the delta since the
-    /// last review and records the verdict the completion gate reads. <paramref name="paths"/> narrows the change set and
-    /// therefore drops the worktree binding: a review that saw part of the tree cannot certify all of it.
+    /// last review and records the verdict.
     /// </summary>
     /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
     /// <param name="parentAgentId">The agent the reviewer is spawned under, which is what its report names as the parent.</param>
@@ -249,9 +235,6 @@ public sealed class ReviewRunner
                 Paths = narrowed,
             },
             Step = step,
-            // Only a review of the whole worktree can certify it: a path-filtered review saw part of the content, so its
-            // verdict carries no fingerprint and the completion gate never accepts it.
-            BindToTree = narrowed.Count == 0,
             Context = context,
             ParentAgentId = parentAgentId,
             Sink = sink,
@@ -293,7 +276,7 @@ public sealed class ReviewRunner
         if (step is not null)
         {
             builder.Append("\nStep #").Append(step.Id)
-                .Append(" cannot be marked done before that report is here: the completion gate reads the verdict from it.");
+                .Append(" has a review in flight; its report carries the verdict and findings.");
         }
 
         if (RecordsFindings)
@@ -319,7 +302,7 @@ public sealed class ReviewRunner
         string? token = null;
         try
         {
-            // Atomically reserve the pending slot before any async work (delta lookup, tree probe, git diff) so two
+            // Atomically reserve the pending slot before any async work (delta lookup, git diff) so two
             // concurrent calls for the same (session, step) cannot both slip past a check-then-act window.
             if (request.Step is { } pendingStep && ledger is not null)
             {
@@ -333,15 +316,7 @@ public sealed class ReviewRunner
                 }
             }
 
-            // The fingerprint covers what the session may commit and is taken before the change set is read, so an edit
-            // landing in between is never inside the fingerprint without being in the diff.
-            var tree = request.BindToTree ? await TakeTreeAsync(context, ct).ConfigureAwait(false) : null;
-            if (token is not null)
-            {
-                ledger!.UpdateReviewPendingTree(context.SessionId, request.Step!.Id, token, tree);
-            }
-
-            var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, tree, ct).ConfigureAwait(false);
+            var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
 
             var result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
             if (result.ChangeSet is null && result.CanFallbackToFull && deltaFrom is not null)
@@ -356,7 +331,6 @@ public sealed class ReviewRunner
             }
             else if (result.ChangeSet is { } deltaSet
                      && deltaFrom is not null
-                     && wanted.FromTree is null
                      && request.Step is { CommitId: null }
                      && string.Equals(deltaSet.HeadCommit, deltaFrom, StringComparison.Ordinal))
             {
@@ -378,16 +352,15 @@ public sealed class ReviewRunner
 
             if (changeSet.Files.Count == 0 && changeSet.Commits.Count == 0 && changeSet.DiffText.Length == 0)
             {
-                // The gate can ask for a review of a worktree whose content differs from the step's baseline although the change
-                // set is empty (edits made and undone, a file touched back to its old bytes). Nothing is left for a reviewer to judge,
-                // so the empty set is recorded as the approval of this fingerprint; otherwise the step could never be marked done.
-                // A delta review is the exception: it covers only what changed since the last one, so an empty delta says nothing
-                // about that work - the verdict it already recorded does, and a second one could only turn a request into a pass.
+                // Nothing is left for a reviewer to judge, so the empty set is recorded as an approval of the step's current
+                // content; a delta review is the exception: it covers only what changed since the last one, so an empty delta
+                // says nothing about that work - the verdict it already recorded does, and a second one could only turn a
+                // request into a pass.
                 var step = request.Step;
-                if (deltaFrom is null && step is not null && ledger is not null && tree is not null)
+                if (deltaFrom is null && step is not null && ledger is not null)
                 {
                     await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
-                    ledger.Record(context.SessionId, step.Id, ReviewVerdict.Approve, changeSet.HeadCommit, tree);
+                    ledger.Record(context.SessionId, step.Id, ReviewVerdict.Approve, changeSet.HeadCommit);
                 }
 
                 var nothing = $"Nothing to review: {DescribeEmpty(changeSet, wanted.Commit is not null)}. No reviewer was started.";
@@ -414,7 +387,7 @@ public sealed class ReviewRunner
                         request.Sink,
                         request.ParentAgentId,
                         shapeReport: outcome => ReviewReportAsync(
-                            context, request.Step, changeSet, package, tree, token, outcome, ended),
+                            context, request.Step, changeSet, package, token, outcome, ended),
 
                         model: request.Model,
 
@@ -428,8 +401,8 @@ public sealed class ReviewRunner
             }
             catch (Exception)
             {
-                // Whatever ended the start, no reviewer is running: the mark must not outlive this call, or the gate would refuse
-                // the step forever waiting for a report that will never come.
+                // Whatever ended the start, no reviewer is running: the mark must not outlive this call, or the step would
+                // wait for a report that will never come.
                 ClearReviewPending(ledger, context, request.Step, token);
                 throw;
             }
@@ -522,14 +495,12 @@ public sealed class ReviewRunner
     }
 
     /// <summary>
-    /// The change set this review reads, rebased on the last review of the same step: an uncommitted step with both the
-    /// previously reviewed snapshot tree and <paramref name="currentTree"/> takes the tree-to-tree delta between them;
-    /// otherwise a step whose last review recorded a commit diffs from that commit to the working tree. Without a usable
-    /// baseline, the review reads the full step change set.
+    /// The change set this review reads, rebased on the last review of the same step: when the step has new commits not yet
+    /// in <see cref="StepReviewRecord.ReviewedShas"/>, review only those; otherwise a step whose last review recorded a commit
+    /// diffs from that commit to the working tree. Without a usable last verdict, the review reads the full step change set.
     /// </summary>
     private async ValueTask<(ReviewBrief Brief, ReviewChangeSetRequest ChangeSet, string? DeltaFrom)> WithDeltaAsync(
         ReviewRunRequest request,
-        string? currentTree,
         CancellationToken ct)
     {
         if (ledger is null || request.Step is not { } step)
@@ -563,17 +534,6 @@ public sealed class ReviewRunner
                 watermark);
         }
 
-        if (string.IsNullOrWhiteSpace(step.CommitId)
-            && !string.IsNullOrWhiteSpace(last.Tree)
-            && !string.IsNullOrWhiteSpace(currentTree))
-        {
-            var fromTree = last.Tree.Trim();
-            return (
-                request.Brief with { Focus = TreeDeltaRereviewFocus(request.Brief.Focus, fromTree) },
-                request.ChangeSet with { Commit = null, Commits = [], Base = null, FromTree = fromTree, ToTree = currentTree.Trim() },
-                fromTree);
-        }
-
         if (string.IsNullOrWhiteSpace(last.CommitId))
         {
             return (request.Brief, request.ChangeSet, null);
@@ -595,14 +555,6 @@ public sealed class ReviewRunner
     {
         var line = "RE-REVIEW BASE LOST: the prior review baseline (" + ReviewPackageText.ShortSha(baselineId)
             + ") no longer resolves, so this review covers the whole change set again.";
-        return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
-    }
-
-    /// <summary>The sentence the reviewer reads when re-reviewing an uncommitted step via snapshot tree delta.</summary>
-    private static string TreeDeltaRereviewFocus(string? focus, string treeSha)
-    {
-        var line = "RE-REVIEW: only what changed since reviewed snapshot " + ReviewPackageText.ShortSha(treeSha)
-            + " is new; earlier findings that are already resolved stay closed.";
         return string.IsNullOrWhiteSpace(focus) ? line : string.Concat(focus.TrimEnd(), Environment.NewLine, line);
     }
 
@@ -647,7 +599,6 @@ public sealed class ReviewRunner
         TodoItem? step,
         ReviewChangeSet changeSet,
         ReviewPackageBuild package,
-        string? tree,
         string? token,
         SubAgentOutcome outcome,
         Action ended)
@@ -751,7 +702,7 @@ public sealed class ReviewRunner
                     reviewedShas.Add(changeSet.Commits[index].Sha);
                 }
 
-                ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, tree, reviewedShas);
+                ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, reviewedShas);
             }
 
             if (ownsStep && step is not null)
@@ -979,29 +930,6 @@ public sealed class ReviewRunner
         if (token is not null && step is not null && ledger is not null)
         {
             ledger.ClearReviewPending(context.SessionId, step.Id, token);
-        }
-    }
-
-    /// <summary>The worktree fingerprint the step verdict is bound to; null when there is no probe or it cannot tell. Only cancellation throws.</summary>
-    private async Task<string?> TakeTreeAsync(ToolContext context, CancellationToken ct)
-    {
-        if (changeProbe is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            var answer = await changeProbe.ProbeAsync(context.SessionId, context.WorkingDirectory, ct).ConfigureAwait(false);
-            return answer.State is StepChangeState.Clean or StepChangeState.Dirty ? answer.Tree : null;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return null;
         }
     }
 

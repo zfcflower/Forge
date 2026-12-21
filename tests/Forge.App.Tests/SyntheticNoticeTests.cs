@@ -1,7 +1,13 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
+using Forge.App.Views;
+using Forge.Core.Prompts;
 using Forge.Core.Storage;
+using Forge.Core.Tools;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -10,6 +16,7 @@ namespace Forge.App.Tests;
 /// Synthetic replies (background job results, sub-agent reports and session reply receipts) keep OpenCode's notice shape:
 /// a compact actor/outcome line with the model-facing body on hover, never a user bubble carrying raw XML.
 /// </summary>
+[Collection("forge-app-ui")]
 public sealed class SyntheticNoticeTests
 {
     private static readonly DateTimeOffset At = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
@@ -149,6 +156,110 @@ public sealed class SyntheticNoticeTests
         Assert.Equal("a & b", content.Detail);
         Assert.Contains("second line", content.Tooltip, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(ReviewVerdict.Approve, "verdict: approve")]
+    [InlineData(ReviewVerdict.RequestChanges, "verdict: request changes")]
+    [InlineData(ReviewVerdict.Unstructured, "verdict: unstructured")]
+    public void A_reviewer_report_appends_its_verdict_status_to_the_notice_row(ReviewVerdict verdict, string verdictLine)
+    {
+        var text = SessionReplies.BuildChildReport(
+            "child-review",
+            BuiltInAgents.Reviewer.Name,
+            SessionReplyStatus.Completed,
+            reason: null,
+            verdictLine + "\nreviewed: abc12345 · 1 file\n\nsummary");
+
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Subagent, BuiltInAgents.Reviewer.Name);
+
+        Assert.NotNull(content);
+        Assert.Equal(verdict, content.ReviewVerdict);
+        Assert.Equal(PlanStrings.ReviewLine(verdict, 0), content.Detail);
+        Assert.True(content.HasDetail);
+    }
+
+    [Fact]
+    public void A_failed_reviewer_report_keeps_the_failure_state_and_reads_as_no_verdict()
+    {
+        var text = SessionReplies.BuildChildReport(
+            "child-review",
+            BuiltInAgents.Reviewer.Name,
+            SessionReplyStatus.Failed,
+            "boom",
+            "The review could not be run to a verdict: boom");
+
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Subagent, BuiltInAgents.Reviewer.Name);
+
+        Assert.NotNull(content);
+        Assert.Equal(ReviewVerdict.Unstructured, content.ReviewVerdict);
+        Assert.Equal(PlanStrings.ReviewLine(ReviewVerdict.Unstructured, 0), content.Detail);
+        Assert.True(content.IsError);
+    }
+
+    [Fact]
+    public void A_worker_report_is_not_mistaken_for_a_review_when_its_text_quotes_a_verdict()
+    {
+        var text = SessionReplies.BuildChildReport(
+            "child-worker",
+            BuiltInAgents.Worker.Name,
+            SessionReplyStatus.Completed,
+            reason: null,
+            "verdict: approve\nnot a review");
+
+        var content = SyntheticNotice.TryCreate(text, SyntheticSources.Subagent, BuiltInAgents.Worker.Name);
+
+        Assert.NotNull(content);
+        Assert.Null(content.ReviewVerdict);
+        Assert.Empty(content.Detail);
+    }
+
+    [Fact]
+    public Task A_notice_rows_left_rule_lines_up_with_the_guide_rail_below() => SharedUi.RunAsync(() =>
+    {
+        var receipt = SessionReplies.BuildChildReport(
+            "child-1",
+            BuiltInAgents.Worker.Name,
+            SessionReplyStatus.Completed,
+            reason: null,
+            "done");
+        var noticeContent = SyntheticNotice.TryCreate(receipt, SyntheticSources.Subagent, BuiltInAgents.Worker.Name);
+        Assert.NotNull(noticeContent);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddSyntheticNotice(noticeContent);
+        transcript.AddUserMessage("task", At);
+        var card = transcript.BeginTurn(At.AddSeconds(1));
+        card.AppendText("done");
+        card.Finish(TimeSpan.FromSeconds(1), null);
+
+        var list = new TranscriptListView
+        {
+            Padding = new Thickness(12),
+            ItemsSource = transcript.Rows,
+        };
+        var window = new Window { Width = 900, Height = 480, Content = list };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+
+            var notice = Assert.Single(
+                list.GetVisualDescendants().OfType<Border>(),
+                border => border.Classes.Contains("synthetic-notice"));
+            var rail = list.GetVisualDescendants().OfType<Border>()
+                .First(border => border.Classes.Contains("rail"));
+            var noticeLeft = notice.TranslatePoint(default, window)!.Value.X;
+            var railLeft = rail.TranslatePoint(default, window)!.Value.X;
+            Assert.True(
+                Math.Abs(noticeLeft - railLeft) <= 0.5,
+                $"the notice rule starts at {noticeLeft}, the guide rail at {railLeft}");
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
 
     [Fact]
     public void Replaying_a_synthetic_result_draws_a_notice_round_and_not_a_user_bubble()

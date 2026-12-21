@@ -55,18 +55,6 @@
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
     <value>开：Agent 拿到 spawn_agent 的 review 参数，可自行评审步骤，有代码改动的步骤也必须在完成前拿到通过评审。关（默认）：不提供该参数，步骤闸门也随之失效（没有参数就无从拿到步骤结论），但 Reviewer 仍可评审分支。评审面板仍可评审这一步，你也可以手工批准。改后对新建会话生效，已开的会话保持原样。</value>
   </data>
-  <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
-    <value>完成步骤必须先评审通过</value>
-  </data>
-  <data name="agents.review.stepRequiredHint" feature="agentSettings" xml:space="preserve">
-    <value>开：把有代码改动的 todo 步骤标为完成前，必须有针对当前改动的通过评审，且 verification 不能是“未验证”。关：Agent 可以不经评审直接完成步骤。每次尝试完成时读取，立即生效。</value>
-  </data>
-  <data name="agents.plan.approvalRequired" feature="agentSettings" xml:space="preserve">
-    <value>计划须经批准</value>
-  </data>
-  <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
-    <value>开:在计划面板里批准计划摘要和步骤之前,Agent 不能开始计划分组里的步骤(或完成没开始过的步骤)、不能重开已完成的步骤,也不能创建 PR;摘要或步骤任何一处改动都会使批准失效。关(默认):不需要批准。每次尝试时读取,立即生效。</value>
-  </data>
   <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
     <value>修完提交后自动重评</value>
   </data>
@@ -1103,7 +1091,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search）、会话/harness 工具和 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -2300,9 +2288,6 @@
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>这个窗口无法弹出对话框</value>
   </data>
-  <data name="git.ship.planApprovalRequired" feature="git" xml:space="preserve">
-    <value>打开拉取请求前，请先在计划面板中批准计划。</value>
-  </data>
   <data name="git.ship.publishFirst" feature="git" xml:space="preserve">
     <value>先发布这个分支（首次推送顺便设上游）</value>
   </data>
@@ -3340,24 +3325,6 @@
     <value>评审指南</value>
   </data>
 
-  <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
-    <value>完成本轮</value>
-  </data>
-  <data name="review.panel.completeRound.tip" feature="inspector" xml:space="preserve">
-    <value>你已看过：记录一次人工批准（与 reviewer 的通过同一种覆盖），并把已解决的意见归档</value>
-  </data>
-  <data name="review.panel.completeRound.noStep" feature="inspector" xml:space="preserve">
-    <value>这个会话没有进行中的步骤，没有可批准的对象。</value>
-  </data>
-  <data name="review.panel.completeRound.blocked" feature="inspector" xml:space="preserve">
-    <value>还有 {0} 条未解决的阻塞意见：先解决或驳回它们。</value>
-  </data>
-  <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
-    <value>本轮已批准并归档 {0} 条已关闭意见。</value>
-  </data>
-  <data name="review.panel.completeRound.needsVerification" feature="inspector" xml:space="preserve">
-    <value>本轮已批准并归档 {0} 条已关闭意见。这一步还需要写明跑过什么的 verification——没有它，步骤仍不能被标为完成。</value>
-  </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>评审下一步</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
@@ -3756,6 +3723,12 @@
   </data>
   <data name="keymap.action.window.openSearchPalette" feature="keymap" xml:space="preserve">
     <value>在文件中搜索文本</value>
+  </data>
+  <data name="keymap.action.window.toggleSpeech" feature="keymap" xml:space="preserve">
+    <value>切换语音输入</value>
+  </data>
+  <data name="keymap.action.window.cancelSpeech" feature="keymap" xml:space="preserve">
+    <value>取消语音输入</value>
   </data>
   <data name="keymap.action.editor.undo" feature="keymap" xml:space="preserve">
     <value>撤销</value>
@@ -5022,12 +4995,6 @@
   <data name="plan.summary.updated" feature="plan" xml:space="preserve">
     <value>更新于 {0}</value>
   </data>
-  <data name="plan.revision.banner" feature="plan" xml:space="preserve">
-    <value>正在看修订 · 该版本被替换于 {0}</value>
-  </data>
-  <data name="plan.revision.back" feature="plan" xml:space="preserve">
-    <value>回到当前摘要</value>
-  </data>
   <data name="plan.steps" feature="plan" xml:space="preserve">
     <value>步骤</value>
   </data>
@@ -5132,63 +5099,12 @@
   <data name="plan.pr.hint" feature="plan" xml:space="preserve">
     <value>这条分支要已推送、且还没有 PR,才能从这里开 PR。</value>
   </data>
-  <data name="plan.revisions" feature="plan" xml:space="preserve">
-    <value>修订历史</value>
-  </data>
-  <data name="plan.revisions.empty" feature="plan" xml:space="preserve">
-    <value>还没有被替换过的版本。</value>
-  </data>
 
-  <data name="plan.revisions.count.other" feature="plan" xml:space="preserve">
-    <value>{0} 个版本</value>
-  </data>
-  <data name="plan.revisions.view" feature="plan" xml:space="preserve">
-    <value>查看这个版本</value>
-  </data>
   <data name="plan.status.loading" feature="plan" xml:space="preserve">
     <value>正在读取计划…</value>
   </data>
   <data name="plan.status.failed" feature="plan" xml:space="preserve">
     <value>读不到这个计划:{0}</value>
-  </data>
-  <data name="plan.approval.heading" feature="plan" xml:space="preserve">
-    <value>审批</value>
-  </data>
-  <data name="plan.approval.pending" feature="plan" xml:space="preserve">
-    <value>等待你的批准。批准之前,Agent 不能开始这个计划的步骤、不能重开步骤,也不能创建 PR。</value>
-  </data>
-  <data name="plan.approval.approved" feature="plan" xml:space="preserve">
-    <value>已批准 {0}</value>
-  </data>
-  <data name="plan.approval.noSummary" feature="plan" xml:space="preserve">
-    <value>还没有可批准的内容:Agent 尚未写计划摘要。</value>
-  </data>
-  <data name="plan.approval.approve" feature="plan" xml:space="preserve">
-    <value>批准这个计划</value>
-  </data>
-  <data name="plan.approval.revoke" feature="plan" xml:space="preserve">
-    <value>撤销批准</value>
-  </data>
-  <data name="plan.approval.reject" feature="plan" xml:space="preserve">
-    <value>打回</value>
-  </data>
-  <data name="plan.approval.rejectReason" feature="plan" xml:space="preserve">
-    <value>为什么打回?这段话会发给 Agent。</value>
-  </data>
-  <data name="plan.approval.stale" feature="plan" xml:space="preserve">
-    <value>你阅读期间计划变了。请重新阅读后再批准。</value>
-  </data>
-  <data name="plan.approval.toldApproved" feature="plan" xml:space="preserve">
-    <value>计划已批准,已通知 Agent。</value>
-  </data>
-  <data name="plan.approval.toldRevoked" feature="plan" xml:space="preserve">
-    <value>已撤销批准,已通知 Agent。</value>
-  </data>
-  <data name="plan.approval.toldRejected" feature="plan" xml:space="preserve">
-    <value>计划已连同你的理由打回。</value>
-  </data>
-  <data name="plan.approval.notTold" feature="plan" xml:space="preserve">
-    <value>已记录,但没能通知 Agent:输入框里有未发送的内容,或会话此刻不能接收消息。等它可以时请自己给它发一条消息。</value>
   </data>
   <data name="plan.review.plain" feature="plan" xml:space="preserve">
     <value>评审:{0}</value>
@@ -7341,6 +7257,9 @@
   <data name="session.composer.queuePaused" feature="session" xml:space="preserve">
     <value>队列已暂停：发送或按 Ctrl+Enter 继续</value>
   </data>
+  <data name="session.composer.slotHint" feature="session" xml:space="preserve">
+    <value>槽位 {0}/{1} · ⇥ 下一个 · Esc 完成</value>
+  </data>
   <data name="session.composer.interjectedNotice" feature="session" xml:space="preserve">
     <value>插话：{0}</value>
   </data>
@@ -8983,5 +8902,111 @@
   <data name="verification.badge.tooltip" feature="verification" xml:space="preserve">
     <value>验证模式：{0}
 工作区：{1}</value>
+  </data>
+  <data name="speech.title" feature="speech" xml:space="preserve">
+    <value>语音输入</value>
+  </data>
+  <data name="speech.automation.name" feature="speech" xml:space="preserve">
+    <value>语音输入</value>
+  </data>
+  <data name="speech.tooltip.idle" feature="speech" xml:space="preserve">
+    <value>开始语音输入</value>
+  </data>
+  <data name="speech.tooltip.recording" feature="speech" xml:space="preserve">
+    <value>停止录音并转写</value>
+  </data>
+  <data name="speech.tooltip.transcribing" feature="speech" xml:space="preserve">
+    <value>正在转写…</value>
+  </data>
+  <data name="speech.tooltip.error" feature="speech" xml:space="preserve">
+    <value>语音输入失败：{0}</value>
+  </data>
+  <data name="speech.settings.title" feature="speech" xml:space="preserve">
+    <value>语音</value>
+    <comment>The speech settings section's title, in the navigation column and at the top of the page.</comment>
+  </data>
+  <data name="speech.settings.intro" feature="speech" xml:space="preserve">
+    <value>把你说的话转写成文字并插入当前输入框。API 密钥保存在加密凭据库中，不会写入 settings.json。</value>
+    <comment>Subtitle of the speech settings page.</comment>
+  </data>
+  <data name="speech.settings.provider" feature="speech" xml:space="preserve">
+    <value>服务</value>
+    <comment>Group heading above the speech protocol, endpoint, key, model and language rows.</comment>
+  </data>
+  <data name="speech.settings.protocol" feature="speech" xml:space="preserve">
+    <value>协议</value>
+    <comment>Label of the two-option speech protocol picker.</comment>
+  </data>
+  <data name="speech.settings.protocol.transcriptions" feature="speech" xml:space="preserve">
+    <value>OpenAI 兼容转写（/audio/transcriptions）</value>
+    <comment>Label of the transcription protocol option.</comment>
+  </data>
+  <data name="speech.settings.protocol.chatAudio" feature="speech" xml:space="preserve">
+    <value>OpenAI 兼容 Chat 音频（/chat/completions）</value>
+    <comment>Label of the chat-audio protocol option.</comment>
+  </data>
+  <data name="speech.settings.baseUrl" feature="speech" xml:space="preserve">
+    <value>接口地址</value>
+    <comment>Label of the speech provider's endpoint field.</comment>
+  </data>
+  <data name="speech.settings.baseUrl.placeholder" feature="speech" xml:space="preserve">
+    <value>转写填 https://api.openai.com/v1，Chat 音频填 https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1</value>
+    <comment>Example endpoints in the base URL field: one per protocol.</comment>
+  </data>
+  <data name="speech.settings.apiKey" feature="speech" xml:space="preserve">
+    <value>API 密钥</value>
+    <comment>Label of the masked speech API key field.</comment>
+  </data>
+  <data name="speech.settings.apiKey.placeholder" feature="speech" xml:space="preserve">
+    <value>粘贴密钥；留空保持已保存的密钥不变</value>
+    <comment>Placeholder of the empty API key field; says an empty box does not remove the stored key.</comment>
+  </data>
+  <data name="speech.settings.apiKey.stored" feature="speech" xml:space="preserve">
+    <value>已保存密钥。</value>
+    <comment>Shown under the API key field while the secret store holds a speech key.</comment>
+  </data>
+  <data name="speech.settings.model" feature="speech" xml:space="preserve">
+    <value>模型</value>
+    <comment>Label of the speech model field.</comment>
+  </data>
+  <data name="speech.settings.model.placeholder" feature="speech" xml:space="preserve">
+    <value>例如 whisper-1</value>
+    <comment>Placeholder of the speech model field.</comment>
+  </data>
+  <data name="speech.settings.language" feature="speech" xml:space="preserve">
+    <value>语言</value>
+    <comment>Label of the optional spoken-language field.</comment>
+  </data>
+  <data name="speech.settings.language.placeholder" feature="speech" xml:space="preserve">
+    <value>BCP-47 标签，例如 zh 或 en；留空表示自动</value>
+    <comment>Placeholder of the language field; an empty field lets the provider detect the language.</comment>
+  </data>
+  <data name="speech.settings.microphone" feature="speech" xml:space="preserve">
+    <value>麦克风</value>
+    <comment>Group heading and picker label of the capture device.</comment>
+  </data>
+  <data name="speech.settings.microphone.hint" feature="speech" xml:space="preserve">
+    <value>语音输入和下面的电平测试都使用这里选择的设备录音。</value>
+    <comment>Description under the microphone row.</comment>
+  </data>
+  <data name="speech.settings.microphone.system" feature="speech" xml:space="preserve">
+    <value>系统默认</value>
+    <comment>The microphone option that leaves the device to the operating system.</comment>
+  </data>
+  <data name="speech.settings.test" feature="speech" xml:space="preserve">
+    <value>测试</value>
+    <comment>Caption of the microphone level test button while no capture runs.</comment>
+  </data>
+  <data name="speech.settings.test.stop" feature="speech" xml:space="preserve">
+    <value>停止</value>
+    <comment>Caption of the same button while the level test is capturing.</comment>
+  </data>
+  <data name="speech.settings.save" feature="speech" xml:space="preserve">
+    <value>保存</value>
+    <comment>Caption of the button that writes the speech settings and the typed API key.</comment>
+  </data>
+  <data name="speech.settings.problem" feature="speech" xml:space="preserve">
+    <value>语音设置出现问题：{0}</value>
+    <comment>The speech store's load or save problem, with the technical reason appended.</comment>
   </data>
 </root>

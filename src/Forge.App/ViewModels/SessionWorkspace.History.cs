@@ -91,6 +91,7 @@ internal sealed partial class SessionWorkspaceViewModel
     internal void ApplyForkDraft(ComposerPrompt prompt)
     {
         ArgumentNullException.ThrowIfNull(prompt);
+        Composer.ClearSlotSession();
         Draft = prompt.Text;
         Composer.RestoreAttachments(prompt.Attachments);
         Composer.RestoreMentionBlocks(prompt.MentionBlocks, prompt.Text);
@@ -279,7 +280,7 @@ internal sealed partial class SessionWorkspaceViewModel
             // until an unwinding turn's leftover interjections are collected so nothing starts behind the rewind.
             queuePaused = true;
             CancelAutoResume();
-            Cancel();
+            Cancel(allowTakeBack: false);
             if (HasActiveTurn)
             {
                 await WaitForTurnIdleAsync().ConfigureAwait(true);
@@ -328,6 +329,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 }
                 finally
                 {
+                    Composer.ClearSlotSession();
                     Draft = previousDraft;
                     Composer.RestoreAttachments(previousAttachments);
                     Composer.RestorePickedMentions(previousMentions, previousDraft);
@@ -337,6 +339,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 return;
             }
 
+            Composer.ClearSlotSession();
             Draft = message.Text;
             Composer.RestoreAttachments(message.Attachments);
             Composer.RestoreMentionBlocks(message.Mentions, message.Text);
@@ -499,6 +502,7 @@ internal sealed partial class SessionWorkspaceViewModel
         // The composer currently holds the rewound prompt; hand the pre-rewind draft back instead.
         Composer.TakeAttachments();
         Composer.ClearPickedMentions();
+        Composer.ClearSlotSession();
         Draft = string.Empty;
         Transcript.RestoreRounds(revert.Removed);
         Draft = revert.PreviousDraft;

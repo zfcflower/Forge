@@ -293,6 +293,15 @@ internal sealed class ComposerSuggestionItem : ObservableObject
     /// <summary>For an agent row: the agent kind's name; null for the default main agent.</summary>
     public string? AgentName { get; init; }
 
+    /// <summary>True for a prompt-template command: picking it expands the template body instead of inserting <c>/name </c>.</summary>
+    public bool IsTemplateCommand { get; init; }
+
+    /// <summary>The command template's body, parsed into editable slots when the row is picked.</summary>
+    public string? TemplateBody { get; init; }
+
+    /// <summary>The command template's argument hint, used for the marker words of positional placeholders.</summary>
+    public string? ArgumentHint { get; init; }
+
     /// <summary>The mention category the row picks; null for a slash command, slash skill or slash agent row.</summary>
     public PickedMentionKind? MentionKind { get; init; }
 
@@ -333,6 +342,9 @@ internal sealed class ComposerSuggestionItem : ObservableObject
         set => Set(ref isSelected, value);
     }
 }
+
+/// <summary>The draft text and the selected range after accepting a suggestion or stepping a template slot.</summary>
+internal readonly record struct ComposerAcceptResult(string Text, int SelectionStart, int SelectionEnd);
 
 /// <summary>
 /// The chat composer's chips and pickers: which agent kind and which model and effort the session's root agent runs
@@ -378,6 +390,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private Task? filesLoading;
     private int workspaceGeneration;
     private ComposerToken token = ComposerToken.None;
+    private TemplateSlotSession? slotSession;
 
     /// <summary>The sessions the <c>@</c> picker offers (the root's agent sessions, or the root of an agent-session tab).</summary>
     private IReadOnlyList<SessionMentionTarget> sessionMentions = [];
@@ -712,6 +725,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         filesLoading = null;
         orchestrations = null;
         selectedOrchestration = null;
+        ClearSlotSession();
         CloseSuggestions();
     }
 
@@ -782,22 +796,124 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
     public int SelectedSuggestionIndex => selectedSuggestion;
 
-    /// <summary>Re-reads the token under the caret and refills the picker; called on every text or caret change.</summary>
-    public void UpdateSuggestions(string? text, int caret)
+    /// <summary>True while a picked prompt template has editable placeholders.</summary>
+    public bool HasSlotSession => slotSession is not null;
+
+    public int SlotIndex => slotSession?.ActiveIndex ?? -1;
+
+    public int SlotCount => slotSession?.Slots.Count ?? 0;
+
+    /// <summary>The pill above the input naming the current placeholder and its keys.</summary>
+    public string SlotHintText => slotSession is null
+        ? string.Empty
+        : SessionStrings.ComposerSlotHint(SlotIndex + 1, SlotCount);
+
+    /// <summary>Ends the placeholder session, leaving the draft text exactly as it is.</summary>
+    public void ClearSlotSession()
     {
-        var incoming = text ?? string.Empty;
-        if (!string.Equals(lastText, incoming, StringComparison.Ordinal))
+        if (slotSession is null)
         {
-            var before = pickedMentions.Count;
-            ComposerMentions.Reconcile(pickedMentions, lastText, incoming);
-            if (pickedMentions.Count != before)
-            {
-                NotifyPickedMentionsChanged();
-            }
+            return;
+        }
+
+        slotSession = null;
+        NotifySlotChanged();
+    }
+
+    /// <summary>
+    /// Re-tracks a template's slots and picked mentions through a text edit. A wholesale replacement ends the slot
+    /// session instead of tracking a meaningless set of ranges.
+    /// </summary>
+    private void TrackTextChange(string incoming, int caret)
+    {
+        if (string.Equals(lastText, incoming, StringComparison.Ordinal))
+        {
+            lastCaret = caret;
+            return;
+        }
+
+        if (slotSession is not null)
+        {
+            slotSession = TemplateSlots.ApplyEdit(lastText, incoming, caret, slotSession);
+            NotifySlotChanged();
+        }
+
+        var before = pickedMentions.Count;
+        ComposerMentions.Reconcile(pickedMentions, lastText, incoming);
+        if (pickedMentions.Count != before)
+        {
+            NotifyPickedMentionsChanged();
         }
 
         lastText = incoming;
         lastCaret = caret;
+    }
+
+    /// <summary>
+    /// Moves the template placeholder selection to the next (or previous, with <paramref name="direction"/> -1) slot,
+    /// mirroring an edited slot's text into its group. Returns the new text and selected range, or null when no session
+    /// is active.
+    /// </summary>
+    public ComposerAcceptResult? StepSlot(string? text, int caret, int direction)
+    {
+        if (slotSession is null)
+        {
+            return null;
+        }
+
+        var incoming = text ?? string.Empty;
+        TrackTextChange(incoming, caret);
+        if (slotSession is null)
+        {
+            return null;
+        }
+
+        var transition = TemplateSlots.Step(incoming, slotSession, direction);
+        slotSession = transition.Session;
+        lastText = transition.Value;
+        lastCaret = transition.SelectionEnd;
+        NotifySlotChanged();
+        return new ComposerAcceptResult(transition.Value, transition.SelectionStart, transition.SelectionEnd);
+    }
+
+    /// <summary>
+    /// The draft as it will be sent while a template-slot session is active: repeated groups mirrored and untouched
+    /// markers stripped. Unchanged when no session is active; does not end the session.
+    /// </summary>
+    internal string FinalizeSlotText(string raw)
+    {
+        ArgumentNullException.ThrowIfNull(raw);
+        return slotSession is null ? raw : TemplateSlots.Finalize(raw, slotSession);
+    }
+
+    /// <summary>Ends the template-slot session once its finalized text was accepted for sending.</summary>
+    internal void EndSlotSession(string finalized)
+    {
+        ArgumentNullException.ThrowIfNull(finalized);
+        if (slotSession is null)
+        {
+            return;
+        }
+
+        slotSession = null;
+        lastText = finalized;
+        lastCaret = finalized.Length;
+        NotifySlotChanged();
+    }
+
+    private void NotifySlotChanged()
+    {
+        OnPropertyChanged(nameof(HasSlotSession));
+        OnPropertyChanged(nameof(SlotIndex));
+        OnPropertyChanged(nameof(SlotCount));
+        OnPropertyChanged(nameof(SlotHintText));
+    }
+
+    /// <summary>Re-reads the token under the caret and refills the picker; called on every text or caret change.</summary>
+    public void UpdateSuggestions(string? text, int caret)
+    {
+        var incoming = text ?? string.Empty;
+        TrackTextChange(incoming, caret);
         var previous = token;
         token = ComposerSuggestions.FindToken(lastText, caret);
         if (token.Kind == ComposerTokenKind.Slash && (previous.Kind != ComposerTokenKind.Slash || previous.Start != token.Start))
@@ -859,7 +975,12 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                         entry.Name,
                         "/" + entry.Name,
                         entry.Description,
-                        entry.IsSkill ? SessionStrings.SessionComposerSkill : SessionStrings.SessionComposerCommand));
+                        entry.IsSkill ? SessionStrings.SessionComposerSkill : SessionStrings.SessionComposerCommand)
+                    {
+                        IsTemplateCommand = !entry.IsSkill && entry.TemplateBody is not null,
+                        TemplateBody = entry.TemplateBody,
+                        ArgumentHint = entry.ArgumentHint,
+                    });
                 }
 
                 break;
@@ -995,7 +1116,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// The draft with the highlighted (or the given) entry inserted in place of the token, plus the new caret; null when
     /// the picker is closed. Closes the picker.
     /// </summary>
-    public (string Text, int Caret)? Accept(ComposerSuggestionItem? item = null)
+    public ComposerAcceptResult? Accept(ComposerSuggestionItem? item = null)
     {
         item ??= selectedSuggestion >= 0 && selectedSuggestion < Suggestions.Count ? Suggestions[selectedSuggestion] : null;
         if (!IsSuggestionOpen || item is null || !item.IsAvailable || token.Kind == ComposerTokenKind.None)
@@ -1003,16 +1124,37 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             return null;
         }
 
+        if (token.Kind == ComposerTokenKind.Slash && item.IsTemplateCommand && item.TemplateBody is { } templateBody)
+        {
+            var parsed = TemplateSlots.Parse(templateBody, item.ArgumentHint);
+            var transition = TemplateSlots.Begin(parsed);
+            var previousText = lastText;
+            slotSession = transition.Session;
+            lastText = transition.Value;
+            lastCaret = transition.SelectionEnd;
+            var before = pickedMentions.Count;
+            ComposerMentions.Reconcile(pickedMentions, previousText, transition.Value);
+            if (pickedMentions.Count != before)
+            {
+                NotifyPickedMentionsChanged();
+            }
+
+            CloseSuggestions();
+            NotifySlotChanged();
+            return new ComposerAcceptResult(transition.Value, transition.SelectionStart, transition.SelectionEnd);
+        }
+
+        ClearSlotSession();
         (string Text, int Caret) result;
-        var previousText = lastText;
+        var oldText = lastText;
         if (item.IsAgent)
         {
             SwitchAgent(item.AgentName);
-            result = ComposerSuggestions.RemoveToken(previousText, token);
+            result = ComposerSuggestions.RemoveToken(oldText, token);
             lastText = result.Text;
             lastCaret = result.Caret;
             var before = pickedMentions.Count;
-            ComposerMentions.Reconcile(pickedMentions, previousText, result.Text);
+            ComposerMentions.Reconcile(pickedMentions, oldText, result.Text);
             if (pickedMentions.Count != before)
             {
                 NotifyPickedMentionsChanged();
@@ -1020,11 +1162,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
         else
         {
-            result = ComposerSuggestions.Apply(previousText, token, item.Value);
+            result = ComposerSuggestions.Apply(oldText, token, item.Value);
             lastText = result.Text;
             lastCaret = result.Caret;
             var before = pickedMentions.Count;
-            ComposerMentions.Reconcile(pickedMentions, previousText, result.Text);
+            ComposerMentions.Reconcile(pickedMentions, oldText, result.Text);
             if (pickedMentions.Count != before)
             {
                 NotifyPickedMentionsChanged();
@@ -1045,7 +1187,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         CloseSuggestions();
-        return result;
+        return new ComposerAcceptResult(result.Text, result.Caret, result.Caret);
     }
 
     private static PickedMention CreatePickedMention(
@@ -1228,6 +1370,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
         RefreshImageText();
         Picker.RefreshText();
+        if (slotSession is not null)
+        {
+            OnPropertyChanged(nameof(SlotHintText));
+        }
     }
 
     private void Select(int index)
@@ -1335,7 +1481,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             var description = string.IsNullOrWhiteSpace(command.ArgumentHint)
                 ? command.Description
                 : command.ArgumentHint + "  " + command.Description;
-            entries.Add(new SlashEntry(command.Name, description, IsSkill: false));
+            entries.Add(new SlashEntry(command.Name, description, IsSkill: false)
+            {
+                TemplateBody = command.Body,
+                ArgumentHint = command.ArgumentHint,
+            });
         }
 
         // Agents switch the current main session's root agent; a default entry returns it to the main agent.

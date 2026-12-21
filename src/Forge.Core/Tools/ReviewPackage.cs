@@ -28,15 +28,6 @@ public sealed record ReviewChangeSetRequest
     /// </summary>
     public IReadOnlyList<string> Commits { get; init; } = [];
 
-    /// <summary>
-    /// Starting tree object for a tree-to-tree incremental delta review (paired with <see cref="ToTree"/>); ignored unless
-    /// both are set and <see cref="Commit"/> is null.
-    /// </summary>
-    public string? FromTree { get; init; }
-
-    /// <summary>Ending tree object for a tree-to-tree incremental delta review (paired with <see cref="FromTree"/>).</summary>
-    public string? ToTree { get; init; }
-
     /// <summary>Compare only these paths; empty means the whole change set.</summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
 }
@@ -76,12 +67,6 @@ public sealed record ReviewChangeSet
     /// tell the reviewer that reading "the rest" with it also shows changes that are not part of this commit.
     /// </summary>
     public bool SingleCommit { get; init; }
-
-    /// <summary>
-    /// The change set is a tree-to-tree delta between two snapshot trees (<see cref="ReviewChangeSetRequest.FromTree"/> and
-    /// <see cref="ReviewChangeSetRequest.ToTree"/>), so <c>git_diff</c> cannot isolate the same snapshot range.
-    /// </summary>
-    public bool TreeDelta { get; init; }
 
     /// <summary>
     /// The paths the change set was narrowed to; empty means the whole change set. The package restates them, because a

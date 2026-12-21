@@ -92,7 +92,6 @@ public sealed record TodoItem(
     string? CommitError = null,
     string? GroupId = null,
     TodoOrigin Origin = TodoOrigin.Agent,
-    string? BaselineTree = null,
     IReadOnlyList<TodoArtifact>? Artifacts = null)
 {
     /// <summary>All commit SHAs attached to this step in chronological order (artifacts plus latest CommitId).</summary>
@@ -150,28 +149,15 @@ public sealed record TodoStepFields(
     string? CommitSubject = null,
     string? Summary = null,
     string? Verification = null,
-    string? BaselineTree = null,
     IReadOnlyList<TodoArtifact>? Artifacts = null);
 
 /// <summary>
-/// The session-level plan summary (Summary / Changes / Testing sections) that becomes the PR body. The trailing fields are
-/// the user's approval of the plan: the hash of the text and the fingerprint of the step set as the user saw them
-/// (<see cref="PlanApproval"/>), all null while nothing is approved. They never change <see cref="UpdatedAt"/>.
+/// The session-level plan summary (Summary / Changes / Testing sections) that becomes the PR body.
 /// </summary>
 public sealed record PlanSummary(
     string SessionId,
     string Text,
-    DateTimeOffset UpdatedAt,
-    string? ApprovedTextHash = null,
-    string? ApprovedStepsFingerprint = null,
-    DateTimeOffset? ApprovedAt = null);
-
-/// <summary>
-/// One replaced plan summary: the text the session's plan summary held before it was overwritten, and the moment it was
-/// replaced. A store keeps the newest revisions of a session and drops older ones, so the list is a bounded edit history
-/// of the plan rather than a log that grows with every rewrite.
-/// </summary>
-public sealed record PlanRevision(string SessionId, string Text, DateTimeOffset ReplacedAt);
+    DateTimeOffset UpdatedAt);
 
 /// <summary>Per-session checklist edited by both the user and the agent; <see cref="Changed"/> carries the session id.</summary>
 public interface ITodoStore
@@ -197,7 +183,7 @@ public interface ITodoStore
     /// <para>The default body serves stores that predate step fields (alternate implementations): without step values it is the plain
     /// update, with them it throws <see cref="NotSupportedException"/>. <c>SqliteTodoStore</c> overrides every new member.</para>
     Task<TodoItem?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, TodoStepFields? step, CancellationToken ct) =>
-        step is null || (step.CommitSubject is null && step.Summary is null && step.Verification is null && step.BaselineTree is null && step.Artifacts is null)
+        step is null || (step.CommitSubject is null && step.Summary is null && step.Verification is null && step.Artifacts is null)
             ? UpdateAsync(id, title, status, note, ct)
             : throw new NotSupportedException("This todo store does not keep step fields.");
 
@@ -253,32 +239,16 @@ public interface ITodoGroupStore
     Task<TodoGroup?> PromoteAsync(string itemId, string? title, CancellationToken ct);
 }
 
-/// <summary>Per-session plan summary, revision history, and user approval state.</summary>
+/// <summary>Per-session plan summary.</summary>
 public interface IPlanStore
 {
     /// <summary>The session's plan summary, or null when none was written.</summary>
     Task<PlanSummary?> GetPlanSummaryAsync(string sessionId, CancellationToken ct);
 
     /// <summary>
-    /// Replaces the session's plan summary and raises <see cref="ITodoStore.Changed"/> with the session id. A store that keeps plan
-    /// history also records the replaced text as a <see cref="PlanRevision"/> in the same write, unless the new text equals
-    /// the stored one.
+    /// Replaces the session's plan summary and raises <see cref="ITodoStore.Changed"/> with the session id.
     /// </summary>
     Task<PlanSummary> SetPlanSummaryAsync(string sessionId, string text, CancellationToken ct);
-
-    /// <summary>The session's replaced plan summaries, newest first, at most <paramref name="limit"/>.</summary>
-    Task<IReadOnlyList<PlanRevision>> ListPlanRevisionsAsync(string sessionId, int limit, CancellationToken ct);
-
-    /// <summary>
-    /// Records the user's approval of the plan as they saw it: in one write transaction the store recomputes the current
-    /// summary text hash and step fingerprint (<see cref="PlanApproval"/>), and only when both equal the expected ones does
-    /// it store them with the time and raise <see cref="ITodoStore.Changed"/>. Returns false, writing nothing, when the session has no
-    /// summary or the plan changed since the user looked; the approval is never taken from a fresh read at click time.
-    /// </summary>
-    Task<bool> SetPlanApprovalAsync(string sessionId, string expectedTextHash, string expectedStepsFingerprint, CancellationToken ct);
-
-    /// <summary>Removes the session's stored approval (a revoke or a rejection) and raises <see cref="ITodoStore.Changed"/>, whether or not there was one.</summary>
-    Task ClearPlanApprovalAsync(string sessionId, CancellationToken ct);
 }
 
 public enum StepCommitOutcome

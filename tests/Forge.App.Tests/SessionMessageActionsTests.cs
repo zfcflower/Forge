@@ -160,6 +160,207 @@ public sealed class SessionMessageActionsTests : IDisposable
     });
 
     [Fact]
+    public Task Stopping_before_the_model_answers_takes_the_prompt_back_and_drops_it_from_history() => SharedUi.RunAsync(async () =>
+    {
+        var (store, root) = await SeedAsync("stop takeback", [
+            ("first question", "first answer"),
+        ]);
+        var provider = new TakeBackProvider();
+        var (runtime, tab) = NewTab(store, root, provider);
+        try
+        {
+            await tab.LoadHistoryAsync(CancellationToken.None);
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Composer.SelectedOrchestration = Assert.Single(
+                tab.Composer.Orchestrations,
+                static option => option.Choice == OrchestrationChoice.Direct);
+
+            tab.Draft = "reword this prompt";
+            tab.SendCommand.Execute(null);
+            await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.True(tab.IsRunning);
+
+            tab.Cancel();
+            await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.False(tab.IsRunning);
+            Assert.True(tab.LastTurnFailed);
+            Assert.Equal("reword this prompt", tab.Draft);
+            Assert.Equal(OrchestrationChoice.Direct, tab.Composer.SelectedOrchestration.Choice);
+            tab.Composer.SelectedOrchestration = Assert.Single(
+                tab.Composer.Orchestrations,
+                static option => option.Choice == OrchestrationChoice.Auto);
+            Assert.DoesNotContain(
+                tab.Transcript.FlatRows().OfType<UserMessageViewModel>(),
+                static message => message.Text == "reword this prompt");
+            Assert.Equal(
+                ["first question"],
+                tab.Transcript.FlatRows().OfType<UserMessageViewModel>().Select(static message => message.Text));
+            Assert.Equal(
+                ["first question", "first answer"],
+                (await ReadAllAsync(store, root.Id)).Select(static stored => TextOf(stored.Message)));
+
+            // The next turn runs on a context rebuilt from the truncated store, without the taken-back prompt.
+            completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Draft = "reworded";
+            tab.SendCommand.Execute(null);
+            await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            var requests = provider.Requests;
+            Assert.Equal(2, requests.Count);
+            var history = string.Join("\n", requests[1].Select(TextOf));
+            Assert.DoesNotContain("reword this prompt", history, StringComparison.Ordinal);
+            Assert.Contains("reworded", history, StringComparison.Ordinal);
+            Assert.Equal(
+                ["first question", "first answer", "reworded", "new answer"],
+                (await ReadAllAsync(store, root.Id)).Select(static stored => TextOf(stored.Message)));
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Stopping_after_the_model_answered_keeps_the_turn_and_leaves_the_composer_alone() => SharedUi.RunAsync(async () =>
+    {
+        var (store, root) = await SeedAsync("stop answered", []);
+        var provider = new AnsweringStopProvider();
+        var (runtime, tab) = NewTab(store, root, provider);
+        try
+        {
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Draft = "keep this turn";
+            tab.SendCommand.Execute(null);
+            await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            tab.Cancel();
+            await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.Equal(string.Empty, tab.Draft);
+            Assert.Contains(
+                tab.Transcript.FlatRows().OfType<UserMessageViewModel>(),
+                static message => message.Text == "keep this turn");
+            Assert.Equal(
+                ["keep this turn"],
+                (await ReadAllAsync(store, root.Id)).Select(static stored => TextOf(stored.Message)));
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Stopping_while_a_draft_exists_keeps_the_turn_and_does_not_overwrite_the_draft() => SharedUi.RunAsync(async () =>
+    {
+        var (store, root) = await SeedAsync("stop draft", []);
+        var provider = new StopProvider();
+        var (runtime, tab) = NewTab(store, root, provider);
+        try
+        {
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Draft = "running question";
+            tab.SendCommand.Execute(null);
+            await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            tab.Draft = "follow-up draft";
+
+            tab.Cancel();
+            await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.Equal("follow-up draft", tab.Draft);
+            Assert.Contains(
+                tab.Transcript.FlatRows().OfType<UserMessageViewModel>(),
+                static message => message.Text == "running question");
+            Assert.Equal(
+                ["running question"],
+                (await ReadAllAsync(store, root.Id)).Select(static stored => TextOf(stored.Message)));
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Stopping_after_a_persisted_tool_call_keeps_the_turn() => SharedUi.RunAsync(async () =>
+    {
+        var (store, root) = await SeedAsync("stop tool call", []);
+        var provider = new ToolCallStopProvider();
+        var (runtime, tab) = NewTab(store, root, provider);
+        try
+        {
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Draft = "call a missing tool";
+            tab.SendCommand.Execute(null);
+            await provider.SecondRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            tab.Cancel();
+            await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.Equal(string.Empty, tab.Draft);
+            Assert.Contains(
+                tab.Transcript.FlatRows().OfType<UserMessageViewModel>(),
+                static message => message.Text == "call a missing tool");
+            var stored = await ReadAllAsync(store, root.Id);
+            Assert.Contains(stored, static item => item.Message.Role == MessageRole.User && TextOf(item.Message) == "call a missing tool");
+            Assert.Contains(stored, static item => item.Message.Role == MessageRole.Assistant);
+            Assert.Contains(stored, static item => item.Message.Role == MessageRole.Tool);
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Remote_stop_does_not_take_the_prompt_back() => SharedUi.RunAsync(async () =>
+    {
+        var (store, root) = await SeedAsync("remote stop", []);
+        var provider = new StopProvider();
+        var (runtime, tab) = NewTab(store, root, provider);
+        try
+        {
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Draft = "stopped remotely";
+            tab.SendCommand.Execute(null);
+            await provider.FirstRequest.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            var stopped = tab.StopFromRemote("all");
+            await completed.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.True(stopped.Interrupted);
+            Assert.Equal(string.Empty, tab.Draft);
+            Assert.Contains(
+                tab.Transcript.FlatRows().OfType<UserMessageViewModel>(),
+                static message => message.Text == "stopped remotely");
+            Assert.Equal(
+                ["stopped remotely"],
+                (await ReadAllAsync(store, root.Id)).Select(static stored => TextOf(stored.Message)));
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+            store.Dispose();
+        }
+    });
+
+    [Fact]
     public Task Forking_from_a_message_copies_the_history_before_it_and_restores_the_prompt() => SharedUi.RunAsync(async () =>
     {
         var (store, root) = await SeedAsync("Original title", [
@@ -983,6 +1184,87 @@ public sealed class SessionMessageActionsTests : IDisposable
                 new ChatMessage(MessageRole.Assistant, [new Forge.Abstractions.TextBlock("new answer")]),
                 TokenUsage.Empty,
                 StopReason.EndTurn);
+        }
+    }
+
+    private sealed class TakeBackProvider : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "takeback";
+
+        public TaskCompletionSource FirstRequest { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<IReadOnlyList<ChatMessage>> Requests { get; } = [];
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            lock (Requests)
+            {
+                Requests.Add([.. request.Messages]);
+            }
+
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                FirstRequest.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                yield break;
+            }
+
+            await Task.CompletedTask;
+            yield return new TextDelta("new answer");
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new Forge.Abstractions.TextBlock("new answer")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    private sealed class AnsweringStopProvider : IChatProvider
+    {
+        public string Id => "answer-stop";
+
+        public TaskCompletionSource FirstRequest { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield return new TextDelta("partial answer");
+            FirstRequest.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class ToolCallStopProvider : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "tool-call-stop";
+
+        public TaskCompletionSource SecondRequest { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                yield return new MessageCompleted(
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ToolCallBlock("missing-1", "no_such_tool", "{}")]),
+                    TokenUsage.Empty,
+                    StopReason.ToolUse);
+                yield break;
+            }
+
+            await Task.CompletedTask;
+            SecondRequest.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
         }
     }
 

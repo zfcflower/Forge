@@ -12,25 +12,18 @@ using ZLogger;
 namespace Forge.App.ViewModels;
 
 /// <summary>
-/// The plan panel: one session's plan. It shows the plan summary the agent wrote (and, on demand, any version it
-/// replaced), the steps with the summary, verification and last review verdict recorded for each, the step to work on next,
-/// the user's approval of the plan, and the ways out of the panel - copy the plan, export it, or open the pull request whose
-/// body it already is.
+/// The plan panel: one session's plan. It shows the plan summary the agent wrote, the steps with the summary, verification
+/// and last review verdict recorded for each, the step to work on next, and the ways out of the panel - copy the plan,
+/// export it, or open the pull request whose body it already is.
 /// <para>The panel never writes the plan: step statuses, step commits and the plan summary belong to the agent's <c>todo</c>
-/// calls, so the only action a step offers hands it back to the agent through the session's composer. The one thing it
-/// writes is the user's approval record (approve, revoke, send back), always before the message that tells the agent, so the
-/// record - not the message - is what the agent's gate reads. An approval is taken for the summary and steps the panel
-/// showed (<see cref="PlanApproval"/>), never for a fresh read at click time.</para>
-/// <para>Threading: every public method runs on the UI thread. The store reads and the approval writes run on the thread pool through
+/// calls, so the only action a step offers hands it back to the agent through the session's composer.</para>
+/// <para>Threading: every public method runs on the UI thread. The store reads run on the thread pool through
 /// <see cref="BackgroundRead"/> and come back with <c>ConfigureAwait(true)</c>; a read that a newer one overtook is dropped,
 /// and reads are coalesced - a store change arriving during a read schedules one follow-up read instead of a second read
 /// running beside it. Rows are patched in place, so a refresh keeps the list's scroll position while the agent works.</para>
 /// </summary>
 internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyableText
 {
-    /// <summary>How many replaced versions the panel asks the store for (the store keeps no more than this per session).</summary>
-    internal const int RevisionTake = 50;
-
     private const string LooseSectionKey = "group:loose";
 
     /// <summary>Longest suggested file name (without the extension) the export offers.</summary>
@@ -52,11 +45,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// </summary>
     private readonly ReviewStore? reviewComments;
 
-    private PlanApprovalState approvalState = PlanApprovalState.NoSummary;
-    private string approvedStamp = string.Empty;
-    private string shownTextHash = string.Empty;
-    private string shownFingerprint = string.Empty;
-    private string rejectReason = string.Empty;
     private PlanPanelSession? session;
     private PlanSummary? summary;
     private string planMarkdown = string.Empty;
@@ -67,7 +55,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     private LocText statusText;
     private bool statusIsFailure;
     private bool statusIsReadFailure;
-    private PlanRevisionViewModel? viewingRevision;
     private PlanRowViewModel? nextStep;
     private int generation;
     private bool refreshing;
@@ -91,9 +78,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.reviews = reviews;
         this.reviewComments = reviewComments;
-        ApproveCommand = new AsyncRelayCommand(ApproveAsync, () => CanApprove, ReportFailure);
-        RevokeCommand = new AsyncRelayCommand(RevokeAsync, () => CanRevoke, ReportFailure);
-        RejectCommand = new AsyncRelayCommand(RejectAsync, () => CanReject, ReportFailure);
         CloseCommand = new RelayCommand(() => this.host.ClosePlan());
         RefreshCommand = new AsyncRelayCommand(
             RefreshAsync,
@@ -102,7 +86,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         OpenPullRequestCommand = new RelayCommand(
             () => this.host.OpenPlanPullRequest(),
             () => this.host.CanOpenPlanPullRequest);
-        BackToSummaryCommand = new RelayCommand(() => PreviewRevision(null));
         this.store.Changed += OnStoreChanged;
         if (this.reviewComments is { } comments)
         {
@@ -115,9 +98,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// <summary>The plan's rows, in the order the PR body renders them: a group's header row, its steps, then the queue.</summary>
     public ObservableCollection<PlanRowViewModel> Rows { get; } = [];
 
-    /// <summary>The replaced versions of the plan summary, newest first.</summary>
-    public ObservableCollection<PlanRevisionViewModel> Revisions { get; } = [];
-
     /// <summary>Closes the overlay.</summary>
     public RelayCommand CloseCommand { get; }
 
@@ -126,58 +106,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
     /// <summary>Opens the pull-request compose dialog, whose body already starts with this plan.</summary>
     public RelayCommand OpenPullRequestCommand { get; }
-
-    /// <summary>Leaves the revision preview and shows the current summary again.</summary>
-    public RelayCommand BackToSummaryCommand { get; }
-
-    /// <summary>Approves the summary and steps the panel shows, then tells the agent.</summary>
-    public AsyncRelayCommand ApproveCommand { get; }
-
-    /// <summary>Withdraws the approval, then tells the agent.</summary>
-    public AsyncRelayCommand RevokeCommand { get; }
-
-    /// <summary>Withdraws the approval and sends the plan back to the agent with <see cref="RejectReason"/>.</summary>
-    public AsyncRelayCommand RejectCommand { get; }
-
-    /// <summary>Re-evaluates approval visibility and commands after the user toggles <c>planApprovalRequired</c> while the panel is open.</summary>
-    internal void RefreshApprovalPreference() => RaiseApproval();
-
-    /// <summary>True when the user asked for plan approval (the preference); the approval block is only drawn then.</summary>
-    public bool ShowApproval => host.PlanApprovalRequired && session is not null;
-
-    /// <summary>What the approval block says: nothing to approve yet, waiting, or approved and when.</summary>
-    public string ApprovalText => approvalState switch
-    {
-        PlanApprovalState.Approved => PlanStrings.PlanApprovalApprovedText(approvedStamp).Resolve(),
-        PlanApprovalState.Pending => PlanStrings.PlanApprovalPending,
-        _ => PlanStrings.PlanApprovalNoSummary,
-    };
-
-    public bool IsApproved => approvalState == PlanApprovalState.Approved;
-
-    /// <summary>
-    /// The user's reason for sending the plan back; kept in the box while the agent could not be told, so a blocked
-    /// hand-off never loses it.
-    /// </summary>
-    public string RejectReason
-    {
-        get => rejectReason;
-        set
-        {
-            if (Set(ref rejectReason, value ?? string.Empty))
-            {
-                RejectCommand.NotifyCanExecuteChanged();
-            }
-        }
-    }
-
-    // A version in the preview is not what the agent works from, and a read-only session cannot take the message.
-    private bool CanApprove => ShowApproval && approvalState == PlanApprovalState.Pending && viewingRevision is null && session is { IsReadOnly: false };
-
-    private bool CanRevoke => ShowApproval && approvalState == PlanApprovalState.Approved && session is { IsReadOnly: false };
-
-    private bool CanReject =>
-        ShowApproval && approvalState != PlanApprovalState.NoSummary && rejectReason.Trim().Length > 0 && session is { IsReadOnly: false };
 
     /// <summary>The session the panel shows, for its header; empty when the window has none.</summary>
     public string SessionTitle => session is { } current
@@ -194,27 +122,21 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     public bool HasSession => session is not null;
 
     /// <summary>
-    /// The Markdown the summary area renders: the current plan summary, or the version being previewed. The view turns it
-    /// into controls, so the panel itself never builds a visual tree and stays testable without a window.
+    /// The Markdown the summary area renders: the stored plan summary. The view turns it into controls, so the panel itself
+    /// never builds a visual tree and stays testable without a window.
     /// </summary>
-    public string SummaryText => viewingRevision?.Text ?? summaryText;
+    public string SummaryText => summaryText;
 
     /// <summary>True when the summary area has text at all (otherwise the view shows why it is empty).</summary>
     public bool HasSummary => SummaryText.Length > 0;
 
-    /// <summary>"Updated 06-01 12:00": when the current summary was written; empty while a revision is previewed.</summary>
-    public string SummaryStamp => viewingRevision is null ? summaryStamp : string.Empty;
+    /// <summary>"Updated 06-01 12:00": when the current summary was written.</summary>
+    public string SummaryStamp => summaryStamp;
 
     /// <summary>The stamp with the wording the panel shows beside the summary's heading; empty when there is nothing to say.</summary>
     public string SummaryUpdatedText => SummaryStamp is { Length: > 0 } stamp ? PlanStrings.PlanSummaryUpdatedText(stamp).Resolve() : string.Empty;
 
     public bool HasSummaryStamp => SummaryUpdatedText.Length > 0;
-
-    /// <summary>True while an older version is on screen; the banner then says when it was replaced.</summary>
-    public bool IsViewingRevision => viewingRevision is not null;
-
-    /// <summary>The banner above the summary while a revision is previewed.</summary>
-    public string RevisionBanner => viewingRevision is null ? string.Empty : PlanStrings.PlanRevisionBannerText(viewingRevision.TimeText).Resolve();
 
     /// <summary>"3/7 done" of the whole plan; empty when it has no steps.</summary>
     public string ProgressText => progressTotal == 0 ? string.Empty : PlanStrings.Progress(progressDone, progressTotal).Resolve();
@@ -234,11 +156,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     }
 
     public bool HasNextStep => nextStep is not null;
-
-    /// <summary>"4 versions"; empty when nothing was replaced yet.</summary>
-    public string RevisionsCountText => Revisions.Count == 0 ? string.Empty : PlanStrings.RevisionCount(Revisions.Count).Resolve();
-
-    public bool HasRevisions => Revisions.Count > 0;
 
     /// <summary>The panel's one line of feedback: a failed read, a hand-off, an export; empty when there is nothing to say.</summary>
     public string StatusText
@@ -309,117 +226,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             refreshing = false;
             RefreshCommand.NotifyCanExecuteChanged();
         }
-    }
-
-    /// <summary>Shows one replaced version in the summary area, or the current summary again when null.</summary>
-    internal void PreviewRevision(PlanRevisionViewModel? revision)
-    {
-        viewingRevision = revision;
-        RaiseSummaryChanged();
-        OnPropertyChanged(nameof(IsViewingRevision));
-        OnPropertyChanged(nameof(RevisionBanner));
-        ApproveCommand.NotifyCanExecuteChanged();
-    }
-
-    // ---------------------------------------------------------------- approval
-
-    /// <summary>
-    /// Records the approval of exactly what the panel showed, and only then tells the agent. The store compares the shown
-    /// hashes with the plan as it is now inside one transaction, so a plan the agent rewrote a moment ago is refused: the
-    /// panel reads again and asks the user to look at it before approving.
-    /// </summary>
-    internal async Task ApproveAsync(CancellationToken ct)
-    {
-        if (session is not { } current)
-        {
-            return;
-        }
-
-        // The store writes on the thread pool: its transaction waits for forge.db, which the session store is writing all the time.
-        var (id, textHash, fingerprint) = (current.Id, shownTextHash, shownFingerprint);
-        if (planStore is null || !await BackgroundRead.RunAsync(token => planStore.SetPlanApprovalAsync(id, textHash, fingerprint, token), ct).ConfigureAwait(true))
-        {
-            SetStatus(PlanStrings.PlanApprovalStaleText(), failure: true);
-            await RefreshAsync(ct).ConfigureAwait(true);
-            return;
-        }
-
-        // The refresh the store's change raises is a read away; until it lands the buttons must already say what was written,
-        // or a second click would write and send the same message again.
-        SetApprovalState(PlanApprovalState.Approved);
-        ReportTold(host.HandoffToAgent(PlanStrings.ApprovedPrompt), PlanStrings.PlanApprovalToldApprovedText());
-    }
-
-    /// <summary>Clears the approval first (the safe direction), then tells the agent, whatever it was doing.</summary>
-    internal async Task RevokeAsync(CancellationToken ct)
-    {
-        if (session is not { } current)
-        {
-            return;
-        }
-
-        var id = current.Id;
-        if (planStore is not null)
-        {
-            await BackgroundRead.RunAsync(token => planStore.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
-        }
-        SetApprovalState(PlanApprovalState.Pending);
-        ReportTold(host.HandoffToAgent(PlanStrings.RevokedPrompt), PlanStrings.PlanApprovalToldRevokedText());
-    }
-
-    /// <summary>
-    /// Clears the approval and sends the user's reason. A reason the agent could not be handed (an unsent draft in the
-    /// composer, a session that cannot take a message) stays in the box.
-    /// </summary>
-    internal async Task RejectAsync(CancellationToken ct)
-    {
-        if (session is not { } current)
-        {
-            return;
-        }
-
-        var reason = rejectReason.Trim();
-        var id = current.Id;
-        if (planStore is not null)
-        {
-            await BackgroundRead.RunAsync(token => planStore.ClearPlanApprovalAsync(id, token), ct).ConfigureAwait(true);
-        }
-        SetApprovalState(PlanApprovalState.Pending);
-        var outcome = host.HandoffToAgent(PlanStrings.RejectedPrompt(reason));
-        if (outcome is AgentHandoff.Sent or AgentHandoff.Queued)
-        {
-            RejectReason = string.Empty;
-        }
-
-        ReportTold(outcome, PlanStrings.PlanApprovalToldRejectedText());
-    }
-
-    private void ReportTold(AgentHandoff outcome, LocText told)
-    {
-        var delivered = outcome is AgentHandoff.Sent or AgentHandoff.Queued;
-        SetStatus(delivered ? told : PlanStrings.PlanApprovalNotToldText(), failure: !delivered);
-    }
-
-    private void ReportFailure(Exception exception)
-    {
-        AppLogs.Session.ZLogWarning($"plan approval failed: {exception.Message}");
-        SetStatus(LocText.Literal(exception.Message), failure: true);
-    }
-
-    private void SetApprovalState(PlanApprovalState state)
-    {
-        approvalState = state;
-        RaiseApproval();
-    }
-
-    private void RaiseApproval()
-    {
-        OnPropertyChanged(nameof(ShowApproval));
-        OnPropertyChanged(nameof(ApprovalText));
-        OnPropertyChanged(nameof(IsApproved));
-        ApproveCommand.NotifyCanExecuteChanged();
-        RevokeCommand.NotifyCanExecuteChanged();
-        RejectCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>
@@ -575,11 +381,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
                     var planSummary = planStore is not null ? await planStore.GetPlanSummaryAsync(id, readToken).ConfigureAwait(false) : null;
                     var items = await store.ListAsync(id, readToken).ConfigureAwait(false);
                     var groups = groupStore is not null ? await groupStore.ListGroupsAsync(id, readToken).ConfigureAwait(false) : [];
-                    var revisions = planStore is not null ? await planStore.ListPlanRevisionsAsync(id, RevisionTake, readToken).ConfigureAwait(false) : [];
                     var verdicts = await ReadVerdictsAsync(id, readToken).ConfigureAwait(false);
                     var openFindings = await ReadOpenFindingsAsync(id, readToken).ConfigureAwait(false);
                     var files = await ReadStepFilesAsync(items, readToken).ConfigureAwait(false);
-                    return new PlanLoad(planSummary, items, groups, revisions, verdicts, openFindings, files);
+                    return new PlanLoad(planSummary, items, groups, verdicts, openFindings, files);
                 },
                 ct).ConfigureAwait(true);
 
@@ -688,15 +493,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         return files;
     }
 
-    /// <summary>Puts the read plan on screen: the summary, the rows, the next step, the revisions and the rendered body.</summary>
+    /// <summary>Puts the read plan on screen: the summary, the rows, the next step and the rendered body.</summary>
     private void Apply(PlanLoad load)
     {
-        approvalState = PlanApproval.Evaluate(load.Summary, load.Items);
-        approvedStamp = load.Summary?.ApprovedAt is { } approvedAt ? TextFormat.ShortStamp(approvedAt) : string.Empty;
-        shownTextHash = load.Summary is { } shown ? PlanApproval.TextHash(shown.Text) : string.Empty;
-        shownFingerprint = PlanApproval.StepsFingerprint(load.Items);
-        RaiseApproval();
-
         var summaryChanged = !string.Equals(summary?.Text, load.Summary?.Text, StringComparison.Ordinal)
                              || summary?.UpdatedAt != load.Summary?.UpdatedAt;
         summary = load.Summary;
@@ -720,18 +519,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         NextStep = Rows.FirstOrDefault(static row => row.IsNext);
         ApplyProgress(load.Items);
 
-        // A previewed version the store no longer holds (the history was trimmed) cannot stay on screen.
-        if (viewingRevision is not null &&
-            !load.Revisions.Any(revision => revision.ReplacedAt == viewingRevision.ReplacedAt &&
-                                            string.Equals(revision.Text, viewingRevision.Text, StringComparison.Ordinal)))
-        {
-            viewingRevision = null;
-            OnPropertyChanged(nameof(IsViewingRevision));
-            OnPropertyChanged(nameof(RevisionBanner));
-        }
-
-        SyncRevisions(load.Revisions);
-
         // A read that succeeds again retires the report of the one that failed; a hand-off or export report stays.
         if (statusIsReadFailure)
         {
@@ -752,21 +539,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         summaryText = string.Empty;
         summaryStamp = string.Empty;
         planMarkdown = string.Empty;
-        approvalState = PlanApprovalState.NoSummary;
-        approvedStamp = string.Empty;
-        shownTextHash = string.Empty;
-        shownFingerprint = string.Empty;
-        RaiseApproval();
-        viewingRevision = null;
         SyncRows([], []);
-        Revisions.Clear();
         NextStep = null;
         ApplyProgress([]);
-        OnPropertyChanged(nameof(HasRevisions));
-        OnPropertyChanged(nameof(RevisionsCountText));
         RaiseSummaryChanged();
-        OnPropertyChanged(nameof(IsViewingRevision));
-        OnPropertyChanged(nameof(RevisionBanner));
     }
 
     /// <summary>
@@ -934,39 +710,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         OnPropertyChanged(nameof(HasProgress));
     }
 
-    private void SyncRevisions(IReadOnlyList<PlanRevision> revisions)
-    {
-        var same = revisions.Count == Revisions.Count;
-        if (same)
-        {
-            for (var index = 0; index < revisions.Count; index++)
-            {
-                if (revisions[index].ReplacedAt != Revisions[index].ReplacedAt ||
-                    !string.Equals(revisions[index].Text, Revisions[index].Text, StringComparison.Ordinal))
-                {
-                    same = false;
-                    break;
-                }
-            }
-        }
-
-        if (same)
-        {
-            return;
-        }
-
-        // The store's order (newest recorded first) is the order; re-sorting by time would disagree with the comparison above
-        // whenever two stamps are out of order (a clock step back) and rebuild the list on every read.
-        Revisions.Clear();
-        foreach (var revision in revisions)
-        {
-            Revisions.Add(new PlanRevisionViewModel(this, revision));
-        }
-
-        OnPropertyChanged(nameof(RevisionsCountText));
-        OnPropertyChanged(nameof(HasRevisions));
-    }
-
     // ---------------------------------------------------------------- reports and texts
 
     private void RaiseSummaryChanged()
@@ -1050,11 +793,8 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(HasStatus));
-        OnPropertyChanged(nameof(RevisionBanner));
         OnPropertyChanged(nameof(SummaryUpdatedText));
-        OnPropertyChanged(nameof(ApprovalText));
         OnPropertyChanged(nameof(ProgressText));
-        OnPropertyChanged(nameof(RevisionsCountText));
         OnPropertyChanged(nameof(SuggestedExportName));
     }
 
@@ -1081,7 +821,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         PlanSummary? Summary,
         IReadOnlyList<TodoItem> Items,
         IReadOnlyList<TodoGroup> Groups,
-        IReadOnlyList<PlanRevision> Revisions,
         IReadOnlyDictionary<string, StepReviewEntry> Verdicts,
         IReadOnlyDictionary<string, int> OpenFindings,
         IReadOnlyDictionary<string, int?> StepFiles);

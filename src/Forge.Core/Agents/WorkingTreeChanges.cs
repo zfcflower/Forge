@@ -4,7 +4,7 @@ namespace Forge.Core.Agents;
 
 /// <summary>
 /// The working tree's changed files, read by the host (git status: modified, added, deleted and untracked files, each with
-/// its size and write time). Core declares the narrow need - like <c>IStepChangeProbe</c> - and the app answers it over its
+/// its size and write time). Core declares the narrow need - like <c>ISessionWriteJournal</c> - and the app answers it over its
 /// git layer, so Core never runs git. The loop reads it around a call that runs a command, because a command changes files
 /// its arguments do not name.
 /// </summary>

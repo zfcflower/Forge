@@ -103,7 +103,7 @@
       <Setter Property="Background" Value="Transparent" />
     </Style>
 
-    <!-- The next-step card, and the revision banner which borrows the same frame. -->
+    <!-- The next-step card. -->
     <Style Selector="Border.plan-next">
       <Setter Property="BorderThickness" Value="2,0,0,0" />
       <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
@@ -136,21 +136,6 @@
     <Style Selector="Button.plan-handoff:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextOnBrandBrush}" />
-    </Style>
-
-    <!-- A revision row: the row is the button that previews it; the copy button sits at its right end. -->
-    <Style Selector="Button.plan-revision">
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="Padding" Value="6,4" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.plan-revision:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
     </Style>
 
     <!-- The panel's one line of feedback: muted as a rule, danger when it reports a failure. -->
@@ -189,35 +174,20 @@
 
       <wc:WindowShell.Body>
         <!-- Left: the plan summary above the steps. Both scroll, and neither tries to scroll the other. -->
-        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
             <!-- The summary's title row. -->
             <Border Grid.Row="0" Classes="plan-title-row" Margin="0,0,0,6">
-              <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+              <Grid ColumnDefinitions="Auto,*,Auto">
                 <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.summary], Source={x:Static loc:Loc.Instance}}" />
                 <TextBlock Grid.Column="2"
                            Classes="caption"
                            IsVisible="{Binding HasSummaryStamp}"
-                           Margin="0,0,8,0"
                            Text="{Binding SummaryUpdatedText}"
                            AutomationProperties.AutomationId="plan-summary-stamp" />
-                <Button Grid.Column="3"
-                        Classes="plan-handoff"
-                        IsVisible="{Binding IsViewingRevision}"
-                        Command="{Binding BackToSummaryCommand}"
-                        Content="{Binding [plan.revision.back], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.AutomationId="plan-revision-back" />
               </Grid>
             </Border>
 
-            <!-- Which old version is on screen, and when it was replaced. -->
-            <Border Grid.Row="1" Classes="plan-next" IsVisible="{Binding IsViewingRevision}" Margin="0,0,0,6">
-              <TextBlock Classes="caption"
-                         Text="{Binding RevisionBanner}"
-                         TextWrapping="Wrap"
-                         AutomationProperties.AutomationId="plan-revision-banner" />
-            </Border>
-
-            <ScrollViewer Grid.Row="2"
+            <ScrollViewer Grid.Row="1"
                           MaxHeight="280"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
@@ -233,7 +203,7 @@
               </Panel>
             </ScrollViewer>
 
-            <Grid Grid.Row="3" RowDefinitions="Auto,*">
+            <Grid Grid.Row="2" RowDefinitions="Auto,*">
               <Border Grid.Row="0" Classes="plan-title-row" Margin="0,0,0,4">
                 <Grid ColumnDefinitions="Auto,*,Auto">
                   <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.steps], Source={x:Static loc:Loc.Instance}}" />
@@ -457,7 +427,7 @@
             </Grid>
 
             <!-- The one line of feedback: a failed read, a hand-off, an export. -->
-            <TextBlock Grid.Row="4"
+            <TextBlock Grid.Row="3"
                        Classes="caption plan-status"
                        Classes.failure="{Binding StatusIsFailure}"
                        IsVisible="{Binding HasStatus}"
@@ -468,9 +438,9 @@
         </Grid>
       </wc:WindowShell.Body>
 
-      <!-- Right rail: what to do next and the user's approval; the ways out of the panel live in the footer. -->
+      <!-- Right rail: what to do next and the ways out of the panel in the footer. -->
       <wc:WindowShell.Sidebar>
-        <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <Grid RowDefinitions="Auto,*">
 
               <StackPanel Grid.Row="0" Spacing="4">
                 <TextBlock Classes="plan-heading" Text="{Binding [plan.next], Source={x:Static loc:Loc.Instance}}" />
@@ -505,100 +475,9 @@
                            TextWrapping="Wrap"
                            Text="{Binding [plan.next.none], Source={x:Static loc:Loc.Instance}}"
                            AutomationProperties.AutomationId="plan-next-none" />
-
-                <!-- The user's approval of the plan: drawn only while the preference asks for it. -->
-                <StackPanel Spacing="4" Margin="0,12,0,0" IsVisible="{Binding ShowApproval}">
-                  <TextBlock Classes="plan-heading" Text="{Binding [plan.approval.heading], Source={x:Static loc:Loc.Instance}}" />
-                  <TextBlock Classes="caption"
-                             TextWrapping="Wrap"
-                             Text="{Binding ApprovalText}"
-                             AutomationProperties.AutomationId="plan-approval-text" />
-                  <Button Classes="plan-handoff"
-                          HorizontalAlignment="Left"
-                          Command="{Binding ApproveCommand}"
-                          Content="{Binding [plan.approval.approve], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="plan-approve" />
-                  <Button Classes="plan-handoff"
-                          HorizontalAlignment="Left"
-                          IsVisible="{Binding IsApproved}"
-                          Command="{Binding RevokeCommand}"
-                          Content="{Binding [plan.approval.revoke], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="plan-revoke" />
-                  <TextBox Text="{Binding RejectReason, Mode=TwoWay}"
-                           Classes="multiline"
-                           MaxHeight="90"
-                           PlaceholderText="{Binding [plan.approval.rejectReason], Source={x:Static loc:Loc.Instance}}"
-                           AutomationProperties.AutomationId="plan-reject-reason" />
-                  <Button Classes="plan-handoff"
-                          HorizontalAlignment="Left"
-                          Command="{Binding RejectCommand}"
-                          Content="{Binding [plan.approval.reject], Source={x:Static loc:Loc.Instance}}"
-                          AutomationProperties.AutomationId="plan-reject" />
-                </StackPanel>
               </StackPanel>
 
-              <Border Grid.Row="1" Height="1" Margin="0,12,0,8" Background="{DynamicResource BorderBrush}" />
-
-              <Grid Grid.Row="2" RowDefinitions="Auto,*">
-                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,4">
-                  <TextBlock Grid.Column="0" Classes="plan-heading" Text="{Binding [plan.revisions], Source={x:Static loc:Loc.Instance}}" />
-                  <TextBlock Grid.Column="2"
-                             Classes="caption"
-                             IsVisible="{Binding HasRevisions}"
-                             Text="{Binding RevisionsCountText}"
-                             AutomationProperties.AutomationId="plan-revisions-count" />
-                </Grid>
-                <Panel Grid.Row="1">
-                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Revisions}" AutomationProperties.AutomationId="plan-revisions">
-                      <ItemsControl.ItemTemplate>
-                        <!-- A replaced version: when it was replaced, its first line, and the copy button at its end. -->
-                        <DataTemplate x:DataType="vm:PlanRevisionViewModel">
-                          <Grid ColumnDefinitions="*,Auto" AutomationProperties.AutomationId="plan-revision">
-                            <Button Grid.Column="0"
-                                    Classes="plan-revision"
-                                    Command="{Binding ViewCommand}"
-                                    ToolTip.Tip="{Binding [plan.revisions.view], Source={x:Static loc:Loc.Instance}}"
-                                    AutomationProperties.Name="{Binding [plan.revisions.view], Source={x:Static loc:Loc.Instance}}">
-                              <Grid ColumnDefinitions="Auto,*">
-                                <TextBlock Grid.Column="0"
-                                           Classes="caption mono"
-                                           Margin="0,0,8,0"
-                                           VerticalAlignment="Center"
-                                           Text="{Binding TimeText}" />
-                                <TextBlock Grid.Column="1"
-                                           Classes="caption"
-                                           VerticalAlignment="Center"
-                                           TextWrapping="NoWrap"
-                                           TextTrimming="CharacterEllipsis"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           Text="{Binding PreviewText}" />
-                              </Grid>
-                            </Button>
-                            <views:CopyTextButton Grid.Column="1"
-                                                  MinHeight="0"
-                                                  MinWidth="0"
-                                                  Classes="ghost icon"
-                                                  Width="22" Height="22"
-                                                  ToolTip.Tip="{Binding [plan.copy], Source={x:Static loc:Loc.Instance}}"
-                                                  AutomationProperties.Name="{Binding [plan.copy], Source={x:Static loc:Loc.Instance}}">
-                              <wc:FluentIcon Data="{StaticResource IconCopy}" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" />
-                            </views:CopyTextButton>
-                          </Grid>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </ScrollViewer>
-                  <TextBlock Classes="caption"
-                             IsVisible="{Binding !HasRevisions}"
-                             Foreground="{DynamicResource TextMutedBrush}"
-                             TextWrapping="Wrap"
-                             Text="{Binding [plan.revisions.empty], Source={x:Static loc:Loc.Instance}}"
-                             AutomationProperties.AutomationId="plan-revisions-empty" />
-                </Panel>
-              </Grid>
-
-              <TextBlock Grid.Row="3"
+              <TextBlock Grid.Row="1"
                          Classes="caption"
                          IsVisible="{Binding !HasSession}"
                          Foreground="{DynamicResource TextMutedBrush}"

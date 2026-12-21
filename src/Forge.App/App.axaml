@@ -272,12 +272,13 @@
     </DataTemplate>
 
     <!-- A synthetic reply (background job result, sub-agent report, session reply receipt): one quiet OpenCode-style notice
-         row naming the actor and state, with the full model-facing body on hover instead of a user bubble with raw XML. -->
+         row naming the actor and state, with the full model-facing body on hover instead of a user bubble with raw XML.
+         The left rule shares the guide rail's x (8) so it lines up with the process block below. -->
     <DataTemplate DataType="vm:SyntheticNoticeViewModel" x:DataType="vm:SyntheticNoticeViewModel">
       <Border Classes="synthetic-notice"
               Classes.error="{Binding IsError}"
               Classes.warning="{Binding IsWarning}"
-              Margin="0,4,0,6"
+              Margin="8,4,0,6"
               ToolTip.Tip="{Binding Tooltip}">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
           <TextBlock Grid.Column="0"

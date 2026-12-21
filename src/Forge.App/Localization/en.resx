@@ -55,18 +55,6 @@
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
     <value>On: agents get the review arguments of spawn_agent and can review a step themselves, and a step with code changes needs an approving review before it can be finished. Off (default): the arguments are not offered and that step gate stops applying (nothing to earn a step verdict with); a Reviewer can still review the branch. The review panel still reviews a step and you can still approve one by hand. Applies to new sessions; open sessions keep their tools.</value>
   </data>
-  <data name="agents.review.stepRequired" feature="agentSettings" xml:space="preserve">
-    <value>Require an approved review to finish a step</value>
-  </data>
-  <data name="agents.review.stepRequiredHint" feature="agentSettings" xml:space="preserve">
-    <value>On: a todo step with code changes cannot be completed without an approving review of those changes and a verification that is not "not verified". Off: the agent may complete steps without review. Read on every completion attempt, so it applies at once.</value>
-  </data>
-  <data name="agents.plan.approvalRequired" feature="agentSettings" xml:space="preserve">
-    <value>Require plan approval</value>
-  </data>
-  <data name="agents.plan.approvalRequiredHint" feature="agentSettings" xml:space="preserve">
-    <value>On: the agent cannot start a step of a plan group (or finish one it never started), reopen a finished one, or open a pull request, until you approve the plan summary and its steps in the plan panel; changing either one withdraws the approval. Off (default): nothing waits for approval. Read on every attempt, so it applies at once.</value>
-  </data>
   <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
     <value>Re-review a fix after it is committed</value>
   </data>
@@ -1117,7 +1105,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search), conversation/harness tools and Forge contracts (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -2275,9 +2263,6 @@ Try again once it is idle.</value>
   <data name="git.ship.noDialog" feature="git" xml:space="preserve">
     <value>This window cannot show the dialog</value>
   </data>
-  <data name="git.ship.planApprovalRequired" feature="git" xml:space="preserve">
-    <value>Approve the plan in the plan panel before opening a pull request.</value>
-  </data>
   <data name="git.ship.publishFirst" feature="git" xml:space="preserve">
     <value>Publish the branch first (the first push sets the upstream)</value>
   </data>
@@ -3316,24 +3301,6 @@ Try again once it is idle.</value>
     <value>Review guide</value>
   </data>
 
-  <data name="review.panel.completeRound" feature="inspector" xml:space="preserve">
-    <value>Finish round</value>
-  </data>
-  <data name="review.panel.completeRound.tip" feature="inspector" xml:space="preserve">
-    <value>You looked: record a human approval (the same coverage a reviewer's approve leaves) and archive the closed comments</value>
-  </data>
-  <data name="review.panel.completeRound.noStep" feature="inspector" xml:space="preserve">
-    <value>No step is in progress in this session, so there is nothing to approve.</value>
-  </data>
-  <data name="review.panel.completeRound.blocked" feature="inspector" xml:space="preserve">
-    <value>{0} blocking comment(s) are still open: resolve or dismiss them first.</value>
-  </data>
-  <data name="review.panel.completeRound.done" feature="inspector" xml:space="preserve">
-    <value>The round is approved; {0} closed comment(s) archived.</value>
-  </data>
-  <data name="review.panel.completeRound.needsVerification" feature="inspector" xml:space="preserve">
-    <value>The round is approved; {0} closed comment(s) archived. The step still needs a verification that says what was run — it cannot be marked done without one.</value>
-  </data>
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
     <value>Review next step</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
@@ -3751,6 +3718,12 @@ Try again once it is idle.</value>
   </data>
   <data name="keymap.action.window.openSearchPalette" feature="keymap" xml:space="preserve">
     <value>Search text in files</value>
+  </data>
+  <data name="keymap.action.window.toggleSpeech" feature="keymap" xml:space="preserve">
+    <value>Toggle speech input</value>
+  </data>
+  <data name="keymap.action.window.cancelSpeech" feature="keymap" xml:space="preserve">
+    <value>Cancel speech input</value>
   </data>
   <data name="keymap.action.editor.undo" feature="keymap" xml:space="preserve">
     <value>Undo</value>
@@ -5016,12 +4989,6 @@ Try again once it is idle.</value>
   <data name="plan.summary.updated" feature="plan" xml:space="preserve">
     <value>Updated {0}</value>
   </data>
-  <data name="plan.revision.banner" feature="plan" xml:space="preserve">
-    <value>Viewing a revision · replaced {0}</value>
-  </data>
-  <data name="plan.revision.back" feature="plan" xml:space="preserve">
-    <value>Back to the current summary</value>
-  </data>
   <data name="plan.steps" feature="plan" xml:space="preserve">
     <value>Steps</value>
   </data>
@@ -5129,65 +5096,11 @@ Try again once it is idle.</value>
   <data name="plan.pr.hint" feature="plan" xml:space="preserve">
     <value>The branch has to be pushed and have no pull request yet, so one can be opened from here.</value>
   </data>
-  <data name="plan.revisions" feature="plan" xml:space="preserve">
-    <value>Revision history</value>
-  </data>
-  <data name="plan.revisions.empty" feature="plan" xml:space="preserve">
-    <value>No version has been replaced yet.</value>
-  </data>
-  <data name="plan.revisions.count.one" feature="plan" xml:space="preserve">
-    <value>{0} version</value>
-  </data>
-  <data name="plan.revisions.count.other" feature="plan" xml:space="preserve">
-    <value>{0} versions</value>
-  </data>
-  <data name="plan.revisions.view" feature="plan" xml:space="preserve">
-    <value>View this version</value>
-  </data>
   <data name="plan.status.loading" feature="plan" xml:space="preserve">
     <value>Reading the plan…</value>
   </data>
   <data name="plan.status.failed" feature="plan" xml:space="preserve">
     <value>Could not read this plan: {0}</value>
-  </data>
-  <data name="plan.approval.heading" feature="plan" xml:space="preserve">
-    <value>Approval</value>
-  </data>
-  <data name="plan.approval.pending" feature="plan" xml:space="preserve">
-    <value>Waiting for your approval. Until you approve, the agent cannot start a step of this plan, reopen one, or open a pull request.</value>
-  </data>
-  <data name="plan.approval.approved" feature="plan" xml:space="preserve">
-    <value>Approved {0}</value>
-  </data>
-  <data name="plan.approval.noSummary" feature="plan" xml:space="preserve">
-    <value>Nothing to approve yet: the agent has not written a plan summary.</value>
-  </data>
-  <data name="plan.approval.approve" feature="plan" xml:space="preserve">
-    <value>Approve this plan</value>
-  </data>
-  <data name="plan.approval.revoke" feature="plan" xml:space="preserve">
-    <value>Revoke approval</value>
-  </data>
-  <data name="plan.approval.reject" feature="plan" xml:space="preserve">
-    <value>Send back</value>
-  </data>
-  <data name="plan.approval.rejectReason" feature="plan" xml:space="preserve">
-    <value>Why is the plan sent back? The agent receives this.</value>
-  </data>
-  <data name="plan.approval.stale" feature="plan" xml:space="preserve">
-    <value>The plan changed while you were reading it. Read it again, then approve.</value>
-  </data>
-  <data name="plan.approval.toldApproved" feature="plan" xml:space="preserve">
-    <value>Plan approved; the agent was told.</value>
-  </data>
-  <data name="plan.approval.toldRevoked" feature="plan" xml:space="preserve">
-    <value>Approval revoked; the agent was told.</value>
-  </data>
-  <data name="plan.approval.toldRejected" feature="plan" xml:space="preserve">
-    <value>Plan sent back with your reason.</value>
-  </data>
-  <data name="plan.approval.notTold" feature="plan" xml:space="preserve">
-    <value>Recorded, but the agent was not told: the composer holds unsent text, or the session cannot take a message right now. Send it a message yourself when it can.</value>
   </data>
   <data name="plan.review.plain" feature="plan" xml:space="preserve">
     <value>Review: {0}</value>
@@ -7371,6 +7284,9 @@ Try again once it is idle.</value>
   <data name="session.composer.queuePaused" feature="session" xml:space="preserve">
     <value>Queue paused: send or press Ctrl+Enter to resume</value>
   </data>
+  <data name="session.composer.slotHint" feature="session" xml:space="preserve">
+    <value>Slot {0}/{1} · ⇥ next · Esc done</value>
+  </data>
   <data name="session.composer.interjectedNotice" feature="session" xml:space="preserve">
     <value>Interjected: {0}</value>
   </data>
@@ -9002,5 +8918,111 @@ This folder is not a git repository. Run git init here?</value>
   <data name="verification.badge.tooltip" feature="verification" xml:space="preserve">
     <value>Verification mode: {0}
 Workspace: {1}</value>
+  </data>
+  <data name="speech.title" feature="speech" xml:space="preserve">
+    <value>Speech input</value>
+  </data>
+  <data name="speech.automation.name" feature="speech" xml:space="preserve">
+    <value>Speech input</value>
+  </data>
+  <data name="speech.tooltip.idle" feature="speech" xml:space="preserve">
+    <value>Start speech input</value>
+  </data>
+  <data name="speech.tooltip.recording" feature="speech" xml:space="preserve">
+    <value>Stop recording and transcribe</value>
+  </data>
+  <data name="speech.tooltip.transcribing" feature="speech" xml:space="preserve">
+    <value>Transcribing…</value>
+  </data>
+  <data name="speech.tooltip.error" feature="speech" xml:space="preserve">
+    <value>Speech input failed: {0}</value>
+  </data>
+  <data name="speech.settings.title" feature="speech" xml:space="preserve">
+    <value>Speech</value>
+    <comment>The speech settings section's title, in the navigation column and at the top of the page.</comment>
+  </data>
+  <data name="speech.settings.intro" feature="speech" xml:space="preserve">
+    <value>Transcribes what you say into the focused text field. The API key lives in the encrypted secret store, never in settings.json.</value>
+    <comment>Subtitle of the speech settings page.</comment>
+  </data>
+  <data name="speech.settings.provider" feature="speech" xml:space="preserve">
+    <value>Provider</value>
+    <comment>Group heading above the speech protocol, endpoint, key, model and language rows.</comment>
+  </data>
+  <data name="speech.settings.protocol" feature="speech" xml:space="preserve">
+    <value>Protocol</value>
+    <comment>Label of the two-option speech protocol picker.</comment>
+  </data>
+  <data name="speech.settings.protocol.transcriptions" feature="speech" xml:space="preserve">
+    <value>OpenAI-compatible transcription (/audio/transcriptions)</value>
+    <comment>Label of the transcription protocol option.</comment>
+  </data>
+  <data name="speech.settings.protocol.chatAudio" feature="speech" xml:space="preserve">
+    <value>OpenAI-compatible chat audio (/chat/completions)</value>
+    <comment>Label of the chat-audio protocol option.</comment>
+  </data>
+  <data name="speech.settings.baseUrl" feature="speech" xml:space="preserve">
+    <value>Base URL</value>
+    <comment>Label of the speech provider's endpoint field.</comment>
+  </data>
+  <data name="speech.settings.baseUrl.placeholder" feature="speech" xml:space="preserve">
+    <value>https://api.openai.com/v1, or https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1 for chat audio</value>
+    <comment>Example endpoints in the base URL field: one per protocol.</comment>
+  </data>
+  <data name="speech.settings.apiKey" feature="speech" xml:space="preserve">
+    <value>API key</value>
+    <comment>Label of the masked speech API key field.</comment>
+  </data>
+  <data name="speech.settings.apiKey.placeholder" feature="speech" xml:space="preserve">
+    <value>Paste a key; leaving the box empty keeps the stored one</value>
+    <comment>Placeholder of the empty API key field; says an empty box does not remove the stored key.</comment>
+  </data>
+  <data name="speech.settings.apiKey.stored" feature="speech" xml:space="preserve">
+    <value>A key is already saved.</value>
+    <comment>Shown under the API key field while the secret store holds a speech key.</comment>
+  </data>
+  <data name="speech.settings.model" feature="speech" xml:space="preserve">
+    <value>Model</value>
+    <comment>Label of the speech model field.</comment>
+  </data>
+  <data name="speech.settings.model.placeholder" feature="speech" xml:space="preserve">
+    <value>e.g. whisper-1</value>
+    <comment>Placeholder of the speech model field.</comment>
+  </data>
+  <data name="speech.settings.language" feature="speech" xml:space="preserve">
+    <value>Language</value>
+    <comment>Label of the optional spoken-language field.</comment>
+  </data>
+  <data name="speech.settings.language.placeholder" feature="speech" xml:space="preserve">
+    <value>BCP-47 tag such as zh or en; empty = auto</value>
+    <comment>Placeholder of the language field; an empty field lets the provider detect the language.</comment>
+  </data>
+  <data name="speech.settings.microphone" feature="speech" xml:space="preserve">
+    <value>Microphone</value>
+    <comment>Group heading and picker label of the capture device.</comment>
+  </data>
+  <data name="speech.settings.microphone.hint" feature="speech" xml:space="preserve">
+    <value>Speech input and the level test below both record from this device.</value>
+    <comment>Description under the microphone row.</comment>
+  </data>
+  <data name="speech.settings.microphone.system" feature="speech" xml:space="preserve">
+    <value>System default</value>
+    <comment>The microphone option that leaves the device to the operating system.</comment>
+  </data>
+  <data name="speech.settings.test" feature="speech" xml:space="preserve">
+    <value>Test</value>
+    <comment>Caption of the microphone level test button while no capture runs.</comment>
+  </data>
+  <data name="speech.settings.test.stop" feature="speech" xml:space="preserve">
+    <value>Stop</value>
+    <comment>Caption of the same button while the level test is capturing.</comment>
+  </data>
+  <data name="speech.settings.save" feature="speech" xml:space="preserve">
+    <value>Save</value>
+    <comment>Caption of the button that writes the speech settings and the typed API key.</comment>
+  </data>
+  <data name="speech.settings.problem" feature="speech" xml:space="preserve">
+    <value>Speech settings problem: {0}</value>
+    <comment>The speech store's load or save problem, with the technical reason appended.</comment>
   </data>
 </root>

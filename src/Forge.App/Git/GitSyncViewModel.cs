@@ -67,7 +67,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
     private readonly Func<string, CancellationToken, Task>? trash;
     private readonly Func<string, Task<string?>>? suggestCommitMessage;
     private readonly ISessionCommitScopeSource? commitScopes;
-    private readonly Func<string, CancellationToken, Task<string?>>? checkPullRequestGate;
     private bool composingPullRequest;
     private readonly RelayCommand[] commands;
 
@@ -150,8 +149,7 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         Func<Task<string?>>? describePullRequest = null,
         Func<string, CancellationToken, Task>? trash = null,
         Func<string, Task<string?>>? suggestCommitMessage = null,
-        ISessionCommitScopeSource? commitScopes = null,
-        Func<string, CancellationToken, Task<string?>>? checkPullRequestGate = null)
+        ISessionCommitScopeSource? commitScopes = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(settings);
@@ -168,7 +166,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         this.trash = trash;
         this.suggestCommitMessage = suggestCommitMessage;
         this.commitScopes = commitScopes;
-        this.checkPullRequestGate = checkPullRequestGate;
         current = emptyState;
 
         RefreshCommand = new RelayCommand(() => Launch(ReadOnlyAsync), CanRead);
@@ -596,8 +593,8 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // Snapshot the session/directory/branch BEFORE any await so switching sessions while the gate or dialog runs cannot
-        // approve against session A and open a pull request for session B.
+        // Snapshot the session/directory/branch BEFORE any await so switching sessions while the dialog runs cannot open a
+        // pull request for another session.
         var sessionId = context.SessionId;
         var directory = context.WorkingDirectory;
         var branch = BranchLabel;
@@ -605,11 +602,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         composingPullRequest = true;
         try
         {
-            if (await IsPullRequestBlockedAsync(sessionId).ConfigureAwait(true))
-            {
-                return;
-            }
-
             if (disposed || !IsSameContext(sessionId, directory))
             {
                 return;
@@ -653,28 +645,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         }).ConfigureAwait(true);
     }
 
-    private async Task<bool> IsPullRequestBlockedAsync(string sessionId)
-    {
-        if (checkPullRequestGate is null)
-        {
-            return false;
-        }
-
-        var refusal = await checkPullRequestGate(sessionId, lifetime.Token).ConfigureAwait(true);
-        if (string.IsNullOrWhiteSpace(refusal))
-        {
-            return false;
-        }
-
-        Report(current, WriteOutcome.Failed(GitRemoteFailureKind.Other, refusal));
-        notifications.Notify(
-            NotificationLevel.Warning,
-            GitStrings.GitShipComposeText(),
-            LocText.Literal(refusal),
-            "git-ship-plan-approval");
-        return true;
-    }
-
     private bool IsSameContext(string sessionId, string directory) =>
         string.Equals(context.SessionId, sessionId, StringComparison.Ordinal)
         && string.Equals(context.WorkingDirectory, directory, StringComparison.Ordinal);
@@ -701,11 +671,6 @@ internal sealed partial class GitSyncViewModel : ObservableObject, IDisposable
         composingPullRequest = true;
         try
         {
-            if (await IsPullRequestBlockedAsync(sessionId).ConfigureAwait(true))
-            {
-                return;
-            }
-
             if (disposed || !IsSameContext(sessionId, directory))
             {
                 return;

@@ -25,13 +25,13 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
     private static StepReviewLedger Ledger(ReviewStore reviews) => new(new StepReviewLedgerStore(reviews));
 
     [Fact]
-    public async Task Verdict_tree_commit_and_rounds_survive_a_new_ledger()
+    public async Task Verdict_commit_and_rounds_survive_a_new_ledger()
     {
         var reviews = NewReviews();
         var first = Ledger(reviews);
-        first.Record(Session, "1", ReviewVerdict.RequestChanges, "c1", "T1");
-        first.Record(Session, "1", ReviewVerdict.RequestChanges, "c2", "T2");
-        first.Record(Session, "2", ReviewVerdict.Approve, "c3", "T3");
+        first.Record(Session, "1", ReviewVerdict.RequestChanges, "c1");
+        first.Record(Session, "1", ReviewVerdict.RequestChanges, "c2");
+        first.Record(Session, "2", ReviewVerdict.Approve, "c3");
         await first.FlushAsync();
 
         var second = Ledger(reviews);
@@ -41,7 +41,6 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
         Assert.NotNull(one);
         Assert.Equal(ReviewVerdict.RequestChanges, one.Verdict);
         Assert.Equal("c2", one.CommitId);
-        Assert.Equal("T2", one.Tree);
         Assert.Equal(2, second.Rounds(Session, "1"));
         Assert.Equal(ReviewVerdict.Approve, second.Find(Session, "2")!.Verdict);
         Assert.Equal(0, second.Rounds(Session, "2"));
@@ -52,7 +51,7 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
     {
         var reviews = NewReviews();
         var first = Ledger(reviews);
-        first.Record(Session, "1", ReviewVerdict.Approve, "c1", "T1");
+        first.Record(Session, "1", ReviewVerdict.Approve, "c1");
         first.Forget(Session, "1");
         await first.FlushAsync();
 
@@ -66,11 +65,11 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
     {
         var reviews = NewReviews();
         var first = Ledger(reviews);
-        first.Record(Session, "1", ReviewVerdict.Approve, "old", "T1");
+        first.Record(Session, "1", ReviewVerdict.Approve, "old");
         await first.FlushAsync();
 
         var second = Ledger(reviews);
-        second.Record(Session, "1", ReviewVerdict.RequestChanges, "new", "T2");
+        second.Record(Session, "1", ReviewVerdict.RequestChanges, "new");
         await second.EnsureLoadedAsync(Session, CancellationToken.None);
         Assert.Equal("new", second.Find(Session, "1")!.CommitId);
     }
@@ -80,8 +79,8 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
     {
         var reviews = NewReviews();
         var first = Ledger(reviews);
-        first.Record(Session, "1", ReviewVerdict.Approve, "c1", "T1");
-        first.Record("other", "1", ReviewVerdict.Approve, "c9", "T9");
+        first.Record(Session, "1", ReviewVerdict.Approve, "c1");
+        first.Record("other", "1", ReviewVerdict.Approve, "c9");
         await first.FlushAsync();
 
         await reviews.DeleteSessionAsync(Session, TestContext.Current.CancellationToken);
@@ -104,7 +103,7 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
                 throw new IOException("locked");
             }
 
-            return Task.FromResult<IReadOnlyList<StepReviewEntry>>([new StepReviewEntry("1", new StepReviewRecord(ReviewVerdict.Approve, "c", DateTimeOffset.UtcNow, "T"), 0)]);
+            return Task.FromResult<IReadOnlyList<StepReviewEntry>>([new StepReviewEntry("1", new StepReviewRecord(ReviewVerdict.Approve, "c", DateTimeOffset.UtcNow), 0)]);
         }
 
         public Task SaveAsync(string sessionId, StepReviewEntry entry, CancellationToken ct) => throw new IOException("locked");
@@ -121,7 +120,7 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
         await ledger.EnsureLoadedAsync(Session, CancellationToken.None);
         Assert.Null(ledger.Find(Session, "1"));
 
-        ledger.Record(Session, "2", ReviewVerdict.Approve, "c", "T");
+        ledger.Record(Session, "2", ReviewVerdict.Approve, "c");
         ledger.Forget(Session, "2");
         await ledger.FlushAsync();
 
@@ -135,7 +134,7 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
     {
         var reviews = NewReviews();
         var first = Ledger(reviews);
-        first.Record(Session, "1", ReviewVerdict.Approve, "c1", "T1");
+        first.Record(Session, "1", ReviewVerdict.Approve, "c1");
         await first.FlushAsync();
 
         var second = Ledger(reviews);
@@ -159,56 +158,31 @@ public sealed class ReviewLedgerPersistenceTests : IDisposable
             var ledger = Ledger(reviews);
             var step = "r" + round;
             await Task.WhenAll(
-                Task.Run(() => ledger.Record(Session, step, ReviewVerdict.Approve, "c", "T"), TestContext.Current.CancellationToken),
+                Task.Run(() => ledger.Record(Session, step, ReviewVerdict.Approve, "c"), TestContext.Current.CancellationToken),
                 Task.Run(() => ledger.Forget(Session, step), TestContext.Current.CancellationToken));
             await ledger.FlushAsync();
 
             var fresh = Ledger(reviews);
             await fresh.EnsureLoadedAsync(Session, CancellationToken.None);
-            // Both sides must agree on the entry itself, not just on whether it exists: same verdict, commit and tree.
+            // Both sides must agree on the entry itself, not just on whether it exists: same verdict, commit and reviewed SHAs.
             Assert.Equal(ledger.Find(Session, step), fresh.Find(Session, step));
         }
     }
 
-    private sealed class FakeProbe(Func<StepChangeProbe> answer) : IStepChangeProbe
-    {
-        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) => Task.FromResult(answer());
-    }
-
-    private static Task<ToolResult> Todo(TodoTool tool, string json) =>
-        tool.InvokeAsync(new ToolCall("c", TodoTool.Name, json), new ToolContext(Session, "wd"), CancellationToken.None).AsTask();
-
     [Fact]
-    public async Task TodoTool_captures_a_baseline_gates_done_on_a_review_and_forgets_it_when_reopened()
+    public void StepReviewRecord_equality_compares_ReviewedShas_by_sequence()
     {
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var ledger = Ledger(NewReviews());
-        var tree = "T1";
-        var gate = new StepGate(ledger, new FakeProbe(() => new StepChangeProbe(StepChangeState.Dirty, "1 change", tree)));
-        var tool = new TodoTool(todos, null, gate);
-        var item = await todos.AddAsync(Session, "step", null, null, CancellationToken.None);
+        var at = new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+        var a = new StepReviewRecord(ReviewVerdict.Approve, "c1", at, ["sha1", "sha2"]);
+        var b = new StepReviewRecord(ReviewVerdict.Approve, "c1", at, ["sha1", "sha2"]);
+        var reversed = new StepReviewRecord(ReviewVerdict.Approve, "c1", at, ["sha2", "sha1"]);
+        var empty = new StepReviewRecord(ReviewVerdict.Approve, "c1", at, []);
+        var nullShas = new StepReviewRecord(ReviewVerdict.Approve, "c1", at, null);
 
-        var started = await Todo(tool, $$"""{"operation":"update","id":"{{item.Id}}","status":"in_progress"}""");
-        Assert.False(started.IsError, started.Content);
-        Assert.Equal("T1", (await todos.ListAsync(Session, CancellationToken.None)).Single().BaselineTree);
-
-        tree = "T2";
-        var refused = await Todo(tool, $$"""{"operation":"update","id":"{{item.Id}}","status":"done","verification":"build and tests pass"}""");
-        Assert.True(refused.IsError);
-        Assert.Contains("spawn_agent", refused.Content);
-
-        ledger.Record(Session, item.Id, ReviewVerdict.Approve, "c1", "T2");
-        var done = await Todo(tool, $$"""{"operation":"update","id":"{{item.Id}}","status":"done","verification":"build and tests pass"}""");
-        Assert.False(done.IsError, done.Content);
-
-        var reopened = await Todo(tool, $$"""{"operation":"update","id":"{{item.Id}}","status":"pending"}""");
-        Assert.False(reopened.IsError, reopened.Content);
-        await ledger.FlushAsync();
-        Assert.Null(ledger.Find(Session, item.Id));
-        Assert.Equal("T1", (await todos.ListAsync(Session, CancellationToken.None)).Single().BaselineTree);
-
-        var fresh = Ledger(NewReviews());
-        await fresh.EnsureLoadedAsync(Session, CancellationToken.None);
-        Assert.Null(fresh.Find(Session, item.Id));
+        Assert.Equal(a, b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+        Assert.NotEqual(a, reversed);
+        Assert.NotEqual(empty, nullShas);
+        Assert.NotEqual(empty.GetHashCode(), nullShas.GetHashCode());
     }
 }

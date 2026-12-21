@@ -140,7 +140,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task TodoTool_remove_blocks_done_steps_and_steps_with_pending_review()
+    public async Task TodoTool_remove_blocks_done_steps_but_not_steps_with_pending_review()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -151,8 +151,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
 
         var ledger = new StepReviewLedger();
         Assert.True(ledger.TryReserveReviewPending(Session, reviewingStep.Id, "tok-1"));
-        var gate = new StepGate(ledger);
-        var tool = new TodoTool(todos, gate: gate);
+        var tool = new TodoTool(todos, ledger: ledger);
 
         var removeDone = await tool.InvokeAsync(
             new ToolCall("c1", TodoTool.Name, $$"""{"operation":"remove","id":"{{doneStep.Id}}"}"""),
@@ -161,12 +160,13 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         Assert.True(removeDone.IsError);
         Assert.Contains("done", removeDone.Content, StringComparison.OrdinalIgnoreCase);
 
+        // A review in flight no longer blocks removing a step: the task-completion gate is gone.
         var removeReviewing = await tool.InvokeAsync(
             new ToolCall("c2", TodoTool.Name, $$"""{"operation":"remove","id":"{{reviewingStep.Id}}"}"""),
             new ToolContext(Session, Workspace),
             ct);
-        Assert.True(removeReviewing.IsError);
-        Assert.Contains("review", removeReviewing.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.False(removeReviewing.IsError, removeReviewing.Content);
+        Assert.DoesNotContain(await todos.ListAsync(Session, ct), item => item.Id == reviewingStep.Id);
     }
 
     [Fact]
@@ -177,9 +177,9 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var ledgerStore = new StepReviewLedgerStore(reviews);
         var ledger1 = new StepReviewLedger(ledgerStore);
 
-        ledger1.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha1", "T1", ["sha1"]);
-        ledger1.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha2", "T2", ["sha2"]);
-        ledger1.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha3", "T3", ["sha3"]);
+        ledger1.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha1", ["sha1"]);
+        ledger1.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha2", ["sha2"]);
+        ledger1.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha3", ["sha3"]);
         await ledger1.FlushAsync();
 
         // Reload in a brand-new ledger (simulates host restart).
@@ -228,10 +228,10 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         await todos.UpdateAsync(stepOk.Id, null, TodoStatus.Done, null, null, ct);
 
         var ledger = new StepReviewLedger();
-        ledger.Record(Session, stepRc.Id, ReviewVerdict.RequestChanges, "sha-rc", "T1", ["sha-rc"]);
-        ledger.Record(Session, stepOk.Id, ReviewVerdict.Approve, "sha-ok", "T2", ["sha-ok"]);
+        ledger.Record(Session, stepRc.Id, ReviewVerdict.RequestChanges, "sha-rc", ["sha-rc"]);
+        ledger.Record(Session, stepOk.Id, ReviewVerdict.Approve, "sha-ok", ["sha-ok"]);
 
-        var tool = new TodoTool(todos, gate: new StepGate(ledger));
+        var tool = new TodoTool(todos, ledger: ledger);
 
         // Reopening a RequestChanges step keeps its verdict, rounds, and ReviewedShas.
         var reopenRc = await tool.InvokeAsync(
@@ -267,7 +267,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var reloaded = Assert.Single(await todos.ListAsync(Session, ct));
 
         var ledger = new StepReviewLedger();
-        ledger.Record(Session, reloaded.Id, ReviewVerdict.RequestChanges, "aaaa1111", "T1", ["aaaa1111"]);
+        ledger.Record(Session, reloaded.Id, ReviewVerdict.RequestChanges, "aaaa1111", ["aaaa1111"]);
 
         var requests = new List<ReviewChangeSetRequest>();
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -319,8 +319,8 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         await todos.SetCommitResultAsync(fixAddedStep.Id, "sha-s3b", null, ct);
 
         var ledger = new StepReviewLedger();
-        ledger.Record(Session, approvedStep.Id, ReviewVerdict.Approve, "sha-s1", "T1", ["sha-s1"]);
-        ledger.Record(Session, fixAddedStep.Id, ReviewVerdict.Approve, "sha-s3a", "T3", ["sha-s3a"]);
+        ledger.Record(Session, approvedStep.Id, ReviewVerdict.Approve, "sha-s1", ["sha-s1"]);
+        ledger.Record(Session, fixAddedStep.Id, ReviewVerdict.Approve, "sha-s3a", ["sha-s3a"]);
 
         var completedOrder = new List<string>();
         var allDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -371,10 +371,10 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         await todos.SetCommitResultAsync(rcStep.Id, "bbbb2222", null, ct);
 
         var ledger = new StepReviewLedger();
-        ledger.Record(Session, approvedStep.Id, ReviewVerdict.Approve, "aaaa1111", "T1", ["aaaa1111"]);
-        ledger.Record(Session, rcStep.Id, ReviewVerdict.RequestChanges, "bbbb2222", "T2", ["bbbb2222"]);
+        ledger.Record(Session, approvedStep.Id, ReviewVerdict.Approve, "aaaa1111", ["aaaa1111"]);
+        ledger.Record(Session, rcStep.Id, ReviewVerdict.RequestChanges, "bbbb2222", ["bbbb2222"]);
 
-        var tool = new TodoTool(todos, gate: new StepGate(ledger));
+        var tool = new TodoTool(todos, ledger: ledger);
         // Match both by unique title (no id) and downgrade both from done -> pending/in_progress.
         var args = """
             {

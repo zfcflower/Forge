@@ -14,7 +14,7 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
         {
             entries.Add(new StepReviewEntry(
                 row.StepId,
-                new StepReviewRecord((ReviewVerdict)row.Verdict, row.CommitId, row.At, row.Tree, row.ReviewedShas),
+                new StepReviewRecord((ReviewVerdict)row.Verdict, row.CommitId, row.At, row.ReviewedShas),
                 row.Rounds));
         }
 
@@ -29,7 +29,7 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
                 (int)entry.Record.Verdict,
                 entry.Record.CommitId,
                 entry.Record.At,
-                entry.Record.Tree,
+                null,
                 entry.Rounds,
                 entry.Record.ReviewedShas),
             ct);

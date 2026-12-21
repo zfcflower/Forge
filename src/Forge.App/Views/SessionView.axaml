@@ -299,6 +299,15 @@
 
               <!-- attachments of the draft (image thumbnails, file chips), why the last one was refused, and why they block sending -->
               <StackPanel Grid.Row="1" Spacing="4">
+                <Button Classes="slot-hint"
+                        Margin="10,0,8,0"
+                        HorizontalAlignment="Left"
+                        IsVisible="{Binding Composer.HasSlotSession}"
+                        Click="OnSlotHintClick"
+                        AutomationProperties.AutomationId="composer-slot-hint"
+                        AutomationProperties.Name="{Binding Composer.SlotHintText}"
+                        ToolTip.Tip="{Binding Composer.SlotHintText}"
+                        Content="{Binding Composer.SlotHintText}" />
                 <ItemsControl ItemsSource="{Binding Composer.Attachments}"
                               Margin="8,8,8,0"
                               IsVisible="{Binding Composer.HasImageAttachments}"

@@ -66,10 +66,10 @@ public sealed class SubAgentRestartTests : IDisposable
             Assert.True(second.Resumed);
             Assert.Equal(agentId, second.AgentId);
 
-            // A spawn about something else does not join it, and the next id is not the one the restored child holds.
-            var third = await Spawn(rebuilt, rootId, "Write the release notes for the next version.");
+            // A spawn on another model starts a fresh child, and its id is not the one the restored child holds.
+            var third = await Spawn(rebuilt, rootId, "Write the release notes for the next version.", new ModelSettings("m2"));
             Assert.False(third.Resumed);
-            Assert.NotEqual(agentId, third.AgentId);
+            Assert.Equal("Worker-2", third.AgentId);
             await store.DisposeAsync();
         }
     }
@@ -141,52 +141,6 @@ public sealed class SubAgentRestartTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task A_child_without_assistant_context_is_not_restored_even_if_state_exists()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var clock = new Clock();
-        string rootId;
-        string childSessionId;
-
-        await using (var store = new SqliteSessionStore(directory))
-        {
-            var root = await ((ISessionCatalog)store)
-                .CreateAsync(new SessionCreate(directory, "restart-empty"), ct);
-            rootId = root.Id;
-
-            var child = await ((ISessionCatalog)store)
-                .CreateAsync(new SessionCreate(directory, "empty-child")
-                {
-                    ParentSessionId = rootId,
-                    AgentKind = "Worker",
-                }, ct);
-            childSessionId = child.Id;
-            await store.AppendAsync(childSessionId, ChatMessage.User("do something"), null, ct);
-            await ((ISubAgentStateStore)store).SaveSubAgentStateAsync(
-                new SubAgentState(
-                    childSessionId,
-                    "Worker-1",
-                    "Worker",
-                    new ModelSettings("m", ThinkingEffort.High, 4096),
-                    clock.Now)
-                {
-                    Reusable = true,
-                },
-                ct);
-            await store.DisposeAsync();
-        }
-
-        await using (var store = new SqliteSessionStore(directory))
-        {
-            var rebuilt = Scheduler(store, clock);
-            await rebuilt.RestoreAsync(rootId, ct);
-
-            Assert.Empty(rebuilt.Instances);
-            await store.DisposeAsync();
-        }
-    }
-
     private static SubAgentScheduler Scheduler(ISessionStore store, TimeProvider clock)
     {
         var scheduler = new SubAgentScheduler(
@@ -206,7 +160,7 @@ public sealed class SubAgentRestartTests : IDisposable
         return scheduler;
     }
 
-    private static Task<SubAgentOutcome> Spawn(SubAgentScheduler scheduler, string rootId, string task) =>
+    private static Task<SubAgentOutcome> Spawn(SubAgentScheduler scheduler, string rootId, string task, ModelSettings? model = null) =>
         scheduler.SpawnAsync(
             "Worker",
             task,
@@ -214,7 +168,8 @@ public sealed class SubAgentRestartTests : IDisposable
             new ToolContext(rootId, Directory.GetCurrentDirectory(), 0),
             NoOpAgentEventSink.Instance,
             rootId,
-            CancellationToken.None);
+            CancellationToken.None,
+            model: model);
 
     private sealed class Clock : TimeProvider
     {

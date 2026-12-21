@@ -35,8 +35,6 @@ public sealed class PlanPanelViewTests : IDisposable
     {
         public PlanPanelSession? PlanSession => new(SessionId, "session", IsReadOnly: false);
 
-        public bool PlanApprovalRequired => false;
-
         public bool CanOpenPlanPullRequest => false;
 
         public void OpenPlanPullRequest()

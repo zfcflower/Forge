@@ -96,7 +96,7 @@ public interface IReviewStarter
 /// session seam (<c>AgentHostOptions.SessionEvents</c>) when the host has one, which is what the window watches, and the sink
 /// handed over below is only the fallback nobody reaches on such a host.</para>
 /// <para>"One at a time" is counted per working directory, in memory, and only for reviews started here: a model's Reviewer
-/// has its own pending mark and gate, and a model asking twice is the gate's business, not this count's. The count is released
+/// owns its pending mark and the ledger's one-review-at-a-time rule, and a model asking twice is that rule's business, not this count's. The count is released
 /// by the runner the moment a review is over (its report shaped, or it never started), so a review that ends never blocks the
 /// next one - and a process that dies loses the count with the reviews it stood for.</para>
 /// </summary>
@@ -359,9 +359,6 @@ public sealed class ReviewStarter : IReviewStarter
                         Commits = stepCommits,
                     },
                     Step = step,
-                    // A step review is the one the gate reads, so its verdict is bound to the content it was shown. Nothing narrows
-                    // it here (no paths), so the fingerprint always covers the change set the reviewer got.
-                    BindToTree = true,
                     Context = new ToolContext(sessionId, workingDirectory, AgentDepth: 0),
                     ParentAgentId = scheduler.RootAgentId,
                     Sink = UnobservedSink.Instance,

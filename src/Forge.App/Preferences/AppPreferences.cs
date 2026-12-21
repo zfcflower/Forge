@@ -113,8 +113,6 @@ internal sealed class AppPreferences : ObservableObject
     public const int MaxAgentsMaxParallelSubAgents = 16;
     public const int DefaultAgentsMaxParallelSubAgents = 4;
     public const bool DefaultReviewToolEnabled = false;
-    public const bool DefaultStepReviewRequired = false;
-    public const bool DefaultPlanApprovalRequired = false;
     public const bool DefaultReviewAutoFix = false;
 
     /// <summary>
@@ -254,8 +252,6 @@ internal sealed class AppPreferences : ObservableObject
     private string editorColumnRulers = string.Empty;
     private int agentsMaxParallelSubAgents = DefaultAgentsMaxParallelSubAgents;
     private bool reviewToolEnabled = DefaultReviewToolEnabled;
-    private bool stepReviewRequired = DefaultStepReviewRequired;
-    private bool planApprovalRequired = DefaultPlanApprovalRequired;
     private bool reviewAutoFix = DefaultReviewAutoFix;
     private bool reviewAutoRereview = DefaultReviewAutoRereview;
     private int reviewAutoFixMaxRounds = DefaultReviewAutoFixMaxRounds;
@@ -595,22 +591,9 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     /// <summary>
     /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (it may start an independent review on its
-    /// own). Read when a session's agent host is built; without them the step gate below cannot exist either.
+    /// own). Read when a session's agent host is built.
     /// </summary>
     public bool ReviewToolEnabled { get => reviewToolEnabled; set => Set(ref reviewToolEnabled, value); }
-
-    /// <summary>
-    /// Whether a checklist step that changed code needs an approving review and a real verification before it may be marked
-    /// done. Read on every attempt, so turning it off applies to the next one. (The gate itself is not configurable;
-    /// <see cref="PlanApprovalRequired"/> only adds the user's plan approval to it.)
-    /// </summary>
-    public bool StepReviewRequired { get => stepReviewRequired; set => Set(ref stepReviewRequired, value); }
-
-    /// <summary>
-    /// Whether a plan's steps wait for the user's approval of the plan summary and its steps, given
-    /// in the plan panel. Off by default; read on every update that starts or finishes a step, so a change applies to the next one.
-    /// </summary>
-    public bool PlanApprovalRequired { get => planApprovalRequired; set => Set(ref planApprovalRequired, value); }
 
     /// <summary>
     /// Whether the agent fixes the findings of a "request changes" review itself and asks for another review; off, it
@@ -913,8 +896,6 @@ internal sealed class AppPreferences : ObservableObject
             ? Math.Clamp(agentsMaxParallelSubAgentsLoaded, MinAgentsMaxParallelSubAgents, MaxAgentsMaxParallelSubAgents)
             : DefaultAgentsMaxParallelSubAgents;
         reviewToolEnabled = section.ReviewToolEnabled ?? DefaultReviewToolEnabled;
-        stepReviewRequired = section.StepReviewRequired ?? DefaultStepReviewRequired;
-        planApprovalRequired = section.PlanApprovalRequired ?? DefaultPlanApprovalRequired;
         reviewAutoFix = section.ReviewAutoFix ?? DefaultReviewAutoFix;
         reviewAutoRereview = section.ReviewAutoRereview ?? DefaultReviewAutoRereview;
         reviewAutoFixMaxRounds = section.ReviewAutoFixMaxRounds is { } reviewRounds
@@ -1039,8 +1020,6 @@ internal sealed class AppPreferences : ObservableObject
             EditorColumnRulers = editorColumnRulers,
             AgentsMaxParallelSubAgents = agentsMaxParallelSubAgents,
             ReviewToolEnabled = reviewToolEnabled,
-            StepReviewRequired = stepReviewRequired,
-            PlanApprovalRequired = planApprovalRequired,
             ReviewAutoFix = reviewAutoFix,
             ReviewAutoRereview = reviewAutoRereview,
             ReviewAutoFixMaxRounds = reviewAutoFixMaxRounds,
@@ -1398,12 +1377,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("reviewToolEnabled")]
     public bool? ReviewToolEnabled { get; set; }
-
-    [JsonPropertyName("stepReviewRequired")]
-    public bool? StepReviewRequired { get; set; }
-
-    [JsonPropertyName("planApprovalRequired")]
-    public bool? PlanApprovalRequired { get; set; }
 
     [JsonPropertyName("reviewAutoFix")]
     public bool? ReviewAutoFix { get; set; }

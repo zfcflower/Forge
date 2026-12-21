@@ -33,8 +33,6 @@ public sealed class TodoPanelTests : IDisposable
 
         public AgentHandoff Outcome { get; set; } = AgentHandoff.Sent;
 
-        public bool PlanAwaitsApproval { get; set; }
-
         public List<string> Prompts { get; } = [];
 
         public int PlansOpened { get; private set; }
@@ -212,10 +210,5 @@ public sealed class TodoPanelTests : IDisposable
         Assert.True(panel.OpenPlanCommand.CanExecute(null));
         panel.OpenPlanCommand.Execute(null);
         Assert.Equal(1, host.PlansOpened);
-        Assert.False(panel.PlanAwaitsApproval);
-
-        host.PlanAwaitsApproval = true;
-        panel.RefreshPlanBadge();
-        Assert.True(panel.PlanAwaitsApproval);
     });
 }

@@ -2394,9 +2394,6 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
     /// <summary>Opens the plan overlay of this session: the plan button at the head of the panel's input row.</summary>
     public RelayCommand OpenPlanCommand { get; }
 
-    /// <summary>True while the session's plan waits for the user's approval; the plan button then carries its reminder dot.</summary>
-    public bool PlanAwaitsApproval => host?.PlanAwaitsApproval ?? false;
-
     public string SessionId => sessionId;
 
     public string NewTitle
@@ -2484,9 +2481,6 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
             refreshing = false;
         }
     }
-
-    /// <summary>The shell's plan badge moved: the panel's plan button follows it.</summary>
-    public void RefreshPlanBadge() => OnPropertyChanged(nameof(PlanAwaitsApproval));
 
     /// <summary>
     /// Clears the tracked work item when that session's turn ends so deleting an old loose item later cannot stop an unrelated turn.
@@ -3406,8 +3400,7 @@ internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf)
 /// <param name="Start">Starts one review of a step of that session; the answer is Core's three-way result.</param>
 internal sealed record StepReviewSeam(
     ITodoStore Todos,
-    Func<string, string, CancellationToken, Task<ReviewStartResult>> Start,
-    Func<string, string, CancellationToken, Task<StepReviewApproval>> Approve)
+    Func<string, string, CancellationToken, Task<ReviewStartResult>> Start)
 {
     /// <summary>The step a session is working on right now, read from its own plan: what a comment must be bound to before it can
     /// hold anything back. Null when nothing is in progress - a comment raised to blocking then would gate nothing.</summary>
@@ -3419,21 +3412,6 @@ internal sealed record StepReviewSeam(
             if (item.Status == TodoStatus.InProgress)
             {
                 return item.Id;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>The checklist item with this id from the session's plan, or null when the plan has none.</summary>
-    internal async Task<TodoItem?> StepAsync(string sessionId, string stepId, CancellationToken ct)
-    {
-        var items = await Todos.ListAsync(sessionId, ct).ConfigureAwait(false);
-        foreach (var item in items)
-        {
-            if (string.Equals(item.Id, stepId, StringComparison.Ordinal))
-            {
-                return item;
             }
         }
 
@@ -3537,7 +3515,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             () => !busy && selectedClosed.Count > 0 && context.HasSession,
             Report);
         ReviewAllCommand = new AsyncRelayCommand(ReviewAllAsync, () => CanReviewAll, Report);
-        CompleteRoundCommand = new AsyncRelayCommand(CompleteRoundAsync, () => CanCompleteRound, Report);
         OpenOverallCommentCommand = new RelayCommand(OpenOverallComment, () => CanWriteOverallComment && !writingOverall);
         SaveOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: false, ct), () => CanWriteOverallComment && HasOverallText, Report);
         SendOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: true, ct), () => CanWriteOverallComment && HasOverallText, Report);
@@ -3572,14 +3549,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// says how many started and how many are left).
     /// </summary>
     public AsyncRelayCommand ReviewAllCommand { get; }
-
-    /// <summary>"Finish round": the person's own approval plus archiving what is closed. Needs a step in progress, a store, and
-    /// no open blocking finding on that step - the same three conditions the gate itself would apply.</summary>
-    public AsyncRelayCommand CompleteRoundCommand { get; }
-
-    public bool CanCompleteRound => stepReviews is not null && context.HasSession && !busy;
-
-    public bool ShowCompleteRound => stepReviews is not null;
 
     /// <summary>True when this panel was given the step-review seam at all: without it there is no button to draw.</summary>
     public bool ShowReviewAll => stepReviews is not null;
@@ -4059,60 +4028,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc);
             var result = await sender.SendAsync([added.Id], ct).ConfigureAwait(true);
             SetReceipt(SendResultText(result));
-        });
-
-    /// <summary>
-    /// "Finish round": record a human approval of the step in progress - the same coverage a reviewer's approve leaves - and
-    /// archive the comments that are already closed. Refused when nothing is in progress, when a blocking comment is still open
-    /// (the gate would refuse the step anyway, so approving first would only lie), or when the host cannot name the worktree.
-    /// </summary>
-    internal Task CompleteRoundAsync(CancellationToken ct) =>
-        RunAsync(async () =>
-        {
-            if (stepReviews is not { } seam || !context.HasSession)
-            {
-                SetReceipt(InspectorStrings.ReviewNoSessionText());
-                return;
-            }
-
-            var sessionId = context.SessionId;
-            var stepId = await seam.CurrentStepIdAsync(sessionId, ct).ConfigureAwait(true);
-            if (string.IsNullOrEmpty(stepId))
-            {
-                SetReceipt(InspectorStrings.ReviewPanelCompleteRoundNoStepText(), failure: true);
-                return;
-            }
-
-            var blocking = await store.OpenBlockingAsync(sessionId, stepId, ct).ConfigureAwait(true);
-            if (blocking.Count > 0)
-            {
-                SetReceipt(InspectorStrings.ReviewPanelCompleteRoundBlockedText(blocking.Count), failure: true);
-                return;
-            }
-
-            var approval = await seam.Approve(sessionId, stepId, ct).ConfigureAwait(true);
-            if (!approval.Ok)
-            {
-                SetReceipt(approval.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : InspectorStrings.ReviewPanelCompleteRoundNoStepText(), failure: true);
-                return;
-            }
-
-            var all = await store
-                .QueryAsync(
-                    new ReviewQuery { WorkspacePath = context.WorkingDirectory, SessionId = sessionId, Limit = int.MaxValue },
-                    ct)
-                .ConfigureAwait(true);
-            var closed = all
-                .Where(static comment => comment.IsResolved || comment.State == ReviewCommentState.Dismissed)
-                .Select(static comment => comment.Id)
-                .ToArray();
-            var archived = closed.Length == 0 ? 0 : await store.ArchiveAsync(closed, ct).ConfigureAwait(true);
-            // An approval is one condition of the gate, not all of them: the step still needs evidence of what was run. The receipt
-            // says so rather than letting a person believe the round just marked the step complete.
-            var step = await seam.StepAsync(sessionId, stepId, ct).ConfigureAwait(true);
-            SetReceipt(Forge.Core.Tools.StepGate.IsVerified(step?.Verification)
-                ? InspectorStrings.ReviewPanelCompleteRoundDoneText(archived)
-                : InspectorStrings.ReviewPanelCompleteRoundNeedsVerificationText(archived));
         });
 
     /// <summary>
@@ -4614,7 +4529,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         SendAllCommand.NotifyCanExecuteChanged();
         ArchiveSelectedCommand.NotifyCanExecuteChanged();
         ReviewAllCommand.NotifyCanExecuteChanged();
-        CompleteRoundCommand.NotifyCanExecuteChanged();
         OpenOverallCommentCommand.NotifyCanExecuteChanged();
         SaveOverallCommentCommand.NotifyCanExecuteChanged();
         SendOverallCommentCommand.NotifyCanExecuteChanged();

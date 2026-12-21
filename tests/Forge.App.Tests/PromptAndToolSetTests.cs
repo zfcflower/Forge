@@ -311,7 +311,7 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
-    public void Scout_prompt_never_names_absent_spec_tools_and_todo_never_invites_bypassing_plan_approval()
+    public void Scout_prompt_never_names_absent_spec_tools_and_todo_description_has_no_gate_or_retry_loop()
     {
         var scout = Assert.Single(BuiltInAgents.All, kind => kind.Name == "Scout");
         Assert.DoesNotContain("spec_", scout.Prompt, StringComparison.Ordinal);
@@ -321,6 +321,7 @@ public sealed class PromptAndToolSetTests
         {
             var todo = new TodoTool(TempDirectories.Todos(dir));
             Assert.DoesNotContain("retry goes through", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("plan approval gate", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

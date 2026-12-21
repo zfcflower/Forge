@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static partial class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 34;
+    public const int Version = 35;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -124,7 +124,6 @@ internal static partial class StorageSchema
             note           TEXT NULL,
             order_index    INTEGER NOT NULL,
             updated_at     TEXT NOT NULL,
-            baseline_tree  TEXT NULL,
             artifacts_json TEXT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_todos_session ON todos (session_id, order_index);
@@ -199,10 +198,7 @@ internal static partial class StorageSchema
         CREATE TABLE IF NOT EXISTS plan_summaries (
             session_id TEXT PRIMARY KEY,
             text       TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            approved_text_hash TEXT NULL,
-            approved_steps_fp  TEXT NULL,
-            approved_at        TEXT NULL
+            updated_at TEXT NOT NULL
         );
         """;
 
@@ -239,8 +235,7 @@ internal static partial class StorageSchema
         ("ui_state", ["key"], ["updated_at"]),
         ("turn_checkpoints", ["session_id", "turn"], ["started_at", "ended_at"]),
         ("turn_metrics", ["session_id", "turn"], ["started_at", "ended_at"]),
-        ("plan_summaries", ["session_id"], ["updated_at", "approved_at"]),
-        ("plan_summary_revisions", ["id"], ["replaced_at"]),
+        ("plan_summaries", ["session_id"], ["updated_at"]),
         ("todo_groups", ["id"], ["updated_at"]),
         ("storage_notices", ["id"], ["created_at", "acknowledged_at"]),
         ("automation_runs", ["id"], ["started_at", "ended_at", "resume_at"]),
@@ -526,7 +521,8 @@ internal static partial class StorageSchema
                 await MigrateToV10Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             case 10:
-                await MigrateToV11Async(connection, transaction, ct).ConfigureAwait(false);
+                // No structural step: the removed plan revision history table went straight out of the schema, and no
+                // deployed database needs it created only to be dropped again at v35.
                 break;
             case 11:
                 await ExecuteAsync(connection, transaction, V12SchemaSql, ct).ConfigureAwait(false);
@@ -594,6 +590,9 @@ internal static partial class StorageSchema
                 break;
             case 33:
                 await MigrateToV34Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 34:
+                await MigrateToV35Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -853,21 +852,6 @@ internal static partial class StorageSchema
         await AddColumnIfMissingAsync(connection, transaction, "sessions", "automation_id", "TEXT NULL", ct).ConfigureAwait(false);
         await AddColumnIfMissingAsync(connection, transaction, "sessions", "automation_run_id", "TEXT NULL", ct).ConfigureAwait(false);
         await ExecuteAsync(connection, transaction, V10SchemaSql, ct).ConfigureAwait(false);
-        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The v11 step, plan history: the <c>plan_summary_revisions</c> table - one row per replaced plan summary text - and
-    /// the index that lists a session's revisions newest first. Nothing is backfilled: a plan summary written before this
-    /// version has no history, so its current text stays the only version. The timestamp guards are installed once more so
-    /// the new table's <c>replaced_at</c> is covered.
-    /// </summary>
-    private static async Task MigrateToV11Async(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        CancellationToken ct)
-    {
-        await ExecuteAsync(connection, transaction, V11SchemaSql, ct).ConfigureAwait(false);
         await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
     }
 
@@ -1165,6 +1149,41 @@ internal static partial class StorageSchema
         await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The v35 step: the plan approval, plan revision history and step baseline fingerprint are gone. The replaced plan
+    /// summaries table drops to the summary text and its timestamp, the revision history table is dropped, and the todos table
+    /// loses <c>baseline_tree</c>. Existing summary text and updated timestamps are carried over; nothing is backfilled.
+    /// </summary>
+    private static async Task MigrateToV35Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        await ExecuteAsync(
+            connection,
+            transaction,
+            """
+            DROP TABLE IF EXISTS plan_summary_revisions;
+            CREATE TABLE plan_summaries_new (
+                session_id TEXT PRIMARY KEY,
+                text       TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO plan_summaries_new (session_id, text, updated_at)
+                SELECT session_id, text, updated_at FROM plan_summaries;
+            DROP TABLE plan_summaries;
+            ALTER TABLE plan_summaries_new RENAME TO plan_summaries;
+            """,
+            ct).ConfigureAwait(false);
+        var tables = await ExistingColumnsAsync(connection, transaction, ct).ConfigureAwait(false);
+        if (tables.TryGetValue("todos", out var todoColumns) && todoColumns.Contains("baseline_tree"))
+        {
+            await ExecuteAsync(connection, transaction, "ALTER TABLE todos DROP COLUMN baseline_tree", ct).ConfigureAwait(false);
+        }
+
+        await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
     private const string V34SchemaSql = """
         CREATE TABLE IF NOT EXISTS session_inbox (
             seq         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1306,16 +1325,6 @@ internal static partial class StorageSchema
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
-        """;
-
-    private const string V11SchemaSql = """
-        CREATE TABLE IF NOT EXISTS plan_summary_revisions (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id  TEXT NOT NULL,
-            text        TEXT NOT NULL,
-            replaced_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS ix_plan_summary_revisions_session ON plan_summary_revisions (session_id, id DESC);
         """;
 
     /// <summary>The key of a stored row; a path <see cref="Path.GetFullPath(string)"/> refuses keeps its raw text so the step never fails on it.</summary>

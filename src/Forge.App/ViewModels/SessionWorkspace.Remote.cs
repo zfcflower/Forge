@@ -584,7 +584,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 var subagents = subAgents.Count(static agent => CountsAsRunning(agent));
                 var background = runtime?.StopBackgroundChildren(parentSessionId: null, reason) ?? 0;
                 var compaction = IsCompacting;
-                Cancel();
+                Cancel(allowTakeBack: false);
                 return (hadTurn, subagents, background, compaction);
             }
         }
@@ -679,6 +679,7 @@ internal sealed partial class SessionWorkspaceViewModel
         var previousQueuePaused = queuePaused;
         var previousQueued = queued.Where(static item => !item.IsInterjection).Select(static item => item.Prompt).ToList();
         ClearQueuedForRevert();
+        Composer.ClearSlotSession();
         Draft = message.Text;
         Composer.RestoreAttachments(message.Attachments);
         Composer.RestoreMentionBlocks(message.Mentions, message.Text);

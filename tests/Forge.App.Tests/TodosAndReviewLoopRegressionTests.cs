@@ -24,7 +24,6 @@ namespace Forge.App.Tests;
 /// unified review comment routing and tool permissions, multi-file diff send with fallback reassignment (B1),
 /// concurrent step review TOCTOU guard (B2), ReviewGuide persistence and ChangesViewModel live sync (M1),
 /// multi-group next-step review ordering (M2), overall comment step stamping and blocking,
-/// real PR plan-approval hard gate (M4), TodoTool gate ordering and whitespace parity (M3),
 /// uncommitted delta re-review, TodoList workItemId cleanup, and PromoteAsync group deduplication.
 /// </summary>
 [Collection("forge-app-ui")]
@@ -265,7 +264,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 Brief = new ReviewBrief("Review branch changes", null, null, null, null, null),
                 ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session },
                 Step = null,
-                BindToTree = false,
                 Context = new ToolContext(Session, Workspace),
                 ParentAgentId = "main",
                 Sink = NoOpAgentEventSink.Instance,
@@ -318,7 +316,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 Brief = new ReviewBrief("Review branch changes"),
                 ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = dir, SessionId = Session },
                 Step = null,
-                BindToTree = false,
                 Context = new ToolContext(Session, dir),
                 ParentAgentId = "main",
                 Sink = NoOpAgentEventSink.Instance,
@@ -414,8 +411,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             {
                 startedSteps.Add(stepId);
                 return Task.FromResult(startedSteps.Count == 1 ? ReviewStartResult.Started("rev-1", "child-1") : ReviewStartResult.Busy);
-            },
-            static (_, _, _) => Task.FromResult(new StepReviewApproval(true)));
+            });
 
         using var panel = new ReviewPanelViewModel(reviews, static _ => { }, static () => null, seam);
         panel.Attach(new PanelContext(Session, Workspace, null));
@@ -443,8 +439,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             CurrentStepId: (_, _) => Task.FromResult<string?>(step.Id));
         var seam = new StepReviewSeam(
             todos,
-            static (_, _, _) => Task.FromResult(ReviewStartResult.Empty),
-            static (_, _, _) => Task.FromResult(new StepReviewApproval(true)));
+            static (_, _, _) => Task.FromResult(ReviewStartResult.Empty));
 
         using var panel = new ReviewPanelViewModel(reviews, static _ => { }, () => services, seam);
         panel.Attach(new PanelContext(Session, Workspace, null));
@@ -502,299 +497,10 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Equal(unbound.Id, Assert.Single(blocking).Id);
     });
 
-    // forge-core-storage + M4 — opening a PR from GitSyncViewModel wired to the real product EvaluatePullRequestPlanApprovalAsync
-    // hard-refuses on NoSummary and Pending, and succeeds only once PlanApproval is Approved.
+    // B2 regression — truly concurrent step reviews (the first paused inside the change-set read before spawning the
+    // Reviewer) must reserve the pending slot atomically so only one Reviewer starts and the second is immediately refused.
     [Fact]
-    public Task Pull_request_compose_hard_refuses_until_real_plan_approval_is_approved() => SharedUi.RunAsync(async () =>
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var repo = Path.Combine(dir, "repo");
-        var remote = Path.Combine(dir, "remote.git");
-        Directory.CreateDirectory(repo);
-        Directory.CreateDirectory(remote);
-        var git = new GitCli();
-        async Task RunGit(string wd, params string[] args)
-        {
-            var r = await git.RunAsync(wd, args, ct);
-            Assert.True(r.Success, $"git {string.Join(' ', args)} failed: {r.StandardError}");
-        }
-
-        await RunGit(repo, "init", "-b", "main", "-q");
-        await RunGit(repo, "config", "user.email", "t@t");
-        await RunGit(repo, "config", "user.name", "t");
-        await RunGit(repo, "config", "commit.gpgsign", "false");
-        await File.WriteAllTextAsync(Path.Combine(repo, "a.txt"), "init", ct);
-        await RunGit(repo, "add", "-A");
-        await RunGit(repo, "commit", "-q", "-m", "init");
-        await RunGit(repo, "remote", "add", "origin", remote);
-        await RunGit(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
-        await RunGit(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-        await RunGit(repo, "checkout", "-b", "feat/gate", "-q");
-        await File.WriteAllTextAsync(Path.Combine(repo, "b.txt"), "work", ct);
-        await RunGit(repo, "add", "-A");
-        await RunGit(repo, "commit", "-q", "-m", "feat");
-        await RunGit(repo, "update-ref", "refs/remotes/origin/feat/gate", "HEAD");
-        await RunGit(repo, "branch", "--set-upstream-to=origin/feat/gate", "feat/gate");
-
-        var preferences = new AppPreferences { PlanApprovalRequired = true };
-        var todos = TempDirectories.Todos(dir);
-
-        var refusedCount = 0;
-        var refusedNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var dialogOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var notifications = new RecordingNotifications(() =>
-        {
-            refusedCount++;
-            refusedNotified.TrySetResult();
-        });
-        var dialogCalls = 0;
-        var configuredGh = new ConfiguredGh(() => null, git, () => TimeSpan.FromSeconds(5));
-        using var sync = new GitSyncViewModel(
-            git,
-            new GitPanelSettings(() => GitPullStrategy.FastForwardOnly, () => TimeSpan.FromSeconds(30)),
-            notifications: notifications,
-            pullRequests: configuredGh.PullRequests,
-            composePullRequest: _ =>
-            {
-                dialogCalls++;
-                dialogOpened.TrySetResult();
-                return Task.FromResult<PullRequestDraft?>(null);
-            },
-            checkPullRequestGate: (sid, token) =>
-                MainWindowViewModel.EvaluatePullRequestPlanApprovalAsync(preferences, todos, sid, token));
-
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        sync.PropertyChanged += (_, _) =>
-        {
-            if (sync.CanComposePullRequest)
-            {
-                ready.TrySetResult();
-            }
-        };
-        sync.Attach(new PanelContext(Session, repo, repo));
-        if (!sync.CanComposePullRequest)
-        {
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
-        }
-
-        // 1. NoSummary -> hard refused.
-        sync.ComposePullRequestCommand.Execute(null);
-        await refusedNotified.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        Assert.Equal(0, dialogCalls);
-        Assert.Contains(notifications.Bodies, body => body == GitStrings.GitShipPlanApprovalRequired);
-
-        // 2. Plan summary + step written, not yet approved (Pending) -> still hard refused.
-        var group = await todos.FindOrCreateGroupAsync(Session, "Feature", ct);
-        var step = await todos.AddAsync(new TodoAddRequest(Session, "Implement gate", GroupId: group.Id), ct);
-        var summaryText = "## Summary\nPR gate\n## Changes\n- Gate\n## Testing\n- Tests";
-        await todos.SetPlanSummaryAsync(Session, summaryText, ct);
-
-        refusedNotified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        sync.ComposePullRequestCommand.Execute(null);
-        await refusedNotified.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        Assert.Equal(0, dialogCalls);
-        Assert.Equal(2, refusedCount);
-
-        // 3. Plan approved -> gate allows opening the compose dialog.
-        var items = await todos.ListAsync(Session, ct);
-        Assert.True(await todos.SetPlanApprovalAsync(
-            Session,
-            PlanApproval.TextHash(summaryText),
-            PlanApproval.StepsFingerprint(items),
-            ct));
-
-        sync.ComposePullRequestCommand.Execute(null);
-        await dialogOpened.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        Assert.Equal(1, dialogCalls);
-    });
-
-    // forge-core-sessions + M3 — TodoTool.UpdateAsync checks both PlanApproval (matching exact persisted bytes without
-    // asymmetric trimming) and StepGate before persisting plan summary text.
-    [Fact]
-    public async Task TodoTool_update_leaves_planSummary_unchanged_on_gate_refusal_and_preserves_whitespace_parity()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var todos = TempDirectories.Todos(dir);
-        var group = await todos.FindOrCreateGroupAsync(Session, "Plan", ct);
-        var step = await todos.AddAsync(new TodoAddRequest(Session, "Implement feature", GroupId: group.Id), ct);
-        const string originalSummary = "## Summary\nOriginal summary";
-        await todos.SetPlanSummaryAsync(Session, originalSummary, ct);
-        var items = await todos.ListAsync(Session, ct);
-        Assert.True(await todos.SetPlanApprovalAsync(
-            Session,
-            PlanApproval.TextHash(originalSummary),
-            PlanApproval.StepsFingerprint(items),
-            ct));
-
-        var gate = new StepGate(
-            new StepReviewLedger(),
-            new FixedProbe(StepChangeState.Dirty, "T1"),
-            enabled: () => true);
-        var tool = new TodoTool(todos, gate: gate, planApprovalRequired: () => true);
-
-        // 1. Passing text with trailing newline differs from approved hash -> PlanApproval refuses on first attempt and
-        //    must NOT mutate the stored summary in forge.db.
-        var trailingArgs =
-            $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress","planSummary":"## Summary\nOriginal summary\n"}""";
-        var trailingRefusal = await tool.InvokeAsync(new ToolCall("c1", TodoTool.Name, trailingArgs), new ToolContext(Session, Workspace), ct);
-        Assert.True(trailingRefusal.IsError);
-        Assert.Equal(originalSummary, (await todos.GetPlanSummaryAsync(Session, ct))!.Text);
-        Assert.Equal(TodoStatus.Pending, Assert.Single(await todos.ListAsync(Session, ct)).Status);
-
-        // 2. Starting the step with the exact approved text passes PlanApproval without invalidating approval.
-        var exactArgs =
-            $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress","planSummary":"## Summary\nOriginal summary"}""";
-        var started = await tool.InvokeAsync(new ToolCall("c2", TodoTool.Name, exactArgs), new ToolContext(Session, Workspace), ct);
-        Assert.False(started.IsError);
-
-        // 3. Finishing while StepGate refuses must NOT persist mutated summary text.
-        var doneArgs =
-            $$"""{"operation":"update","id":"{{step.Id}}","status":"done","verification":"dotnet test ok","planSummary":"## Summary\nMutated summary"}""";
-        var stepGateRefusal = await tool.InvokeAsync(new ToolCall("c3", TodoTool.Name, doneArgs), new ToolContext(Session, Workspace), ct);
-        Assert.True(stepGateRefusal.IsError);
-        Assert.Equal(originalSummary, (await todos.GetPlanSummaryAsync(Session, ct))!.Text);
-        Assert.Equal(TodoStatus.InProgress, Assert.Single(await todos.ListAsync(Session, ct)).Status);
-    }
-
-    // forge-core-sessions — uncommitted step re-review with both prior and current tree snapshots uses a tree-to-tree delta.
-    [Fact]
-    public async Task Uncommitted_step_rereview_at_same_head_uses_tree_delta()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var todos = TempDirectories.Todos(dir);
-        var step = await todos.AddAsync(Session, "Work in progress", null, null, ct);
-        var ledger = new StepReviewLedger();
-        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, "samehead1234", "T1");
-
-        var requests = new List<ReviewChangeSetRequest>();
-        var capturedPrompt = string.Empty;
-        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var scheduler = Scheduler(reply, prompt => capturedPrompt = prompt);
-        var runner = new ReviewRunner(
-            scheduler,
-            new RecordingChangeSets("samehead1234", requests),
-            todos,
-            ledger: ledger,
-            changeProbe: new FixedProbe(StepChangeState.Dirty, "T2"),
-            reviewCompleted: notice => settled.TrySetResult(notice));
-
-        var run = await runner.RunAsync(
-            new ReviewRunRequest
-            {
-                Brief = ReviewRunner.StepBrief(step, null),
-                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session, Commit = null },
-                Step = step,
-                BindToTree = true,
-                Context = new ToolContext(Session, Workspace),
-                ParentAgentId = "main",
-                Sink = NoOpAgentEventSink.Instance,
-            },
-            ct);
-
-        Assert.Equal(ReviewRunStatus.Started, run.Status);
-        var sent = Assert.Single(requests);
-        Assert.Equal("T1", sent.FromTree);
-        Assert.Equal("T2", sent.ToTree);
-        Assert.Null(sent.Base);
-        Assert.Null(sent.Commit);
-        Assert.Contains("only what changed since reviewed snapshot T1", capturedPrompt, StringComparison.Ordinal);
-
-        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
-        await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-    }
-
-    // forge-core-sessions — when the previously reviewed snapshot tree no longer resolves, runner falls back to the full change set.
-    [Fact]
-    public async Task Uncommitted_step_rereview_falls_back_to_full_change_set_when_previous_tree_is_lost()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var todos = TempDirectories.Todos(dir);
-        var step = await todos.AddAsync(Session, "Work in progress", null, null, ct);
-        var ledger = new StepReviewLedger();
-        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, "samehead1234", "deadtree1234");
-
-        var requests = new List<ReviewChangeSetRequest>();
-        var capturedPrompt = string.Empty;
-        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var scheduler = Scheduler(reply, prompt => capturedPrompt = prompt);
-        var runner = new ReviewRunner(
-            scheduler,
-            new FailingTreeDeltaChangeSets("samehead1234", requests),
-            todos,
-            ledger: ledger,
-            changeProbe: new FixedProbe(StepChangeState.Dirty, "T2"),
-            reviewCompleted: notice => settled.TrySetResult(notice));
-
-        var run = await runner.RunAsync(
-            new ReviewRunRequest
-            {
-                Brief = ReviewRunner.StepBrief(step, null),
-                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session, Commit = null },
-                Step = step,
-                BindToTree = true,
-                Context = new ToolContext(Session, Workspace),
-                ParentAgentId = "main",
-                Sink = NoOpAgentEventSink.Instance,
-            },
-            ct);
-
-        Assert.Equal(ReviewRunStatus.Started, run.Status);
-        Assert.Equal(2, requests.Count);
-        Assert.Equal("deadtree1234", requests[0].FromTree);
-        Assert.Null(requests[1].FromTree);
-        Assert.Null(requests[1].Base);
-        Assert.Contains("RE-REVIEW BASE LOST", capturedPrompt, StringComparison.Ordinal);
-
-        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
-        await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-    }
-
-    // forge-core-sessions — when a delta build fails without base loss (e.g. git capture limit), runner does not fall back to full diff.
-    [Fact]
-    public async Task Uncommitted_step_rereview_does_not_fall_back_to_full_change_set_when_delta_cannot_fallback()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var todos = TempDirectories.Todos(dir);
-        var step = await todos.AddAsync(Session, "Work in progress", null, null, ct);
-        var ledger = new StepReviewLedger();
-        ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, "samehead1234", "T1");
-
-        var requests = new List<ReviewChangeSetRequest>();
-        var notices = new List<ReviewCompletion>();
-        var scheduler = Scheduler(new TaskCompletionSource<string>(), _ => { });
-        var runner = new ReviewRunner(
-            scheduler,
-            new FailingTreeDeltaChangeSets("samehead1234", requests, canFallbackToFull: false),
-            todos,
-            ledger: ledger,
-            changeProbe: new FixedProbe(StepChangeState.Dirty, "T2"),
-            reviewCompleted: notices.Add);
-
-        var run = await runner.RunAsync(
-            new ReviewRunRequest
-            {
-                Brief = ReviewRunner.StepBrief(step, null),
-                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session, Commit = null },
-                Step = step,
-                BindToTree = true,
-                Context = new ToolContext(Session, Workspace),
-                ParentAgentId = "main",
-                Sink = NoOpAgentEventSink.Instance,
-            },
-            ct);
-
-        Assert.Equal(ReviewRunStatus.Failed, run.Status);
-        var single = Assert.Single(requests);
-        Assert.Equal("T1", single.FromTree);
-        Assert.Contains("capture limit", run.Text, StringComparison.OrdinalIgnoreCase);
-    }
-
-    // B2 regression — truly concurrent step reviews (entering while the first is paused inside async ProbeAsync before spawn)
-    // must reserve the pending slot atomically so only one Reviewer starts and the second is immediately refused.
-    [Fact]
-    public async Task Concurrent_step_reviews_race_in_probe_and_only_one_starts()
+    public async Task Concurrent_step_reviews_race_before_start_and_only_one_starts()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -806,10 +512,9 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new ReviewRunner(
             Scheduler(reply),
-            new FixedChangeSets("head1234", "src/A.cs"),
+            new GatedChangeSets(probeEntered, releaseProbe, "head1234"),
             todos,
             ledger: ledger,
-            changeProbe: new GatedProbe(probeEntered, releaseProbe, "T1"),
             reviewCompleted: notice => settled.TrySetResult(notice));
 
         ReviewRunRequest MakeRequest() => new()
@@ -817,17 +522,16 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             Brief = ReviewRunner.StepBrief(step, null),
             ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = Workspace, SessionId = Session },
             Step = step,
-            BindToTree = true,
             Context = new ToolContext(Session, Workspace),
             ParentAgentId = "main",
             Sink = NoOpAgentEventSink.Instance,
         };
 
         var firstTask = runner.RunAsync(MakeRequest(), ct).AsTask();
-        // Wait until call #1 is inside async ProbeAsync (before git diff and before spawning Reviewer).
+        // Wait until call #1 is inside the change-set read (before spawning the Reviewer).
         await probeEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
-        // Call #2 enters concurrently while call #1 is mid-probe: atomic reservation rejects call #2 immediately.
+        // Call #2 enters concurrently while call #1 is mid-change-set-read: atomic reservation rejects call #2 immediately.
         var second = await runner.RunAsync(MakeRequest(), ct);
         Assert.Equal(ReviewRunStatus.Failed, second.Status);
         Assert.Contains("already has a review in flight", second.Text, StringComparison.Ordinal);
@@ -954,22 +658,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             ValueTask.FromResult(new ToolResult("ok"));
     }
 
-    private sealed class FixedProbe(StepChangeState state, string? tree) : IStepChangeProbe
-    {
-        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
-            Task.FromResult(new StepChangeProbe(state, "changed", tree));
-    }
-
-    private sealed class GatedProbe(TaskCompletionSource entered, TaskCompletionSource release, string tree) : IStepChangeProbe
-    {
-        public async Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct)
-        {
-            entered.TrySetResult();
-            await release.Task.WaitAsync(ct).ConfigureAwait(false);
-            return new StepChangeProbe(StepChangeState.Dirty, "changed", tree);
-        }
-    }
-
     private sealed class FixedChangeSets(string headCommit, string filePath) : IReviewChangeSetSource
     {
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
@@ -985,63 +673,23 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             }));
     }
 
-    private sealed class RecordingChangeSets(string headCommit, List<ReviewChangeSetRequest> recorded) : IReviewChangeSetSource
+    private sealed class GatedChangeSets(
+        TaskCompletionSource entered,
+        TaskCompletionSource release,
+        string headCommit) : IReviewChangeSetSource
     {
-        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
+        public async Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
         {
-            recorded.Add(request);
-            return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct).ConfigureAwait(false);
+            return ReviewChangeSetResult.Ok(new ReviewChangeSet
             {
                 WorkingDirectory = request.WorkingDirectory,
-                Branch = "feat/test",
                 HeadCommit = headCommit,
-                Base = request.FromTree ?? request.Base ?? "main0000",
-                TreeDelta = !string.IsNullOrWhiteSpace(request.FromTree),
                 Files = [new ReviewChangedFile("src/A.cs", "modified", IsBinary: false)],
-                Commits = string.IsNullOrWhiteSpace(request.FromTree) ? [new ReviewCommit(headCommit, "commit")] : [],
-                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+fix\n",
-            }));
-        }
-    }
-
-    private sealed class FailingTreeDeltaChangeSets(string headCommit, List<ReviewChangeSetRequest> recorded, bool canFallbackToFull = true)
-        : IReviewChangeSetSource
-    {
-        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
-        {
-            recorded.Add(request);
-            if (!string.IsNullOrWhiteSpace(request.FromTree))
-            {
-                return Task.FromResult(
-                    ReviewChangeSetResult.Failed(
-                        canFallbackToFull
-                            ? $"Tree '{request.FromTree}' does not exist."
-                            : "The diff is larger than git's capture limit.",
-                        canFallbackToFull));
-            }
-
-            return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
-            {
-                WorkingDirectory = request.WorkingDirectory,
-                Branch = "feat/test",
-                HeadCommit = headCommit,
-                Base = request.Base ?? "main0000",
-                Files = [new ReviewChangedFile("src/A.cs", "modified", IsBinary: false)],
-                Commits = [new ReviewCommit(headCommit, "commit")],
-                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+fix\n",
-            }));
-        }
-    }
-
-    private sealed class RecordingNotifications(Action? onNotified = null) : INotifications
-    {
-        public List<string> Bodies { get; } = [];
-
-        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, NotificationAction? action = null, CancellationToken ct = default)
-        {
-            Bodies.Add(body.Resolve());
-            onNotified?.Invoke();
-            return Task.CompletedTask;
+                Commits = [new ReviewCommit(headCommit, "test commit")],
+                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+changed\n",
+            });
         }
     }
 
@@ -1050,8 +698,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         public bool IsRunning { get; set; }
 
         public bool HasQueuedWork { get; set; }
-
-        public bool PlanAwaitsApproval { get; set; }
 
         public int Stops { get; private set; }
 

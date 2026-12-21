@@ -10,10 +10,8 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// A step review started through <c>spawn_agent</c>'s Reviewer kind runs in the background: the call returns while the reviewer
-/// is still reading, the step it reviews cannot be marked done meanwhile (the gate says the review is still running instead of
-/// "there is no verdict", which would start a second review of the same content), and the verdict is recorded in the ledger
-/// the gate reads when the report lands. What a review leaves behind - the ledger entry, the conclusion, the pending mark - is
-/// asserted here, never the scheduler's internals.
+/// is still reading, and the verdict is recorded in the ledger when the report lands. What a review leaves behind - the ledger
+/// entry, the conclusion, the pending mark - is asserted here, never the scheduler's internals.
 /// </summary>
 public sealed class ReviewBackgroundTests : IDisposable
 {
@@ -36,9 +34,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
-        var probe = new FixedProbe("T1");
-        var gate = new StepGate(ledger, probe);
-        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
 
         var started = await Review(tool, step.Id, ct);
 
@@ -46,20 +42,14 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.False(started.IsError, started.Content);
         Assert.Contains("Review started", started.Content, StringComparison.Ordinal);
         Assert.DoesNotContain("verdict: approve", started.Content, StringComparison.Ordinal);
-        Assert.Contains("cannot be marked done before that report", started.Content, StringComparison.Ordinal);
+        Assert.Contains("has a review in flight", started.Content, StringComparison.Ordinal);
         Assert.True(ledger.TryGetReviewPending(Session, step.Id, out _));
         Assert.Null(ledger.Find(Session, step.Id));
         // The tree counts the review as live from the spawn until its report is handed over: what a surface that must not pull the
         // host out from under a child asks (AgentHost.HasLiveSubAgents: a prompt hot reload refuses on it).
         Assert.True(scheduler.HasLiveRuns);
 
-        // The gate knows a review is running: it refuses, and asks for the report rather than for another review.
-        var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
-        Assert.False(refused.Allowed);
-        Assert.Contains("its review is still running", refused.Reason, StringComparison.Ordinal);
-        Assert.Contains("background-result", refused.NextStep, StringComparison.Ordinal);
-
-        // The report lands: the verdict is in the ledger under the fingerprint the review was built from, and the step may be done.
+        // The report lands: the verdict is in the ledger, and the step has an approving record.
         var reports = new List<BackgroundChildReport>();
         var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Captured rather than asserted inside the callback: a throwing assertion here would be swallowed by the report's own
@@ -84,9 +74,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var record = ledger.Find(Session, step.Id);
         Assert.NotNull(record);
         Assert.Equal(ReviewVerdict.Approve, record.Verdict);
-        Assert.Equal("T1", record.Tree);
-        var allowed = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
-        Assert.True(allowed.Allowed, allowed.Reason);
+        Assert.Equal("1111111111111111111111111111111111111111", record.CommitId);
 
         // The report the parent reads is the review the caller used to get as a tool result.
         var delivered = Assert.Single(reports);
@@ -129,8 +117,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
-        var probe = new FixedProbe("T1");
-        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -150,40 +137,6 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     [Fact]
-    public async Task A_running_review_of_content_that_changed_since_says_its_verdict_will_not_cover_it()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
-        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var scheduler = Scheduler(reply);
-        var ledger = new StepReviewLedger();
-        var probe = new MutableProbe("T1");
-        var gate = new StepGate(ledger, probe);
-        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
-        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        scheduler.BackgroundReports = _ =>
-        {
-            reported.TrySetResult();
-            return ValueTask.CompletedTask;
-        };
-
-        await Review(tool, step.Id, ct);
-
-        // The reviewer is still reading the content it was given, and the worktree has moved on since: its verdict will be
-        // rejected as stale the moment it lands, so the gate has to say that instead of letting the model wait for it.
-        probe.Tree = "T2";
-        var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
-        Assert.False(refused.Allowed);
-        Assert.Contains("its review is still running", refused.Reason, StringComparison.Ordinal);
-        Assert.Contains("changed since", refused.NextStep, StringComparison.Ordinal);
-        Assert.Contains("spawn_agent", refused.NextStep, StringComparison.Ordinal);
-
-        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
-        await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-    }
-
-    [Fact]
     public async Task A_report_that_lands_after_the_step_was_forgotten_records_no_verdict()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -192,9 +145,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
-        var probe = new FixedProbe("T1");
-        var gate = new StepGate(ledger, probe);
-        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger, changeProbe: probe));
+        var tool = Tool(scheduler, new ReviewRunner(scheduler, new ChangeSets(), todos, ledger: ledger));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -204,7 +155,7 @@ public sealed class ReviewBackgroundTests : IDisposable
 
         await Review(tool, step.Id, ct);
 
-        // The step leaves the list (or is reopened) while the reviewer is still reading: the gate forgets its verdict, which is
+        // The step leaves the list (or is reopened) while the reviewer is still reading: the ledger forgets its verdict, which is
         // what makes the fix be reviewed again. The report that lands afterwards must not put its approve back.
         ledger.Forget(Session, step.Id);
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
@@ -214,9 +165,6 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
         // What the reviewer said is still delivered: the parent reads it, it just cannot approve work it never saw.
         Assert.Contains("verdict: approve", delivery.Report, StringComparison.Ordinal);
-        var refused = await gate.CheckAsync(step, "dotnet test → 12 pass", "wd", ct);
-        Assert.False(refused.Allowed);
-        Assert.Contains("no review verdict", refused.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -266,7 +214,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             todos,
             conclusions: conclusions,
             ledger: ledger,
-            changeProbe: new FixedProbe("T1"),
             reviewCompleted: notice => notices.Add(notice),
             openFindings: new OpenFindings(new BlockingReviewFinding(41, "src/A.cs", 2, 2)));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -306,7 +253,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             todos,
             conclusions: conclusions,
             ledger: ledger,
-            changeProbe: new FixedProbe("T1"),
             openFindings: new ThrowingFindings("reviews.db is offline"));
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
@@ -342,7 +288,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             todos,
             conclusions: conclusions,
             ledger: ledger,
-            changeProbe: new FixedProbe("T1"),
             findingWriter: writer);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
@@ -376,7 +321,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             new ChangeSets(),
             todos,
             ledger: new StepReviewLedger(),
-            changeProbe: new FixedProbe("T1"),
             findingWriter: writer);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
@@ -501,22 +445,6 @@ public sealed class ReviewBackgroundTests : IDisposable
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
-    }
-
-    /// <summary>A worktree with one uncommitted change, whose fingerprint is fixed so a verdict can be bound to it.</summary>
-    private sealed class FixedProbe(string tree) : IStepChangeProbe
-    {
-        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
-            Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", tree));
-    }
-
-    /// <summary>The same, for a worktree whose content moves while a review is running.</summary>
-    private sealed class MutableProbe(string tree) : IStepChangeProbe
-    {
-        public string Tree { get; set; } = tree;
-
-        public Task<StepChangeProbe> ProbeAsync(string sessionId, string workingDirectory, CancellationToken ct) =>
-            Task.FromResult(new StepChangeProbe(StepChangeState.Dirty, "1 change", Tree));
     }
 
     private sealed class ChangeSets : IReviewChangeSetSource

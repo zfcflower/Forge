@@ -191,37 +191,6 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
               <StackPanel Spacing="2" VerticalAlignment="Center">
                 <TextBlock Classes="settings-row-title"
-                           Text="{Binding [agents.review.stepRequired], Source={x:Static loc:Loc.Instance}}" />
-                <TextBlock Classes="settings-row-desc"
-                           Text="{Binding [agents.review.stepRequiredHint], Source={x:Static loc:Loc.Instance}}" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
-                            IsChecked="{Binding StepReviewRequired, Mode=TwoWay}"
-                            IsEnabled="{Binding ReviewToolEnabled}"
-                            AutomationProperties.AutomationId="agents-step-review-required"
-                            AutomationProperties.Name="{Binding [agents.review.stepRequired], Source={x:Static loc:Loc.Instance}}" />
-            </Grid>
-          </Border>
-          <Border Classes="group-divider" />
-          <Border Classes="group-row">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Classes="settings-row-title"
-                           Text="{Binding [agents.plan.approvalRequired], Source={x:Static loc:Loc.Instance}}" />
-                <TextBlock Classes="settings-row-desc"
-                           Text="{Binding [agents.plan.approvalRequiredHint], Source={x:Static loc:Loc.Instance}}" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
-                            IsChecked="{Binding PlanApprovalRequired, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="agents-plan-approval-required"
-                            AutomationProperties.Name="{Binding [agents.plan.approvalRequired], Source={x:Static loc:Loc.Instance}}" />
-            </Grid>
-          </Border>
-          <Border Classes="group-divider" />
-          <Border Classes="group-row">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Classes="settings-row-title"
                            Text="{Binding [agents.review.autoFix], Source={x:Static loc:Loc.Instance}}" />
                 <TextBlock Classes="settings-row-desc"
                            Text="{Binding [agents.review.autoFixHint], Source={x:Static loc:Loc.Instance}}" />

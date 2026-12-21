@@ -137,8 +137,6 @@ async Task<RunResult> RunOneAsync(EvalTask task, string mode, int rep)
         ToolRouter = router,
         ToolPermissionMode = () => ToolPermissionMode.Workspace,
         DisabledTools = () => ["ask_user", "spawn_agent"],
-        PlanApprovalRequired = () => false,
-        StepReviewRequired = () => false,
         ReviewToolEnabled = () => false,
         CodeMode = () => CodeModeSettings.Default,
         WorkingTreeChanges = new Forge.App.Git.GitWorkingTreeChanges(new Forge.Workspace.GitCli()),

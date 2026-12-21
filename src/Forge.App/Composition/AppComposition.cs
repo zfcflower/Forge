@@ -929,14 +929,9 @@ internal sealed class AppComposition : IAsyncDisposable
         // Core has no git: the review change set is built here over the app's git layer and handed to the host. A session the
         // user drives under a root reviews only its own paths - the same ones its commit takes.
         runtimeServices.Reviews = new ReviewChangeSetSource(git, commitScopes);
-        // The step-completion gate's git side, over the same scope the step committer uses: a session with no worktree of its
-        // own (general scratch) and a model-spawned sub-agent session are not gated, because they never commit a step.
-        runtimeServices.StepChanges = new GitStepChangeProbe(git, commitScopes);
         // What a command changed on disk, for the turn's evidence (a build, a one-file app): the same git layer, read around
         // each call that runs a command.
         runtimeServices.WorkingTreeChanges = new GitWorkingTreeChanges(git);
-        runtimeServices.StepReviewRequired = () => preferences.Current.StepReviewRequired;
-        runtimeServices.PlanApprovalRequired = () => preferences.Current.PlanApprovalRequired;
         runtimeServices.ReviewToolEnabled = () => preferences.Current.ReviewToolEnabled;
         runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixMaxRounds);
 
@@ -947,10 +942,10 @@ internal sealed class AppComposition : IAsyncDisposable
         var reviewStore = workspace?.Reviews ?? new ReviewStore(paths.ReviewsDirectory);
         runtimeServices.ReviewConclusions = new ReviewConclusionStore(reviewStore);
         runtimeServices.StepReviewStore = new StepReviewLedgerStore(reviewStore);
-        // One adapter for both finding seams: the gate reads the step's open blocking rows and the review pipeline stores the
-        // reviewer's findings as the same rows a person resolves in the review panel. The review's own working directory names
-        // the workspace they are filed under, so a session that switched directories still finds them in its panel. A General
-        // session gets neither - SessionRuntime.BuildHost clears both with gitToolsOn, like Reviews and StepChanges.
+        // One adapter for both finding seams: the review pipeline reads the step's open blocking rows before recording an
+        // approval and stores the reviewer's findings as the same rows a person resolves in the review panel. The review's own
+        // working directory names the workspace they are filed under, so a session that switched directories still finds them
+        // in its panel. A General session gets neither - SessionRuntime.BuildHost clears both with gitToolsOn, like Reviews.
         var reviewFindings = new ReviewFindingSeam(reviewStore);
         runtimeServices.ReviewFindings = reviewFindings;
         runtimeServices.ReviewFindingWriter = reviewFindings;

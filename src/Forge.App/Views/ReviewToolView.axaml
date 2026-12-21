@@ -176,7 +176,7 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8" Background="Transparent">
     <!-- The panel's one action that reaches a reviewer rather than the agent: every step of this session's plan that has a
          change set, reviewed one at a time. Nothing here starts a turn, so the button is quiet and its answer arrives in the
-         status line below. Both buttons live in one wrapping row; their visibility conditions are independent. -->
+         status line below. -->
     <WrapPanel Orientation="Horizontal" ItemSpacing="12" Margin="0,0,0,4">
       <Button Classes="link"
               IsVisible="{Binding ShowReviewAll}"
@@ -185,15 +185,6 @@
               ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
               AutomationProperties.AutomationId="review-all-steps"
               AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
-      <!-- "Finish round": a person's own approval (the same coverage a reviewer's approve leaves) plus archiving the comments
-           that are already closed. Refused while a blocking comment is open - the gate would refuse the step anyway. -->
-      <Button Classes="link"
-              IsVisible="{Binding ShowCompleteRound}"
-              Command="{Binding CompleteRoundCommand}"
-              Content="{Binding [review.panel.completeRound], Source={x:Static loc:Loc.Instance}}"
-              ToolTip.Tip="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="review-complete-round"
-              AutomationProperties.Name="{Binding [review.panel.completeRound.tip], Source={x:Static loc:Loc.Instance}}" />
     </WrapPanel>
 
     <!-- The status line: what the last batch did ("已发送 2 个文件 · 1 个文件未发出：…"), the store's failure, or why there is

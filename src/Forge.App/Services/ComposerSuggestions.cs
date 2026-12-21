@@ -40,6 +40,12 @@ internal readonly record struct ComposerToken(ComposerTokenKind Kind, int Start,
 /// </summary>
 internal sealed record SlashEntry(string Name, string Description, bool IsSkill, string Path = "", SkillScope Scope = SkillScope.None, bool IsWorkflow = false, IReadOnlyList<string>? AllowedTools = null, bool IsAgent = false, string? AgentName = null)
 {
+    /// <summary>The command template's body; null for a skill, an agent or a built-in local command.</summary>
+    public string? TemplateBody { get; init; }
+
+    /// <summary>The command template's argument hint, shown in the menu and used for slot marker words.</summary>
+    public string? ArgumentHint { get; init; }
+
     /// <summary>
     /// The skill's stable identity: the folder that owns its <c>SKILL.md</c> (the entry's own name for a command). The front
     /// matter's <c>name</c> is display text a skill may reword at will, so what has to keep pointing at the same skill across

@@ -63,7 +63,7 @@ public sealed class SubAgentResumeByIdTests : IDisposable
         var first = await Spawn(scheduler, root.Id, "Worker", BadgeTask, ct);
         Assert.False(first.IsError, first.Text);
 
-        // Past the window the child is no longer the automatic pick's business: an unrelated task starts a fresh child.
+        // Past the window the child is no longer the automatic pick's business: the spawn starts a fresh child.
         clock.Now += TimeSpan.FromHours(2);
         var automatic = await Spawn(scheduler, root.Id, "Worker", "Write the release notes for the next version.", ct);
         Assert.False(automatic.IsError, automatic.Text);

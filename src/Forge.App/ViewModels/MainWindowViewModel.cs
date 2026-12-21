@@ -294,8 +294,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             DescribePullRequestAsync,
             (path, ct) => composition.Trash.MoveToTrashAsync(path, ct),
             SuggestCommitMessageAsync,
-            composition.CommitScopes,
-            CheckPullRequestPlanApprovalAsync);
+            composition.CommitScopes);
         // One clipboard for both inspector trees: a report copied in the artifacts page pastes beside a source file.
         fileClipboard = new FileClipboard();
         Files = new FilesPanelViewModel(
@@ -319,8 +318,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // panel's row uses, so a review started from either tab is the same review.
             new StepReviewSeam(
                 composition.Todos,
-                (sessionId, stepId, ct) => StartStepReviewAsync(sessionId, stepId, ct),
-                (sessionId, stepId, ct) => ApproveStepReviewAsync(sessionId, stepId, ct)),
+                (sessionId, stepId, ct) => StartStepReviewAsync(sessionId, stepId, ct)),
             // The panel's own per-file "done" writes the mark the changes view writes, so it asks that document for the
             // fingerprint instead of deriving one the view would never match.
             new FileReviewSeam(Changes.FingerprintOf)
@@ -419,6 +417,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         // The palette's view model and its three opening gestures. Created here, before the window binds, so the overlay
         // in MainWindow.axaml has its data context from the first frame.
         InitializePalette();
+
+        // Speech input's controller and view model: created before the window binds, so the speech control in the window
+        // reads a live state from the first frame.
+        InitializeSpeech();
 
         clock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         clock.Tick += OnClockTick;
@@ -3716,6 +3718,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         Todos.Dispose();
         Reviews.Dispose();
         Specs.Dispose();
+        DisposeSpeech();
         ClosePlan();
         PropertyChanged -= OnPlanActiveSessionChanged;
         Problems.Dispose();
