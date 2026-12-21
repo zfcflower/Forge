@@ -54,6 +54,16 @@ public readonly struct WorkerPayload
     [ThreadStatic]
     private static Utf8JsonWriter? threadWriter;
 
+    [ThreadStatic]
+    private static PooledBufferWriter? threadBuffer;
+
+    private static PooledBufferWriter AcquireBuffer(int initialCapacity)
+    {
+        var bufferWriter = threadBuffer ??= new PooledBufferWriter();
+        bufferWriter.Reset(initialCapacity);
+        return bufferWriter;
+    }
+
     private static Utf8JsonWriter AcquireWriter(IBufferWriter<byte> output)
     {
         var writer = threadWriter;
@@ -82,7 +92,7 @@ public readonly struct WorkerPayload
     public static WorkerPayload From<T>(T value, JsonTypeInfo<T> info)
     {
         ArgumentNullException.ThrowIfNull(info);
-        var bufferWriter = new PooledBufferWriter(256);
+        var bufferWriter = AcquireBuffer(256);
         try
         {
             var writer = AcquireWriter(bufferWriter);
@@ -104,7 +114,7 @@ public readonly struct WorkerPayload
     {
         ArgumentNullException.ThrowIfNull(runId);
         ArgumentNullException.ThrowIfNull(toolName);
-        var bufferWriter = new PooledBufferWriter(Math.Max(256, argumentsUtf8.Length + 96));
+        var bufferWriter = AcquireBuffer(Math.Max(256, argumentsUtf8.Length + 96));
         try
         {
             var writer = AcquireWriter(bufferWriter);
@@ -140,7 +150,7 @@ public readonly struct WorkerPayload
     {
         ArgumentNullException.ThrowIfNull(runId);
         ArgumentNullException.ThrowIfNull(toolName);
-        var bufferWriter = new PooledBufferWriter(256);
+        var bufferWriter = AcquireBuffer(256);
         try
         {
             var writer = AcquireWriter(bufferWriter);
@@ -255,7 +265,8 @@ public readonly struct WorkerPayload
                     var start = checked((int)reader.TokenStartIndex);
                     SkipValue(ref reader);
                     var end = checked((int)reader.BytesConsumed);
-                    arguments = Encoding.UTF8.GetString(memory.Span[start..end]);
+                    var argSpan = memory.Span[start..end];
+                    arguments = argSpan.SequenceEqual("{}"u8) ? "{}" : Encoding.UTF8.GetString(argSpan);
                 }
                 else
                 {
@@ -317,9 +328,20 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
     private byte[]? buffer;
     private int written;
 
+    public PooledBufferWriter()
+    {
+    }
+
     public PooledBufferWriter(int initialCapacity)
     {
         buffer = ArrayPool<byte>.Shared.Rent(Math.Max(16, initialCapacity));
+    }
+
+    public void Reset(int initialCapacity)
+    {
+        Return(buffer);
+        buffer = ArrayPool<byte>.Shared.Rent(Math.Max(16, initialCapacity));
+        written = 0;
     }
 
     public int WrittenLength => written;

@@ -48,6 +48,13 @@ public sealed class WorkerChannel : IAsyncDisposable
     private const int ReadBufferSize = 8 * 1024;
     private const int CoalescePayloadThreshold = 32 * 1024;
     private const int MaxRetainedWriteBufferBytes = 64 * 1024;
+    private const int MaxPooledCts = 16;
+
+    private static readonly JsonEncodedText KindProperty = JsonEncodedText.Encode("kind");
+    private static readonly JsonEncodedText TypeProperty = JsonEncodedText.Encode("type");
+    private static readonly JsonEncodedText IdProperty = JsonEncodedText.Encode("id");
+    private static readonly JsonEncodedText ErrorCodeProperty = JsonEncodedText.Encode("errorCode");
+    private static readonly JsonEncodedText ErrorMessageProperty = JsonEncodedText.Encode("errorMessage");
 
     private readonly Stream stream;
     private readonly bool ownsStream;
@@ -58,6 +65,8 @@ public sealed class WorkerChannel : IAsyncDisposable
     private readonly SemaphoreSlim writeGate = new(1, 1);
     private readonly ConcurrentDictionary<long, PendingRequest> pending = new();
     private readonly ConcurrentDictionary<long, CancellationTokenSource> inboundCancellations = new();
+    private readonly ConcurrentBag<CancellationTokenSource> ctsPool = [];
+    private int ctsPoolCount;
     private readonly byte[] readBuffer = new byte[ReadBufferSize];
     private int readOffset;
     private int readCount;
@@ -201,12 +210,7 @@ public sealed class WorkerChannel : IAsyncDisposable
                 throw new WorkerProtocolException($"Request id {id} collided with an in-flight request.");
             }
 
-            var header = new WorkerEnvelope
-            {
-                Kind = WorkerProtocol.KindRequest,
-                Type = type,
-                Id = id,
-            };
+            var header = new FrameHeader(WorkerProtocol.KindRequest, type, id);
             try
             {
                 await SendFrameAsync(header, encoded, ct).ConfigureAwait(false);
@@ -272,26 +276,27 @@ public sealed class WorkerChannel : IAsyncDisposable
             throw new WorkerProtocolException($"Request id {id} collided with an in-flight request.");
         }
 
-        using var registration = ct.Register(static state => ((PendingRequest)state!).Cancel(), request);
+        CancellationTokenRegistration registration = default;
+        if (ct.CanBeCanceled)
+        {
+            registration = ct.Register(static state => ((PendingRequest)state!).Cancel(), request);
+        }
+
         try
         {
-            var header = new WorkerEnvelope
-            {
-                Kind = WorkerProtocol.KindRequest,
-                Type = type,
-                Id = id,
-            };
+            var header = new FrameHeader(WorkerProtocol.KindRequest, type, id);
             await SendFrameAsync(header, payload, ct).ConfigureAwait(false);
             return await request.ResponseTask.ConfigureAwait(false);
         }
         finally
         {
+            registration.Dispose();
             request.Dispose();
             pending.TryRemove(id, out _);
         }
     }
 
-    private async Task SendFrameAsync(WorkerEnvelope header, WorkerPayload payload, CancellationToken ct)
+    private async Task SendFrameAsync(FrameHeader header, WorkerPayload payload, CancellationToken ct)
     {
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -321,7 +326,7 @@ public sealed class WorkerChannel : IAsyncDisposable
                 headerWriter.Reset(buffer);
             }
 
-            JsonSerializer.Serialize(headerWriter, header, WorkerJsonContext.Default.WorkerEnvelope);
+            WriteHeader(headerWriter, in header);
             headerWriter.Flush();
 
             var headerLength = buffer.WrittenCount - FramePrefixBytes;
@@ -426,14 +431,13 @@ public sealed class WorkerChannel : IAsyncDisposable
                 $"The inbound frame declares header {headerLength} and payload {payloadLength} bytes; the limit is {options.MaxFrameBytes}.");
         }
 
-        WorkerEnvelope header;
+        FrameHeader header;
         if (headerLength <= readBuffer.Length)
         {
             await ReadAtLeastAsync(headerLength, allowCleanEof: false, ct).ConfigureAwait(false);
             try
             {
-                header = JsonSerializer.Deserialize(readBuffer.AsSpan(readOffset, headerLength), WorkerJsonContext.Default.WorkerEnvelope)
-                    ?? throw new WorkerProtocolException("The worker envelope is null.");
+                header = ReadHeader(readBuffer.AsSpan(readOffset, headerLength));
             }
             catch (JsonException exception)
             {
@@ -465,8 +469,7 @@ public sealed class WorkerChannel : IAsyncDisposable
 
                 try
                 {
-                    header = JsonSerializer.Deserialize(headerBuffer.AsSpan(0, headerLength), WorkerJsonContext.Default.WorkerEnvelope)
-                        ?? throw new WorkerProtocolException("The worker envelope is null.");
+                    header = ReadHeader(headerBuffer.AsSpan(0, headerLength));
                 }
                 catch (JsonException exception)
                 {
@@ -527,7 +530,7 @@ public sealed class WorkerChannel : IAsyncDisposable
                 var payload = frame.Value.Payload;
                 try
                 {
-                    if (envelope is null || string.IsNullOrWhiteSpace(envelope.Type))
+                    if (string.IsNullOrWhiteSpace(envelope.Type))
                     {
                         throw new WorkerProtocolException("The worker envelope carries no type.");
                     }
@@ -582,22 +585,60 @@ public sealed class WorkerChannel : IAsyncDisposable
         CompleteClosed(failure);
     }
 
-    private void DispatchInbound(WorkerEnvelope envelope, WorkerPayload payload)
+    private CancellationTokenSource RentCancellationSource()
     {
-        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        if (ctsPool.TryTake(out var pooled))
+        {
+            Interlocked.Decrement(ref ctsPoolCount);
+            return pooled;
+        }
+
+        return new CancellationTokenSource();
+    }
+
+    private void ReturnCancellationSource(CancellationTokenSource cts)
+    {
+        if (Volatile.Read(ref disposed) == 0 && cts.TryReset() && Interlocked.Increment(ref ctsPoolCount) <= MaxPooledCts)
+        {
+            ctsPool.Add(cts);
+            return;
+        }
+
+        if (Volatile.Read(ref disposed) == 0)
+        {
+            Interlocked.Decrement(ref ctsPoolCount);
+        }
+
+        cts.Dispose();
+    }
+
+    private void DispatchInbound(FrameHeader envelope, WorkerPayload payload)
+    {
+        var cancellation = RentCancellationSource();
         inboundCancellations[envelope.Id] = cancellation;
+        if (Volatile.Read(ref closeRaised) != 0 || lifetime.IsCancellationRequested)
+        {
+            try
+            {
+                cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
         _ = HandleInboundAsync(envelope, payload, cancellation);
     }
 
     private async Task HandleInboundAsync(
-        WorkerEnvelope request,
+        FrameHeader request,
         WorkerPayload requestPayload,
         CancellationTokenSource requestCancellation)
     {
         var responsePayload = default(WorkerPayload);
         try
         {
-            WorkerEnvelope response;
+            FrameHeader response;
             try
             {
                 if (handler is null)
@@ -606,23 +647,11 @@ public sealed class WorkerChannel : IAsyncDisposable
                 }
 
                 responsePayload = await handler(request.Type, requestPayload, requestCancellation.Token).ConfigureAwait(false);
-                response = new WorkerEnvelope
-                {
-                    Kind = WorkerProtocol.KindResponse,
-                    Type = request.Type,
-                    Id = request.Id,
-                };
+                response = new FrameHeader(WorkerProtocol.KindResponse, request.Type, request.Id);
             }
             catch (WorkerRpcException ex)
             {
-                response = new WorkerEnvelope
-                {
-                    Kind = WorkerProtocol.KindError,
-                    Type = request.Type,
-                    Id = request.Id,
-                    ErrorCode = ex.Code,
-                    ErrorMessage = ex.Message,
-                };
+                response = new FrameHeader(WorkerProtocol.KindError, request.Type, request.Id, ex.Code, ex.Message);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
             {
@@ -630,26 +659,12 @@ public sealed class WorkerChannel : IAsyncDisposable
             }
             catch (OperationCanceledException) when (requestCancellation.IsCancellationRequested)
             {
-                response = new WorkerEnvelope
-                {
-                    Kind = WorkerProtocol.KindError,
-                    Type = request.Type,
-                    Id = request.Id,
-                    ErrorCode = "cancelled",
-                    ErrorMessage = "The request was cancelled.",
-                };
+                response = new FrameHeader(WorkerProtocol.KindError, request.Type, request.Id, "cancelled", "The request was cancelled.");
             }
             catch (Exception ex)
             {
                 errorSink?.Invoke(ex);
-                response = new WorkerEnvelope
-                {
-                    Kind = WorkerProtocol.KindError,
-                    Type = request.Type,
-                    Id = request.Id,
-                    ErrorCode = "internal_error",
-                    ErrorMessage = $"{ex.GetType().Name}: {ex.Message}",
-                };
+                response = new FrameHeader(WorkerProtocol.KindError, request.Type, request.Id, "internal_error", $"{ex.GetType().Name}: {ex.Message}");
             }
 
             if (response.Kind == WorkerProtocol.KindError)
@@ -673,7 +688,7 @@ public sealed class WorkerChannel : IAsyncDisposable
         finally
         {
             inboundCancellations.TryRemove(request.Id, out _);
-            requestCancellation.Dispose();
+            ReturnCancellationSource(requestCancellation);
             requestPayload.Release();
             responsePayload.Release();
         }
@@ -688,12 +703,7 @@ public sealed class WorkerChannel : IAsyncDisposable
 
         try
         {
-            var header = new WorkerEnvelope
-            {
-                Kind = WorkerProtocol.KindCancel,
-                Type = type,
-                Id = id,
-            };
+            var header = new FrameHeader(WorkerProtocol.KindCancel, type, id);
             await SendFrameAsync(header, WorkerPayload.Empty, lifetime.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -726,6 +736,17 @@ public sealed class WorkerChannel : IAsyncDisposable
         }
 
         completion.TrySetResult(cause);
+
+        foreach (var pair in inboundCancellations)
+        {
+            try
+            {
+                pair.Value.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         foreach (var pair in pending)
         {
@@ -776,11 +797,147 @@ public sealed class WorkerChannel : IAsyncDisposable
             writeGate.Release();
         }
 
+        while (ctsPool.TryTake(out var pooled))
+        {
+            pooled.Dispose();
+        }
+
         writeGate.Dispose();
         lifetime.Dispose();
     }
 
-    private readonly record struct ReceivedFrame(WorkerEnvelope Header, WorkerPayload Payload);
+    private static void WriteHeader(Utf8JsonWriter writer, in FrameHeader header)
+    {
+        writer.WriteStartObject();
+        writer.WriteString(KindProperty, header.Kind);
+        writer.WriteString(TypeProperty, header.Type);
+        writer.WriteNumber(IdProperty, header.Id);
+        if (header.ErrorCode is not null)
+        {
+            writer.WriteString(ErrorCodeProperty, header.ErrorCode);
+        }
+
+        if (header.ErrorMessage is not null)
+        {
+            writer.WriteString(ErrorMessageProperty, header.ErrorMessage);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static FrameHeader ReadHeader(ReadOnlySpan<byte> utf8)
+    {
+        var reader = new Utf8JsonReader(utf8);
+        if (!reader.Read())
+        {
+            throw new WorkerProtocolException("The worker envelope is empty.");
+        }
+
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            throw new WorkerProtocolException("The worker envelope is null.");
+        }
+
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            throw new WorkerProtocolException("The worker envelope must be a JSON object.");
+        }
+
+        var kind = WorkerProtocol.KindRequest;
+        var type = string.Empty;
+        long id = 0;
+        string? errorCode = null;
+        string? errorMessage = null;
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                return new FrameHeader(kind, type, id, errorCode, errorMessage);
+            }
+
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                throw new WorkerProtocolException("Invalid worker envelope property.");
+            }
+
+            if (reader.ValueTextEquals("kind"u8) || reader.ValueTextEquals("Kind"u8))
+            {
+                ReadExpectedValue(ref reader);
+                kind = reader.TokenType == JsonTokenType.Null ? string.Empty : ReadInternedKind(ref reader);
+            }
+            else if (reader.ValueTextEquals("type"u8) || reader.ValueTextEquals("Type"u8))
+            {
+                ReadExpectedValue(ref reader);
+                type = reader.TokenType == JsonTokenType.Null ? string.Empty : ReadInternedType(ref reader);
+            }
+            else if (reader.ValueTextEquals("id"u8) || reader.ValueTextEquals("Id"u8))
+            {
+                ReadExpectedValue(ref reader);
+                id = reader.GetInt64();
+            }
+            else if (reader.ValueTextEquals("errorCode"u8) || reader.ValueTextEquals("ErrorCode"u8))
+            {
+                ReadExpectedValue(ref reader);
+                errorCode = reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+            }
+            else if (reader.ValueTextEquals("errorMessage"u8) || reader.ValueTextEquals("ErrorMessage"u8))
+            {
+                ReadExpectedValue(ref reader);
+                errorMessage = reader.TokenType == JsonTokenType.Null ? null : reader.GetString();
+            }
+            else
+            {
+                ReadExpectedValue(ref reader);
+                reader.Skip();
+            }
+        }
+
+        throw new WorkerProtocolException("The worker envelope is incomplete.");
+    }
+
+    private static void ReadExpectedValue(ref Utf8JsonReader reader)
+    {
+        if (!reader.Read())
+        {
+            throw new WorkerProtocolException("The worker envelope ended unexpectedly.");
+        }
+    }
+
+    private static string ReadInternedKind(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            throw new WorkerProtocolException("The worker envelope 'kind' must be a string.");
+        }
+
+        if (reader.ValueTextEquals("request"u8)) return WorkerProtocol.KindRequest;
+        if (reader.ValueTextEquals("response"u8)) return WorkerProtocol.KindResponse;
+        if (reader.ValueTextEquals("error"u8)) return WorkerProtocol.KindError;
+        if (reader.ValueTextEquals("cancel"u8)) return WorkerProtocol.KindCancel;
+        return reader.GetString() ?? string.Empty;
+    }
+
+    private static string ReadInternedType(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            throw new WorkerProtocolException("The worker envelope 'type' must be a string.");
+        }
+
+        if (reader.ValueTextEquals("host.tool_call"u8)) return WorkerProtocol.OperationHostToolCall;
+        if (reader.ValueTextEquals("script.execute"u8)) return WorkerProtocol.OperationExecuteScript;
+        if (reader.ValueTextEquals("script.compile"u8)) return WorkerProtocol.OperationCompileScript;
+        if (reader.ValueTextEquals("worker.hello"u8)) return WorkerProtocol.OperationHello;
+        if (reader.ValueTextEquals("plugin.invoke_tool"u8)) return WorkerProtocol.OperationInvokePluginTool;
+        if (reader.ValueTextEquals("plugin.invoke_command"u8)) return WorkerProtocol.OperationInvokePluginCommand;
+        if (reader.ValueTextEquals("plugin.load"u8)) return WorkerProtocol.OperationLoadPlugin;
+        if (reader.ValueTextEquals("plugin.compile"u8)) return WorkerProtocol.OperationCompilePlugin;
+        return reader.GetString() ?? string.Empty;
+    }
+
+    private readonly record struct FrameHeader(string Kind, string Type, long Id, string? ErrorCode = null, string? ErrorMessage = null);
+
+    private readonly record struct ReceivedFrame(FrameHeader Header, WorkerPayload Payload);
 
     private sealed class CancelNotification(WorkerChannel channel, long id, string type, TaskCompletionSource canceled)
     {
@@ -799,7 +956,7 @@ public sealed class WorkerChannel : IAsyncDisposable
 
         public long Id { get; } = id;
 
-        public abstract void Complete(WorkerEnvelope header, WorkerPayload payload);
+        public abstract void Complete(FrameHeader header, WorkerPayload payload);
 
         public abstract void Cancel();
 
@@ -823,7 +980,7 @@ public sealed class WorkerChannel : IAsyncDisposable
 
         public Task<TResponse> ResponseTask => completion.Task;
 
-        public override void Complete(WorkerEnvelope header, WorkerPayload payload)
+        public override void Complete(FrameHeader header, WorkerPayload payload)
         {
             try
             {
