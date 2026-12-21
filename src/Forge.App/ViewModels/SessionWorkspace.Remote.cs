@@ -66,7 +66,9 @@ internal sealed partial class SessionWorkspaceViewModel
         string.Join("\n", message.Content.OfType<TextBlock>().Where(static block => !TextAttachment.IsAttachment(block)).Select(static block => block.Text));
 
     private static IReadOnlyList<ContentBlock> MessageAttachments(ChatMessage message) =>
-        [.. message.Content.Where(static block => block is not TextBlock text || TextAttachment.IsAttachment(text))];
+        [.. message.Content.Where(static block =>
+            block is ImageBlock or FileBlock
+            || (block is TextBlock text && TextAttachment.IsAttachment(text)))];
 
     internal static SessionInboxItem InboxItemFromMessage(
         string sessionId,
@@ -80,6 +82,7 @@ internal sealed partial class SessionWorkspaceViewModel
         ArgumentNullException.ThrowIfNull(message);
         var text = MessageText(message);
         var attachments = MessageAttachments(message);
+        var mentions = ComposerMentions.ExtractBlocks(message.Content);
         var synthetic = message.Kind == MessageKind.Synthetic;
         return new SessionInboxItem(
             Guid.NewGuid().ToString("n"),
@@ -95,6 +98,7 @@ internal sealed partial class SessionWorkspaceViewModel
             DateTimeOffset.UtcNow)
         {
             FromSessionId = fromSessionId,
+            Mentions = mentions.Count > 0 ? mentions : null,
         };
     }
 
@@ -149,18 +153,25 @@ internal sealed partial class SessionWorkspaceViewModel
     private ComposerPrompt PromptFromInboxItem(SessionInboxItem item, bool expand)
     {
         var text = item.Text;
+        IReadOnlyList<ContentBlock> mentions = item.Mentions ?? [];
         SkillInvocation? skill = null;
         if (expand && item.Kind == SessionInboxKind.User && item.Attachments is not { Count: > 0 } && text.StartsWith('/'))
         {
             skill = Composer.MatchSkillInvocation(text);
             if (skill is null)
             {
-                text = Composer.ExpandCommand(text);
+                var expanded = Composer.ExpandCommand(text);
+                if (!string.Equals(expanded, text, StringComparison.Ordinal))
+                {
+                    mentions = ComposerMentions.RemapBlocks(mentions, text, expanded);
+                    text = expanded;
+                }
             }
         }
 
         return new ComposerPrompt(text, item.Attachments ?? [])
         {
+            MentionBlocks = mentions,
             Receipt = item.Receipt,
             Skill = skill,
             SyntheticSource = item.Kind == SessionInboxKind.Synthetic ? item.SyntheticSource ?? SyntheticSources.Background : null,
@@ -296,7 +307,10 @@ internal sealed partial class SessionWorkspaceViewModel
             synthetic ? prompt.SyntheticDescription : null,
             prompt.Receipt,
             null,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow)
+        {
+            Mentions = prompt.MentionBlocks is { Count: > 0 } ? prompt.MentionBlocks : null,
+        };
         BindInbox(message, item.Id, kind, null);
         QueueInboxWrite(
             () => inbox.EnqueueAsync(item, CancellationToken.None),
@@ -415,13 +429,7 @@ internal sealed partial class SessionWorkspaceViewModel
 
         if (kind == SessionInboxKind.Synthetic)
         {
-            var blocks = new List<ContentBlock>();
-            if (prompt.Text.Length > 0)
-            {
-                blocks.Add(new TextBlock(prompt.Text));
-            }
-
-            blocks.AddRange(prompt.Attachments);
+            var blocks = PromptMentions.BuildUserContent(prompt.Text, prompt.Attachments, prompt.MentionBlocks);
             var message = new ChatMessage(MessageRole.User, blocks)
             {
                 Kind = MessageKind.Synthetic,
@@ -431,7 +439,7 @@ internal sealed partial class SessionWorkspaceViewModel
             return live.TryInterjectReply(message, fromSessionId);
         }
 
-        return live.TryInterject(prompt.Text, prompt.Attachments);
+        return live.TryInterject(prompt.Text, prompt.Attachments, prompt.MentionBlocks);
     }
 
     /// <summary>Removes the projection chip of a cancelled inbox item (the row was deleted by the caller).</summary>
@@ -667,11 +675,13 @@ internal sealed partial class SessionWorkspaceViewModel
 
         var previousDraft = Draft;
         var previousAttachments = Composer.TakeAttachments();
+        var previousMentions = Composer.TakePickedMentions(previousDraft);
         var previousQueuePaused = queuePaused;
         var previousQueued = queued.Where(static item => !item.IsInterjection).Select(static item => item.Prompt).ToList();
         ClearQueuedForRevert();
         Draft = message.Text;
         Composer.RestoreAttachments(message.Attachments);
+        Composer.RestoreMentionBlocks(message.Mentions, message.Text);
         var toastKey = "revert:" + SessionId + "#" + (++revertSequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
         pendingRevert = new PendingRevert(
             fromSeq,
@@ -679,6 +689,7 @@ internal sealed partial class SessionWorkspaceViewModel
             removed,
             previousDraft,
             previousAttachments,
+            previousMentions,
             previousQueued,
             previousQueuePaused,
             toastKey,

@@ -933,9 +933,10 @@ public sealed class AcpChannel : IAsyncDisposable
 
     private void AdoptConfig(JsonElement result)
     {
-        if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("configOptions", out var reported))
+        if (result.ValueKind == JsonValueKind.Object
+            && (result.TryGetProperty("configOptions", out _) || result.TryGetProperty("models", out _)))
         {
-            SetConfig(AcpSessionConfig.Parse(reported));
+            SetConfig(AcpSessionConfig.ParseSessionResult(result));
         }
     }
 
@@ -980,7 +981,7 @@ public sealed class AcpChannel : IAsyncDisposable
 
             if (!string.Equals(modelOption.CurrentValue, model.Model, StringComparison.Ordinal))
             {
-                options = await SetOptionAsync(started, session, "model", model.Model, options, cancellationToken).ConfigureAwait(false);
+                options = await SetOptionAsync(started, session, modelOption.Id, model.Model, options, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -996,7 +997,7 @@ public sealed class AcpChannel : IAsyncDisposable
 
             if (!string.Equals(now.CurrentValue, thinking, StringComparison.Ordinal))
             {
-                options = await SetOptionAsync(started, session, "thought_level", thinking, options, cancellationToken).ConfigureAwait(false);
+                options = await SetOptionAsync(started, session, now.Id, thinking, options, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -1034,20 +1035,30 @@ public sealed class AcpChannel : IAsyncDisposable
         switch (message.Method)
         {
             case "session/update":
-                var sessionId = AcpJson.GetString(message.Params, "sessionId");
-                if (sessionId is not null && temporarySessions.TryGetValue(sessionId, out var temporary))
+                if (message.Params.ValueKind == JsonValueKind.Object
+                    && message.Params.TryGetProperty("sessionId"u8, out var sessionElement)
+                    && sessionElement.ValueKind == JsonValueKind.String)
                 {
-                    temporary.OnUpdate(message.Params);
+                    if (!temporarySessions.IsEmpty)
+                    {
+                        var sessionId = sessionElement.GetString();
+                        if (sessionId is not null && temporarySessions.TryGetValue(sessionId, out var temporary))
+                        {
+                            temporary.OnUpdate(message.Params);
+                            return;
+                        }
+                    }
+
+                    if (Volatile.Read(ref agentSessionId) is { Length: > 0 } conversation
+                        && sessionElement.ValueEquals(conversation))
+                    {
+                        mapper.OnUpdate(message.Params);
+                    }
+
                     return;
                 }
 
-                if (sessionId is null
-                    || (agentSessionId is { Length: > 0 } conversation
-                        && string.Equals(sessionId, conversation, StringComparison.Ordinal)))
-                {
-                    mapper.OnUpdate(message.Params);
-                }
-
+                mapper.OnUpdate(message.Params);
                 return;
             case "session/request_permission":
                 if (message.RequestId is { } id)
@@ -1324,11 +1335,15 @@ public sealed class AcpChannel : IAsyncDisposable
 
         public void OnUpdate(JsonElement parameters)
         {
-            if (!AcpJson.TryGetObject(parameters, "update", out var update)
-                || !string.Equals(AcpJson.GetString(update, "sessionUpdate"), "agent_message_chunk", StringComparison.Ordinal)
-                || !AcpJson.TryGetObject(update, "content", out var content)
-                || !string.Equals(AcpJson.GetString(content, "type"), "text", StringComparison.Ordinal)
-                || AcpJson.GetString(content, "text") is not { Length: > 0 } chunk)
+            if (!AcpJson.TryGetObject(parameters, "update"u8, out var update)
+                || !update.TryGetProperty("sessionUpdate"u8, out var updateKind)
+                || updateKind.ValueKind != JsonValueKind.String
+                || !updateKind.ValueEquals("agent_message_chunk"u8)
+                || !AcpJson.TryGetObject(update, "content"u8, out var content)
+                || !content.TryGetProperty("type"u8, out var contentType)
+                || contentType.ValueKind != JsonValueKind.String
+                || !contentType.ValueEquals("text"u8)
+                || AcpJson.GetString(content, "text"u8) is not { Length: > 0 } chunk)
             {
                 return;
             }
@@ -1388,8 +1403,7 @@ public static class AcpPermissions
     {
         if (string.Equals(kind, "execute", StringComparison.Ordinal))
         {
-            var argsJson = AcpJson.GetRawStructured(toolCall, "args") ?? AcpJson.GetRawStructured(toolCall, "rawInput");
-            var command = CommandOf(argsJson);
+            var command = CommandOf(toolCall);
             if (string.IsNullOrWhiteSpace(command))
             {
                 return ToolCallScope.OutsideWorkspace;
@@ -1400,12 +1414,12 @@ public static class AcpPermissions
             return values.Count == 0 ? ToolCallScope.InsideWorkspace : CallScope.Of(workspace, values);
         }
 
-        if (AcpJson.TryGetArray(toolCall, "locations", out var locations))
+        if (AcpJson.TryGetArray(toolCall, "locations"u8, out var locations))
         {
             var paths = new List<string>(4);
             foreach (var location in locations.EnumerateArray())
             {
-                if (AcpJson.GetString(location, "path") is { Length: > 0 } path)
+                if (AcpJson.GetString(location, "path"u8) is { Length: > 0 } path)
                 {
                     paths.Add(path);
                 }
@@ -1428,7 +1442,7 @@ public static class AcpPermissions
     /// </summary>
     public static string? SelectOption(JsonElement parameters, bool allow)
     {
-        if (!AcpJson.TryGetArray(parameters, "options", out var options))
+        if (!AcpJson.TryGetArray(parameters, "options"u8, out var options))
         {
             return null;
         }
@@ -1437,8 +1451,8 @@ public static class AcpPermissions
         string? rejecting = null;
         foreach (var option in options.EnumerateArray())
         {
-            var id = AcpJson.GetString(option, "optionId");
-            var optionKind = AcpJson.GetString(option, "kind");
+            var id = AcpJson.GetString(option, "optionId"u8);
+            var optionKind = AcpJson.GetString(option, "kind"u8);
             if (id is null || optionKind is null)
             {
                 continue;
@@ -1458,25 +1472,31 @@ public static class AcpPermissions
         return allow ? preferred : preferred ?? rejecting;
     }
 
-    private static string? CommandOf(string? argsJson)
+    private static string? CommandOf(JsonElement toolCall)
     {
-        if (string.IsNullOrWhiteSpace(argsJson))
+        if (TryGetCommandObject(toolCall, "args"u8, out var args)
+            || TryGetCommandObject(toolCall, "rawInput"u8, out args))
         {
-            return null;
+            return AcpJson.GetString(args, "CommandLine"u8)
+                ?? AcpJson.GetString(args, "command"u8)
+                ?? AcpJson.GetString(args, "Command"u8)
+                ?? AcpJson.GetString(args, "cmd"u8);
         }
 
-        try
+        return null;
+    }
+
+    private static bool TryGetCommandObject(JsonElement toolCall, ReadOnlySpan<byte> propertyName, out JsonElement args)
+    {
+        if (toolCall.ValueKind == JsonValueKind.Object
+            && toolCall.TryGetProperty(propertyName, out var element)
+            && element.ValueKind == JsonValueKind.Object)
         {
-            using var document = JsonDocument.Parse(argsJson);
-            var root = document.RootElement;
-            return AcpJson.GetString(root, "CommandLine")
-                ?? AcpJson.GetString(root, "command")
-                ?? AcpJson.GetString(root, "Command")
-                ?? AcpJson.GetString(root, "cmd");
+            args = element;
+            return true;
         }
-        catch (JsonException)
-        {
-            return null;
-        }
+
+        args = default;
+        return false;
     }
 }

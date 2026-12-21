@@ -9,8 +9,8 @@ namespace Forge.App.ViewModels;
 /// edit on disk reaches a running session only through a reload: one click in the resource window is a hot reload (the next
 /// message runs on a fresh host; the prompt cache is lost once). There is no choice dialog: the toast after the click says what
 /// it cost and suggests opening a new session by hand, and the toast that announces a change says where the button is. The
-/// composer's resource chip wears a dot when a watched file changed after the snapshot, and the same dot sits on the menu row
-/// and on the reload button this action belongs to.
+/// composer's resource chip wears a dot when a watched file changed after the snapshot, and the same dot sits on the reload
+/// button this action belongs to.
 /// </summary>
 internal sealed partial class MainWindowViewModel
 {

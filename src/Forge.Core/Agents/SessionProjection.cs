@@ -177,12 +177,12 @@ internal static class SessionProjection
             var (head, tail) = Project(entries[index], model, credentialId);
             if (head is not null)
             {
-                messages.Add(head);
+                messages.Add(PromptMentions.ExpandMessage(head));
             }
 
             if (tail is not null)
             {
-                messages.Add(tail);
+                messages.Add(PromptMentions.ExpandMessage(tail));
             }
         }
 
@@ -200,7 +200,7 @@ internal static class SessionProjection
                 continue;
             }
 
-            result.Add(ModelScoped(entry.Message, entry.ModelKey, model));
+            result.Add(PromptMentions.ExpandMessage(ModelScoped(entry.Message, entry.ModelKey, model)));
         }
 
         return result;

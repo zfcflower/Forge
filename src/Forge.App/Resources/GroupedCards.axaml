@@ -146,16 +146,14 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
-  <!-- Unified settings page skeleton: single max-width column, consistent header and setting-row controls. -->
+  <!-- Unified settings page skeleton: full-width column, consistent header and setting-row controls. -->
   <Style Selector="StackPanel.settings-page">
-    <Setter Property="MaxWidth" Value="760" />
-    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="Spacing" Value="16" />
     <Setter Property="Margin" Value="4,0,12,24" />
   </Style>
 
   <Style Selector="StackPanel.settings-page.wide">
-    <Setter Property="MaxWidth" Value="960" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
 

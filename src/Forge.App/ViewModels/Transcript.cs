@@ -80,7 +80,8 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel
         int? round = null,
         TimeSpan? gapSincePrevious = null,
         string? workspace = null,
-        long seq = 0)
+        long seq = 0,
+        IReadOnlyList<ContentBlock>? mentions = null)
     {
         Text = text;
         At = at;
@@ -89,6 +90,7 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel
         GapSincePrevious = gapSincePrevious;
         Seq = seq;
         Attachments = attachments?.ToArray() ?? [];
+        Mentions = mentions?.ToArray() ?? [];
         (Images, Files) = MessageAttachmentTiles.Build(attachments, workspace);
     }
 
@@ -98,6 +100,9 @@ internal sealed class UserMessageViewModel : TranscriptItemViewModel
 
     /// <summary>The attachments the message carried, in the composer's own form, so a fork or a rewind can put them back.</summary>
     public IReadOnlyList<ContentBlock> Attachments { get; }
+
+    /// <summary>The structured <c>@</c> mention blocks the message carried, so a fork or a rewind can restore picked state.</summary>
+    public IReadOnlyList<ContentBlock> Mentions { get; }
 
     /// <summary>The images the message carried, as thumbnails; empty for a text-only message.</summary>
     public IReadOnlyList<MessageImageViewModel> Images { get; }
@@ -2838,7 +2843,8 @@ internal sealed class TranscriptViewModel : ObservableObject
         string text,
         DateTimeOffset at,
         IReadOnlyList<ContentBlock>? attachments = null,
-        long seq = 0)
+        long seq = 0,
+        IReadOnlyList<ContentBlock>? mentions = null)
     {
         // Only main-session transcripts number rounds: a sub-agent transcript has no user-turn concept and its user
         // messages (a replayed stored task) stay exactly as before. The round number is peeked, not issued: the card
@@ -2848,7 +2854,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         UserMessageViewModel message;
         if (CollapseOlderTurns)
         {
-            message = new UserMessageViewModel(text, at, attachments, workspace: Workspace, seq: seq);
+            message = new UserMessageViewModel(text, at, attachments, workspace: Workspace, seq: seq, mentions: mentions);
         }
         else
         {
@@ -2869,7 +2875,7 @@ internal sealed class TranscriptViewModel : ObservableObject
                 lastUserAt = at;
             }
 
-            message = new UserMessageViewModel(text, at, attachments, round + 1, gap, Workspace, seq);
+            message = new UserMessageViewModel(text, at, attachments, round + 1, gap, Workspace, seq, mentions);
         }
 
         message.Transcript = this;

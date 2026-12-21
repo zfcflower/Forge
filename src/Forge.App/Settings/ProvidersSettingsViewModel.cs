@@ -425,12 +425,24 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
 
     private void OnProvidersChanged(object? sender, EventArgs e)
     {
-        if (Environment.CurrentManagedThreadId != uiThread)
+        if (disposed)
         {
             return;
         }
 
-        Reload();
+        if (Environment.CurrentManagedThreadId == uiThread)
+        {
+            Reload();
+            return;
+        }
+
+        post(() =>
+        {
+            if (!disposed)
+            {
+                Reload();
+            }
+        });
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)

@@ -3620,9 +3620,6 @@ Try again once it is idle.</value>
   <data name="session.strip.resources" feature="instruments" xml:space="preserve">
     <value>Resources</value>
   </data>
-  <data name="session.strip.resources.current" feature="instruments" xml:space="preserve">
-    <value>Current session resources</value>
-  </data>
   <data name="settings.approvals.title" feature="instruments" xml:space="preserve">
     <value>Approvals</value>
   </data>
@@ -7326,6 +7323,9 @@ Try again once it is idle.</value>
   <data name="session.composer.modelsFetched" feature="session" xml:space="preserve">
     <value>Loaded {0} models</value>
   </data>
+  <data name="session.composer.pickedMentions" feature="session" xml:space="preserve">
+    <value>{0} picked @ mentions</value>
+  </data>
   <data name="session.composer.modelFetchFailed" feature="session" xml:space="preserve">
     <value>Could not fetch models: {0}</value>
   </data>
@@ -7432,7 +7432,7 @@ Try again once it is idle.</value>
     <value>Prompt files changed</value>
   </data>
   <data name="session.prompts.changedBody" feature="session" xml:space="preserve">
-    <value>Prompts used by "{0}" changed, but the session still runs on the old snapshot. Open "Current session resources" in the composer's resource menu and use the reload button in the resource window, at the cost of losing this session's prompt cache once (the next turn is billed uncached); you can also open a new session by hand.</value>
+    <value>Prompts used by "{0}" changed, but the session still runs on the old snapshot. Click the "Resources" button in the composer to open the resource window and use the reload button there, at the cost of losing this session's prompt cache once (the next turn is billed uncached); you can also open a new session by hand.</value>
   </data>
   <data name="session.prompts.reloadedTitle" feature="session" xml:space="preserve">
     <value>Prompts reloaded</value>

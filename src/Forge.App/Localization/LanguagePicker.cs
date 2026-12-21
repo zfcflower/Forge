@@ -32,6 +32,24 @@ internal sealed class LanguagePicker : ObservableObject, IDisposable
     /// </summary>
     public IReadOnlyList<LanguageChoice> Choices => choices;
 
+    /// <summary>The choice matching the stored language preference (used by ComboBox pickers).</summary>
+    public LanguageChoice? SelectedChoice
+    {
+        get
+        {
+            var current = Current();
+            return choices.FirstOrDefault(choice => string.Equals(choice.Tag, current, StringComparison.Ordinal))
+                ?? (choices.Length > 0 ? choices[0] : null);
+        }
+        set
+        {
+            if (value is not null && !string.Equals(Current(), value.Tag, StringComparison.Ordinal))
+            {
+                Select(value.Tag);
+            }
+        }
+    }
+
     /// <summary>Drops the subscriptions; a disposed picker no longer follows the language or the preference.</summary>
     public void Dispose()
     {
@@ -75,6 +93,7 @@ internal sealed class LanguagePicker : ObservableObject, IDisposable
 
         choices = Build();
         OnPropertyChanged(nameof(Choices));
+        OnPropertyChanged(nameof(SelectedChoice));
     }
 
     /// <summary>
@@ -92,6 +111,8 @@ internal sealed class LanguagePicker : ObservableObject, IDisposable
         {
             choice.RaiseSelection();
         }
+
+        OnPropertyChanged(nameof(SelectedChoice));
     }
 }
 

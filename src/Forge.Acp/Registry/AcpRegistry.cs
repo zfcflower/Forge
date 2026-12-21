@@ -440,6 +440,88 @@ public static class AcpRegistryDocument
 }
 
 /// <summary>
+/// Curated list of popular mainstream ACP coding agents shown in the catalog window, ordered by popularity.
+/// </summary>
+public static class AcpPopularAgents
+{
+    private static readonly string[] OrderedIds =
+    [
+        "claude-acp",
+        "codex-acp",
+        "gemini",
+        "antigravity-acp",
+        "github-copilot-cli",
+        "cursor",
+        "opencode",
+        "qwen-code",
+        "cline",
+        "kimi-code",
+    ];
+
+    private static readonly Dictionary<string, int> RankById = BuildRankMap();
+
+    private static Dictionary<string, int> BuildRankMap()
+    {
+        var map = new Dictionary<string, int>(OrderedIds.Length, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < OrderedIds.Length; i++)
+        {
+            map[OrderedIds[i]] = i;
+        }
+
+        return map;
+    }
+
+    /// <summary>True when <paramref name="agentId"/> is in the curated popular ACP agent list.</summary>
+    public static bool IsPopular(string? agentId) =>
+        !string.IsNullOrWhiteSpace(agentId) && RankById.ContainsKey(agentId);
+
+    /// <summary>
+    /// Filters <paramref name="entries"/> to the curated popular agents (plus any already-connected agent ids),
+    /// sorted by popularity rank. When a custom registry has zero overlap with the curated set, all entries are kept.
+    /// </summary>
+    public static IReadOnlyList<AcpRegistryEntry> Curate(
+        IReadOnlyList<AcpRegistryEntry> entries,
+        IReadOnlySet<string>? alwaysInclude = null)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (entries.Count == 0)
+        {
+            return entries;
+        }
+
+        var matched = new List<AcpRegistryEntry>(Math.Min(entries.Count, OrderedIds.Length + 4));
+        var anyPopular = false;
+        foreach (var entry in entries)
+        {
+            var isPopular = RankById.ContainsKey(entry.Id);
+            if (isPopular)
+            {
+                anyPopular = true;
+            }
+
+            if (isPopular || (alwaysInclude is not null && alwaysInclude.Contains(entry.Id)))
+            {
+                matched.Add(entry);
+            }
+        }
+
+        if (!anyPopular)
+        {
+            return entries;
+        }
+
+        matched.Sort(static (left, right) =>
+        {
+            var leftRank = RankById.TryGetValue(left.Id, out var lr) ? lr : int.MaxValue;
+            var rightRank = RankById.TryGetValue(right.Id, out var rr) ? rr : int.MaxValue;
+            var byRank = leftRank.CompareTo(rightRank);
+            return byRank != 0 ? byRank : StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
+        });
+        return matched;
+    }
+}
+
+/// <summary>
 /// Reads the ACP registry with the trust boundary the dependency installer already has: the list is a convenience, and what
 /// protects the machine is the downloaded archive's SHA-256 against the registry's own value - a tampered source is not
 /// defended against.
@@ -452,6 +534,14 @@ public sealed class AcpRegistryClient
     private readonly HttpClient http;
     private readonly string cachePath;
     private readonly TimeProvider time;
+    private readonly Lock gate = new();
+
+    private string? memoryUrl;
+    private string? memoryETag;
+    private AcpRegistryIndex? memoryIndex;
+    private DateTimeOffset memoryDiskStamp;
+    private Task<AcpRegistryIndex>? inFlight;
+    private string? inFlightUrl;
 
     /// <param name="http">The HTTP client (a plain one: the registry is a small JSON document).</param>
     /// <param name="cachePath">Where the last successful document is kept so an offline start still lists the agents.</param>
@@ -473,34 +563,117 @@ public sealed class AcpRegistryClient
     /// answer replaces the cache; when the fetch fails the cached copy answers (flagged <see cref="AcpRegistryIndex.Stale"/>),
     /// and when there is none the result is an empty list.
     /// </summary>
-    public async Task<AcpRegistryIndex> ReadAsync(string? sourceUrl, CancellationToken ct)
+    public Task<AcpRegistryIndex> ReadAsync(string? sourceUrl, CancellationToken ct, bool forceRefresh = false)
     {
+        ct.ThrowIfCancellationRequested();
         var url = string.IsNullOrWhiteSpace(sourceUrl) ? DefaultSourceUrl : sourceUrl.Trim();
         var platform = AcpRegistryDocument.PlatformOf();
+        var diskStamp = GetDiskWriteTimeUtc();
+
+        Task<AcpRegistryIndex> task;
+        lock (gate)
+        {
+            if (!forceRefresh
+                && memoryIndex is { Stale: false } inMemory
+                && string.Equals(memoryUrl, url, StringComparison.Ordinal)
+                && diskStamp == memoryDiskStamp
+                && time.GetUtcNow() - inMemory.ReadAt < CacheLifetime)
+            {
+                return Task.FromResult(inMemory);
+            }
+
+            if (!forceRefresh
+                && inFlight is { IsCompleted: false } existing
+                && string.Equals(inFlightUrl, url, StringComparison.Ordinal))
+            {
+                task = existing;
+            }
+            else
+            {
+                task = StartFetchLocked(url, platform, forceRefresh);
+            }
+        }
+
+        return task.WaitAsync(ct);
+    }
+
+    private Task<AcpRegistryIndex> StartFetchLocked(string url, string platform, bool forceRefresh)
+    {
+        var task = ReadCoreAsync(url, platform, forceRefresh);
+        inFlight = task;
+        inFlightUrl = url;
+        _ = task.ContinueWith(
+            (completed, state) =>
+            {
+                var self = (AcpRegistryClient)state!;
+                lock (self.gate)
+                {
+                    if (ReferenceEquals(self.inFlight, completed))
+                    {
+                        self.inFlight = null;
+                        self.inFlightUrl = null;
+                    }
+                }
+            },
+            this,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return task;
+    }
+
+    private async Task<AcpRegistryIndex> ReadCoreAsync(string url, string platform, bool forceRefresh)
+    {
         var cached = ReadCache();
-        if (cached is { } fresh
+        string? etag;
+        AcpRegistryIndex? priorIndex;
+        lock (gate)
+        {
+            var sameUrl = string.Equals(memoryUrl, url, StringComparison.Ordinal);
+            etag = sameUrl ? memoryETag : null;
+            priorIndex = sameUrl ? memoryIndex : null;
+        }
+
+        if (!forceRefresh
+            && cached is { } fresh
             && time.GetUtcNow() - fresh.ReadAt < CacheLifetime
             && AcpRegistryDocument.TryParse(fresh.Json, platform, out var freshEntries))
         {
-            return new AcpRegistryIndex(freshEntries, Stale: false, fresh.ReadAt);
+            var result = new AcpRegistryIndex(freshEntries, Stale: false, fresh.ReadAt);
+            Remember(url, etag, result, GetDiskWriteTimeUtc());
+            return result;
         }
 
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            var json = await http.GetStringAsync(url, timeout.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!forceRefresh && !string.IsNullOrEmpty(etag))
+            {
+                request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+            }
+
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotModified && priorIndex is not null)
+            {
+                var refreshed = priorIndex with { Stale = false, ReadAt = time.GetUtcNow() };
+                TouchCache();
+                Remember(url, etag, refreshed, GetDiskWriteTimeUtc());
+                return refreshed;
+            }
+
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
             if (!AcpRegistryDocument.TryParse(json, platform, out var entries))
             {
                 throw new InvalidDataException("The ACP registry answer is not a registry document.");
             }
 
+            var newETag = response.Headers.ETag?.Tag;
             WriteCache(json);
-            return new AcpRegistryIndex(entries, Stale: false, time.GetUtcNow());
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
+            var fetched = new AcpRegistryIndex(entries, Stale: false, time.GetUtcNow());
+            Remember(url, newETag, fetched, GetDiskWriteTimeUtc());
+            return fetched;
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -510,6 +683,44 @@ public sealed class AcpRegistryClient
             }
 
             return new AcpRegistryIndex([], Stale: true, time.GetUtcNow());
+        }
+    }
+
+    private void Remember(string url, string? etag, AcpRegistryIndex index, DateTimeOffset diskStamp)
+    {
+        lock (gate)
+        {
+            memoryUrl = url;
+            memoryETag = etag;
+            memoryIndex = index;
+            memoryDiskStamp = diskStamp;
+        }
+    }
+
+    private DateTimeOffset GetDiskWriteTimeUtc()
+    {
+        try
+        {
+            return File.Exists(cachePath) ? File.GetLastWriteTimeUtc(cachePath) : DateTimeOffset.MinValue;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return DateTimeOffset.MinValue;
+        }
+    }
+
+    private void TouchCache()
+    {
+        try
+        {
+            if (File.Exists(cachePath))
+            {
+                File.SetLastWriteTimeUtc(cachePath, time.GetUtcNow().UtcDateTime);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Extending the cache timestamp is best-effort.
         }
     }
 

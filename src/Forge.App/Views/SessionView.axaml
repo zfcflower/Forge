@@ -123,13 +123,13 @@
                 <!-- No status dot, no path and no branch: the project tree already carries the session, its state and
                      the branch it runs on, so a chip for any of them repeated a value the user already sees twice. The
                      ahead/behind pair moved to the right group, next to the readings it belongs with. -->
-                <!-- The resource chip: it opens a menu with the resource window. One dot, by pressure: red when an MCP
+                <!-- The resource chip: it opens the resource window directly. One dot, by pressure: red when an MCP
                      server failed, else green with the number of running automation agents, else amber when the prompt
                      files (templates, AGENTS.md, skills) changed after the snapshot the session runs on - the cue that the
-                     resource window's reload button is worth opening; the chevron says the chip is a menu. -->
+                     resource window's reload button is worth opening. -->
                 <Button x:Name="StripResources"
                         Classes="instrument-chip"
-                        Click="OnResourcesClick"
+                        Command="{Binding Instruments.OpenInspectorCommand}"
                         ToolTip.Tip="{Binding Instruments.ResourcesTooltip}"
                         AutomationProperties.AutomationId="strip-resources"
                         AutomationProperties.Name="{Binding Instruments.ResourcesLabel}">
@@ -160,7 +160,6 @@
                                  IsVisible="{Binding Instruments.HasRunningResources}"
                                  VerticalAlignment="Center" />
                     </StackPanel>
-                    <wc:FluentIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12" />
                   </StackPanel>
                 </Button>
 
@@ -374,6 +373,11 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                <TextBlock Classes="caption"
+                           Margin="10,0,8,0"
+                           Text="{Binding Composer.PickedMentionHint}"
+                           IsVisible="{Binding Composer.HasPickedMentions}"
+                           AutomationProperties.AutomationId="composer-picked-mentions" />
                 <TextBlock Classes="caption"
                            Margin="10,4,8,0"
                            Foreground="{DynamicResource StatusWarningBrush}"

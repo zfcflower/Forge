@@ -96,8 +96,8 @@ public sealed class AcpSegmentMapper
         if (kind.ValueEquals("usage_update"u8))
         {
             UsageUpdated?.Invoke(new AcpUsageUpdate(
-                (long?)AcpJson.GetUInt64(update, "used"),
-                (long?)AcpJson.GetUInt64(update, "size")));
+                (long?)AcpJson.GetUInt64(update, "used"u8),
+                (long?)AcpJson.GetUInt64(update, "size"u8)));
             return;
         }
 
@@ -146,6 +146,11 @@ public sealed class AcpSegmentMapper
                 {
                     ResolveLocked(id, new AcpToolResult(reason, IsError: true));
                 }
+            }
+
+            if (waiting.Count == 0 && openCalls.Count == 0 && early.Count > 0)
+            {
+                early.Clear();
             }
         }
     }
@@ -219,14 +224,14 @@ public sealed class AcpSegmentMapper
 
     private void OnToolCall(JsonElement update)
     {
-        var callId = AcpJson.GetString(update, "toolCallId");
+        var callId = AcpJson.GetString(update, "toolCallId"u8);
         if (string.IsNullOrWhiteSpace(callId))
         {
             return;
         }
 
-        var name = AcpJson.GetString(update, "title") ?? AcpJson.GetString(update, "name") ?? "tool";
-        var args = AcpJson.GetRawStructured(update, "rawInput") ?? AcpJson.GetRawStructured(update, "args") ?? "{}";
+        var name = AcpJson.GetString(update, "title"u8) ?? AcpJson.GetString(update, "name"u8) ?? "tool";
+        var args = AcpJson.GetRawStructured(update, "rawInput"u8) ?? AcpJson.GetRawStructured(update, "args"u8) ?? "{}";
         AcpSegment segment;
         lock (gate)
         {
@@ -241,20 +246,24 @@ public sealed class AcpSegmentMapper
 
     private void OnToolCallUpdate(JsonElement update)
     {
-        var callId = AcpJson.GetString(update, "toolCallId");
+        if (!update.TryGetProperty("status"u8, out var statusElement) || statusElement.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        var completed = statusElement.ValueEquals("completed"u8);
+        var failed = !completed && statusElement.ValueEquals("failed"u8);
+        if (!completed && !failed)
+        {
+            return;
+        }
+
+        var callId = AcpJson.GetString(update, "toolCallId"u8);
         if (string.IsNullOrWhiteSpace(callId))
         {
             return;
         }
 
-        var status = AcpJson.GetString(update, "status");
-        if (!string.Equals(status, "completed", StringComparison.Ordinal)
-            && !string.Equals(status, "failed", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        var failed = string.Equals(status, "failed", StringComparison.Ordinal);
         var result = new AcpToolResult(ReadToolOutput(update, failed), failed);
         lock (gate)
         {
@@ -265,7 +274,7 @@ public sealed class AcpSegmentMapper
     private static string ReadToolOutput(JsonElement update, bool failed)
     {
         var builder = new StringBuilder();
-        if (AcpJson.TryGetArray(update, "content", out var content))
+        if (AcpJson.TryGetArray(update, "content"u8, out var content))
         {
             foreach (var block in content.EnumerateArray())
             {
@@ -275,22 +284,23 @@ public sealed class AcpSegmentMapper
                 }
 
                 // ACP wraps a content block in {"type":"content","content":{...}}; a bare text block is accepted too.
-                var inner = AcpJson.TryGetObject(block, "content", out var wrapped) ? wrapped : block;
-                var kind = AcpJson.GetString(inner, "type");
-                if (kind is "text" or "content" && AcpJson.GetString(inner, "text") is { Length: > 0 } text)
+                var inner = AcpJson.TryGetObject(block, "content"u8, out var wrapped) ? wrapped : block;
+                if (!inner.TryGetProperty("type"u8, out var kindElement) || kindElement.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                if ((kindElement.ValueEquals("text"u8) || kindElement.ValueEquals("content"u8) || kindElement.ValueEquals("resource"u8))
+                    && AcpJson.GetString(inner, "text"u8) is { Length: > 0 } text)
                 {
                     Append(builder, text);
-                }
-                else if (kind == "resource" && AcpJson.GetString(inner, "text") is { Length: > 0 } resourceText)
-                {
-                    Append(builder, resourceText);
                 }
             }
         }
 
         if (builder.Length == 0)
         {
-            var raw = AcpJson.GetRawStructured(update, "rawOutput") ?? AcpJson.GetRawStructured(update, "output");
+            var raw = AcpJson.GetRawStructured(update, "rawOutput"u8) ?? AcpJson.GetRawStructured(update, "output"u8);
             if (raw is not null)
             {
                 builder.Append(raw);
@@ -320,6 +330,8 @@ public sealed class AcpSegmentMapper
     /// extra block. With <paramref name="forceText"/> (the prompt ended) a message with no text gets the placeholder, so the
     /// loop's empty-completion rule never fires on a finished turn.
     /// </summary>
+    private const int MaxRetainedBuilderCapacity = 64 * 1024;
+
     private List<ContentBlock> FlushLocked(bool forceText)
     {
         var blocks = new List<ContentBlock>(3);
@@ -327,10 +339,19 @@ public sealed class AcpSegmentMapper
         {
             blocks.Add(new ThinkingBlock(thinking.ToString()));
             thinking.Clear();
+            if (thinking.Capacity > MaxRetainedBuilderCapacity)
+            {
+                thinking.Capacity = 0;
+            }
         }
 
         var body = text.ToString();
         text.Clear();
+        if (text.Capacity > MaxRetainedBuilderCapacity)
+        {
+            text.Capacity = 0;
+        }
+
         if (body.Trim().Length > 0)
         {
             blocks.Add(new TextBlock(body));

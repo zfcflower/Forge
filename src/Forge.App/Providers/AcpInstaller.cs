@@ -69,6 +69,7 @@ internal sealed class AcpInstaller
 {
     private readonly HttpClient http;
     private readonly string root;
+    private AcpRegistryClient? registryClient;
 
     /// <param name="http">The HTTP client the download runs on (a plain client: <see cref="PayloadFetcher"/> owns every guard).</param>
     /// <param name="userDataDirectory">The app's data root; the tree lives under <c>acp/</c>.</param>
@@ -93,7 +94,13 @@ internal sealed class AcpInstaller
 
     private string StagingDirectory => Path.Combine(root, ".staging");
 
-    /// <summary>The registry client over this installation's cache path.</summary>
+    /// <summary>Shared registry client preserving in-memory cache and ETag across dialog opens.</summary>
+    public AcpRegistryClient RegistryClient =>
+        Volatile.Read(ref registryClient)
+        ?? Interlocked.CompareExchange(ref registryClient, new AcpRegistryClient(http, RegistryCachePath), null)
+        ?? registryClient!;
+
+    /// <summary>Creates a fresh registry client over this installation's cache path (for tests with custom clocks).</summary>
     public AcpRegistryClient CreateRegistryClient(TimeProvider? time = null) =>
         new(http, RegistryCachePath, time);
 
@@ -525,7 +532,7 @@ internal sealed class AcpInstaller
         }
     }
 
-    /// <summary>Every installed agent whose marker still points at a file that exists.</summary>
+    /// <summary>Every installed agent whose marker still points at a file that exists (bounded to the 3-level layout).</summary>
     public IReadOnlyList<AcpInstalledAgent> Installed()
     {
         var agents = new List<AcpInstalledAgent>();
@@ -534,7 +541,7 @@ internal sealed class AcpInstaller
             return agents;
         }
 
-        foreach (var markerPath in Directory.EnumerateFiles(AgentsDirectory, "forge-acp.json", SearchOption.AllDirectories))
+        foreach (var markerPath in EnumerateMarkers(AgentsDirectory))
         {
             AcpInstallMarker? marker;
             try
@@ -561,6 +568,54 @@ internal sealed class AcpInstaller
         }
 
         return agents;
+    }
+
+    private static IEnumerable<string> EnumerateMarkers(string agentsDirectory)
+    {
+        IEnumerable<string> idDirs;
+        try
+        {
+            idDirs = Directory.EnumerateDirectories(agentsDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            yield break;
+        }
+
+        foreach (var idDir in idDirs)
+        {
+            IEnumerable<string> versionDirs;
+            try
+            {
+                versionDirs = Directory.EnumerateDirectories(idDir);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var versionDir in versionDirs)
+            {
+                IEnumerable<string> platformDirs;
+                try
+                {
+                    platformDirs = Directory.EnumerateDirectories(versionDir);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                foreach (var platformDir in platformDirs)
+                {
+                    var marker = Path.Combine(platformDir, "forge-acp.json");
+                    if (File.Exists(marker))
+                    {
+                        yield return marker;
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>The newest installed marker of one registry id for this platform, or null when it is not installed.</summary>
@@ -609,29 +664,43 @@ internal sealed class AcpInstaller
                 return null;
             }
 
-            // Bounded while streaming: the cap is enforced as bytes arrive rather than after buffering, so an oversized or
-            // mislabelled body is refused before it can grow in memory.
+            // Stream directly to disk through a small pooled buffer so icon fetches never allocate on the LOH.
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-            var buffer = new byte[MaxIconBytes + 1];
-            var read = 0;
-            while (read < buffer.Length)
+            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var pooled = ArrayPool<byte>.Shared.Rent(16 * 1024);
+            long total = 0;
+            try
             {
-                var chunk = await stream.ReadAsync(buffer.AsMemory(read), timeout.Token).ConfigureAwait(false);
-                if (chunk == 0)
+                await using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
                 {
-                    break;
-                }
+                    while (true)
+                    {
+                        var chunk = await stream.ReadAsync(pooled.AsMemory(0, 16 * 1024), timeout.Token).ConfigureAwait(false);
+                        if (chunk == 0)
+                        {
+                            break;
+                        }
 
-                read += chunk;
+                        total += chunk;
+                        if (total > MaxIconBytes)
+                        {
+                            return null;
+                        }
+
+                        await output.WriteAsync(pooled.AsMemory(0, chunk), timeout.Token).ConfigureAwait(false);
+                    }
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(pooled);
             }
 
-            if (read == 0 || read > MaxIconBytes)
+            if (total == 0)
             {
                 return null;
             }
 
-            temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            await File.WriteAllBytesAsync(temporary, buffer.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
             File.Move(temporary, path, overwrite: true);
             temporary = null;
             return path;

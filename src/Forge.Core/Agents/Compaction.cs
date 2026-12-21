@@ -256,7 +256,9 @@ internal static class SessionRecentText
         {
             if (IsTaskInput(message) && !HasNativeWindow(message))
             {
-                users.Add(message);
+                // A retained user message is sent again on a native compaction trigger, so its structured mentions must be
+                // lowered once exactly as in an ordinary request.
+                users.Add(PromptMentions.ExpandMessage(message));
             }
         }
 
@@ -455,6 +457,9 @@ internal static class SessionRecentText
     public static string MessageToText(ChatMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
+        // Compaction sees the same model-visible projection: mentioned skills, files and sessions contribute their
+        // materialized text/media, while the stored message keeps the structured blocks for UI, search and replay.
+        message = PromptMentions.ExpandMessage(message);
         switch (message.Kind)
         {
             case MessageKind.Synthetic:
@@ -931,6 +936,8 @@ internal static class CompactionTokens
     public static int EstimateMessage(ChatMessage message, out bool needsShaping)
     {
         ArgumentNullException.ThrowIfNull(message);
+        // Mentions contribute what the model actually reads: skill/session text and attached file content/media.
+        message = PromptMentions.ExpandMessage(message);
         needsShaping = false;
         long total = 0;
         for (var index = 0; index < message.Content.Count; index++)

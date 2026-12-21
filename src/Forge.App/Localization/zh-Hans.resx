@@ -3625,9 +3625,6 @@
   <data name="session.strip.resources" feature="instruments" xml:space="preserve">
     <value>资源</value>
   </data>
-  <data name="session.strip.resources.current" feature="instruments" xml:space="preserve">
-    <value>当前会话资源</value>
-  </data>
   <data name="settings.approvals.title" feature="instruments" xml:space="preserve">
     <value>审批</value>
   </data>
@@ -7296,6 +7293,9 @@
   <data name="session.composer.modelsFetched" feature="session" xml:space="preserve">
     <value>已加载 {0} 个模型</value>
   </data>
+  <data name="session.composer.pickedMentions" feature="session" xml:space="preserve">
+    <value>已选 {0} 个 @ 提及</value>
+  </data>
   <data name="session.composer.modelFetchFailed" feature="session" xml:space="preserve">
     <value>拉取模型失败：{0}</value>
   </data>
@@ -7399,7 +7399,7 @@
     <value>提示词文件已更改</value>
   </data>
   <data name="session.prompts.changedBody" feature="session" xml:space="preserve">
-    <value>会话「{0}」使用的提示词有改动，但仍在用旧快照。可点输入条「资源」菜单里的“当前会话资源”，在资源窗口的重载按钮上刷新；代价是该会话的提示缓存失效一次、下一轮按未缓存计费；也可以手动新开会话。</value>
+    <value>会话「{0}」使用的提示词有改动，但仍在用旧快照。可点输入条上的「资源」按钮打开资源窗口，在重载按钮上刷新；代价是该会话的提示缓存失效一次、下一轮按未缓存计费；也可以手动新开会话。</value>
   </data>
   <data name="session.prompts.reloadedTitle" feature="session" xml:space="preserve">
     <value>提示词已刷新</value>

@@ -17,6 +17,7 @@ internal static class AcpLinePump
 
     private const int ReadChunkBytes = 64 * 1024;
     private const int InitialLineBytes = 8 * 1024;
+    private const int MaxRetainedLineBytes = 64 * 1024;
 
     public static async Task ReadAsync(Stream input, Action<ReadOnlyMemory<byte>> onLine, CancellationToken cancellationToken)
     {
@@ -76,6 +77,11 @@ internal static class AcpLinePump
 
                         onLine(line.AsMemory(0, length));
                         length = 0;
+                        if (line is not null && line.Length > MaxRetainedLineBytes)
+                        {
+                            ArrayPool<byte>.Shared.Return(line);
+                            line = null;
+                        }
                     }
 
                     offset += newline + 1;

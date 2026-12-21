@@ -1402,11 +1402,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         bool receiptTurn = false,
         string? syntheticSource = null,
         string? syntheticDescription = null,
-        SkillInvocation? skill = null)
+        SkillInvocation? skill = null,
+        IReadOnlyList<ContentBlock>? mentions = null)
     {
         ArgumentNullException.ThrowIfNull(userText);
         ArgumentNullException.ThrowIfNull(attachments);
-        if (attachments.Count == 0 && skill is null)
+        mentions ??= [];
+        if (attachments.Count == 0 && skill is null && mentions.Count == 0)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(userText);
         }
@@ -1424,8 +1426,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         var message = skill is null
-            ? UserMessage(userText, attachments)
-            : ChatMessage.Skill(skill.Name, skill.MessageText, skill.DisplayText);
+            ? new ChatMessage(MessageRole.User, PromptMentions.BuildUserContent(userText, attachments, mentions))
+            : ChatMessage.Skill(skill.Name, skill.MessageText, skill.DisplayText) with
+            {
+                Content = PromptMentions.BuildUserContent(skill.MessageText, attachments, mentions),
+            };
         if (syntheticSource is { Length: > 0 } source)
         {
             message = message with { Kind = MessageKind.Synthetic, Source = source, Description = syntheticDescription };
@@ -1549,29 +1554,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     {
         ArgumentNullException.ThrowIfNull(message);
         return string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text));
-    }
-
-    /// <summary>The user message of a turn: the text block (when there is text), then the attachments in attaching order.</summary>
-    internal static ChatMessage UserMessage(string text, IReadOnlyList<ContentBlock> attachments)
-    {
-        if (attachments.Count == 0)
-        {
-            return ChatMessage.User(text);
-        }
-
-        return new ChatMessage(MessageRole.User, UserContent(text, attachments));
-    }
-
-    private static List<ContentBlock> UserContent(string text, IReadOnlyList<ContentBlock> attachments)
-    {
-        var content = new List<ContentBlock>(attachments.Count + 1);
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            content.Add(new TextBlock(text));
-        }
-
-        content.AddRange(attachments);
-        return content;
     }
 
     /// <summary>
@@ -2046,23 +2028,34 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// Hands a user message to the running root turn; the loop delivers it at the next tool-batch boundary. Null when no
     /// turn is running, in which case the caller should queue the message instead.
     /// </summary>
-    public Interjection? TryInterject(string text) => TryInterject(text, []);
+    public Interjection? TryInterject(string text) => TryInterject(text, [], []);
 
     /// <summary>
     /// Hands a user message with attachments (images, files, inlined text files) to the running root turn, delivered with
     /// them at the next tool-batch boundary. The text may be empty only when an attachment is present. Null when no turn
     /// is running. The returned message can be taken back with <see cref="TryWithdraw"/> until the loop delivers it.
     /// </summary>
-    public Interjection? TryInterject(string text, IReadOnlyList<ContentBlock> attachments)
+    public Interjection? TryInterject(string text, IReadOnlyList<ContentBlock> attachments) =>
+        TryInterject(text, attachments, []);
+
+    /// <summary>
+    /// Hands a user message with attachments and structured mention blocks to the running root turn; text, mentions,
+    /// files and attachments all travel in the same stored content shape. Null when no turn is running.
+    /// </summary>
+    public Interjection? TryInterject(
+        string text,
+        IReadOnlyList<ContentBlock> attachments,
+        IReadOnlyList<ContentBlock> mentions)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(attachments);
-        if (attachments.Count == 0)
+        ArgumentNullException.ThrowIfNull(mentions);
+        if (attachments.Count == 0 && mentions.Count == 0)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(text);
         }
 
-        var content = UserContent(text, attachments);
+        var content = PromptMentions.BuildUserContent(text, attachments, mentions);
         lock (gate)
         {
             if (disposed || activeRoot is null)

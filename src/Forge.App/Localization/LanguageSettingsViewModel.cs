@@ -27,6 +27,13 @@ internal sealed class LanguageSettingsViewModel : ObservableObject, IDisposable
     /// <summary>"Follow the system" first, then every shipped language.</summary>
     public IReadOnlyList<LanguageChoice> Choices => picker.Choices;
 
+    /// <summary>The currently selected language choice.</summary>
+    public LanguageChoice? SelectedChoice
+    {
+        get => picker.SelectedChoice;
+        set => picker.SelectedChoice = value;
+    }
+
     /// <summary>The grey line that says what the setting does.</summary>
     public string Hint => LanguageStrings.LanguageHint;
 
@@ -44,6 +51,7 @@ internal sealed class LanguageSettingsViewModel : ObservableObject, IDisposable
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         OnPropertyChanged(nameof(Choices));
+        OnPropertyChanged(nameof(SelectedChoice));
         OnPropertyChanged(nameof(Hint));
     }
 }

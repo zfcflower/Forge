@@ -312,7 +312,9 @@ internal sealed class ProviderServices
         Cache.Set(provider.Id, list);
         // Awaited, not fire-and-forget: the refresh is only finished once the answers are also on disk for the next start.
         await Cache.SaveAsync(cancellationToken).ConfigureAwait(false);
+        catalog = Store.Load(Secrets, Credentials, Cache, ModelCatalog);
         Memo.Invalidate();
+        Changed?.Invoke(this, EventArgs.Empty);
         return list;
     }
 
@@ -403,8 +405,17 @@ internal sealed class ProviderServices
     public AcpInstaller AcpInstaller => acpInstaller ??= new AcpInstaller(http, dataDirectory);
 
     /// <summary>Reads the ACP registry through the six-hour cache, falling back to the cached copy when the fetch fails.</summary>
-    public Task<Forge.Acp.Registry.AcpRegistryIndex> LoadAcpRegistryAsync(string? sourceUrl = null, CancellationToken cancellationToken = default) =>
-        AcpInstaller.CreateRegistryClient().ReadAsync(sourceUrl, cancellationToken);
+    public Task<Forge.Acp.Registry.AcpRegistryIndex> LoadAcpRegistryAsync(
+        string? sourceUrl = null,
+        CancellationToken cancellationToken = default) =>
+        AcpInstaller.RegistryClient.ReadAsync(sourceUrl, cancellationToken, forceRefresh: false);
+
+    /// <summary>Reads the ACP registry, optionally bypassing the six-hour cache to refresh immediately.</summary>
+    public Task<Forge.Acp.Registry.AcpRegistryIndex> LoadAcpRegistryAsync(
+        string? sourceUrl,
+        bool forceRefresh,
+        CancellationToken cancellationToken = default) =>
+        AcpInstaller.RegistryClient.ReadAsync(sourceUrl, cancellationToken, forceRefresh);
 
     /// <summary>
     /// Stores one <c>env_var</c> sign-in's values in the encrypted secret store and records only the

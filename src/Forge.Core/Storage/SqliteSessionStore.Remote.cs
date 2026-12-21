@@ -75,7 +75,7 @@ public sealed partial class SqliteSessionStore
         var delivery = ParseInboxDelivery(StorageDb.ReadText(reader, 3, "delivery", _databasePath, row));
         var payload = StorageDb.ReadText(reader, 4, "payload_json", _databasePath, row);
         var message = MessageJson.Deserialize(payload);
-        var (text, attachments) = SplitMessageContent(message);
+        var (text, attachments, mentions) = SplitMessageContent(message);
         var receipt = !reader.IsDBNull(5) && reader.GetInt64(5) != 0;
         var inputId = StorageDb.ReadOptionalText(reader, 6, "input_id", _databasePath, row);
         var enqueuedAt = StorageDb.ParseCanonicalTimestamp(
@@ -94,13 +94,15 @@ public sealed partial class SqliteSessionStore
             enqueuedAt)
         {
             FromSessionId = StorageDb.ReadOptionalText(reader, 8, "from_session_id", _databasePath, row),
+            Mentions = mentions,
         };
     }
 
-    private static (string Text, IReadOnlyList<ContentBlock>? Attachments) SplitMessageContent(ChatMessage message)
+    private static (string Text, IReadOnlyList<ContentBlock>? Attachments, IReadOnlyList<ContentBlock>? Mentions) SplitMessageContent(ChatMessage message)
     {
         var builder = new StringBuilder();
         List<ContentBlock>? attachments = null;
+        List<ContentBlock>? mentions = null;
         foreach (var block in message.Content)
         {
             if (block is TextBlock text && !TextAttachment.IsAttachment(text))
@@ -112,13 +114,17 @@ public sealed partial class SqliteSessionStore
 
                 builder.Append(text.Text);
             }
+            else if (block is FileMentionBlock or AgentMentionBlock or SkillMentionBlock or SessionMentionBlock)
+            {
+                (mentions ??= []).Add(block);
+            }
             else
             {
                 (attachments ??= []).Add(block);
             }
         }
 
-        return (builder.ToString(), attachments);
+        return (builder.ToString(), attachments, mentions);
     }
 
     private static string InboxKindName(SessionInboxKind kind) => kind switch
@@ -186,7 +192,7 @@ public sealed partial class SqliteSessionStore
         var row = "api_inputs result";
         var payload = root.GetProperty("payloadJson").GetString() ?? throw new InvalidDataException("Inbox result payload is missing.");
         var message = MessageJson.Deserialize(payload);
-        var (text, attachments) = SplitMessageContent(message);
+        var (text, attachments, mentions) = SplitMessageContent(message);
         var inputId = root.TryGetProperty("inputId", out var input) && input.ValueKind == JsonValueKind.String ? input.GetString() : null;
         var at = StorageDb.ParseCanonicalTimestamp(root.GetProperty("enqueuedAt").GetString() ?? string.Empty, "enqueuedAt", databasePath, row);
         return new SessionInboxItem(
@@ -203,6 +209,7 @@ public sealed partial class SqliteSessionStore
             at)
         {
             FromSessionId = root.TryGetProperty("fromSessionId", out var from) && from.ValueKind == JsonValueKind.String ? from.GetString() : null,
+            Mentions = mentions,
         };
     }
 

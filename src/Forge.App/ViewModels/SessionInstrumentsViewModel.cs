@@ -927,9 +927,6 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
     /// </summary>
     public bool ShowsStaleDot => promptsStale && !mcpFailed && runningResources == 0;
 
-    /// <summary>The bare state behind the dot: a menu row shows it without the chip's one-dot precedence.</summary>
-    public bool PromptsStale => promptsStale;
-
     /// <summary>The button carries a dot at all: a server failed, something runs, or the prompt files changed.</summary>
     public bool ShowResourceDot => ShowsProblemDot || ShowsRunningDot || ShowsStaleDot;
 
@@ -1044,7 +1041,6 @@ internal sealed class SessionInstrumentsViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowsProblemDot));
         OnPropertyChanged(nameof(ShowsRunningDot));
         OnPropertyChanged(nameof(ShowsStaleDot));
-        OnPropertyChanged(nameof(PromptsStale));
         OnPropertyChanged(nameof(ShowResourceDot));
         OnPropertyChanged(nameof(ResourcesTooltip));
     }

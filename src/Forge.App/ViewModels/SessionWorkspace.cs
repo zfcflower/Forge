@@ -181,7 +181,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private bool restoringDraft;
     private Task? selectionSave;
     private DispatcherTimer? draftSaveTimer;
-    private (string Key, string Text, IReadOnlyList<ContentBlock> Attachments)? pendingDraft;
+    private (string Key, string Text, IReadOnlyList<ContentBlock> Attachments, IReadOnlyList<PickedMention> Mentions)? pendingDraft;
     private bool savingDraft;
     private Task? draftSave;
     private readonly Lock draftSaveGate = new();
@@ -762,6 +762,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             [.. queued.Select(static message => message.Prompt)],
             Composer.TakeAttachments())
         {
+            DraftMentions = Composer.TakePickedMentions(draft),
             InboxIds = DetachInboxBindingsForCarry(),
         };
         queued.Clear();
@@ -785,6 +786,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         Composer.RestoreAttachments(state.DraftAttachments);
+        Composer.RestorePickedMentions(state.DraftMentions, Draft);
         for (var index = 0; index < state.Queued.Count; index++)
         {
             var prompt = state.Queued[index];
@@ -1009,7 +1011,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        var work = (DraftKeyOf(SessionId), draft, SnapshotAttachments());
+        var work = (DraftKeyOf(SessionId), draft, SnapshotAttachments(), Composer.SnapshotMentions(draft));
         bool start;
         lock (draftSaveGate)
         {
@@ -1031,7 +1033,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         while (true)
         {
-            (string Key, string Text, IReadOnlyList<ContentBlock> Attachments) work;
+            (string Key, string Text, IReadOnlyList<ContentBlock> Attachments, IReadOnlyList<PickedMention> Mentions) work;
             lock (draftSaveGate)
             {
                 if (pendingDraft is not { } next)
@@ -1046,7 +1048,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
             try
             {
-                if (string.IsNullOrWhiteSpace(work.Text) && work.Attachments.Count == 0)
+                if (string.IsNullOrWhiteSpace(work.Text) && work.Attachments.Count == 0 && work.Mentions.Count == 0)
                 {
                     await BackgroundRead
                         .RunAsync(
@@ -1063,7 +1065,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         .RunAsync(
                             async token =>
                             {
-                                var json = SerializeDraft(work.Text, work.Attachments);
+                                var json = SerializeDraft(work.Text, work.Attachments, work.Mentions);
                                 await state.PutAsync(work.Key, DraftStateVersion, json, token).ConfigureAwait(false);
                             },
                             CancellationToken.None)
@@ -1098,7 +1100,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         return blocks;
     }
 
-    private static string SerializeDraft(string text, IReadOnlyList<ContentBlock> attachments)
+    private static string SerializeDraft(
+        string text,
+        IReadOnlyList<ContentBlock> attachments,
+        IReadOnlyList<PickedMention> mentions)
     {
         var buffer = new ArrayBufferWriter<byte>(256);
         using (var writer = new Utf8JsonWriter(buffer))
@@ -1111,13 +1116,42 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 MessageJson.WriteMessage(writer, new ChatMessage(MessageRole.User, attachments));
             }
 
+            if (mentions.Count > 0)
+            {
+                writer.WriteStartArray("mentions"u8);
+                foreach (var mention in mentions)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("kind"u8, MentionKindName(mention.Kind));
+                    writer.WriteNumber("start"u8, mention.Start);
+                    writer.WriteNumber("end"u8, mention.End);
+                    writer.WriteString("token"u8, mention.Token);
+                    writer.WriteString("id"u8, mention.Id);
+                    writer.WriteString("name"u8, mention.Name);
+                    if (mention.LineStart > 0)
+                    {
+                        writer.WriteNumber("lineStart"u8, mention.LineStart);
+                        writer.WriteNumber("lineEnd"u8, mention.LineEnd);
+                    }
+
+                    if (mention.Path is not null)
+                    {
+                        writer.WriteString("path"u8, mention.Path);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    private static (string Text, IReadOnlyList<ContentBlock> Attachments)? ParseDraft(string json)
+    private static (string Text, IReadOnlyList<ContentBlock> Attachments, IReadOnlyList<PickedMention> Mentions)? ParseDraft(string json)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -1135,8 +1169,73 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             attachments = MessageJson.Deserialize(attachmentsElement.GetRawText()).Content;
         }
 
-        return (text, attachments);
+        List<PickedMention>? mentions = null;
+        if (root.TryGetProperty("mentions"u8, out var mentionsElement))
+        {
+            if (mentionsElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new JsonException("Property 'mentions' is not an array.");
+            }
+
+            foreach (var item in mentionsElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    throw new JsonException("A draft mention must be an object.");
+                }
+
+                var kind = MentionKindFromName(OptionalString(item, "kind"u8));
+                var start = OptionalInt(item, "start"u8);
+                var end = OptionalInt(item, "end"u8);
+                var token = OptionalString(item, "token"u8);
+                var id = OptionalString(item, "id"u8);
+                var name = OptionalString(item, "name"u8);
+                if (token is null || id is null || name is null)
+                {
+                    throw new JsonException("A draft mention is missing its token, id or name.");
+                }
+
+                (mentions ??= []).Add(new PickedMention(
+                    kind,
+                    start,
+                    end,
+                    token,
+                    id,
+                    name,
+                    OptionalInt(item, "lineStart"u8),
+                    OptionalInt(item, "lineEnd"u8),
+                    OptionalString(item, "path"u8)));
+            }
+        }
+
+        return (text, attachments, mentions ?? []);
     }
+
+    private static string MentionKindName(PickedMentionKind kind) => kind switch
+    {
+        PickedMentionKind.Session => "session",
+        PickedMentionKind.File => "file",
+        PickedMentionKind.Skill => "skill",
+        PickedMentionKind.Agent => "agent",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    private static PickedMentionKind MentionKindFromName(string? name) => name switch
+    {
+        "session" => PickedMentionKind.Session,
+        "file" => PickedMentionKind.File,
+        "skill" => PickedMentionKind.Skill,
+        "agent" => PickedMentionKind.Agent,
+        _ => throw new JsonException($"Unknown draft mention kind '{name}'."),
+    };
+
+    private static string? OptionalString(JsonElement element, ReadOnlySpan<byte> name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static int OptionalInt(JsonElement element, ReadOnlySpan<byte> name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
+            ? number
+            : 0;
 
     private async Task RestoreDraftAsync(CancellationToken ct)
     {
@@ -1169,7 +1268,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        (string Text, IReadOnlyList<ContentBlock> Attachments)? restored;
+        (string Text, IReadOnlyList<ContentBlock> Attachments, IReadOnlyList<PickedMention> Mentions)? restored;
         try
         {
             restored = await BackgroundRead
@@ -1182,7 +1281,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        if (disposed || restored is not { } value || (value.Text.Length == 0 && value.Attachments.Count == 0))
+        if (disposed || restored is not { } value
+            || (value.Text.Length == 0 && value.Attachments.Count == 0 && value.Mentions.Count == 0))
         {
             return;
         }
@@ -1199,6 +1299,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             {
                 Composer.RestoreAttachments(value.Attachments);
             }
+
+            Composer.RestorePickedMentions(value.Mentions, value.Text);
         }
         finally
         {
@@ -2418,7 +2520,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>Something typed or attached: either is enough to send.</summary>
     private bool HasDraft() => !string.IsNullOrWhiteSpace(draft) || Composer.HasAttachments;
 
-    /// <summary>Takes the draft (trimmed, command-expanded text and the attachments) out of the composer; null when empty.</summary>
+    /// <summary>Takes the draft (trimmed, command-expanded text, mention blocks and the attachments) out of the composer; null when empty.</summary>
     private ComposerPrompt? TakeDraft()
     {
         if (!HasDraft())
@@ -2426,15 +2528,23 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return null;
         }
 
-        var text = draft.Trim();
+        var raw = draft;
+        var text = raw.Trim();
         var skill = Composer.HasAttachments ? null : Composer.MatchSkillInvocation(text);
-        Draft = string.Empty;
-        // The session mentions the user picked travel with the message (queue, interjection and redirect alike) and become the
-        // turn's delivery obligation: a mention taken here counts, one the user deleted from the text does not.
-        var mentions = Composer.TakeMentions(text);
-        return new ComposerPrompt(skill is null ? Composer.ExpandCommand(text) : text, Composer.TakeAttachments(), Composer.TakeOrchestration())
+        var expanded = skill is null ? Composer.ExpandCommand(text) : text;
+        // Mention materialization happens here, once, before the message enters the queue: a file read failure keeps the
+        // draft and its picked state so the user can fix it; a success carries the materialized blocks through every path.
+        // Ranges are tracked against the raw draft and remapped into the trimmed/expanded text.
+        var mentionBlocks = Composer.TryTakeMentionBlocks(raw, expanded);
+        if (mentionBlocks is null)
         {
-            Mentions = mentions,
+            return null;
+        }
+
+        Draft = string.Empty;
+        return new ComposerPrompt(expanded, Composer.TakeAttachments(), Composer.TakeOrchestration())
+        {
+            MentionBlocks = mentionBlocks,
             Skill = skill,
         };
     }
@@ -2608,6 +2718,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (TakeDraft() is { } composed)
         {
             prompt = composed;
+        }
+        else if (HasDraft())
+        {
+            // The draft could not be materialized (for example a file mention that failed to read): it stays in the composer.
+            return;
         }
         else if (TakeQueued() is { } next)
         {
@@ -2951,7 +3066,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// starts it when the tab is idle. Returns false for a session that may not take messages any more.
     /// </summary>
     public bool TryQueueMessage(string text, Action? withdrawn = null, bool receipt = false) =>
-        TryQueuePrepared(text, syntheticSource: null, syntheticDescription: null, withdrawn, receipt, []);
+        TryQueuePrepared(text, syntheticSource: null, syntheticDescription: null, withdrawn, receipt, [], []);
 
     /// <summary>Queues a typed receipt/report message, preserving its synthetic kind, source, label and attachments for
     /// the turn it starts. Unsupported message kinds are refused (the caller keeps the row) rather than flattened into
@@ -2970,8 +3085,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 .Where(static block => !TextAttachment.IsAttachment(block))
                 .Select(static block => block.Text));
         var attachments = message.Content
-            .Where(static block => block is not TextBlock text || TextAttachment.IsAttachment(text))
+            .Where(static block => block is ImageBlock or FileBlock || (block is TextBlock text && TextAttachment.IsAttachment(text)))
             .ToArray();
+        var mentions = ComposerMentions.ExtractBlocks(message.Content);
         var synthetic = message.Kind == MessageKind.Synthetic;
         return TryQueuePrepared(
             text,
@@ -2979,7 +3095,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             synthetic ? message.Description : null,
             withdrawn,
             receipt,
-            attachments);
+            attachments,
+            mentions);
     }
 
     private bool TryQueuePrepared(
@@ -2988,12 +3105,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         string? syntheticDescription,
         Action? withdrawn,
         bool receipt,
-        IReadOnlyList<ContentBlock> attachments)
+        IReadOnlyList<ContentBlock> attachments,
+        IReadOnlyList<ContentBlock> mentions)
     {
         var trimmed = text.Trim();
         // A tab that can no longer run a turn (closed, read-only, taken over) must say so: the caller's fallback is the store,
         // where the message waits for the next resume instead of sitting in a queue nothing will ever drain.
-        if (disposed || isReadOnlyView || runtime is null || (trimmed.Length == 0 && attachments.Count == 0)
+        if (disposed || isReadOnlyView || runtime is null
+            || (trimmed.Length == 0 && attachments.Count == 0 && mentions.Count == 0)
             || revertInProgress || revertSettling || pendingRevert is not null)
         {
             return false;
@@ -3001,6 +3120,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         var prompt = new ComposerPrompt(trimmed, attachments)
         {
+            MentionBlocks = mentions,
             Receipt = receipt,
             SyntheticSource = syntheticSource,
             SyntheticDescription = syntheticDescription,
@@ -3214,7 +3334,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         _ = PersistAttachmentsAsync(prompt);
 
         var delivered = isRunning && runtime is { } live
-            ? live.TryInterject(prompt.Text, prompt.Attachments)
+            ? live.TryInterject(prompt.Text, prompt.Attachments, prompt.MentionBlocks)
             : null;
         var front = queued.TakeWhile(message => message.IsInterjection).Count();
         var chip = new QueuedMessageViewModel(prompt, isInterjection: delivered is not null, WithdrawQueued, delivered, workspace: WorkDir);
@@ -3287,7 +3407,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (!string.IsNullOrWhiteSpace(message.Text))
         {
+            var before = Draft;
             Draft = ComposerDraft.Append(Draft, message.Text);
+            var offset = string.IsNullOrWhiteSpace(before) ? 0 : Draft.Length - message.Text.Length;
+            Composer.AppendMentionBlocks(message.MentionBlocks, Draft, offset);
+        }
+        else if (message.MentionBlocks.Count > 0)
+        {
+            Composer.AppendMentionBlocks(message.MentionBlocks, Draft, 0);
         }
 
         Composer.RestoreAttachments(message.Attachments);
@@ -3393,8 +3520,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             for (var i = undelivered.Count - 1; i >= 0; i--)
             {
                 var leftover = undelivered[i];
+                var mentions = ComposerMentions.ExtractBlocks(leftover.Content);
                 var prompt = new ComposerPrompt(leftover.Text, [.. leftover.Attachments])
                 {
+                    MentionBlocks = mentions,
                     // A receipt the turn never read is still a receipt: its next turn answers and cannot deliver back.
                     Receipt = leftover.FromSessionId is not null,
                     SyntheticSource = leftover.Kind == MessageKind.Synthetic ? leftover.Source ?? SyntheticSources.Background : null,
@@ -3659,7 +3788,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         else
         {
-            var task = Transcript.AddUserMessage(prompt.Skill?.DisplayText ?? text, turnStartedAt, prompt.Attachments);
+            var task = Transcript.AddUserMessage(
+                prompt.Skill?.DisplayText ?? text,
+                turnStartedAt,
+                prompt.Attachments,
+                mentions: prompt.MentionBlocks);
             mentionDelivery = MentionDelivery.Begin(prompt.Mentions, task);
         }
 
@@ -3720,7 +3853,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     // input boundary instead of summarizing it as ordinary context.
                     syntheticSource: prompt.SyntheticSource ?? (automationTurn ? SyntheticSources.Automation : null),
                     syntheticDescription: prompt.SyntheticDescription,
-                    skill: prompt.Skill)
+                    skill: prompt.Skill,
+                    mentions: prompt.MentionBlocks)
                 .ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -3912,6 +4046,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             Draft = rejected.Text;
             Composer.RestoreAttachments(rejected.Attachments);
+            Composer.RestoreMentionBlocks(rejected.MentionBlocks, rejected.Text);
         }
         else
         {

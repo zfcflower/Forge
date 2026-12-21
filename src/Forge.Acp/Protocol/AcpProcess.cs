@@ -242,10 +242,11 @@ internal sealed class AcpProcess : IAsyncDisposable
         {
             while (await process.StandardError.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
             {
-                ForgeLog.Info("acp", $"{label}: {(line.Length > ErrorLineChars ? line[..ErrorLineChars] : line)}");
+                var clipped = line.Length > ErrorLineChars ? line[..ErrorLineChars] : line;
+                ForgeLog.Info("acp", $"{label}: {clipped}");
                 lock (errorGate)
                 {
-                    errorTail.Enqueue(line.Length > ErrorLineChars ? line[..ErrorLineChars] : line);
+                    errorTail.Enqueue(clipped);
                     while (errorTail.Count > ErrorTailLines)
                     {
                         errorTail.Dequeue();

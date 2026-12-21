@@ -14,7 +14,14 @@ internal static class AcpJson
         && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
-   
+
+    public static string? GetString(JsonElement element, ReadOnlySpan<byte> utf8Name) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(utf8Name, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
     public static double? GetDouble(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object
         && element.TryGetProperty(name, out var value)
@@ -26,6 +33,14 @@ internal static class AcpJson
     public static ulong? GetUInt64(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object
         && element.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.Number
+        && value.TryGetUInt64(out var number)
+            ? number
+            : null;
+
+    public static ulong? GetUInt64(JsonElement element, ReadOnlySpan<byte> utf8Name) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(utf8Name, out var value)
         && value.ValueKind == JsonValueKind.Number
         && value.TryGetUInt64(out var number)
             ? number
@@ -48,6 +63,18 @@ internal static class AcpJson
         return true;
     }
 
+    public static bool TryGetObject(JsonElement element, ReadOnlySpan<byte> utf8Name, out JsonElement value)
+    {
+        value = default;
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(utf8Name, out var found) || found.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        value = found;
+        return true;
+    }
+
     public static bool TryGetArray(JsonElement element, string name, out JsonElement value)
     {
         value = default;
@@ -56,7 +83,17 @@ internal static class AcpJson
             return false;
         }
 
+        value = found;
+        return true;
+    }
+
+    public static bool TryGetArray(JsonElement element, ReadOnlySpan<byte> utf8Name, out JsonElement value)
+    {
         value = default;
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(utf8Name, out var found) || found.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
 
         value = found;
         return true;
@@ -66,6 +103,13 @@ internal static class AcpJson
     public static string? GetRawStructured(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object
         && element.TryGetProperty(name, out var value)
+        && value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+            ? value.GetRawText()
+            : null;
+
+    public static string? GetRawStructured(JsonElement element, ReadOnlySpan<byte> utf8Name) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(utf8Name, out var value)
         && value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
             ? value.GetRawText()
             : null;

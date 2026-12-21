@@ -236,6 +236,7 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
     private string modelSearch = string.Empty;
     private string? status;
     private string? unsetLabel;
+    private bool disposed;
 
     public ModelPickerViewModel(
         ProviderServices services,
@@ -275,6 +276,7 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         // The models.dev snapshot and the provider model lists land on the pool after the rows exist: their prices show up when
         // the catalogue says so, without rebuilding the list (which would drop the group the user just opened).
         services.ModelCatalog.Changed += OnModelCatalogChanged;
+        services.Changed += OnProvidersChanged;
 
         selectModelCommand = new ItemCommand<ComposerModelOption>(option =>
         {
@@ -545,12 +547,14 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
 
     public void Dispose()
     {
+        disposed = true;
         if (appPreferences is not null)
         {
             appPreferences.PropertyChanged -= OnAppPreferencesChanged;
         }
 
         services.ModelCatalog.Changed -= OnModelCatalogChanged;
+        services.Changed -= OnProvidersChanged;
     }
 
     internal async Task RefreshAsync(CancellationToken cancellationToken)
@@ -886,10 +890,29 @@ internal sealed class ModelPickerViewModel : NotifyingObject, IDisposable
         Avalonia.Threading.Dispatcher.UIThread.Post(
             () =>
             {
+                if (disposed)
+                {
+                    return;
+                }
+
                 foreach (var option in allModels)
                 {
                     option.RefreshPrice();
                 }
+            },
+            Avalonia.Threading.DispatcherPriority.Background);
+
+    private void OnProvidersChanged(object? sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                RebuildModels();
+                RefreshEffortSteps();
             },
             Avalonia.Threading.DispatcherPriority.Background);
 

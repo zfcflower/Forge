@@ -86,7 +86,8 @@ internal static class AcpProbe
             var options = await channel.ProbeAsync(ct).ConfigureAwait(false);
             var models = AcpSessionConfig.Find(options, "model")?.Values.Select(static value => value.Value).ToList() ?? [];
             AcpModelSurface.Shared.Set(providerId, models, options);
-            return new AcpProbeResult(true, models, options, null, LoginRequired: false, channel.AuthMethods);
+            var loginRequired = models.Count == 0 && channel.AuthMethods.Count > 0;
+            return new AcpProbeResult(true, models, options, null, LoginRequired: loginRequired, channel.AuthMethods);
         }
         catch (OperationCanceledException)
         {

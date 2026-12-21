@@ -40,6 +40,7 @@ internal sealed partial class SessionWorkspaceViewModel
         RemovedTranscriptRounds Removed,
         string PreviousDraft,
         IReadOnlyList<ContentBlock> PreviousAttachments,
+        IReadOnlyList<PickedMention> PreviousMentions,
         IReadOnlyList<ComposerPrompt> PreviousQueued,
         bool PreviousQueuePaused,
         string ToastKey,
@@ -86,12 +87,13 @@ internal sealed partial class SessionWorkspaceViewModel
         return value + " (fork #1)";
     }
 
-    /// <summary>Puts a fork's prompt back into the new tab's composer, attachments included.</summary>
+    /// <summary>Puts a fork's prompt back into the new tab's composer, attachments and picked mentions included.</summary>
     internal void ApplyForkDraft(ComposerPrompt prompt)
     {
         ArgumentNullException.ThrowIfNull(prompt);
         Draft = prompt.Text;
         Composer.RestoreAttachments(prompt.Attachments);
+        Composer.RestoreMentionBlocks(prompt.MentionBlocks, prompt.Text);
     }
 
     private Task ForkFromMessageAsync(UserMessageViewModel message)
@@ -109,7 +111,7 @@ internal sealed partial class SessionWorkspaceViewModel
 
         return ForkSessionCoreAsync(
             message.Seq,
-            new ComposerPrompt(message.Text, message.Attachments),
+            new ComposerPrompt(message.Text, message.Attachments) { MentionBlocks = message.Mentions },
             $"fork from message {message.Seq}",
             CancellationToken.None);
     }
@@ -315,6 +317,7 @@ internal sealed partial class SessionWorkspaceViewModel
 
             var previousDraft = Draft;
             var previousAttachments = Composer.TakeAttachments();
+            var previousMentions = Composer.TakePickedMentions(previousDraft);
             var removed = Transcript.TakeRoundsFrom(message);
             if (removed is null)
             {
@@ -327,6 +330,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 {
                     Draft = previousDraft;
                     Composer.RestoreAttachments(previousAttachments);
+                    Composer.RestorePickedMentions(previousMentions, previousDraft);
                     RestoreQueuedForRevert(previousQueued, previousQueuePaused);
                 }
 
@@ -335,6 +339,7 @@ internal sealed partial class SessionWorkspaceViewModel
 
             Draft = message.Text;
             Composer.RestoreAttachments(message.Attachments);
+            Composer.RestoreMentionBlocks(message.Mentions, message.Text);
             var toastKey = "revert:" + SessionId + "#" + (++revertSequence).ToString(CultureInfo.InvariantCulture);
             pendingRevert = new PendingRevert(
                 message.Seq,
@@ -342,6 +347,7 @@ internal sealed partial class SessionWorkspaceViewModel
                 removed,
                 previousDraft,
                 previousAttachments,
+                previousMentions,
                 previousQueued,
                 previousQueuePaused,
                 toastKey);
@@ -492,10 +498,12 @@ internal sealed partial class SessionWorkspaceViewModel
 
         // The composer currently holds the rewound prompt; hand the pre-rewind draft back instead.
         Composer.TakeAttachments();
+        Composer.ClearPickedMentions();
         Draft = string.Empty;
         Transcript.RestoreRounds(revert.Removed);
         Draft = revert.PreviousDraft;
         Composer.RestoreAttachments(revert.PreviousAttachments);
+        Composer.RestorePickedMentions(revert.PreviousMentions, revert.PreviousDraft);
         RestoreQueuedForRevert(revert.PreviousQueued, revert.PreviousQueuePaused);
         Transcript.RefreshUserActions();
     }

@@ -16,19 +16,25 @@
       <TextBlock Classes="group-title" Text="{Binding [language.section.title], Source={x:Static loc:Loc.Instance}}" />
       <Border Classes="group-card">
         <Border Classes="group-row">
-          <StackPanel Spacing="8">
-            <ItemsControl ItemsSource="{Binding Choices}">
-              <ItemsControl.ItemTemplate>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+              <TextBlock Classes="settings-row-title" Text="{Binding [language.section.title], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc" Text="{Binding Hint}" />
+            </StackPanel>
+            <ComboBox Grid.Column="1"
+                      Classes="settings-combo"
+                      VerticalAlignment="Center"
+                      ItemsSource="{Binding Choices}"
+                      SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
+                      AutomationProperties.AutomationId="settings-language-combo"
+                      AutomationProperties.Name="{Binding [language.section.title], Source={x:Static loc:Loc.Instance}}">
+              <ComboBox.ItemTemplate>
                 <DataTemplate x:DataType="loc:LanguageChoice">
-                  <RadioButton GroupName="ui-language"
-                               Margin="0,2"
-                               Content="{Binding Text}"
-                               IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+                  <TextBlock Text="{Binding Text}" />
                 </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBlock Classes="settings-row-desc" Text="{Binding Hint}" />
-          </StackPanel>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </Grid>
         </Border>
       </Border>
     </StackPanel>

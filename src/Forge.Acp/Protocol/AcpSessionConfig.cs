@@ -61,7 +61,72 @@ public static class AcpSessionConfig
         return options;
     }
 
-    /// <summary>Finds an option by its category (<c>model</c>, <c>thought_level</c>) or, failing that, by its id.</summary>
+    /// <summary>
+    /// Parses a session response (<c>session/new</c>, <c>session/load</c>, or <c>session/set_config_option</c>).
+    /// Reads <c>configOptions</c>, and if no <c>model</c> option was reported there, synthesizes one from the legacy
+    /// <c>models</c> object (<c>availableModels</c> / <c>currentModelId</c>) used by agents such as GitHub Copilot CLI.
+    /// </summary>
+    public static IReadOnlyList<AcpConfigOption> ParseSessionResult(JsonElement result)
+    {
+        if (result.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        List<AcpConfigOption>? options = null;
+        if (result.TryGetProperty("configOptions", out var reported))
+        {
+            var parsed = Parse(reported);
+            options = parsed is List<AcpConfigOption> list ? list : [.. parsed];
+        }
+
+        if ((options is null || Find(options, "model") is null)
+            && TryParseModelsFallback(result, out var fallbackModel))
+        {
+            options ??= [];
+            options.Insert(0, fallbackModel);
+        }
+
+        return options ?? [];
+    }
+
+    private static bool TryParseModelsFallback(JsonElement result, out AcpConfigOption option)
+    {
+        option = null!;
+        if (!AcpJson.TryGetObject(result, "models", out var models)
+            || !AcpJson.TryGetArray(models, "availableModels", out var available))
+        {
+            return false;
+        }
+
+        var values = new List<AcpConfigValue>(8);
+        foreach (var entry in available.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var id = AcpJson.GetString(entry, "modelId") ?? AcpJson.GetString(entry, "id");
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                continue;
+            }
+
+            values.Add(new AcpConfigValue(id, AcpJson.GetString(entry, "name") ?? id));
+        }
+
+        if (values.Count == 0)
+        {
+            return false;
+        }
+
+        var current = AcpJson.GetString(models, "currentModelId");
+        option = new AcpConfigOption("model", "Model", "model", "select", current, values);
+        return true;
+    }
+
+    /// <summary>Finds an option by its category (<c>model</c>, <c>thought_level</c>), by its id, or by a known thinking-level alias.</summary>
     public static AcpConfigOption? Find(IReadOnlyList<AcpConfigOption> options, string category)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -81,8 +146,26 @@ public static class AcpSessionConfig
             }
         }
 
+        if (string.Equals(category, "thought_level", StringComparison.Ordinal))
+        {
+            foreach (var option in options)
+            {
+                if (IsThinkingAlias(option.Id) || IsThinkingAlias(option.Category))
+                {
+                    return option;
+                }
+            }
+        }
+
         return null;
     }
+
+    private static bool IsThinkingAlias(string? name) =>
+        name is not null
+        && (string.Equals(name, "reasoning_effort", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "thinking_level", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "reasoning", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "effort", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Turns what a caller named into the two values to set, or into a refusal that lists what the session offers.

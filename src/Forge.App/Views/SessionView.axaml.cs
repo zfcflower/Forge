@@ -1,14 +1,10 @@
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
-using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.App.Workbench.Controls;
 
@@ -48,57 +44,6 @@ public partial class SessionView : UserControl
             box.SelectAll();
             e.Handled = true;
         }
-    }
-
-    /// <summary>The strip's resource chip opens a one-entry menu over the resource window.</summary>
-    private void OnResourcesClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button button && DataContext is SessionWorkspaceViewModel model)
-        {
-            ResourceMenu(model.Instruments).ShowAt(button);
-        }
-    }
-
-    /// <summary>
-    /// The resource chip's menu for one strip: the window's entry always. Built per open rather than declared in the XAML,
-    /// the same rule the project tree follows: a menu belongs to the state it opens on.
-    /// </summary>
-    internal static MenuFlyout ResourceMenu(SessionInstrumentsViewModel instruments)
-    {
-        // Upward, left edge on the chip: the strip sits at the top of the composer card, which sits on the window's bottom
-        // edge, so a menu that opened downward would be cut by it. The model and orchestration chips just below open the
-        // same way.
-        var flyout = new MenuFlyout { Placement = PlacementMode.TopEdgeAlignedLeft };
-        var resources = new MenuItem
-        {
-            // The row is the way to the window whose reload button applies the change: while the prompt files are out of
-            // date it carries the same amber dot as the chip, so the reason to open it is visible where it is opened from.
-            Header = instruments.PromptsStale
-                ? StaleMarkedHeader(InstrumentsStrings.SessionStripResourcesCurrent)
-                : InstrumentsStrings.SessionStripResourcesCurrent,
-            Command = instruments.OpenInspectorCommand,
-        };
-        AutomationProperties.SetAutomationId(resources, "strip-resources-current");
-        flyout.Items.Add(resources);
-        return flyout;
-    }
-
-    /// <summary>The menu row's label with the "prompt files changed" dot after it, the same reading the chip's dot gives.</summary>
-    private static StackPanel StaleMarkedHeader(string label)
-    {
-        var dot = new Ellipse
-        {
-            Width = 7,
-            Height = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        AutomationProperties.SetAutomationId(dot, "strip-resources-current-stale");
-        WorkbenchResources.Link(dot, Shape.FillProperty, "AccentWarmBrush");
-
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        header.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        header.Children.Add(dot);
-        return header;
     }
 
     /// <summary>The red strip's click: the same read the prefetch asks for, retried by the reader after a failure.</summary>

@@ -360,10 +360,10 @@ public sealed class AgentInstance
     }
 
     /// <summary>
-    /// Queues a user message with attachments: typed text as <see cref="TextBlock"/>s, attachments as
-    /// <see cref="ImageBlock"/>, <see cref="FileBlock"/> or an inlined text file (<see cref="Storage.TextAttachment"/>), in
-    /// the order they should reach the model. It must carry typed text or at least one attachment; other block kinds are
-    /// refused. Delivered like <see cref="Interject(string)"/>.
+    /// Queues a user message with attachments and mentions: typed text as <see cref="TextBlock"/>s, attachments as
+    /// <see cref="ImageBlock"/>, <see cref="FileBlock"/> or an inlined text file (<see cref="Storage.TextAttachment"/>), and
+    /// the structured mention blocks, in the order they should reach the model. It must carry typed text, an attachment or
+    /// a content-bearing mention; other block kinds are refused. Delivered like <see cref="Interject(string)"/>.
     /// </summary>
     public Interjection Interject(IReadOnlyList<ContentBlock> content) => Enqueue(Interjection.Create(content));
 

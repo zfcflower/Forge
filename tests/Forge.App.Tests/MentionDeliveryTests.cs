@@ -81,6 +81,39 @@ public sealed class MentionDeliveryTests
         Assert.Equal(SessionStrings.MentionDelivered(Target, 3), row.DeliveryMark);
     }
 
+    [Fact]
+    public void A_delivery_naming_the_target_by_session_id_with_whitespace_marks_the_bubble()
+    {
+        const string text = "@Agent session look at the build log";
+        var row = Row(text);
+        var delivery = MentionDelivery.Begin([Mention()], row)!;
+
+        delivery.Delivered(
+            new ToolCall("call-1", "message_session", """{"target":"  child-1  ","message":"look at the build log"}"""),
+            new ToolResult("已投递 #11（未完成，你现在没有结果）"));
+
+        Assert.Empty(delivery.Undelivered());
+        Assert.Equal(SessionStrings.MentionDelivered(Target, 11), row.DeliveryMark);
+        Assert.True(row.HasDeliveryMark);
+    }
+
+    [Fact]
+    public void A_delivery_naming_the_target_by_trimmed_name_marks_the_bubble()
+    {
+        const string text = "@Agent session look at the build log";
+        var row = Row(text);
+        var untouched = MentionDelivery.Begin([Mention()], Row(text))!;
+        var named = MentionDelivery.Begin([Mention()], row)!;
+
+        named.Delivered(
+            new ToolCall("call-1", "message_session", """{"target":"  Agent session  ","message":"look at the build log"}"""),
+            new ToolResult("已投递「Agent session」#12（未完成，你现在没有结果）"));
+
+        Assert.Empty(named.Undelivered());
+        Assert.Equal(SessionStrings.MentionDelivered(Target, 12), row.DeliveryMark);
+        Assert.Equal([Target], untouched.Undelivered());
+    }
+
     /// <summary>
     /// The tool's answer names only the number; the row is where the user matches it to the session and the message, and it
     /// has to say whether the delivery started or waits in the target's queue.

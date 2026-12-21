@@ -27,20 +27,13 @@ public sealed record SessionInboxItem(
     /// <summary>For a reply receipt: the session whose turn produced it (null for a sub-agent report); carried for #41.</summary>
     public string? FromSessionId { get; init; }
 
+    /// <summary>The structured mention blocks of the prompt, kept beside <see cref="Text"/> and <see cref="Attachments"/>.</summary>
+    public IReadOnlyList<ContentBlock>? Mentions { get; init; }
+
     /// <summary>The user-role message this input becomes when the turn or running agent takes it.</summary>
     public ChatMessage ToMessage()
     {
-        var blocks = new List<ContentBlock>();
-        if (Text.Length > 0)
-        {
-            blocks.Add(new TextBlock(Text));
-        }
-
-        if (Attachments is { Count: > 0 })
-        {
-            blocks.AddRange(Attachments);
-        }
-
+        var blocks = PromptMentions.BuildUserContent(Text, Attachments ?? [], Mentions ?? []);
         if (Kind == SessionInboxKind.Synthetic)
         {
             return new ChatMessage(MessageRole.User, blocks)

@@ -9,12 +9,13 @@ namespace Forge.App.ViewModels;
 /// <summary>
 /// The deliveries one user message owes, because the user pointed at another session with the <c>@</c> picker: which
 /// targets still owe a delivery, and the mark the message's bubble wears once one happened. The mention token itself stays
-/// in the user's message as the model's address, and the <c>message_session</c> tool description carries the mention rule;
-/// no extra per-turn context is added.
+/// in the user's message as the model's address, and the structured session mention block carries the per-message rule; no
+/// extra per-turn context is added.
 /// <para>
 /// The mention is the user's authorization, not a dispatch: the message itself is delivered by the model through
-/// <c>message_session</c> (see the app spec, "会话点名"). This type reads the tool's answer back to mark the bubble and to
-/// say, at the turn's end, which target nothing was sent to. No delivery is started here.
+/// <c>message_session</c> (see the app spec, "会话点名"). A successful call names its target by session id or name, and
+/// this type reads the tool's answer back to mark the bubble and to say, at the turn's end, which target nothing was sent
+/// to. No delivery is started here.
 /// </para>
 /// </summary>
 internal sealed partial class MentionDelivery
@@ -30,7 +31,8 @@ internal sealed partial class MentionDelivery
 
     /// <summary>
     /// The deliveries the <paramref name="mentions"/> owe for one outgoing message, or null when the user pointed at nothing.
-    /// The model reads the <c>@name</c> tokens already in the user message; no extra instruction is added.
+    /// The model reads the structured <see cref="SessionMentionBlock"/> projected from the same pick; no extra per-turn
+    /// context is added beyond that message block.
     /// </summary>
     public static MentionDelivery? Begin(IReadOnlyList<SessionMention>? mentions, UserMessageViewModel row)
     {
@@ -74,9 +76,7 @@ internal sealed partial class MentionDelivery
         }
 
         var pending = targets.FindIndex(candidate =>
-            !candidate.Delivered
-            && (string.Equals(candidate.Mention.Name, target, StringComparison.Ordinal)
-                || string.Equals(candidate.Mention.Name, target, StringComparison.OrdinalIgnoreCase)));
+            !candidate.Delivered && Matches(candidate.Mention, target));
         if (pending < 0)
         {
             return;
@@ -115,6 +115,22 @@ internal sealed partial class MentionDelivery
         // One line, whatever the message had: the row shows a single line, the expanded body holds the whole text.
         var line = message.Replace((char)13, ' ').Replace((char)10, ' ').Trim();
         return line.Length <= 60 ? line : line[..60] + "…";
+    }
+
+    /// <summary>The tool's target names a session by id or by the name the user picked; surrounding whitespace is ignored.</summary>
+    private static bool Matches(SessionMention mention, string target)
+    {
+        var trimmed = target.Trim();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        var name = mention.Name.Trim();
+        return string.Equals(mention.SessionId, trimmed, StringComparison.Ordinal)
+            || string.Equals(mention.SessionId, trimmed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, trimmed, StringComparison.Ordinal)
+            || string.Equals(name, trimmed, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The targets this turn delivered nothing to, by the name the user sees; empty when every one was sent.</summary>

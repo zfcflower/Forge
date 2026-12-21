@@ -1,3 +1,4 @@
+using Forge.Abstractions;
 using Forge.App.Skills;
 
 namespace Forge.App.Services;
@@ -297,6 +298,209 @@ internal static class ComposerSuggestions
         }
 
         return result;
+    }
+
+    /// <summary>Every directory that is an ancestor of at least one indexed path, '/'-separated and sorted.</summary>
+    public static IReadOnlyList<string> DirectoriesOf(IEnumerable<string> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var path = file.Replace('\\', '/');
+            var slash = path.IndexOf('/');
+            while (slash > 0)
+            {
+                directories.Add(path[..slash]);
+                slash = path.IndexOf('/', slash + 1);
+            }
+        }
+
+        var result = new List<string>(directories);
+        result.Sort(StringComparer.OrdinalIgnoreCase);
+        return result;
+    }
+
+    /// <summary>
+    /// Files and directories matching the file part of a <c>@</c> query, ranked like <see cref="FilterFiles"/> and capped
+    /// at <paramref name="limit"/>.
+    /// </summary>
+    public static IReadOnlyList<(string Path, bool IsDirectory)> FilterMentionPaths(
+        IReadOnlyList<string> files,
+        IReadOnlyList<string> directories,
+        string query,
+        int limit = MaxFileResults)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(directories);
+        if (limit <= 0)
+        {
+            return [];
+        }
+
+        query ??= string.Empty;
+        if (query.Contains('\\'))
+        {
+            query = query.Replace('\\', '/');
+        }
+
+        var heap = new TopK<(string Path, bool IsDirectory, int Rank)>(limit, CompareRankedMentionPath);
+        foreach (var path in files)
+        {
+            var rank = FileRank(path, query);
+            if (rank >= 0)
+            {
+                heap.Offer((path, false, rank));
+            }
+        }
+
+        foreach (var path in directories)
+        {
+            var rank = FileRank(path, query);
+            if (rank >= 0)
+            {
+                heap.Offer((path, true, rank));
+            }
+        }
+
+        var count = heap.Count;
+        if (count == 0)
+        {
+            return [];
+        }
+
+        var sorted = heap.ToSortedArray();
+        var result = new (string Path, bool IsDirectory)[count];
+        for (var i = 0; i < count; i++)
+        {
+            result[i] = (sorted[i].Path, sorted[i].IsDirectory);
+        }
+
+        return result;
+    }
+
+    private static int CompareRankedMentionPath((string Path, bool IsDirectory, int Rank) a, (string Path, bool IsDirectory, int Rank) b)
+    {
+        var cmp = a.Rank.CompareTo(b.Rank);
+        if (cmp != 0)
+        {
+            return cmp;
+        }
+
+        cmp = a.Path.Length.CompareTo(b.Path.Length);
+        if (cmp != 0)
+        {
+            return cmp;
+        }
+
+        cmp = a.IsDirectory.CompareTo(b.IsDirectory);
+        return cmp != 0 ? cmp : string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Skills matching a <c>@</c> query by id or display name; id prefix matches first.</summary>
+    public static IReadOnlyList<SlashEntry> FilterSkills(IEnumerable<SlashEntry> skills, string query)
+    {
+        ArgumentNullException.ThrowIfNull(skills);
+        query ??= string.Empty;
+        var ranked = new List<(SlashEntry Entry, int Rank)>();
+        foreach (var entry in skills)
+        {
+            if (!entry.IsSkill)
+            {
+                continue;
+            }
+
+            var rank = SkillRank(entry, query);
+            if (rank >= 0)
+            {
+                ranked.Add((entry, rank));
+            }
+        }
+
+        if (ranked.Count == 0)
+        {
+            return [];
+        }
+
+        if (ranked.Count > 1)
+        {
+            ranked.Sort(static (a, b) =>
+            {
+                var cmp = a.Rank.CompareTo(b.Rank);
+                return cmp != 0 ? cmp : string.Compare(a.Entry.Name, b.Entry.Name, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        var result = new SlashEntry[ranked.Count];
+        for (var i = 0; i < ranked.Count; i++)
+        {
+            result[i] = ranked[i].Entry;
+        }
+
+        return result;
+    }
+
+    /// <summary>Agent kinds matching a <c>@</c> query by name; prefix matches first.</summary>
+    public static IReadOnlyList<AgentDefinition> FilterAgents(IEnumerable<AgentDefinition> agents, string query)
+    {
+        ArgumentNullException.ThrowIfNull(agents);
+        query ??= string.Empty;
+        var ranked = new List<(AgentDefinition Agent, int Rank)>();
+        foreach (var agent in agents)
+        {
+            var rank = Rank(agent.Name, query);
+            if (rank >= 0)
+            {
+                ranked.Add((agent, rank));
+            }
+        }
+
+        if (ranked.Count == 0)
+        {
+            return [];
+        }
+
+        if (ranked.Count > 1)
+        {
+            ranked.Sort(static (a, b) =>
+            {
+                var cmp = a.Rank.CompareTo(b.Rank);
+                return cmp != 0 ? cmp : string.Compare(a.Agent.Name, b.Agent.Name, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        var result = new AgentDefinition[ranked.Count];
+        for (var i = 0; i < ranked.Count; i++)
+        {
+            result[i] = ranked[i].Agent;
+        }
+
+        return result;
+    }
+
+    private static int SkillRank(SlashEntry entry, string query)
+    {
+        if (query.Length == 0)
+        {
+            return 0;
+        }
+
+        if (entry.Id.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        if (entry.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return 1;
+        }
+
+        if (entry.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return 2;
+        }
+
+        return entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ? 3 : -1;
     }
 
     private static int CompareRankedFile((string Path, int Rank) a, (string Path, int Rank) b)

@@ -212,7 +212,7 @@ public sealed class SessionMessenger : IDisposable
         var text = message ?? string.Empty;
         if (string.IsNullOrWhiteSpace(targetName))
         {
-            return Error("message_session needs a target: the session's name as the tree and the @ picker show it.");
+            return Error("message_session needs a target: the other session's name or session id.");
         }
 
         if (string.IsNullOrWhiteSpace(text))
@@ -993,8 +993,7 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
 
     private const string Description =
         "Send an async message to another active main session in this workspace. Returns a dispatch number immediately; target runs one turn and posts a receipt (`status`, `report`) later (at next tool boundary or by waking you when idle).\n"
-        + "- Guards: duplicate `target`+`message` in one turn is deduplicated; forbidden during a receipt-started turn or back to a session whose receipt arrived this turn.\n"
-        + "- `@`-mentions: when the user's message names other sessions with `@<session name>` tokens, call this before replying for each named session with a self-contained task from your own understanding (never copy raw user prompt verbatim; keep your own work), then reply in one short line with each dispatch number/status and stop. A mention token is an address, not text to pass on.";
+        + "- Guards: duplicate `target`+`message` in one turn is deduplicated; forbidden during a receipt-started turn or back to a session whose receipt arrived this turn.";
 
     private readonly SessionMessenger messenger;
 

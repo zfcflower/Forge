@@ -4,7 +4,7 @@ using Forge.App.Providers;
 
 namespace Forge.App.Tests;
 
-/// <summary>Curated local CLI detection for registry npx entries, without touching the process PATH.</summary>
+/// <summary>Curated local CLI detection for registry npx and binary entries, without touching the process PATH.</summary>
 public sealed class AcpLocalCommandsTests
 {
     [Theory]
@@ -56,7 +56,7 @@ public sealed class AcpLocalCommandsTests
     }
 
     [Fact]
-    public void Detection_only_applies_to_curated_entries_with_an_npx_runner()
+    public void Detection_skips_unknown_agents_and_unsupported_runner_only_entries()
     {
         var calls = 0;
         string? Locate(string name)
@@ -73,20 +73,52 @@ public sealed class AcpLocalCommandsTests
             "1.0.0",
             null,
             new AcpDistribution(null, new AcpRunnerTarget(AcpInstallKind.Uvx, "uvx", ["gemini@1.0.0", "--acp"], new Dictionary<string, string?>())));
-        var binaryOnly = new AcpRegistryEntry(
+        var none = new AcpRegistryEntry(
             "claude-acp",
             "Claude Code",
             "d",
             "1.0.0",
             null,
-            new AcpDistribution(
-                new AcpBinaryTarget("linux-x86_64", "https://registry.invalid/agent.tar.gz", new string('a', 64), "./agent", [], new Dictionary<string, string?>()),
-                null));
+            new AcpDistribution(null, null));
 
         Assert.Null(AcpLocalCommands.Detect(unknown, Locate));
         Assert.Null(AcpLocalCommands.Detect(uvx, Locate));
-        Assert.Null(AcpLocalCommands.Detect(binaryOnly, Locate));
+        Assert.Null(AcpLocalCommands.Detect(none, Locate));
         Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData("antigravity-acp", "agy", new[] { "acp" })]
+    [InlineData("antigravity-acp", "agy_acp_server", new string[0])]
+    [InlineData("claude-acp", "claude-agent-acp", new string[0])]
+    [InlineData("codex-acp", "codex-acp", new string[0])]
+    [InlineData("cursor", "cursor-agent", new[] { "acp" })]
+    [InlineData("opencode", "opencode", new[] { "acp" })]
+    [InlineData("kimi-code", "kimi", new[] { "acp" })]
+    [InlineData("gemini", "gemini", new[] { "--acp" })]
+    [InlineData("github-copilot-cli", "copilot", new[] { "--acp" })]
+    public void Curated_binary_only_entries_detect_local_clis_with_default_acp_arguments(
+        string id,
+        string binary,
+        string[] expectedArguments)
+    {
+        var binaryOnly = new AcpRegistryEntry(
+            id,
+            id,
+            "d",
+            "1.0.0",
+            null,
+            new AcpDistribution(
+                new AcpBinaryTarget("windows-x86_64", "https://registry.invalid/agent.zip", new string('a', 64), "./agent.exe", [], new Dictionary<string, string?> { ["DIST_ENV"] = "1" }),
+                null));
+
+        var local = AcpLocalCommands.Detect(binaryOnly, name => name == binary ? $@"C:\tools\{binary}.exe" : null);
+        Assert.NotNull(local);
+        Assert.Equal($@"C:\tools\{binary}.exe", local!.Command);
+        Assert.Equal(expectedArguments, local.Arguments);
+        Assert.Equal("1", local.Environment["DIST_ENV"]);
+
+        Assert.Null(AcpLocalCommands.Detect(binaryOnly, static _ => null));
     }
 
     private static AcpRegistryEntry NpxEntry(

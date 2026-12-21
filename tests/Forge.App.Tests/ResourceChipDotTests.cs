@@ -12,8 +12,7 @@ namespace Forge.App.Tests;
 /// The composer's resource chip carries exactly one dot, and which one it is follows pressure: an MCP server that failed
 /// (red) beats automation agents that are running (green), which beats prompt files that changed after the snapshot the
 /// session still runs on (amber). The amber dot is the only cue left now that the title bar has no reload button, so it has
-/// to appear exactly when it says something the other two do not — and the raw stale flag stays readable for the menu row,
-/// which marks the entry to the window that holds the reload.
+/// to appear exactly when it says something the other two do not.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class ResourceChipDotTests
@@ -52,8 +51,10 @@ public sealed class ResourceChipDotTests
         Assert.Equal(2, strip.RunningResources);
         Assert.Equal(ResourceInspectorStrings.ButtonRunningTooltip(2), strip.ResourcesTooltip);
 
-        // Still stale underneath, so the resource menu row keeps its dot while the chip shows the greener one.
-        Assert.True(strip.PromptsStale);
+        // Stale stayed underneath: when the run ends, its amber dot returns.
+        strip.NoteRunningResources(0);
+        Assert.True(strip.ShowsStaleDot);
+        Assert.True(strip.ShowResourceDot);
         return Task.CompletedTask;
     });
 

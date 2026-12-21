@@ -145,9 +145,9 @@
                            Height="15" />
           </Button>
           <!-- The title row keeps only the window-wide tools. Reloading the active session's prompts lives where the prompt
-               snapshot itself is described: the composer's resource chip, "当前会话资源", then the reload button in the
-               resource window, which states what is stale and why a reload may be refused — so the icon row carries no
-               reload button, and the chip wears the dot that says a watched file changed. -->
+               snapshot itself is described: the composer's resource chip opens the resource window, whose reload button
+               states what is stale and why a reload may be refused — so the icon row carries no reload button, and the
+               chip wears the dot that says a watched file changed. -->
           <!-- The plan overlay's entry moved into the TODO panel's input row: the plan belongs to the checklist it describes,
                and the title bar keeps only the window-wide tools. -->
           <!-- Terminal and settings are actions too, so they sit in the same cluster; only the caption buttons change glyph

@@ -94,8 +94,9 @@ internal sealed class QueuedMessageViewModel : ObservableObject
         string? workspace = null)
         : this(prompt.Text, isInterjection, withdraw, prompt.Attachments, interjection, workspace)
     {
+        MentionBlocks = prompt.MentionBlocks;
+        Mentions = ComposerPrompt.SessionMentions(prompt.MentionBlocks);
         Orchestration = prompt.Orchestration;
-        Mentions = prompt.Mentions;
         Receipt = prompt.Receipt;
         Skill = prompt.Skill;
         SyntheticSource = prompt.SyntheticSource;
@@ -119,10 +120,13 @@ internal sealed class QueuedMessageViewModel : ObservableObject
 
     public bool HasFiles => Files.Count > 0;
 
-    /// <summary>The message as it will be sent, its session mentions included.</summary>
+    /// <summary>The structured mention blocks the message carries, in picking order.</summary>
+    public IReadOnlyList<ContentBlock> MentionBlocks { get; } = [];
+
+    /// <summary>The message as it will be sent, its mention blocks included.</summary>
     public ComposerPrompt Prompt => new(Text, Attachments, Orchestration)
     {
-        Mentions = Mentions,
+        MentionBlocks = MentionBlocks,
         Receipt = Receipt,
         Skill = Skill,
         SyntheticSource = SyntheticSource,
@@ -144,7 +148,7 @@ internal sealed class QueuedMessageViewModel : ObservableObject
     /// </summary>
     public bool Receipt { get; init; }
 
-    /// <summary>The session mentions the message carries (see <see cref="ComposerPrompt.Mentions"/>).</summary>
+    /// <summary>The session mentions the message carries, derived from its structured mention blocks.</summary>
     public IReadOnlyList<SessionMention> Mentions { get; } = [];
 
     /// <summary>The orchestration the message was composed with; it is applied when the message is finally sent.</summary>
@@ -184,14 +188,41 @@ internal sealed record ComposerPrompt(string Text, IReadOnlyList<ContentBlock> A
 {
     public static ComposerPrompt FromText(string text) => new(text, []);
 
-    public bool IsEmpty => string.IsNullOrWhiteSpace(Text) && Attachments.Count == 0;
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Text) && Attachments.Count == 0 && MentionBlocks.Count == 0;
 
     /// <summary>
-    /// The session mentions the user picked in the <c>@</c> picker and that are still in <see cref="Text"/>. They are the
-    /// delivery obligation this turn tracks (forge-core "会话间投递"), so they travel with the message through the queue, an
-    /// interjection and a redirect exactly like its attachments do.
+    /// The structured mention blocks the user picked in the <c>@</c> picker and that are still in <see cref="Text"/>: file,
+    /// skill, session and agent metadata. They travel with the message through the queue, an interjection and a redirect
+    /// exactly like its attachments do, and the request projection expands them for the model.
     /// </summary>
-    public IReadOnlyList<SessionMention> Mentions { get; init; } = [];
+    public IReadOnlyList<ContentBlock> MentionBlocks { get; init; } = [];
+
+    /// <summary>The session mentions the message carries, derived from its <see cref="MentionBlocks"/>.</summary>
+    public IReadOnlyList<SessionMention> Mentions => SessionMentions(MentionBlocks);
+
+    public static IReadOnlyList<SessionMention> SessionMentions(IReadOnlyList<ContentBlock>? blocks)
+    {
+        if (blocks is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        List<SessionMention>? mentions = null;
+        foreach (var block in blocks)
+        {
+            if (block is not SessionMentionBlock session)
+            {
+                continue;
+            }
+
+            foreach (var reference in session.Mentions)
+            {
+                (mentions ??= []).Add(new SessionMention(reference.SessionId, reference.Name, reference.Token));
+            }
+        }
+
+        return mentions ?? [];
+    }
 
     /// <summary>Whether this message is a receipt another session left here (see <see cref="QueuedMessageViewModel.Receipt"/>).</summary>
     public bool Receipt { get; init; }
@@ -224,6 +255,9 @@ internal sealed record SessionMention(string SessionId, string Name, string Toke
 /// </summary>
 internal sealed record ComposerCarry(string Draft, IReadOnlyList<ComposerPrompt> Queued, IReadOnlyList<ContentBlock> DraftAttachments)
 {
+    /// <summary>Picked <c>@</c> mentions the draft carried, restored with its text.</summary>
+    public IReadOnlyList<PickedMention> DraftMentions { get; init; } = [];
+
     /// <summary>Inbox row id of each queued prompt, position-aligned with <see cref="Queued"/>; null for a non-persisted item.</summary>
     public IReadOnlyList<string?>? InboxIds { get; init; }
 }
@@ -258,6 +292,24 @@ internal sealed class ComposerSuggestionItem : ObservableObject
 
     /// <summary>For an agent row: the agent kind's name; null for the default main agent.</summary>
     public string? AgentName { get; init; }
+
+    /// <summary>The mention category the row picks; null for a slash command, slash skill or slash agent row.</summary>
+    public PickedMentionKind? MentionKind { get; init; }
+
+    /// <summary>For a file or directory mention row: the workspace-relative path.</summary>
+    public string? FilePath { get; init; }
+
+    /// <summary>The 1-based inclusive line range parsed from a file mention query; zero when none.</summary>
+    public int LineStart { get; init; }
+
+    public int LineEnd { get; init; }
+
+    /// <summary>For a skill mention row: the catalog entry's id, display name and SKILL.md path.</summary>
+    public string? SkillId { get; init; }
+
+    public string? SkillName { get; init; }
+
+    public string? SkillPath { get; init; }
 
     public string Title { get; }
 
@@ -322,6 +374,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private IReadOnlyList<SlashEntry>? cachedSlashSkills;
     private int cachedSlashAgentCount = -1;
     private IReadOnlyList<string>? files;
+    private IReadOnlyList<string>? fileDirectories;
     private Task? filesLoading;
     private int workspaceGeneration;
     private ComposerToken token = ComposerToken.None;
@@ -330,10 +383,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private IReadOnlyList<SessionMentionTarget> sessionMentions = [];
 
     /// <summary>
-    /// Sessions the user picked in the <c>@</c> picker and has not sent yet, with the token that was inserted for them. A
-    /// mention only counts while its token is still in the draft, so deleting the text forgets it.
+    /// The <c>@</c> mentions the user picked and has not sent yet, with the exact token range in the draft. A mention only
+    /// counts while its token is still unchanged at that range, so editing or deleting the text forgets it.
     /// </summary>
-    private readonly List<SessionMention> pickedMentions = [];
+    private readonly List<PickedMention> pickedMentions = [];
     private string lastText = string.Empty;
     private int lastCaret;
     private int selectedSuggestion = -1;
@@ -398,6 +451,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 workspaceGeneration++;
                 skills = null;
                 files = null;
+                fileDirectories = null;
                 filesLoading = null;
                 if (orchestrations is not null)
                 {
@@ -654,6 +708,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         templates = null;
         skills = null;
         files = null;
+        fileDirectories = null;
         filesLoading = null;
         orchestrations = null;
         selectedOrchestration = null;
@@ -730,7 +785,18 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     /// <summary>Re-reads the token under the caret and refills the picker; called on every text or caret change.</summary>
     public void UpdateSuggestions(string? text, int caret)
     {
-        lastText = text ?? string.Empty;
+        var incoming = text ?? string.Empty;
+        if (!string.Equals(lastText, incoming, StringComparison.Ordinal))
+        {
+            var before = pickedMentions.Count;
+            ComposerMentions.Reconcile(pickedMentions, lastText, incoming);
+            if (pickedMentions.Count != before)
+            {
+                NotifyPickedMentionsChanged();
+            }
+        }
+
+        lastText = incoming;
         lastCaret = caret;
         var previous = token;
         token = ComposerSuggestions.FindToken(lastText, caret);
@@ -799,7 +865,8 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                 break;
             case ComposerTokenKind.Mention:
                 // The "sessions" group: what may be addressed at all (forge-core "session messaging" - only a mention picked here
-                // authorizes; typed text does not). A file row below is still the ordinary workspace-file pick.
+                // authorizes; typed text does not). Sessions come first so a session and an agent sharing a name keep the
+                // session row preselected, like the old session-only picker did.
                 foreach (var target in ComposerSuggestions.FilterSessions(sessionMentions, token.Query))
                 {
                     items.Add(new ComposerSuggestionItem(
@@ -809,9 +876,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                         AgentSessionStrings.AgentSessionMentionBadge)
                     {
                         SessionId = target.SessionId,
+                        MentionKind = PickedMentionKind.Session,
                     });
                 }
 
+                var (fileQuery, lineStart, lineEnd) = ComposerMentions.ParseFileQuery(token.Query);
                 if (files is null)
                 {
                     filesLoading ??= LoadFilesAsync();
@@ -820,18 +889,56 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
                         // The list was already at hand and the load has refilled the picker.
                         return;
                     }
-
-                    break;
+                }
+                else
+                {
+                    fileDirectories ??= ComposerSuggestions.DirectoriesOf(files);
+                    foreach (var entry in ComposerSuggestions.FilterMentionPaths(files, fileDirectories, fileQuery))
+                    {
+                        var slash = entry.Path.LastIndexOf('/');
+                        items.Add(new ComposerSuggestionItem(
+                            entry.IsDirectory
+                                ? entry.Path
+                                : ComposerMentions.FormatFileValue(entry.Path, lineStart, lineEnd),
+                            slash < 0 ? entry.Path : entry.Path[(slash + 1)..],
+                            slash < 0 ? string.Empty : entry.Path[..slash],
+                            string.Empty)
+                        {
+                            MentionKind = PickedMentionKind.File,
+                            FilePath = entry.Path,
+                            LineStart = entry.IsDirectory ? 0 : lineStart,
+                            LineEnd = entry.IsDirectory ? 0 : lineEnd,
+                        });
+                    }
                 }
 
-                foreach (var path in ComposerSuggestions.FilterFiles(files, token.Query))
+                skills ??= LoadSkills();
+                foreach (var entry in ComposerSuggestions.FilterSkills(skills, token.Query))
                 {
-                    var slash = path.LastIndexOf('/');
                     items.Add(new ComposerSuggestionItem(
-                        path,
-                        slash < 0 ? path : path[(slash + 1)..],
-                        slash < 0 ? string.Empty : path[..slash],
-                        string.Empty));
+                        entry.Id,
+                        entry.Name,
+                        entry.Description,
+                        SessionStrings.SessionComposerSkill)
+                    {
+                        MentionKind = PickedMentionKind.Skill,
+                        SkillId = entry.Id,
+                        SkillName = entry.Name,
+                        SkillPath = entry.Path,
+                    });
+                }
+
+                foreach (var agent in ComposerSuggestions.FilterAgents(SubagentKinds(), token.Query))
+                {
+                    items.Add(new ComposerSuggestionItem(
+                        agent.Name,
+                        agent.Name,
+                        agent.Description,
+                        SessionStrings.SessionComposerAgent)
+                    {
+                        MentionKind = PickedMentionKind.Agent,
+                        AgentName = agent.Name,
+                    });
                 }
 
                 break;
@@ -897,26 +1004,80 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         (string Text, int Caret) result;
+        var previousText = lastText;
         if (item.IsAgent)
         {
             SwitchAgent(item.AgentName);
-            result = ComposerSuggestions.RemoveToken(lastText, token);
+            result = ComposerSuggestions.RemoveToken(previousText, token);
+            lastText = result.Text;
+            lastCaret = result.Caret;
+            var before = pickedMentions.Count;
+            ComposerMentions.Reconcile(pickedMentions, previousText, result.Text);
+            if (pickedMentions.Count != before)
+            {
+                NotifyPickedMentionsChanged();
+            }
         }
         else
         {
-            result = ComposerSuggestions.Apply(lastText, token, item.Value);
-            if (item.SessionId is { Length: > 0 } sessionId)
+            result = ComposerSuggestions.Apply(previousText, token, item.Value);
+            lastText = result.Text;
+            lastCaret = result.Caret;
+            var before = pickedMentions.Count;
+            ComposerMentions.Reconcile(pickedMentions, previousText, result.Text);
+            if (pickedMentions.Count != before)
             {
-                // Only a row picked here becomes a mention: the token it inserts is plain text, and the record is what the session
-                // tracks as the turn's delivery obligation.
-                pickedMentions.RemoveAll(mention => string.Equals(mention.SessionId, sessionId, StringComparison.Ordinal));
-                pickedMentions.Add(new SessionMention(sessionId, item.Title, "@" + item.Value));
-                OnPropertyChanged(nameof(PickedMentionCount));
+                NotifyPickedMentionsChanged();
+            }
+
+            if (item.MentionKind is { } kind)
+            {
+                // Only a row picked here becomes a structured mention: the token it inserts is plain text in the draft, and
+                // the exact range is what keeps it tied to this pick when the draft is edited.
+                var tokenText = "@" + item.Value;
+                var start = token.Start;
+                var end = start + tokenText.Length;
+                pickedMentions.RemoveAll(mention => mention.Start < end && mention.End > start);
+                pickedMentions.Add(CreatePickedMention(kind, item, start, end, tokenText));
+                pickedMentions.Sort(static (left, right) => left.Start.CompareTo(right.Start));
+                NotifyPickedMentionsChanged();
             }
         }
 
         CloseSuggestions();
         return result;
+    }
+
+    private static PickedMention CreatePickedMention(
+        PickedMentionKind kind,
+        ComposerSuggestionItem item,
+        int start,
+        int end,
+        string tokenText)
+    {
+        switch (kind)
+        {
+            case PickedMentionKind.Session:
+                return new PickedMention(kind, start, end, tokenText, item.SessionId ?? item.Value, item.Title);
+            case PickedMentionKind.File:
+            {
+                var path = item.FilePath ?? item.Value;
+                return new PickedMention(kind, start, end, tokenText, path, path, item.LineStart, item.LineEnd, path);
+            }
+            case PickedMentionKind.Skill:
+                return new PickedMention(
+                    kind,
+                    start,
+                    end,
+                    tokenText,
+                    item.SkillId ?? item.Value,
+                    item.SkillName ?? item.Title,
+                    Path: item.SkillPath);
+            case PickedMentionKind.Agent:
+                return new PickedMention(kind, start, end, tokenText, item.AgentName ?? item.Value, item.AgentName ?? item.Title);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
+        }
     }
 
     /// <summary>
@@ -971,8 +1132,32 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     internal IReadOnlyList<AgentDefinition> AvailableAgents() =>
         AgentCatalogue.Resolve(ResolveTemplates(), agentDefaults);
 
-    /// <summary>How many session mentions the draft carries (the input area hints at them until they are sent).</summary>
+    /// <summary>The sub-agent kinds the <c>@</c> picker offers: every kind except the primary main agent.</summary>
+    private IReadOnlyList<AgentDefinition> SubagentKinds()
+    {
+        var agents = AvailableAgents();
+        List<AgentDefinition>? kinds = null;
+        foreach (var agent in agents)
+        {
+            if (string.Equals(agent.Name, AgentIds.Main, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            (kinds ??= []).Add(agent);
+        }
+
+        return kinds ?? [];
+    }
+
+    /// <summary>How many picked <c>@</c> mentions the draft carries (the input area hints at them until they are sent).</summary>
     public int PickedMentionCount => pickedMentions.Count;
+
+    public bool HasPickedMentions => pickedMentions.Count > 0;
+
+    /// <summary>The hint under the input naming how many structured <c>@</c> mentions the draft carries.</summary>
+    public string PickedMentionHint =>
+        pickedMentions.Count == 0 ? string.Empty : SessionStrings.ComposerPickedMentions(pickedMentions.Count);
 
     /// <summary>
     /// Replaces the sessions the <c>@</c> picker offers; the popup refills at once when it is open on a mention token, so a
@@ -988,29 +1173,30 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>
-    /// The session mentions the outgoing message still carries: a mention whose token the user deleted (or edited away) is
-    /// dropped, and every mention is taken out of the pending set because this message is what carries it. Called once per
-    /// send, queue, interjection or redirect - the same moment the draft leaves the composer.
+    /// The session mentions the outgoing message still carries: the picked state is reconciled against <paramref name="text"/>
+    /// using exact ranges (a token the user deleted or edited away is dropped), the session mentions are returned for the
+    /// delivery obligation, and the pending picks are cleared because this message is what carries them.
     /// </summary>
     public IReadOnlyList<SessionMention> TakeMentions(string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
+        ReconcileMentions(text);
         if (pickedMentions.Count == 0)
         {
             return [];
         }
 
-        var source = text ?? string.Empty;
         List<SessionMention> taken = [];
         foreach (var mention in pickedMentions)
         {
-            if (source.Contains(mention.Token, StringComparison.Ordinal))
+            if (mention.Kind == PickedMentionKind.Session)
             {
-                taken.Add(mention);
+                taken.Add(new SessionMention(mention.Id, mention.Name, mention.Token));
             }
         }
 
         pickedMentions.Clear();
-        OnPropertyChanged(nameof(PickedMentionCount));
+        NotifyPickedMentionsChanged();
         return taken;
     }
 
@@ -1240,6 +1426,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         files = loaded;
+        fileDirectories = ComposerSuggestions.DirectoriesOf(loaded);
         filesLoading = null;
         if (token.Kind == ComposerTokenKind.Mention)
         {

@@ -234,7 +234,10 @@ public static class MessageJson
     {
         ArgumentNullException.ThrowIfNull(message);
         var builder = new StringBuilder(256);
-        foreach (var block in message.Content)
+        // The full view is what the model reads, so mention blocks contribute their expanded projection; the visible view
+        // ignores them (the transcript shows the typed text and mention chips instead).
+        var content = includeThinking ? PromptMentions.ExpandForModel(message.Content) : message.Content;
+        foreach (var block in content)
         {
             switch (block)
             {
@@ -377,6 +380,50 @@ public static class MessageJson
                 }
 
                 break;
+            case FileMentionBlock fileMention:
+                writer.WriteString(TypeKey, "file_mention");
+                writer.WriteString("name", fileMention.Name);
+                writer.WriteString("mime", fileMention.Mime);
+                writer.WriteString("data", fileMention.DataBase64);
+                if (fileMention.SourcePath is not null)
+                {
+                    writer.WriteString("source_path", fileMention.SourcePath);
+                }
+
+                if (fileMention.Description is not null)
+                {
+                    writer.WriteString("description", fileMention.Description);
+                }
+
+                WriteMention(writer, fileMention.Mention);
+                break;
+            case AgentMentionBlock agentMention:
+                writer.WriteString(TypeKey, "agent_mention");
+                writer.WriteString("name", agentMention.Name);
+                WriteMention(writer, agentMention.Mention);
+                break;
+            case SkillMentionBlock skillMention:
+                writer.WriteString(TypeKey, "skill_mention");
+                writer.WriteString("id", skillMention.Id);
+                writer.WriteString("name", skillMention.Name);
+                writer.WriteString("text", skillMention.Text);
+                WriteMention(writer, skillMention.Mention);
+                break;
+            case SessionMentionBlock sessionMention:
+                writer.WriteString(TypeKey, "session_mention");
+                writer.WriteStartArray("mentions");
+                foreach (var mention in sessionMention.Mentions)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("session_id", mention.SessionId);
+                    writer.WriteString("name", mention.Name);
+                    writer.WriteString("token", mention.Token);
+                    WriteMention(writer, mention.Mention);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+                break;
             case NativeCompactionBlock:
                 throw new JsonException("A native compaction window is history state and is not persisted as a message block.");
             default:
@@ -433,8 +480,84 @@ public static class MessageJson
                 RequiredString(block, "media_type"u8),
                 RequiredString(block, "data"u8),
                 OptionalString(block, "name"u8));
+        if (type.ValueEquals("file_mention"u8))
+            return new FileMentionBlock(
+                RequiredString(block, "name"u8),
+                RequiredString(block, "mime"u8),
+                RequiredString(block, "data"u8),
+                OptionalString(block, "source_path"u8))
+            {
+                Description = OptionalString(block, "description"u8),
+                Mention = ReadMention(block),
+            };
+        if (type.ValueEquals("agent_mention"u8))
+            return new AgentMentionBlock(RequiredString(block, "name"u8))
+            {
+                Mention = ReadMention(block),
+            };
+        if (type.ValueEquals("skill_mention"u8))
+            return new SkillMentionBlock(
+                RequiredString(block, "id"u8),
+                RequiredString(block, "name"u8),
+                RequiredString(block, "text"u8))
+            {
+                Mention = ReadMention(block),
+            };
+        if (type.ValueEquals("session_mention"u8))
+            return ReadSessionMention(block);
 
         throw new JsonException($"Unknown content block type '{type.GetString()}'.");
+    }
+
+    private static SessionMentionBlock ReadSessionMention(JsonElement block)
+    {
+        if (!block.TryGetProperty("mentions"u8, out var mentions) || mentions.ValueKind != JsonValueKind.Array)
+            throw new JsonException("Property 'mentions' is missing or not an array.");
+
+        var refs = new List<SessionMentionRef>(mentions.GetArrayLength());
+        foreach (var item in mentions.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                throw new JsonException("A session mention must be a JSON object.");
+
+            refs.Add(new SessionMentionRef(
+                RequiredString(item, "session_id"u8),
+                RequiredString(item, "name"u8),
+                RequiredString(item, "token"u8),
+                ReadMention(item)));
+        }
+
+        return new SessionMentionBlock(refs);
+    }
+
+    private static void WriteMention(Utf8JsonWriter writer, PromptMention? mention)
+    {
+        if (mention is null)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("mention");
+        writer.WriteNumber("start", mention.Start);
+        writer.WriteNumber("end", mention.End);
+        writer.WriteString("text", mention.Text);
+        writer.WriteEndObject();
+    }
+
+    private static PromptMention? ReadMention(JsonElement element)
+    {
+        if (!element.TryGetProperty("mention"u8, out var mention))
+        {
+            return null;
+        }
+
+        if (mention.ValueKind != JsonValueKind.Object)
+            throw new JsonException("Property 'mention' is not an object.");
+
+        return new PromptMention(
+            RequiredInt(mention, "start"u8),
+            RequiredInt(mention, "end"u8),
+            RequiredString(mention, "text"u8));
     }
 
     private static ToolResultBlock ReadToolResult(JsonElement block)
@@ -495,4 +618,12 @@ public static class MessageJson
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
             ? number
             : 0;
+
+    private static int RequiredInt(JsonElement element, ReadOnlySpan<byte> name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
+            throw new JsonException($"Property '{Encoding.UTF8.GetString(name)}' is missing or not a number.");
+
+        return number;
+    }
 }

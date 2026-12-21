@@ -45,7 +45,7 @@ public sealed class Interjection
             Description = Description,
         };
 
-    /// <summary>The blocks of the message: <see cref="TextBlock"/>, <see cref="ImageBlock"/> and <see cref="FileBlock"/> only.</summary>
+    /// <summary>The blocks of the message: text, images, files and the four mention block kinds.</summary>
     public IReadOnlyList<ContentBlock> Content { get; }
 
     /// <summary>
@@ -110,12 +110,15 @@ public sealed class Interjection
                 case TextBlock text:
                     meaningful |= !string.IsNullOrWhiteSpace(text.Text);
                     break;
-                case ImageBlock or FileBlock:
+                case ImageBlock or FileBlock or FileMentionBlock or SkillMentionBlock or SessionMentionBlock:
                     meaningful = true;
+                    break;
+                case AgentMentionBlock:
+                    // The @name itself lives in the typed text; an agent block alone has nothing the model would read.
                     break;
                 default:
                     throw new ArgumentException(
-                        $"An interjection carries text, images and files only, not {block?.GetType().Name ?? "null"}.",
+                        $"An interjection carries text, images, files and mentions only, not {block?.GetType().Name ?? "null"}.",
                         nameof(content));
             }
 
@@ -168,35 +171,39 @@ public sealed class Interjection
 
     private static ChatMessage MergeStandard(IReadOnlyList<Interjection> taken, int start, int end)
     {
-        var content = new List<ContentBlock>();
         var text = new StringBuilder();
+        List<ContentBlock>? mentions = null;
+        List<ContentBlock>? attachments = null;
         for (var index = start; index < end; index++)
         {
             var interjection = taken[index];
-            if (interjection.Text.Length == 0)
+            if (interjection.Text.Length > 0)
             {
-                continue;
+                if (text.Length > 0)
+                {
+                    text.Append("\n\n");
+                }
+
+                text.Append(interjection.Text);
             }
 
-            if (text.Length > 0)
+            foreach (var block in interjection.Content)
             {
-                text.Append("\n\n");
+                if (block is SkillMentionBlock or SessionMentionBlock or FileMentionBlock or AgentMentionBlock)
+                {
+                    (mentions ??= []).Add(block);
+                }
             }
 
-            text.Append(interjection.Text);
+            if (interjection.Attachments.Count > 0)
+            {
+                (attachments ??= []).AddRange(interjection.Attachments);
+            }
         }
 
-        if (text.Length > 0)
-        {
-            content.Add(new TextBlock(text.ToString()));
-        }
-
-        for (var index = start; index < end; index++)
-        {
-            content.AddRange(taken[index].Attachments);
-        }
-
-        return new ChatMessage(MessageRole.User, content);
+        return new ChatMessage(
+            MessageRole.User,
+            PromptMentions.BuildUserContent(text.ToString(), attachments ?? [], mentions ?? []));
     }
 
     private static bool IsAttachment(ContentBlock block) =>

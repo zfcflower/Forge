@@ -649,6 +649,7 @@ internal static class TranscriptReplay
                         : SessionStrings.SessionSkillActivated(message.SkillName ?? string.Empty)
                     : OrchestrationDirective.Strip(TextOf(message, skipAttachments: true));
                 var attachments = AttachmentsOf(message);
+                var mentions = ComposerMentions.ExtractBlocks(message.Content);
                 if (text.Length == 0 && attachments.Count == 0)
                 {
                     return ReplayMessage.None;
@@ -668,7 +669,7 @@ internal static class TranscriptReplay
                     spanOpened = true;
                 }
 
-                transcript.AddUserMessage(text, at, attachments, stored.Seq);
+                transcript.AddUserMessage(text, at, attachments, stored.Seq, mentions);
                 transcript.BeginTurn(at, closePrevious: true);
                 return ReplayMessage.Opened;
             case MessageRole.Assistant:

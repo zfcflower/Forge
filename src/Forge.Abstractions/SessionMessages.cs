@@ -28,12 +28,12 @@ public static class SessionReplies
     public const string ToolName = "message_session";
 
     /// <summary>
-    /// The tool's parameter schema, kept here so Core (the tool) and App (the `@` picker and the receipt card) cannot drift:
-    /// <c>target</c> is another active main session's name in the same workspace (or its session id), and <c>message</c> is
+    /// The tool's parameter schema, kept here so Core (the tool) and App (the receipt card) cannot drift:
+    /// <c>target</c> is another active main session's name or session id in the same workspace, and <c>message</c> is
     /// what the target reads as its next user message.
     /// </summary>
     public const string InputSchemaJson =
-        """{"type":"object","properties":{"target":{"type":"string","description":"Target session name from the tree or `@` picker (or its session id); must be unique among active main sessions in this workspace."},"message":{"type":"string","description":"Next user message for the target session."}},"required":["target","message"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"target":{"type":"string","description":"Target session name or session id; must be unique among active main sessions in this workspace."},"message":{"type":"string","description":"Next user message for the target session."}},"required":["target","message"],"additionalProperties":false}""";
 
     /// <summary>The report is cut at this many characters, or <see cref="ReportLineLimit"/> lines, whichever comes first.</summary>
     public const int ReportCharLimit = 4000;

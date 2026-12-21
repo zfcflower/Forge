@@ -1,0 +1,168 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wc="using:Forge.App.Workbench.Controls"
+        x:Class="Forge.App.Settings.AcpCatalogWindow"
+        Width="780"
+        Height="680"
+        MinWidth="600"
+        MinHeight="480"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="-1">
+  <Window.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+
+    <Style Selector="Border.acp-icon-box">
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="{DynamicResource BgElevatedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
+
+    <Style Selector="TextBlock.acp-monogram">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="Border.acp-empty-state">
+      <Setter Property="Padding" Value="16,14" />
+    </Style>
+
+    <Style Selector="Border.acp-auth-panel">
+      <Setter Property="Background" Value="{DynamicResource BgElevatedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="Margin" Value="0,8,0,0" />
+    </Style>
+
+    <Style Selector="Expander.acp-expander">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+      <Setter Property="Padding" Value="14,10" />
+    </Style>
+  </Window.Styles>
+
+  <wc:WindowShell x:Name="Shell" HeaderTitle="{Binding $parent[Window].Title}" BodyScrolls="True">
+    <wc:WindowShell.HeaderActions>
+      <Button x:Name="RefreshButton"
+              Classes="icon title-box"
+              VerticalAlignment="Center">
+        <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="15" Height="15" />
+      </Button>
+    </wc:WindowShell.HeaderActions>
+
+    <wc:WindowShell.Body>
+      <StackPanel Spacing="18">
+        <TextBlock x:Name="IntroText"
+                   Classes="caption"
+                   TextWrapping="Wrap" />
+
+        <!-- Popular / Registry Agents -->
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="RegistrySectionTitle"
+                       Classes="group-title"
+                       Margin="0"
+                       VerticalAlignment="Center" />
+            <Border x:Name="RegistryCountBadge"
+                    Grid.Column="1"
+                    Classes="group-badge"
+                    IsVisible="False"
+                    VerticalAlignment="Center">
+              <TextBlock x:Name="RegistryCountText" Classes="group-badge-text" />
+            </Border>
+          </Grid>
+
+          <TextBox x:Name="SearchBox" />
+
+          <Border Classes="group-card">
+            <StackPanel x:Name="RegistryRows" />
+          </Border>
+        </StackPanel>
+
+        <!-- Connected ACP Providers -->
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="ConnectedSectionTitle"
+                       Classes="group-title"
+                       Margin="0"
+                       VerticalAlignment="Center" />
+            <Button x:Name="UpdateAllButton"
+                    Grid.Column="1"
+                    Classes="outline"
+                    Padding="10,4"
+                    IsVisible="False" />
+          </Grid>
+
+          <Border Classes="group-card">
+            <StackPanel x:Name="ProviderRows" />
+          </Border>
+        </StackPanel>
+
+        <!-- Manual Custom Command -->
+        <Expander x:Name="ManualExpander"
+                  Classes="acp-expander"
+                  IsExpanded="False">
+          <StackPanel Spacing="10" Margin="0,8,0,2">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+              <TextBox x:Name="NameBox" Grid.Column="0" />
+              <TextBox x:Name="CommandBox" Grid.Column="1" />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+              <TextBox x:Name="ArgumentsBox" Grid.Column="0" />
+              <TextBox x:Name="DataDirectoryBox" Grid.Column="1" />
+            </Grid>
+            <TextBox x:Name="EnvironmentBox"
+                     AcceptsReturn="True"
+                     Height="64" />
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Spacing="8">
+              <Button x:Name="AddManualButton" Classes="primary" />
+            </StackPanel>
+          </StackPanel>
+        </Expander>
+      </StackPanel>
+    </wc:WindowShell.Body>
+
+    <wc:WindowShell.Footer>
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+        <StackPanel Spacing="4" VerticalAlignment="Center">
+          <TextBlock x:Name="StatusText"
+                     Classes="caption"
+                     TextWrapping="Wrap" />
+          <TextBlock x:Name="ProgressStageText"
+                     Classes="caption"
+                     IsVisible="False" />
+          <ProgressBar x:Name="ProgressBarControl"
+                       Minimum="0"
+                       Maximum="100"
+                       Height="4"
+                       IsVisible="False" />
+        </StackPanel>
+        <StackPanel Grid.Column="1"
+                    Classes="footer-actions"
+                    VerticalAlignment="Center">
+          <Button x:Name="CloseButton" Classes="outline" />
+        </StackPanel>
+      </Grid>
+    </wc:WindowShell.Footer>
+  </wc:WindowShell>
+</Window>

@@ -32,6 +32,10 @@ internal static partial class SessionStrings
     public static string ComposerModelsFetched(int count) =>
         SessionComposerModelsFetched(TextFormat.Number(count));
 
+    /// <summary>How many picked <c>@</c> mentions the composer draft carries.</summary>
+    public static string ComposerPickedMentions(int count) =>
+        SessionComposerPickedMentions(TextFormat.Number(count));
+
     public static string ComposerEffortName(ThinkingEffort effort) => Loc.Instance[effort switch
     {
         ThinkingEffort.Minimal => Keys.SessionComposerEffortMinimal,

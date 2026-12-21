@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Acp.Registry;
 using Forge.App.Localization;
@@ -16,32 +17,25 @@ using ZLogger;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The ACP catalog dialog: the registry's agents with install/update and progress, a
+/// The ACP catalog dialog: popular registry agents with install/update and progress, a
 /// hand-filled command form, and 「测试/刷新模型」 for every ACP provider already connected. It owns its controls directly -
 /// the catalog is a list of actions, not a bound form - and every action goes through <see cref="ProviderServices"/> so
 /// the same installer, probe and save path the settings page uses runs here.
 /// </summary>
-internal sealed class AcpCatalogWindow : Window, IDisposable
+internal sealed partial class AcpCatalogWindow : Window, IDisposable
 {
     private readonly ProvidersSettingsViewModel page;
-    private readonly StackPanel registryRows = new() { Spacing = 6 };
-    private readonly StackPanel providerRows = new() { Spacing = 6 };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly ProgressBar progress = new() { Minimum = 0, Maximum = 100, Height = 6, IsVisible = false };
-    private readonly TextBlock progressStage = new() { Classes = { "caption" }, IsVisible = false };
-    private readonly TextBox search = new() { PlaceholderText = ProviderStrings.ProvidersAcpSearchPlaceholder };
-    private readonly TextBox name = new() { PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderName };
-    private readonly TextBox command = new() { PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderCommand };
-    private readonly TextBox arguments = new() { PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderArguments };
-    private readonly TextBox environment = new() { PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderEnvironment, AcceptsReturn = true, Height = 60 };
-    private readonly TextBox dataDirectory = new() { PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderDataDir };
-    private readonly Button updateAll = new() { Content = ProviderStrings.ProvidersAcpUpdateAll, IsVisible = false };
     private readonly CancellationTokenSource closed = new();
     private readonly Dictionary<string, AcpProbeResult> signInStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AcpLocalCommand?> localCommands = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> runnerAvailability = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<ConnectedProvider>> providersByAgentId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpInstalledAgent> installedByAgentId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Bitmap> iconCache = new(StringComparer.Ordinal);
+    private readonly HashSet<string> inFlightIcons = new(StringComparer.Ordinal);
+    private readonly HashSet<string> failedIcons = new(StringComparer.Ordinal);
     private readonly HashSet<string> confirmingUnverified = new(StringComparer.Ordinal);
     private IReadOnlyList<AcpRegistryEntry> entries = [];
-    private IReadOnlyList<AcpInstalledAgent> installedAgents = [];
     private bool actionBusy;
     private bool disposed;
 
@@ -49,58 +43,32 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
     {
         ArgumentNullException.ThrowIfNull(page);
         this.page = page;
+
+        InitializeComponent();
+
         Title = ProviderStrings.ProvidersAcpTitle;
-        Width = 720;
-        Height = 640;
-        CanResize = true;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        IntroText.Text = ProviderStrings.ProvidersAcpIntro;
+        RegistrySectionTitle.Text = ProviderStrings.ProvidersAcpTitle;
+        ConnectedSectionTitle.Text = ProviderStrings.ProvidersAcpConnected;
+        ToolTip.SetTip(RefreshButton, ProviderStrings.ProvidersSectionRefresh);
+        Avalonia.Automation.AutomationProperties.SetName(RefreshButton, ProviderStrings.ProvidersSectionRefresh);
+        SearchBox.PlaceholderText = ProviderStrings.ProvidersAcpSearchPlaceholder;
+        Avalonia.Automation.AutomationProperties.SetName(SearchBox, ProviderStrings.ProvidersAcpSearchPlaceholder);
+        ManualExpander.Header = ProviderStrings.ProvidersAcpAddByCommand;
+        NameBox.PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderName;
+        CommandBox.PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderCommand;
+        ArgumentsBox.PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderArguments;
+        EnvironmentBox.PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderEnvironment;
+        DataDirectoryBox.PlaceholderText = ProviderStrings.ProvidersAcpPlaceholderDataDir;
+        AddManualButton.Content = ProviderStrings.ProvidersAcpAddProvider;
+        UpdateAllButton.Content = ProviderStrings.ProvidersAcpUpdateAll;
+        CloseButton.Content = ProviderStrings.ProvidersAcpClose;
 
-        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(16) };
-        stack.Children.Add(Header(ProviderStrings.ProvidersAcpTitle));
-        stack.Children.Add(new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap,
-            Text = ProviderStrings.ProvidersAcpIntro,
-            Classes = { "caption" },
-        });
-        stack.Children.Add(search);
-        search.TextChanged += (_, _) => RenderRegistryRows();
-        stack.Children.Add(registryRows);
-
-        var manual = new Expander
-        {
-            Header = ProviderStrings.ProvidersAcpAddByCommand,
-            IsExpanded = false,
-        };
-        var manualStack = new StackPanel { Spacing = 8 };
-        manualStack.Children.Add(name);
-        manualStack.Children.Add(command);
-        manualStack.Children.Add(arguments);
-        manualStack.Children.Add(environment);
-        manualStack.Children.Add(dataDirectory);
-        var manualButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        manualButtons.Children.Add(ActionButton(ProviderStrings.ProvidersAcpAddProvider, AddManualAsync, primary: true));
-        manualStack.Children.Add(manualButtons);
-        manual.Content = manualStack;
-        stack.Children.Add(manual);
-
-        var connectedHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        connectedHeader.Children.Add(Header(ProviderStrings.ProvidersAcpConnected));
-        updateAll.Click += async (_, _) => await UpdateAllAsync();
-        Grid.SetColumn(updateAll, 1);
-        connectedHeader.Children.Add(updateAll);
-        stack.Children.Add(connectedHeader);
-        stack.Children.Add(providerRows);
-        stack.Children.Add(progress);
-        stack.Children.Add(progressStage);
-        stack.Children.Add(status);
-        var close = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var closeButton = new Button { Content = ProviderStrings.ProvidersAcpClose };
-        closeButton.Click += (_, _) => Close();
-        close.Children.Add(closeButton);
-        stack.Children.Add(close);
-
-        Content = new ScrollViewer { Content = stack };
+        SearchBox.TextChanged += (_, _) => RenderRegistryRows();
+        RefreshButton.Click += async (_, _) => await ForceRefreshAsync();
+        AddManualButton.Click += async (_, _) => await AddManualAsync();
+        UpdateAllButton.Click += async (_, _) => await UpdateAllAsync();
+        CloseButton.Click += (_, _) => Close();
         Opened += async (_, _) => await RefreshAsync();
     }
 
@@ -110,7 +78,7 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
         base.OnClosed(e);
     }
 
-    /// <summary>Cancels whatever the dialog started (registry read, install, probe, icon fetch): nothing outlives the window.</summary>
+    /// <summary>Cancels whatever the dialog started (registry read, install, probe, icon fetch) and releases cached icons.</summary>
     public void Dispose()
     {
         if (disposed)
@@ -122,21 +90,63 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
         // The token source stays undisposed: an in-flight install, probe or icon read may still hold its token after
         // the window closes, and disposing it here would turn that cancellation into ObjectDisposedException.
         closed.Cancel();
+        foreach (var bitmap in iconCache.Values)
+        {
+            bitmap.Dispose();
+        }
+
+        iconCache.Clear();
         GC.SuppressFinalize(this);
     }
 
-    private static TextBlock Header(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold };
-
-    private static Button ActionButton(string text, Func<Task> action, bool primary = false)
+    private static Button ActionButton(string text, Func<Task> action, string? styleClass = null, bool danger = false)
     {
         var button = new Button { Content = text };
-        if (primary)
+        if (styleClass is not null)
         {
-            button.Classes.Add("primary");
+            button.Classes.Add(styleClass);
+        }
+
+        if (danger)
+        {
+            button.Bind(ForegroundProperty, button.GetResourceObservable("StatusErrorBrush"));
         }
 
         button.Click += async (_, _) => await action();
         return button;
+    }
+
+    private static Border MakeDivider() => new() { Classes = { "group-divider" } };
+
+    private static Border MakeBadge(string text, string? toneClass = null)
+    {
+        var badge = new Border { Classes = { "group-badge" }, VerticalAlignment = VerticalAlignment.Center };
+        if (toneClass is not null)
+        {
+            badge.Classes.Add(toneClass);
+        }
+
+        badge.Child = new TextBlock { Text = text, Classes = { "group-badge-text" } };
+        return badge;
+    }
+
+    private static Border MakeEmptyState(string text) => new()
+    {
+        Classes = { "acp-empty-state" },
+        Child = new TextBlock { Text = text, Classes = { "caption" }, TextWrapping = TextWrapping.Wrap },
+    };
+
+    private static string MonogramOf(string name)
+    {
+        foreach (var ch in name)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                return char.ToUpperInvariant(ch).ToString();
+            }
+        }
+
+        return "A";
     }
 
     private bool TryBeginAction()
@@ -152,22 +162,54 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
 
     private void EndAction() => actionBusy = false;
 
-    private void Show(string message) => Dispatcher.UIThread.Post(() => status.Text = message);
+    private void Show(string message) => Dispatcher.UIThread.Post(() =>
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        StatusText.Text = message;
+    });
 
     /// <summary>Shows or hides the install progress: a stage sentence and, while the total is known, a percentage bar.</summary>
     private void ShowProgress(string? stage, double? percent) => Dispatcher.UIThread.Post(() =>
     {
-        progress.IsVisible = stage is not null;
-        progressStage.IsVisible = stage is not null;
-        progressStage.Text = stage ?? string.Empty;
-        progress.IsIndeterminate = percent is null;
+        if (disposed)
+        {
+            return;
+        }
+
+        ProgressBarControl.IsVisible = stage is not null;
+        ProgressStageText.IsVisible = stage is not null;
+        ProgressStageText.Text = stage ?? string.Empty;
+        ProgressBarControl.IsIndeterminate = percent is null;
         if (percent is { } value)
         {
-            progress.Value = Math.Clamp(value, 0, 100);
+            ProgressBarControl.Value = Math.Clamp(value, 0, 100);
         }
     });
 
-    private async Task RefreshAsync()
+    private async Task ForceRefreshAsync()
+    {
+        if (!TryBeginAction())
+        {
+            return;
+        }
+
+        try
+        {
+            AcpExecutable.ClearCache();
+            failedIcons.Clear();
+            await RefreshAsync(forceRefresh: true);
+        }
+        finally
+        {
+            EndAction();
+        }
+    }
+
+    private async Task RefreshAsync(bool forceRefresh = false)
     {
         if (disposed)
         {
@@ -176,15 +218,13 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
 
         confirmingUnverified.Clear();
         var ct = closed.Token;
+        IReadOnlyList<AcpRegistryEntry> rawEntries;
+        AcpRegistryIndex? loadedIndex = null;
+        string? loadFailure = null;
         try
         {
-            var index = await page.Services.LoadAcpRegistryAsync(null, ct);
-            entries = index.Entries;
-            Show(index.Stale
-                ? ProviderStrings.ProvidersAcpRegistryStale(index.ReadAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture))
-                : ProviderStrings.ProvidersAcpRegistry(
-                    TextFormat.Number(entries.Count),
-                    index.ReadAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture)));
+            loadedIndex = await page.Services.LoadAcpRegistryAsync(null, forceRefresh, ct);
+            rawEntries = loadedIndex.Entries;
         }
         catch (OperationCanceledException)
         {
@@ -192,8 +232,8 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            entries = [];
-            Show(ProviderStrings.ProvidersAcpRegistryFailed(exception.Message));
+            rawEntries = [];
+            loadFailure = exception.Message;
         }
 
         if (disposed)
@@ -201,17 +241,123 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             return;
         }
 
-        installedAgents = page.Services.AcpInstaller.Installed();
-        localCommands.Clear();
-        foreach (var entry in entries)
+        var connected = page.Services.Catalog.Providers
+            .Where(static provider => provider.Protocol == ProviderProtocol.Acp)
+            .ToList();
+
+        // Precompute installed markers, local binaries, and runner PATH availability once per refresh so search filtering stays O(1).
+        var snapshot = BuildDiscoverySnapshot(rawEntries, connected);
+
+        entries = snapshot.CuratedEntries;
+        providersByAgentId.Clear();
+        foreach (var pair in snapshot.ProvidersByAgentId)
         {
-            localCommands[entry.Id] = AcpLocalCommands.Detect(entry);
+            providersByAgentId[pair.Key] = pair.Value;
         }
 
-        RenderRegistryRows();
+        installedByAgentId.Clear();
+        foreach (var pair in snapshot.InstalledByAgentId)
+        {
+            installedByAgentId[pair.Key] = pair.Value;
+        }
 
-        providerRows.Children.Clear();
-        var connected = page.Services.Catalog.Providers.Where(static provider => provider.Protocol == ProviderProtocol.Acp).ToList();
+        localCommands.Clear();
+        foreach (var pair in snapshot.LocalCommands)
+        {
+            localCommands[pair.Key] = pair.Value;
+        }
+
+        runnerAvailability.Clear();
+        foreach (var pair in snapshot.RunnerAvailability)
+        {
+            runnerAvailability[pair.Key] = pair.Value;
+        }
+
+        if (loadedIndex is not null)
+        {
+            Show(loadedIndex.Stale
+                ? ProviderStrings.ProvidersAcpRegistryStale(loadedIndex.ReadAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture))
+                : ProviderStrings.ProvidersAcpRegistry(
+                    TextFormat.Number(entries.Count),
+                    loadedIndex.ReadAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        else if (loadFailure is not null)
+        {
+            Show(ProviderStrings.ProvidersAcpRegistryFailed(loadFailure));
+        }
+
+        RegistryCountBadge.IsVisible = entries.Count > 0;
+        RegistryCountText.Text = TextFormat.Number(entries.Count);
+
+        RenderRegistryRows();
+        RenderConnectedProviders(connected);
+        UpdateAllButton.IsVisible = HasOutdatedProviders();
+    }
+
+    private DiscoverySnapshot BuildDiscoverySnapshot(
+        IReadOnlyList<AcpRegistryEntry> rawEntries,
+        IReadOnlyList<ConnectedProvider> connected)
+    {
+        var installed = page.Services.AcpInstaller.Installed();
+        var platform = AcpRegistryDocument.PlatformOf();
+
+        var installedMap = new Dictionary<string, AcpInstalledAgent>(StringComparer.Ordinal);
+        foreach (var agent in installed)
+        {
+            if (!string.Equals(agent.Platform, platform, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!installedMap.TryGetValue(agent.Id, out var current)
+                || agent.Marker.InstalledAt > current.Marker.InstalledAt)
+            {
+                installedMap[agent.Id] = agent;
+            }
+        }
+
+        var providerMap = new Dictionary<string, List<ConnectedProvider>>(StringComparer.Ordinal);
+        var alwaysInclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in connected)
+        {
+            if (provider.Definition.Acp?.AgentId is { Length: > 0 } agentId)
+            {
+                alwaysInclude.Add(agentId);
+                if (!providerMap.TryGetValue(agentId, out var list))
+                {
+                    list = [];
+                    providerMap[agentId] = list;
+                }
+
+                list.Add(provider);
+            }
+        }
+
+        foreach (var installedId in installedMap.Keys)
+        {
+            alwaysInclude.Add(installedId);
+        }
+
+        var curated = AcpPopularAgents.Curate(rawEntries, alwaysInclude);
+
+        var locals = new Dictionary<string, AcpLocalCommand?>(curated.Count, StringComparer.Ordinal);
+        var runners = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var entry in curated)
+        {
+            locals[entry.Id] = AcpLocalCommands.Detect(entry);
+            if (entry.Distribution.Runner is { Command.Length: > 0 } runner
+                && !runners.ContainsKey(runner.Command))
+            {
+                runners[runner.Command] = AcpInstaller.LocateOnPath(runner.Command) is not null;
+            }
+        }
+
+        return new DiscoverySnapshot(curated, providerMap, installedMap, locals, runners);
+    }
+
+    private void RenderConnectedProviders(IReadOnlyList<ConnectedProvider> connected)
+    {
+        ProviderRows.Children.Clear();
         var connectedIds = connected.Select(static provider => provider.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var stale in signInStates.Keys.Where(id => !connectedIds.Contains(id)).ToList())
         {
@@ -220,66 +366,97 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
 
         if (connected.Count == 0)
         {
-            providerRows.Children.Add(new TextBlock { Text = ProviderStrings.ProvidersAcpConnectedEmpty, Classes = { "caption" } });
+            ProviderRows.Children.Add(MakeEmptyState(ProviderStrings.ProvidersAcpConnectedEmpty));
+            return;
         }
 
-        foreach (var provider in connected)
+        for (var i = 0; i < connected.Count; i++)
         {
-            var providerBlock = new StackPanel { Spacing = 4 };
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
-            var models = provider.Models.Count == 0
-                ? ProviderStrings.ProvidersAcpUnprobed
-                : ProviderStrings.ProvidersAcpModels(TextFormat.Number(provider.Models.Count));
-            row.Children.Add(new TextBlock
+            if (i > 0)
             {
-                Text = ProviderStrings.ProvidersAcpProviderLine(provider.DisplayName, provider.Id, models, provider.Status.Detail.Resolve()),
-                TextWrapping = TextWrapping.Wrap,
-            });
-            var test = ActionButton(ProviderStrings.ProvidersAcpTestRefresh, () => ProbeAsync(provider));
-            Grid.SetColumn(test, 1);
-            row.Children.Add(test);
-            var remove = ActionButton(ProviderStrings.ProvidersAcpRemove, () => RemoveAsync(provider));
-            Grid.SetColumn(remove, 2);
-            row.Children.Add(remove);
-            providerBlock.Children.Add(row);
-            if (signInStates.TryGetValue(provider.Id, out var probe) && probe.LoginRequired && probe.AuthMethods.Count > 0)
-            {
-                var methods = new StackPanel { Spacing = 6, Margin = new Thickness(16, 0, 0, 0) };
-                foreach (var method in probe.AuthMethods)
-                {
-                    methods.Children.Add(AuthMethodView(provider, method));
-                }
-
-                providerBlock.Children.Add(methods);
+                ProviderRows.Children.Add(MakeDivider());
             }
 
-            providerRows.Children.Add(providerBlock);
+            ProviderRows.Children.Add(BuildConnectedProviderRow(connected[i]));
+        }
+    }
+
+    private Control BuildConnectedProviderRow(ConnectedProvider provider)
+    {
+        var providerBlock = new StackPanel { Spacing = 4 };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+        var models = provider.Models.Count == 0
+            ? ProviderStrings.ProvidersAcpUnprobed
+            : ProviderStrings.ProvidersAcpModels(TextFormat.Number(provider.Models.Count));
+        var detail = provider.Status.Detail.Resolve();
+        var line = string.Equals(models, detail, StringComparison.Ordinal)
+            || detail.Contains(models, StringComparison.Ordinal)
+            ? $"{provider.DisplayName}（{provider.Id}）· {detail}"
+            : ProviderStrings.ProvidersAcpProviderLine(provider.DisplayName, provider.Id, models, detail);
+        row.Children.Add(new TextBlock
+        {
+            Text = line,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var test = ActionButton(ProviderStrings.ProvidersAcpTestRefresh, () => ProbeAsync(provider), styleClass: "outline");
+        Grid.SetColumn(test, 1);
+        row.Children.Add(test);
+
+        var remove = ActionButton(ProviderStrings.ProvidersAcpRemove, () => RemoveAsync(provider), styleClass: "flat", danger: true);
+        Grid.SetColumn(remove, 2);
+        row.Children.Add(remove);
+        providerBlock.Children.Add(row);
+
+        if (signInStates.TryGetValue(provider.Id, out var probe) && probe.LoginRequired && probe.AuthMethods.Count > 0)
+        {
+            var methods = new StackPanel { Spacing = 8 };
+            foreach (var method in probe.AuthMethods)
+            {
+                methods.Children.Add(AuthMethodView(provider, method));
+            }
+
+            providerBlock.Children.Add(new Border
+            {
+                Classes = { "acp-auth-panel" },
+                Child = methods,
+            });
         }
 
-        updateAll.IsVisible = HasOutdatedProviders();
+        return new Border
+        {
+            Classes = { "group-row" },
+            Child = providerBlock,
+        };
     }
 
     private void RenderRegistryRows()
     {
         confirmingUnverified.Clear();
-        registryRows.Children.Clear();
+        RegistryRows.Children.Clear();
         if (entries.Count == 0)
         {
-            registryRows.Children.Add(new TextBlock { Text = ProviderStrings.ProvidersAcpEmpty, Classes = { "caption" } });
+            RegistryRows.Children.Add(MakeEmptyState(ProviderStrings.ProvidersAcpEmpty));
             return;
         }
 
-        var query = (search.Text ?? string.Empty).Trim();
+        var query = (SearchBox.Text ?? string.Empty).Trim();
         var filtered = query.Length == 0 ? entries : [.. entries.Where(entry => MatchesSearch(entry, query))];
         if (filtered.Count == 0)
         {
-            registryRows.Children.Add(new TextBlock { Text = ProviderStrings.ProvidersAcpNoMatches, Classes = { "caption" } });
+            RegistryRows.Children.Add(MakeEmptyState(ProviderStrings.ProvidersAcpNoMatches));
             return;
         }
 
-        foreach (var entry in filtered)
+        for (var i = 0; i < filtered.Count; i++)
         {
-            registryRows.Children.Add(BuildRegistryRow(entry));
+            if (i > 0)
+            {
+                RegistryRows.Children.Add(MakeDivider());
+            }
+
+            RegistryRows.Children.Add(BuildRegistryRow(filtered[i]));
         }
     }
 
@@ -301,12 +478,25 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
     {
         var state = RegistryStateOf(entry);
         var local = state.Connected ? null : localCommands.GetValueOrDefault(entry.Id);
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
-        var icon = new Image { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(icon);
-        if (!string.IsNullOrWhiteSpace(entry.IconUrl))
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12 };
+
+        var iconBox = new Border { Classes = { "acp-icon-box" } };
+        var iconHost = new Grid();
+        var monogram = new TextBlock { Text = MonogramOf(entry.Name), Classes = { "acp-monogram" } };
+        var icon = new Image { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        iconHost.Children.Add(monogram);
+        iconHost.Children.Add(icon);
+        iconBox.Child = iconHost;
+        row.Children.Add(iconBox);
+
+        if (iconCache.TryGetValue(entry.Id, out var cachedIcon))
         {
-            _ = LoadIconAsync(icon, entry, closed.Token);
+            icon.Source = cachedIcon;
+            monogram.IsVisible = false;
+        }
+        else if (!string.IsNullOrWhiteSpace(entry.IconUrl))
+        {
+            _ = LoadIconAsync(icon, monogram, entry, closed.Token);
         }
 
         var installedVersion = state.InstalledVersion ?? ProviderStrings.ProvidersAcpVersionUnknown;
@@ -315,24 +505,53 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             : state.UpdateAvailable
                 ? ProviderStrings.ProvidersAcpUpdateAvailable(installedVersion, entry.Version)
                 : ProviderStrings.ProvidersAcpInstalled(installedVersion);
-        var label = new StackPanel { Spacing = 2 };
-        label.Children.Add(new TextBlock { Text = $"{entry.Name} · {entry.Version}" });
-        label.Children.Add(new TextBlock { Text = $"{entry.Description} [{stateText}]", TextWrapping = TextWrapping.Wrap, Classes = { "caption" } });
-        label.Children.Add(new TextBlock { Text = DistributionCaption(entry), TextWrapping = TextWrapping.Wrap, Classes = { "caption" } });
-        if (local is not null)
+        var stateTone = !state.Connected
+            ? null
+            : state.UpdateAvailable
+                ? "warning"
+                : "success";
+
+        var label = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+
+        var titleLine = new WrapPanel { Orientation = Orientation.Horizontal };
+        titleLine.Children.Add(new TextBlock
+        {
+            Text = $"{entry.Name} · {entry.Version}",
+            Classes = { "group-row-title" },
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        });
+        titleLine.Children.Add(MakeBadge(stateText, stateTone));
+        label.Children.Add(titleLine);
+
+        if (!string.IsNullOrWhiteSpace(entry.Description))
         {
             label.Children.Add(new TextBlock
             {
-                Text = ProviderStrings.ProvidersAcpDetected(local.Command),
+                Text = entry.Description,
                 TextWrapping = TextWrapping.Wrap,
-                Classes = { "caption" },
+                Classes = { "group-row-description" },
             });
         }
+
+        var metaPills = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        var (distText, distTone) = DistributionMeta(entry);
+        var distBadge = MakeBadge(distText, distTone);
+        distBadge.Margin = new Thickness(0, 0, 6, 2);
+        metaPills.Children.Add(distBadge);
+        if (local is not null)
+        {
+            var localBadge = MakeBadge(ProviderStrings.ProvidersAcpDetected(local.Command), "accent");
+            localBadge.Margin = new Thickness(0, 0, 6, 2);
+            metaPills.Children.Add(localBadge);
+        }
+
+        label.Children.Add(metaPills);
 
         Grid.SetColumn(label, 1);
         row.Children.Add(label);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (!state.Connected)
         {
             var install = new Button { Content = ProviderStrings.ProvidersAcpInstall };
@@ -351,69 +570,80 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             }
 
             var addAnother = new Button { Content = ProviderStrings.ProvidersAcpAddAnother };
+            addAnother.Classes.Add("outline");
             addAnother.Click += async (_, _) => await AddAnotherFromButtonAsync(entry, addAnother);
             actions.Children.Add(addAnother);
         }
 
         if (local is not null)
         {
-            actions.Children.Add(ActionButton(ProviderStrings.ProvidersAcpUseLocal, () => UseLocalAsync(entry, local)));
+            actions.Children.Add(ActionButton(ProviderStrings.ProvidersAcpUseLocal, () => UseLocalAsync(entry, local), styleClass: "outline"));
         }
 
         Grid.SetColumn(actions, 2);
         row.Children.Add(actions);
-        return row;
+
+        return new Border
+        {
+            Classes = { "group-row" },
+            Child = row,
+        };
     }
 
     private RegistryState RegistryStateOf(AcpRegistryEntry entry)
     {
-        var instances = page.Services.Catalog.Providers
-            .Where(provider => provider.Protocol == ProviderProtocol.Acp
-                && string.Equals(provider.Definition.Acp?.AgentId, entry.Id, StringComparison.Ordinal))
-            .ToList();
-        var platform = AcpRegistryDocument.PlatformOf();
-        var marker = installedAgents
-            .Where(agent => string.Equals(agent.Id, entry.Id, StringComparison.Ordinal)
-                && string.Equals(agent.Platform, platform, StringComparison.Ordinal))
-            .OrderByDescending(static agent => agent.Marker.InstalledAt)
-            .FirstOrDefault();
+        providersByAgentId.TryGetValue(entry.Id, out var instances);
+        installedByAgentId.TryGetValue(entry.Id, out var marker);
+
         string? newest = null;
-        foreach (var version in instances.Select(provider => provider.Definition.Acp?.AgentVersion).Append(marker?.Version))
+        if (instances is not null)
         {
-            if (!string.IsNullOrWhiteSpace(version) && (newest is null || AcpRegistryDocument.IsNewerVersion(version, newest)))
+            foreach (var provider in instances)
             {
-                newest = version;
+                var version = provider.Definition.Acp?.AgentVersion;
+                if (!string.IsNullOrWhiteSpace(version) && (newest is null || AcpRegistryDocument.IsNewerVersion(version, newest)))
+                {
+                    newest = version;
+                }
             }
         }
 
-        var connected = instances.Count > 0 || marker is not null;
+        if (marker is not null
+            && !string.IsNullOrWhiteSpace(marker.Version)
+            && (newest is null || AcpRegistryDocument.IsNewerVersion(marker.Version, newest)))
+        {
+            newest = marker.Version;
+        }
+
+        var connected = (instances is { Count: > 0 }) || marker is not null;
         return new RegistryState(
             connected,
             newest,
             connected && AcpRegistryDocument.IsNewerVersion(entry.Version, newest));
     }
 
-    private static string DistributionCaption(AcpRegistryEntry entry)
+    private (string Text, string? Tone) DistributionMeta(AcpRegistryEntry entry)
     {
         var distribution = entry.Distribution;
-        var runnerAvailable = distribution.Runner is { } runner && AcpInstaller.LocateOnPath(runner.Command) is not null;
+        var runnerAvailable = distribution.Runner is { Command.Length: > 0 } runner
+            && runnerAvailability.GetValueOrDefault(runner.Command);
         if (distribution.Binary is { IsVerified: true } verified)
         {
             if (AcpInstaller.SupportsPayloadUrl(verified.Url))
             {
-                return ProviderStrings.ProvidersAcpDistBinary;
+                return (ProviderStrings.ProvidersAcpDistBinary, "info");
             }
 
             return runnerAvailable
-                ? RunnerKindText(distribution.Runner!.Kind)
-                : ProviderStrings.ProvidersAcpDistBinary + " · " + ProviderStrings.ProvidersAcpDistUnsupported;
+                ? (RunnerKindText(distribution.Runner!.Kind), "info")
+                : (ProviderStrings.ProvidersAcpDistBinary + " · " + ProviderStrings.ProvidersAcpDistUnsupported, "warning");
         }
 
         if (distribution.Binary is not null)
         {
             if (runnerAvailable)
             {
-                return RunnerKindText(distribution.Runner!.Kind);
+                return (RunnerKindText(distribution.Runner!.Kind), "info");
             }
 
             var parts = new List<string>(3)
@@ -426,17 +656,17 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
                 parts.Add(ProviderStrings.ProvidersAcpDistRunnerMissing(missing.Command));
             }
 
-            return string.Join(" · ", parts);
+            return (string.Join(" · ", parts), "warning");
         }
 
         if (distribution.Runner is { } runnerOnly)
         {
             return runnerAvailable
-                ? RunnerKindText(runnerOnly.Kind)
-                : RunnerKindText(runnerOnly.Kind) + " · " + ProviderStrings.ProvidersAcpDistRunnerMissing(runnerOnly.Command);
+                ? (RunnerKindText(runnerOnly.Kind), "info")
+                : (RunnerKindText(runnerOnly.Kind) + " · " + ProviderStrings.ProvidersAcpDistRunnerMissing(runnerOnly.Command), "warning");
         }
 
-        return ProviderStrings.ProvidersAcpDistNoTarget;
+        return (ProviderStrings.ProvidersAcpDistNoTarget, "danger");
     }
 
     private static string RunnerKindText(AcpInstallKind kind) => kind switch
@@ -451,27 +681,71 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
 
     private sealed record RegistryState(bool Connected, string? InstalledVersion, bool UpdateAvailable);
 
-    /// <summary>Fetches one registry icon through the installer's bounded cache and shows it; a failed or unreadable icon is only logged.</summary>
-    private async Task LoadIconAsync(Image icon, AcpRegistryEntry entry, CancellationToken ct)
+    private sealed record DiscoverySnapshot(
+        IReadOnlyList<AcpRegistryEntry> CuratedEntries,
+        Dictionary<string, List<ConnectedProvider>> ProvidersByAgentId,
+        Dictionary<string, AcpInstalledAgent> InstalledByAgentId,
+        Dictionary<string, AcpLocalCommand?> LocalCommands,
+        Dictionary<string, bool> RunnerAvailability);
+
+    /// <summary>Fetches one registry icon through the installer's bounded cache and caches the decoded bitmap for the window's lifetime.</summary>
+    private async Task LoadIconAsync(Image icon, TextBlock monogram, AcpRegistryEntry entry, CancellationToken ct)
     {
+        if (failedIcons.Contains(entry.Id) || !inFlightIcons.Add(entry.Id))
+        {
+            return;
+        }
+
         try
         {
             var path = await page.Services.AcpInstaller.FetchIconAsync(entry.Id, entry.IconUrl, ct).ConfigureAwait(true);
             if (path is null)
             {
+                failedIcons.Add(entry.Id);
                 return;
             }
 
-            await using var stream = File.OpenRead(path);
-            var bitmap = new Bitmap(stream);
-            if (ct.IsCancellationRequested || !icon.IsAttachedToVisualTree())
+            if (disposed || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (iconCache.TryGetValue(entry.Id, out var existing))
+            {
+                if (icon.IsAttachedToVisualTree())
+                {
+                    icon.Source = existing;
+                    monogram.IsVisible = false;
+                }
+
+                return;
+            }
+
+            var bitmap = await Task.Run(
+                () =>
+                {
+                    using var stream = File.OpenRead(path);
+                    return new Bitmap(stream);
+                },
+                ct).ConfigureAwait(true);
+
+            if (disposed || ct.IsCancellationRequested)
             {
                 bitmap.Dispose();
                 return;
             }
 
-            icon.Source = bitmap;
-            icon.Unloaded += (_, _) => bitmap.Dispose();
+            if (!iconCache.TryAdd(entry.Id, bitmap))
+            {
+                bitmap.Dispose();
+                bitmap = iconCache[entry.Id];
+            }
+
+            if (icon.IsAttachedToVisualTree())
+            {
+                icon.Source = bitmap;
+                monogram.IsVisible = false;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -479,7 +753,12 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
+            failedIcons.Add(entry.Id);
             AppLogs.Providers.ZLogWarning($"ACP icon for {entry.Id} could not be shown: {exception.Message}");
+        }
+        finally
+        {
+            inFlightIcons.Remove(entry.Id);
         }
     }
 
@@ -663,10 +942,8 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
     }
 
     private bool HasOutdatedInstance(AcpRegistryEntry entry) =>
-        page.Services.Catalog.Providers.Any(provider =>
-            provider.Protocol == ProviderProtocol.Acp
-            && string.Equals(provider.Definition.Acp?.AgentId, entry.Id, StringComparison.Ordinal)
-            && AcpRegistryDocument.IsNewerVersion(entry.Version, provider.Definition.Acp?.AgentVersion));
+        providersByAgentId.TryGetValue(entry.Id, out var instances)
+        && instances.Any(provider => AcpRegistryDocument.IsNewerVersion(entry.Version, provider.Definition.Acp?.AgentVersion));
 
     private async Task UpdateAllAsync()
     {
@@ -762,7 +1039,7 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
 
         try
         {
-            var commandText = (command.Text ?? string.Empty).Trim();
+            var commandText = (CommandBox.Text ?? string.Empty).Trim();
             if (commandText.Length == 0)
             {
                 Show(ProviderStrings.ProvidersAcpCommandRequired);
@@ -770,15 +1047,15 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             }
 
             var executable = AcpInstaller.LocateOnPath(commandText) ?? commandText;
-            var displayName = string.IsNullOrWhiteSpace(name.Text) ? commandText : name.Text;
+            var displayName = string.IsNullOrWhiteSpace(NameBox.Text) ? commandText : NameBox.Text;
             var definition = AcpDefinitions.New(page.Services.Catalog.Providers, displayName)
                 with
                 {
                     Acp = new Forge.Abstractions.AcpProviderConfig(
                         executable,
-                        AcpDefinitions.ParseArguments(arguments.Text ?? string.Empty),
-                        AcpDefinitions.ParseEnvironment(environment.Text ?? string.Empty),
-                        string.IsNullOrWhiteSpace(dataDirectory.Text) ? null : dataDirectory.Text!.Trim(),
+                        AcpDefinitions.ParseArguments(ArgumentsBox.Text ?? string.Empty),
+                        AcpDefinitions.ParseEnvironment(EnvironmentBox.Text ?? string.Empty),
+                        string.IsNullOrWhiteSpace(DataDirectoryBox.Text) ? null : DataDirectoryBox.Text!.Trim(),
                         null,
                         null),
                 };
@@ -896,7 +1173,13 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             await RefreshAsync();
             if (result.Ok)
             {
-                Show(ProviderStrings.ProvidersAcpProbed(provider.DisplayName, TextFormat.Number(result.Models.Count)));
+                var status = ProviderStrings.ProvidersAcpProbed(provider.DisplayName, TextFormat.Number(result.Models.Count));
+                if (result.LoginRequired)
+                {
+                    status += " " + ProviderStrings.ProvidersAcpLoginHint;
+                }
+
+                Show(status);
                 return;
             }
 
@@ -949,27 +1232,33 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
 
     private Control AgentAuthView(ConnectedProvider provider, AcpAuthMethod method)
     {
-        var stack = new StackPanel { Spacing = 4 };
+        var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(MethodDescription(method));
-        stack.Children.Add(ActionButton(ProviderStrings.ProvidersAcpSignIn, () => SignInAsync(provider, method)));
+        var button = ActionButton(ProviderStrings.ProvidersAcpSignIn, () => SignInAsync(provider, method), styleClass: "primary");
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        stack.Children.Add(button);
         return stack;
     }
 
     private Control TerminalAuthView(ConnectedProvider provider, AcpAuthMethod method)
     {
-        var stack = new StackPanel { Spacing = 4 };
+        var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(MethodDescription(method));
-        stack.Children.Add(ActionButton(ProviderStrings.ProvidersAcpRunInTerminal, () => RunTerminalAsync(provider, method)));
+        var button = ActionButton(ProviderStrings.ProvidersAcpRunInTerminal, () => RunTerminalAsync(provider, method), styleClass: "outline");
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        stack.Children.Add(button);
         return stack;
     }
 
     private Control EnvironmentAuthView(ConnectedProvider provider, AcpAuthMethod method)
     {
-        var stack = new StackPanel { Spacing = 4 };
+        var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(MethodDescription(method));
         if (!string.IsNullOrWhiteSpace(method.Link))
         {
-            stack.Children.Add(ActionButton(method.Link, () => OpenLinkAsync(method.Link)));
+            var linkButton = ActionButton(method.Link, () => OpenLinkAsync(method.Link), styleClass: "ghost");
+            linkButton.HorizontalAlignment = HorizontalAlignment.Left;
+            stack.Children.Add(linkButton);
         }
 
         var inputs = new List<(AcpAuthVariable Variable, TextBox Box)>(method.Variables.Count);
@@ -991,17 +1280,25 @@ internal sealed class AcpCatalogWindow : Window, IDisposable
             inputs.Add((variable, box));
         }
 
-        stack.Children.Add(ActionButton(ProviderStrings.ProvidersAcpSaveCredentials, () => SaveEnvironmentAsync(provider, inputs)));
+        var saveButton = ActionButton(ProviderStrings.ProvidersAcpSaveCredentials, () => SaveEnvironmentAsync(provider, inputs), styleClass: "primary");
+        saveButton.HorizontalAlignment = HorizontalAlignment.Left;
+        stack.Children.Add(saveButton);
         return stack;
     }
 
     private Task OpenLinkAsync(string link)
     {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return Task.CompletedTask;
+        }
+
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                FileName = link,
+                FileName = uri.AbsoluteUri,
                 UseShellExecute = true,
             });
         }

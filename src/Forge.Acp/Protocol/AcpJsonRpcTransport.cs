@@ -24,10 +24,13 @@ namespace Forge.Acp.Protocol;
 internal sealed class AcpJsonRpcTransport : IAsyncDisposable
 {
     private static readonly TimeSpan CancelWriteTimeout = TimeSpan.FromSeconds(2);
+    private const string SessionUpdateMethod = "session/update";
+    private const int InitialWriteBufferBytes = 8 * 1024;
+    private const int MaxRetainedWriteBufferBytes = 64 * 1024;
 
     private readonly Stream output;
     private readonly SemaphoreSlim writeLock = new(1, 1);
-    private readonly ArrayBufferWriter<byte> buffer = new(8 * 1024);
+    private ArrayBufferWriter<byte> buffer = new(InitialWriteBufferBytes);
     private readonly Utf8JsonWriter jsonWriter;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> pending = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -98,9 +101,23 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
                 return;
             }
 
-            var method = methodElement.GetString() ?? string.Empty;
-            AcpRequestId? requestId = hasId && AcpRequestId.TryRead(idElement, out var parsedId) ? parsedId : null;
-            var parameters = root.TryGetProperty("params"u8, out var paramsElement) ? paramsElement.Clone() : default;
+            string method;
+            AcpRequestId? requestId;
+            JsonElement parameters;
+            if (!hasId && methodElement.ValueKind == JsonValueKind.String && methodElement.ValueEquals("session/update"u8))
+            {
+                // session/update notifications are handled synchronously on the pump thread, so the borrowed
+                // JsonElement stays valid for the duration of handler(...) without cloning every token frame.
+                method = SessionUpdateMethod;
+                requestId = null;
+                parameters = root.TryGetProperty("params"u8, out var paramsElement) ? paramsElement : default;
+            }
+            else
+            {
+                method = methodElement.GetString() ?? string.Empty;
+                requestId = hasId && AcpRequestId.TryRead(idElement, out var parsedId) ? parsedId : null;
+                parameters = root.TryGetProperty("params"u8, out var paramsElement) ? paramsElement.Clone() : default;
+            }
 
             try
             {
@@ -344,6 +361,11 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
         }
         finally
         {
+            if (buffer.Capacity > MaxRetainedWriteBufferBytes)
+            {
+                buffer = new ArrayBufferWriter<byte>(InitialWriteBufferBytes);
+            }
+
             writeLock.Release();
         }
     }
