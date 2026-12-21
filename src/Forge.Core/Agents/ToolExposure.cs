@@ -18,7 +18,8 @@ public static class ToolExposure
             // The harness loop writes calls to these pointers and handles directly; they must never be hidden behind a script.
             "run_code", "session_read", "session_search", "wait", "cancel",
             // Root/user conversation and delegation tools (OpenCode: codemode: false).
-            "todo", "ask_user", "skill", "spawn_agent", "subagent", "message_session",
+            "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
+            "ask_user", "skill", "spawn_agent", "subagent", "message_session",
             // Forge-specific direct contracts.
             "extension", "git_diff", "git_commit", "mcp_tool_search",
             // Verification contract tools are direct-only and mode-independent.
@@ -159,7 +160,13 @@ public static class ToolExposure
 
         if (isRoot)
         {
-            rules.Add(Allow("todo"));
+            rules.Add(Allow("todo_list"));
+            rules.Add(Allow("todo_add"));
+            rules.Add(Allow("todo_update"));
+            rules.Add(Allow("todo_promote"));
+            rules.Add(Allow("todo_remove"));
+            rules.Add(Allow("todo_write"));
+            rules.Add(Allow("todo_plan_summary"));
             rules.Add(Allow("ask_user"));
             rules.Add(Allow("git_commit"));
             rules.Add(Allow("review_comments"));

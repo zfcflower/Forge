@@ -63,6 +63,17 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         Assert.NotSame(firstRuntime, secondRuntime);
     }
 
+    private static readonly string[] TodoTools =
+    [
+        TodoListTool.Name,
+        TodoAddTool.Name,
+        TodoUpdateTool.Name,
+        TodoPromoteTool.Name,
+        TodoRemoveTool.Name,
+        TodoWriteTool.Name,
+        TodoPlanSummaryTool.Name,
+    ];
+
     [Fact]
     public void The_extension_tools_reach_only_the_root_agent()
     {
@@ -70,8 +81,8 @@ public sealed class SessionRoleRuntimeTests : IDisposable
         {
             new ProbeTool(ExtensionToolNames.Extension),
             new ProbeTool("read"),
-            new ProbeTool("todo"),
         };
+        tools.AddRange(TodoTools.Select(static name => new ProbeTool(name)));
         var registry = new ToolRegistry(tools);
 
         var root = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: true);
@@ -80,7 +91,10 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             Assert.Contains(name, Names(root));
         }
 
-        Assert.Contains("todo", Names(root));
+        foreach (var name in TodoTools)
+        {
+            Assert.Contains(name, Names(root));
+        }
 
         var child = registry.Select(permissions: null, model: null, canSpawn: true, isRoot: false);
         foreach (var name in ExtensionToolNames.AllowedWithoutAsking)
@@ -126,7 +140,7 @@ public sealed class SessionRoleRuntimeTests : IDisposable
             new ProbeTool(SessionReadTool.Name),
             new ProbeTool(SessionSearchTool.Name),
             new ProbeTool(AskUserTool.Name),
-            new ProbeTool(TodoTool.Name),
+            .. TodoTools.Select(static name => new ProbeTool(name)),
         ]);
 
         var child = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: false);
@@ -136,7 +150,19 @@ public sealed class SessionRoleRuntimeTests : IDisposable
 
         var root = registry.Select(ToolPermissions.FromAllowList(["read"]), model: null, canSpawn: false, isRoot: true);
         Assert.Equal(
-            [AskUserTool.Name, "read", SessionReadTool.Name, SessionSearchTool.Name, TodoTool.Name],
+            [
+                AskUserTool.Name,
+                "read",
+                SessionReadTool.Name,
+                SessionSearchTool.Name,
+                TodoAddTool.Name,
+                TodoListTool.Name,
+                TodoPlanSummaryTool.Name,
+                TodoPromoteTool.Name,
+                TodoRemoveTool.Name,
+                TodoUpdateTool.Name,
+                TodoWriteTool.Name,
+            ],
             Names(root));
     }
 

@@ -157,15 +157,22 @@ internal static class TimelineNodeMap
             ["review_comments"] = TimelineNodeKind.ReadFile,
             ["review_comment_resolve"] = TimelineNodeKind.EditFile,
 
-            // MCP: the search helper, plus every server tool by its naming separator (see KindForTool).
+            // MCP: the search/resource helpers, plus every server tool by its naming separator (see KindForTool).
             [McpToolSearchTool.Name] = TimelineNodeKind.McpTool,
+            [McpResourceTool.Name] = TimelineNodeKind.McpTool,
 
             // Sub-agents (the Reviewer included: a review is a spawn of the Reviewer kind).
             [SpawnAgentTool.Name] = TimelineNodeKind.SubAgent,
             [SubAgentControlTool.Name] = TimelineNodeKind.SubAgent,
 
             // The plan.
-            [TodoTool.Name] = TimelineNodeKind.Plan,
+            [TodoListTool.Name] = TimelineNodeKind.Plan,
+            [TodoAddTool.Name] = TimelineNodeKind.Plan,
+            [TodoUpdateTool.Name] = TimelineNodeKind.Plan,
+            [TodoPromoteTool.Name] = TimelineNodeKind.Plan,
+            [TodoRemoveTool.Name] = TimelineNodeKind.Plan,
+            [TodoWriteTool.Name] = TimelineNodeKind.Plan,
+            [TodoPlanSummaryTool.Name] = TimelineNodeKind.Plan,
 
             // A tool that asks the user something reads as a note on the axis.
             [AskUserTool.Name] = TimelineNodeKind.Notice,

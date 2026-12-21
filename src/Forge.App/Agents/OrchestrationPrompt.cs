@@ -1,6 +1,7 @@
 using System.Text;
 using Forge.Abstractions;
 using Forge.App.Services;
+using Forge.Core.Agents;
 
 namespace Forge.App.Agents;
 
@@ -36,6 +37,16 @@ internal sealed record OrchestrationBreakdown(
 /// </summary>
 internal static class OrchestrationPrompt
 {
+    /// <summary>
+    /// The always-on TODO rule a root that holds the todo tools is given (ThinkRail's pi-todos section): what the shared
+    /// list is, that a loose item is promoted before work, and when to read the todos skill and lay out a plan. The skill
+    /// carries how to work with the list; this block only makes the model aware of it.
+    /// </summary>
+    public const string TodoRule =
+        "This chat has a shared TODO list — your live plan for the conversation, which the user edits too.\n"
+        + "A pending loose item already in that list is promoted into its own group when you take it into work, regardless of size.\n"
+        + "When the user asks for a plan or new work needs at least three substantive execution steps, read the todos skill, create a concise plan once the task is understood enough to plan, and keep it current.";
+
     /// <summary>The skill that routes one piece of work; without it there is nothing to route with.</summary>
     public const string RouterSkillName = "choosing-a-workflow";
 
@@ -148,4 +159,12 @@ internal static class OrchestrationPrompt
     public static bool CanLoadSkills(AgentDefinition? definition) =>
         definition?.Permissions is not { } permissions
         || !permissions.IsDenied(ToolPermissions.PermissionAction(SkillTool.Name));
+
+    /// <summary>
+    /// Whether <paramref name="definition"/> holds the todo tools at all: an agent kind whose permission policy leaves
+    /// <c>todo_list</c> out is told nothing about the shared plan, so it is never pointed at a tool it cannot call.
+    /// </summary>
+    public static bool CanUseTodos(AgentDefinition? definition) =>
+        definition?.Permissions is not { } permissions
+        || !permissions.IsDenied(ToolPermissions.PermissionAction(TodoListTool.Name));
 }

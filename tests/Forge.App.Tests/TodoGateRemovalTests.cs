@@ -22,8 +22,8 @@ public sealed class TodoGateRemovalTests : IDisposable
         TempDirectories.Delete(dir);
     }
 
-    private static Task<ToolResult> InvokeAsync(TodoTool tool, string json, CancellationToken ct) =>
-        tool.InvokeAsync(new ToolCall("c", TodoTool.Name, json), new ToolContext(Session, "wd"), ct).AsTask();
+    private static Task<ToolResult> InvokeAsync(ITool tool, string json, CancellationToken ct) =>
+        tool.InvokeAsync(new ToolCall("c", tool.Definition.Name, json), new ToolContext(Session, "wd"), ct).AsTask();
 
     private sealed class RecordingCommitter : IStepCommitter
     {
@@ -41,21 +41,22 @@ public sealed class TodoGateRemovalTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "forge.db"));
-        var tool = new TodoTool(todos);
+        var writeTool = new TodoWriteTool(todos);
+        var updateTool = new TodoUpdateTool(todos);
 
         var write = await InvokeAsync(
-            tool,
-            """{"operation":"write","group":"Plan","items":[{"title":"Implement change"},{"title":"Add tests"}]}""",
+            writeTool,
+            """{"groups":[{"title":"Plan","todos":[{"title":"Implement change"},{"title":"Add tests"}]}]}""",
             ct);
         Assert.False(write.IsError, write.Content);
         Assert.Null(await todos.GetPlanSummaryAsync(Session, ct));
         Assert.DoesNotContain("plan approval is required", write.Content, StringComparison.OrdinalIgnoreCase);
 
         var step = Assert.Single(await todos.ListAsync(Session, ct), item => item.Title == "Implement change");
-        var started = await InvokeAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""", ct);
+        var started = await InvokeAsync(updateTool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
         Assert.False(started.IsError, started.Content);
 
-        var done = await InvokeAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"done"}""", ct);
+        var done = await InvokeAsync(updateTool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
         Assert.False(done.IsError, done.Content);
         Assert.Equal(
             TodoStatus.Done,
@@ -69,15 +70,15 @@ public sealed class TodoGateRemovalTests : IDisposable
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "forge.db"));
         var ledger = new StepReviewLedger();
         var committer = new RecordingCommitter();
-        var tool = new TodoTool(todos, committer, ledger);
+        var tool = new TodoUpdateTool(todos, committer, ledger);
         var group = await todos.FindOrCreateGroupAsync(Session, "Plan", ct);
         var step = await todos.AddAsync(new TodoAddRequest(Session, "Implement change", GroupId: group.Id), ct);
         ledger.Record(Session, step.Id, ReviewVerdict.RequestChanges, "older1234");
 
-        var started = await InvokeAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"in_progress"}""", ct);
+        var started = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
         Assert.False(started.IsError, started.Content);
 
-        var done = await InvokeAsync(tool, $$"""{"operation":"update","id":"{{step.Id}}","status":"done"}""", ct);
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
         Assert.False(done.IsError, done.Content);
         Assert.Contains("Step commit: committed", done.Content, StringComparison.Ordinal);
         Assert.Equal(step.Id, Assert.Single(committer.Committed).Id);

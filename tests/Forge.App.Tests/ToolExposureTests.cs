@@ -67,7 +67,13 @@ public sealed class ToolExposureTests
     [InlineData("extension")]
     [InlineData("review_comment_resolve")]
     [InlineData("message_session")]
-    [InlineData("todo")]
+    [InlineData("todo_list")]
+    [InlineData("todo_add")]
+    [InlineData("todo_update")]
+    [InlineData("todo_promote")]
+    [InlineData("todo_remove")]
+    [InlineData("todo_write")]
+    [InlineData("todo_plan_summary")]
     public void The_definition_profile_covers_every_mutating_action(string action)
     {
         var definition = new AgentDefinition(

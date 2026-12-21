@@ -51,13 +51,13 @@ public sealed class SpawnAgentTool : ITool
         "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task (delta only when reusing/resuming)."},"resumeId":{"type":"string","description":"The child's agentId from spawn_agent or its sessionID from the <background-result> report: resumes that idle finished same-kind child."},"fresh":{"type":"boolean","description":"Force a new child instead of auto-reuse (incompatible with resumeId)."}""";
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task when starting a child; the delta only when continuing or resuming one."},"resumeId":{"type":"string","description":"The child's agentId from spawn_agent or its sessionID from the <background-result> report: resumes that finished same-kind child, even after the 1h auto-reuse window."},"fresh":{"type":"boolean","description":"Force a new child instead of continuing an idle one (incompatible with resumeId)."}""";
 
     private const string OverrideFields =
         ""","model":{"type":"string","description":"Per-spawn model id from `models` (incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
 
     private const string ReviewFields =
-        ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\").","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo`; omit `paths` to bind verdict for `todo done`."},"base":{"type":"string","description":"Base commit/ref for branch review (default: default branch; incompatible with `stepId`)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths (with `stepId`, skips worktree gate binding)."},"focus":{"type":"string","description":"Specific areas to focus on."}},"additionalProperties":false}""";
+        ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\").","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo_list`; omit `paths` so the verdict covers the step's whole change set."},"base":{"type":"string","description":"Base commit/ref for branch review (default: default branch; incompatible with `stepId`)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths (with `stepId`, the step review covers only these paths)."},"focus":{"type":"string","description":"Specific areas to focus on."}},"additionalProperties":false}""";
 
     private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
@@ -66,7 +66,7 @@ public sealed class SpawnAgentTool : ITool
 
     private const string ReviewHelp =
         "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child); without `review` it reviews the branch + uncommitted tree with `task` as intent. "
-        + "`review.stepId` reviews that checklist step and binds its verdict to the worktree for `todo done` unless `paths` is given; `review.base`/`review.paths`/`review.focus` narrow a branch review. "
+        + "`review.stepId` reviews that checklist step (narrowed to `paths` when given) and records its verdict in the step's review ledger; `review.base`/`review.paths`/`review.focus` narrow a branch review. "
         + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
 
     private readonly SubAgentScheduler scheduler;
@@ -251,7 +251,7 @@ public sealed class SpawnAgentTool : ITool
                             "This session has no checklist, so 'review.stepId' cannot be resolved; drop it and review the branch instead.",
                             IsError: true)
                         : new ToolResult(
-                            $"No checklist step '{stepId}' in this session; 'review.stepId' must be the id of one of this session's steps as the todo tool lists them.",
+                            $"No checklist step '{stepId}' in this session; 'review.stepId' must be the id of one of this session's steps as `todo_list` reports them.",
                             IsError: true);
                 }
 
@@ -552,9 +552,9 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user`/`todo`).\n")
+        builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user` or todo tools).\n")
             .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">`; a report that lands once your turn ended starts a new turn. Keep advancing work that does not overlap the child, and end your turn when nothing else is left instead of polling. Integrate only once all ids have reported; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
-            .Append("- Reuse: pass the child's agentId from your answer, or its sessionID from the report, as `resumeId` to continue an idle same-kind child (delta only); without `resumeId`, identical model/thinking auto-reuses within 1h; `fresh: true` forces a new child.\n\nKinds:\n");
+            .Append("- Reuse: an idle same-kind child of this session on the same model settings (finished within the last hour) is continued automatically, most recently finished first - send only the delta as `task`; pass `resumeId` (the child's agentId from your answer, or its sessionID from the report) to continue a specific child, even after that hour; `fresh: true` starts a new child instead. Continue the child that already did this work rather than starting another.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

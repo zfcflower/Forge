@@ -3753,8 +3753,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                     async token =>
                     {
                         var comments = await store
-                            // Same ceiling the gate's own reads use (the store clamps to its maximum): a panel that stopped at the
-                            // default page size would hide an old blocking row the step gate still counts.
+                            // The store clamps to its own maximum: a panel that stopped at the default page size would hide an
+                            // old blocking row whose severity still keeps a step's review from settling.
                             .QueryAsync(
                                 new ReviewQuery { WorkspacePath = workingDirectory, SessionId = sessionId, Limit = int.MaxValue },
                                 token)
@@ -3852,13 +3852,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     internal Task DismissAsync(long id, CancellationToken ct) => WriteAsync(() => store.DismissAsync(id, ct));
 
     /// <summary>
-    /// "Downgrade": the comment drops to <see cref="ReviewSeverity.Minor"/>, the severities below the two the step gate reads,
-    /// so it stops holding its step back without pretending it was dealt with.
+    /// "Downgrade": the comment drops to <see cref="ReviewSeverity.Minor"/>, the severities below the two the review flow
+    /// treats as blocking, so it stops holding its step's review back without pretending it was dealt with.
     /// </summary>
     internal Task DowngradeAsync(long id, CancellationToken ct) =>
         WriteAsync(() => store.SetSeverityAsync(id, ReviewSeverity.Minor, ct));
 
-    /// <summary>Raises one of the user's comments to blocking, so the step cannot be done until it is closed.</summary>
+    /// <summary>Raises one of the user's comments to blocking, so the step's review cannot settle until it is closed.</summary>
     internal async Task BlockAsync(long id, CancellationToken ct)
     {
         // A comment keeps the step it was written for, and that step may be done by now: binding it to nothing would show a

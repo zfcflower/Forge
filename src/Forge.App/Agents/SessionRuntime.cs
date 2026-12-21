@@ -1982,6 +1982,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             prompt = prompt.Length == 0 ? orchestration : prompt + "\n\n" + orchestration;
         }
 
+        // A root that holds the todo tools is told what the shared plan is for; ThinkRail injects the same rule as a
+        // system-prompt section, and the skill carries how to work with the list.
+        if (OrchestrationPrompt.CanUseTodos(definition))
+        {
+            prompt = prompt.Length == 0 ? OrchestrationPrompt.TodoRule : prompt + "\n\n" + OrchestrationPrompt.TodoRule;
+        }
+
         if (chatRendering.Length > 0)
         {
             prompt = prompt.Length == 0 ? chatRendering : prompt + "\n\n" + chatRendering;
@@ -4339,7 +4346,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     {
         var rules = new Dictionary<string, ApprovalMode>(StringComparer.Ordinal)
         {
-            [TodoTool.Name] = ApprovalMode.Allow,
+            [TodoListTool.Name] = ApprovalMode.Allow,
+            [TodoAddTool.Name] = ApprovalMode.Allow,
+            [TodoUpdateTool.Name] = ApprovalMode.Allow,
+            [TodoPromoteTool.Name] = ApprovalMode.Allow,
+            [TodoRemoveTool.Name] = ApprovalMode.Allow,
+            [TodoWriteTool.Name] = ApprovalMode.Allow,
+            [TodoPlanSummaryTool.Name] = ApprovalMode.Allow,
             [AskUserTool.Name] = ApprovalMode.Allow,
 
             // Delivering a session message is what the user's own @ mention authorized: the approval card belongs to the

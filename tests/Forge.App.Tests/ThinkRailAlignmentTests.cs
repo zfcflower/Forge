@@ -72,7 +72,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task TodoTool_write_reconciles_by_id_and_title_preserves_done_and_loose_and_single_in_progress()
+    public async Task TodoTools_write_reconciles_by_title_preserves_done_and_loose_and_single_in_progress()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -83,33 +83,37 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var existingStep = await todos.AddAsync(new TodoAddRequest(Session, "Wire parser", GroupId: group.Id), ct);
         var obsoleteStep = await todos.AddAsync(new TodoAddRequest(Session, "Obsolete step", GroupId: group.Id), ct);
 
-        var tool = new TodoTool(todos);
-        var args = $$"""
+        var tool = new TodoWriteTool(todos);
+        var args = """
             {
-              "operation": "write",
-              "group": "Plan",
-              "items": [
-                { "id": "{{existingStep.Id}}", "title": "Wire parser v2", "status": "in_progress" },
-                { "title": "Add tests", "status": "in_progress" }
+              "groups": [
+                {
+                  "title": "Plan",
+                  "todos": [
+                    { "title": "Wire parser", "status": "in_progress" },
+                    { "title": "Add tests", "status": "in_progress" }
+                  ]
+                }
               ]
             }
             """;
 
-        var result = await tool.InvokeAsync(new ToolCall("c1", TodoTool.Name, args), new ToolContext(Session, Workspace), ct);
+        var result = await tool.InvokeAsync(new ToolCall("c1", TodoWriteTool.Name, args), new ToolContext(Session, Workspace), ct);
         Assert.False(result.IsError, result.Content);
 
         var items = await todos.ListAsync(Session, ct);
         // Loose item untouched.
         Assert.Contains(items, i => i.Id == loose.Id && i.GroupId is null);
-        // Done step preserved even though omitted from write items.
+        // Done step preserved even though omitted from write items, appended to the fresh group of the same title.
         Assert.Contains(items, i => i.Id == doneStep.Id && i.Status == TodoStatus.Done);
-        // Matched by id and renamed.
+        // Matched by title: same id, passed status ignored (stays pending).
         var matched = Assert.Single(items, i => i.Id == existingStep.Id);
-        Assert.Equal("Wire parser v2", matched.Title);
-        // Obsolete pending step removed.
+        Assert.Equal("Wire parser", matched.Title);
+        Assert.Equal(TodoStatus.Pending, matched.Status);
+        // Obsolete pending step dropped.
         Assert.DoesNotContain(items, i => i.Id == obsoleteStep.Id);
-        // New step created.
-        Assert.Contains(items, i => i.Title == "Add tests");
+        // New step created with its initial status.
+        Assert.Contains(items, i => i.Title == "Add tests" && i.Status == TodoStatus.InProgress);
         // Single in_progress enforced across the whole session.
         Assert.Equal(1, items.Count(static i => i.Status == TodoStatus.InProgress));
     }
@@ -140,7 +144,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task TodoTool_remove_blocks_done_steps_but_not_steps_with_pending_review()
+    public async Task Todo_remove_deletes_done_and_reviewing_steps_and_forgets_their_ledger_record()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -150,23 +154,28 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var reviewingStep = await todos.AddAsync(new TodoAddRequest(Session, "In-flight review step", GroupId: group.Id), ct);
 
         var ledger = new StepReviewLedger();
-        Assert.True(ledger.TryReserveReviewPending(Session, reviewingStep.Id, "tok-1"));
-        var tool = new TodoTool(todos, ledger: ledger);
+        ledger.Record(Session, doneStep.Id, ReviewVerdict.Approve, "sha-done", ["sha-done"]);
+        ledger.Record(Session, reviewingStep.Id, ReviewVerdict.RequestChanges, "sha-review", ["sha-review"]);
+        ledger.TryReserveReviewPending(Session, reviewingStep.Id, "tok-1");
+        var tool = new TodoRemoveTool(todos, ledger);
 
         var removeDone = await tool.InvokeAsync(
-            new ToolCall("c1", TodoTool.Name, $$"""{"operation":"remove","id":"{{doneStep.Id}}"}"""),
+            new ToolCall("c1", TodoRemoveTool.Name, $$"""{"id":"{{doneStep.Id}}"}"""),
             new ToolContext(Session, Workspace),
             ct);
-        Assert.True(removeDone.IsError);
-        Assert.Contains("done", removeDone.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.False(removeDone.IsError, removeDone.Content);
+        Assert.Equal($"Removed {doneStep.Id}.", removeDone.Content);
+        Assert.Null(ledger.Find(Session, doneStep.Id));
 
-        // A review in flight no longer blocks removing a step: the task-completion gate is gone.
+        // A review in flight does not block removing a step: the task-completion gate is gone.
         var removeReviewing = await tool.InvokeAsync(
-            new ToolCall("c2", TodoTool.Name, $$"""{"operation":"remove","id":"{{reviewingStep.Id}}"}"""),
+            new ToolCall("c2", TodoRemoveTool.Name, $$"""{"id":"{{reviewingStep.Id}}"}"""),
             new ToolContext(Session, Workspace),
             ct);
         Assert.False(removeReviewing.IsError, removeReviewing.Content);
-        Assert.DoesNotContain(await todos.ListAsync(Session, ct), item => item.Id == reviewingStep.Id);
+        Assert.Equal($"Removed {reviewingStep.Id}.", removeReviewing.Content);
+        Assert.Null(ledger.Find(Session, reviewingStep.Id));
+        Assert.Empty(await todos.ListAsync(Session, ct));
     }
 
     [Fact]
@@ -217,7 +226,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task TodoTool_reopen_preserves_request_changes_watermark_but_forgets_approve()
+    public async Task Todo_reopen_preserves_request_changes_watermark_but_forgets_approve()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -231,11 +240,11 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         ledger.Record(Session, stepRc.Id, ReviewVerdict.RequestChanges, "sha-rc", ["sha-rc"]);
         ledger.Record(Session, stepOk.Id, ReviewVerdict.Approve, "sha-ok", ["sha-ok"]);
 
-        var tool = new TodoTool(todos, ledger: ledger);
+        var tool = new TodoUpdateTool(todos, ledger: ledger);
 
         // Reopening a RequestChanges step keeps its verdict, rounds, and ReviewedShas.
         var reopenRc = await tool.InvokeAsync(
-            new ToolCall("c1", TodoTool.Name, $$"""{"operation":"update","id":"{{stepRc.Id}}","status":"in_progress"}"""),
+            new ToolCall("c1", TodoUpdateTool.Name, $$"""{"id":"{{stepRc.Id}}","status":"in_progress"}"""),
             new ToolContext(Session, Workspace),
             ct);
         Assert.False(reopenRc.IsError, reopenRc.Content);
@@ -247,7 +256,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
 
         // Reopening an Approve step forgets the approval so new work must be reviewed again.
         var reopenOk = await tool.InvokeAsync(
-            new ToolCall("c2", TodoTool.Name, $$"""{"operation":"update","id":"{{stepOk.Id}}","status":"in_progress"}"""),
+            new ToolCall("c2", TodoUpdateTool.Name, $$"""{"id":"{{stepOk.Id}}","status":"in_progress"}"""),
             new ToolContext(Session, Workspace),
             ct);
         Assert.False(reopenOk.IsError, reopenOk.Content);
@@ -358,7 +367,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task TodoTool_write_matches_by_unique_title_and_downgrading_done_clears_commit_and_approve()
+    public async Task Todo_write_matches_by_title_ignoring_status_and_preserves_done_commit_and_ledger()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -374,36 +383,35 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         ledger.Record(Session, approvedStep.Id, ReviewVerdict.Approve, "aaaa1111", ["aaaa1111"]);
         ledger.Record(Session, rcStep.Id, ReviewVerdict.RequestChanges, "bbbb2222", ["bbbb2222"]);
 
-        var tool = new TodoTool(todos, ledger: ledger);
-        // Match both by unique title (no id) and downgrade both from done -> pending/in_progress.
+        var tool = new TodoWriteTool(todos);
         var args = """
             {
-              "operation": "write",
-              "group": "Plan",
-              "items": [
-                { "title": "Approved step", "status": "pending" },
-                { "title": "RequestChanges step", "status": "in_progress" }
+              "groups": [
+                {
+                  "title": "Plan",
+                  "todos": [
+                    { "title": "Approved step", "status": "pending" },
+                    { "title": "RequestChanges step", "status": "in_progress" }
+                  ]
+                }
               ]
             }
             """;
 
-        var result = await tool.InvokeAsync(new ToolCall("c1", TodoTool.Name, args), new ToolContext(Session, Workspace), ct);
+        var result = await tool.InvokeAsync(new ToolCall("c1", TodoWriteTool.Name, args), new ToolContext(Session, Workspace), ct);
         Assert.False(result.IsError, result.Content);
 
         var items = await todos.ListAsync(Session, ct);
         var updatedApproved = Assert.Single(items, i => i.Id == approvedStep.Id);
         var updatedRc = Assert.Single(items, i => i.Id == rcStep.Id);
-        Assert.Equal(TodoStatus.Pending, updatedApproved.Status);
-        Assert.Null(updatedApproved.CommitId);
-        Assert.Equal(TodoStatus.InProgress, updatedRc.Status);
-        Assert.Null(updatedRc.CommitId);
-
-        // Approve was forgotten; RequestChanges + ReviewedShas watermark were preserved.
-        Assert.Null(ledger.Find(Session, approvedStep.Id));
-        var rcRecord = ledger.Find(Session, rcStep.Id);
-        Assert.NotNull(rcRecord);
-        Assert.Equal(ReviewVerdict.RequestChanges, rcRecord!.Verdict);
-        Assert.Equal(["bbbb2222"], rcRecord.ReviewedShas);
+        // A status passed for a matched step is ignored; done progress and commit outcome survive a re-plan.
+        Assert.Equal(TodoStatus.Done, updatedApproved.Status);
+        Assert.Equal("aaaa1111", updatedApproved.CommitId);
+        Assert.Equal(TodoStatus.Done, updatedRc.Status);
+        Assert.Equal("bbbb2222", updatedRc.CommitId);
+        // todo_write never touches the review ledger.
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, approvedStep.Id)?.Verdict);
+        Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, rcStep.Id)?.Verdict);
     }
 
     [Fact]

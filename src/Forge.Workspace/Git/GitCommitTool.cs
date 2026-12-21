@@ -19,7 +19,7 @@ internal sealed class GitCommitTool(GitCli git, ISessionCommitScopeSource scopes
     GitTools.CommitName,
     "Commit only files changed by your turns on this session's branch (leaves other worktree changes untouched). " +
     "Use only after verifying your scoped task; never pushes, switches branches, or opens a PR. " +
-    "Never use inside a `todo` checklist (`todo done` commits steps automatically).",
+    "Never use for a plan step (`todo_update` with status done commits the step automatically).",
     """{"type":"object","properties":{"subject":{"type":"string","description":"Imperative first line in repo commit style."},"body":{"type":"string","description":"Optional commit body (what changed and why)."}},"required":["subject"],"additionalProperties":false}""",
     ToolSideEffect.Write)
 {

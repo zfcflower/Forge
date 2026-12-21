@@ -47,13 +47,13 @@
     <value>Chat</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent; the step gate (an approving review plus a verification that is not "not verified") only exists while the step review arguments are offered - with them off there is nothing to earn a step verdict with, so completion is not gated.</value>
+    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent: the step review switch decides whether agents get the review arguments of spawn_agent, and the auto-review switches decide what happens after a review asks for changes. Reviews never gate marking a step done.</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>Let agents run step reviews</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents get the review arguments of spawn_agent and can review a step themselves, and a step with code changes needs an approving review before it can be finished. Off (default): the arguments are not offered and that step gate stops applying (nothing to earn a step verdict with); a Reviewer can still review the branch. The review panel still reviews a step and you can still approve one by hand. Applies to new sessions; open sessions keep their tools.</value>
+    <value>On: agents get the review arguments of spawn_agent and can review a step themselves. Off (default): the arguments are not offered; a Reviewer can still review the branch. The review panel still reviews a step. Applies to new sessions; open sessions keep their tools.</value>
   </data>
   <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
     <value>Re-review a fix after it is committed</value>
@@ -1105,7 +1105,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo_list, todo_add, todo_update, todo_promote, todo_remove, todo_write, todo_plan_summary, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -4984,7 +4984,7 @@ Try again once it is idle.</value>
     <value>Plan summary</value>
   </data>
   <data name="plan.summary.empty" feature="plan" xml:space="preserve">
-    <value>This session has no plan summary yet. The agent writes it with the text of a todo add or update, and it becomes the start of the pull request body.</value>
+    <value>This session has no plan summary yet. The agent writes it with `todo_plan_summary`, and it becomes the start of the pull request body.</value>
   </data>
   <data name="plan.summary.updated" feature="plan" xml:space="preserve">
     <value>Updated {0}</value>

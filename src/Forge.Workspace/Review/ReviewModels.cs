@@ -15,7 +15,7 @@ public enum ReviewAuthor
 /// <summary>
 /// How much a review comment matters. The numeric values are the stored values of <c>review_comments.severity</c> and are
 /// fixed: renumbering would silently change what an already stored row means, and a value is only ever appended at the end.
-/// <see cref="Major"/> and <see cref="Blocking"/> are the two the step gate reads as blocking.
+/// <see cref="Major"/> and <see cref="Blocking"/> are the two the review flow treats as blocking.
 /// </summary>
 public enum ReviewSeverity
 {
@@ -33,7 +33,7 @@ public enum ReviewSeverity
 }
 
 /// <summary>
-/// What the review panel and the step gate need to know beyond resolved/not. The numeric values are the stored values of
+/// What the review panel and the review flow need to know beyond resolved/not. The numeric values are the stored values of
 /// <c>review_comments.state</c> and are fixed like <see cref="ReviewSeverity"/>'s. Only <see cref="Disputed"/> and
 /// <see cref="Awaiting"/> wait for the user; <see cref="Dismissed"/> is the user's own decision and is never produced by the
 /// agent.
@@ -237,7 +237,7 @@ public sealed record NewReviewFinding
 }
 
 /// <summary>
-/// An open <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/> review comment, as the step gate reads
+/// An open <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/> review comment, as the review flow reads
 /// it. <see cref="FilePath"/> is empty for a review-level comment, which is about no file; its lines are 0.
 /// </summary>
 public sealed record BlockingReviewFinding(long Id, string FilePath, int StartLine, int EndLine, ReviewSeverity Severity);

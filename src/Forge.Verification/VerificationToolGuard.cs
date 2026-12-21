@@ -20,7 +20,9 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
     {
         VerificationToolNames.VerifySpecs,
         VerificationToolNames.ContractChange,
-        "spawn_agent", "subagent", "todo", "ask_user", "skill", "message_session",
+        "spawn_agent", "subagent",
+        "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
+        "ask_user", "skill", "message_session",
         "wait", "cancel", "models",
     };
 
@@ -50,7 +52,18 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         }
 
         var targets = AnalyzeWriteTargets(tool, request.ArgumentsJson, root);
-        if (targets.Paths.Any(static target => target.Kind == VerificationPathKind.PolicyFile))
+        TargetAnalysis? explicitTargets = null;
+        if (request.TargetPaths is { Count: > 0 })
+        {
+            explicitTargets = ClassifyExplicitPaths(request.TargetPaths, root);
+            if (targets.Paths.Count == 0 && !targets.OutsideWorkspace && !targets.Wildcard)
+            {
+                targets = explicitTargets;
+            }
+        }
+
+        if (targets.Paths.Any(static target => target.Kind == VerificationPathKind.PolicyFile)
+            || (explicitTargets is not null && explicitTargets.Paths.Any(static target => target.Kind == VerificationPathKind.PolicyFile)))
         {
             return ToolGuardDecision.Deny(
                 ".forge/verification.json is user/harness-controlled; change verification settings through the Settings page, not tool calls.");
@@ -64,12 +77,6 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         if (state.Phase == ContractPhase.Locked && !engine.VerifyIntegrity(root, policy).Intact)
         {
             state = engine.StateFor(root);
-        }
-
-        if (request.ProviderOwned)
-        {
-            return ToolGuardDecision.Deny(
-                "Provider-owned tool calls are disabled while a verification contract is active; use Forge tools so contract and layer guards can validate every change.");
         }
 
         if (state.Phase == ContractPhase.Tampered)
@@ -91,6 +98,13 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
             return state.Phase == ContractPhase.Locked
                 ? ToolGuardDecision.Deny("Specs are frozen while the contract is locked. Call contract_change and obtain user approval first.")
                 : ToolGuardDecision.Allowed;
+        }
+
+        if (request.ProviderOwned && targets.Paths.Count == 0 && !targets.OutsideWorkspace)
+        {
+            // External ACP tools use provider-specific schemas that PathWriteTools cannot map.
+            // Delegate non-tampered calls to DefaultApprovalPolicy and validate baseline drift in AfterCallAsync.
+            return ToolGuardDecision.Allowed;
         }
 
         if (targets.Wildcard)
@@ -123,6 +137,13 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
                     }
                 }
 
+                return ToolGuardDecision.Allowed;
+            }
+
+            if (request.ProviderOwned)
+            {
+                // Non-policy, non-frozen ACP targets during unlocked phases delegate to DefaultApprovalPolicy
+                // and rely on AfterCallAsync for baseline drift verification.
                 return ToolGuardDecision.Allowed;
             }
 
@@ -377,6 +398,39 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
 
             return new TargetAnalysis(targets, wildcard, ParseFailed: false, outsideWorkspace);
         }
+    }
+
+    private TargetAnalysis ClassifyExplicitPaths(IReadOnlyList<string> rawPaths, string root)
+    {
+        var targets = new List<WriteTarget>(rawPaths.Count);
+        var outsideWorkspace = false;
+        var wildcard = false;
+        foreach (var raw in rawPaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            if (raw.IndexOfAny(['*', '?', '[']) >= 0)
+            {
+                wildcard = true;
+            }
+
+            if (TryRelative(root, raw, out var relative))
+            {
+                var kind = engine.IsExistingSpecPath(root, relative)
+                    ? VerificationPathKind.ExistingSpec
+                    : VerificationPaths.Classify(relative);
+                targets.Add(new WriteTarget(relative, kind));
+            }
+            else
+            {
+                outsideWorkspace = true;
+            }
+        }
+
+        return new TargetAnalysis(targets, wildcard, ParseFailed: false, outsideWorkspace);
     }
 
     private static void ReadString(JsonElement root, string name, List<string> values, ref bool wildcard)

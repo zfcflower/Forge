@@ -49,26 +49,68 @@ public enum TodoArtifactKind { File, Spec, Change, Commit }
 /// <summary>One typed artifact attached to a TODO step (file path, spec path, changed file path, or commit SHA).</summary>
 public sealed record TodoArtifact(TodoArtifactKind Kind, string Value);
 
-/// <summary>One item payload for identity-preserving batch reconciliation (<c>todo write</c>).</summary>
+/// <summary>A group's lifecycle, derived from its steps (all done, any in progress, otherwise pending).</summary>
+public enum TodoGroupStatus { Pending, Active, Done }
+
+/// <summary>Derives a group's status from its steps; groups store no status of their own.</summary>
+public static class TodoGroupStatusRules
+{
+    public static TodoGroupStatus Of(IReadOnlyList<TodoItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (items.Count == 0)
+        {
+            return TodoGroupStatus.Pending;
+        }
+
+        var allDone = true;
+        var anyInProgress = false;
+        for (var index = 0; index < items.Count; index++)
+        {
+            var status = items[index].Status;
+            if (status == TodoStatus.Done)
+            {
+                continue;
+            }
+
+            allDone = false;
+            if (status == TodoStatus.InProgress)
+            {
+                anyInProgress = true;
+            }
+        }
+
+        return allDone ? TodoGroupStatus.Done : anyInProgress ? TodoGroupStatus.Active : TodoGroupStatus.Pending;
+    }
+}
+
+/// <summary>One item payload for identity-preserving batch reconciliation (<c>todo_write</c>).</summary>
 public sealed record TodoWriteItem(
-    string? Id,
     string Title,
     TodoStatus? Status = null,
     string? Note = null,
-    string? CommitSubject = null,
     string? Summary = null,
     string? Verification = null,
     IReadOnlyList<TodoArtifact>? Artifacts = null);
 
-/// <summary>Outcome of an identity-preserving batch reconcile (<c>todo write</c>).</summary>
-public sealed record TodoReconcileResult(
-    TodoGroup Group,
-    IReadOnlyList<TodoItem> Items,
-    int Added,
-    int Updated,
-    int Removed,
-    int PreservedDone,
-    IReadOnlyList<string>? ReopenedIds = null);
+/// <summary>One task group of a <c>todo_write</c> plan: its title and ordered steps.</summary>
+public sealed record TodoWriteGroup(string Title, IReadOnlyList<TodoWriteItem> Todos);
+
+/// <summary>Outcome of one todo update: the item after the write, and any other in-progress items returned to pending.</summary>
+public sealed record TodoUpdateOutcome(TodoItem Item, IReadOnlyList<TodoItem> Paused);
+
+/// <summary>Why a loose item could not be promoted into a group.</summary>
+public enum TodoPromoteFailure { UnknownId, GroupedStep, EmptyTitle, TitleCollision }
+
+/// <summary>Discriminated result of promoting a loose item into a group of its own.</summary>
+public sealed record TodoPromoteResult(TodoGroup? Group, TodoPromoteFailure? Failure)
+{
+    public bool Ok => Group is not null && Failure is null;
+
+    public static TodoPromoteResult Succeeded(TodoGroup group) => new(group, null);
+
+    public static TodoPromoteResult Failed(TodoPromoteFailure failure) => new(null, failure);
+}
 
 /// <summary>
 /// One checklist item: either a step of a group (<see cref="GroupId"/> non-null) or a loose item of the session's queue.
@@ -131,7 +173,8 @@ public sealed record TodoGroup(string Id, string SessionId, string Title, int Or
 
 /// <summary>
 /// One add either appends to the session's loose queue (<paramref name="GroupId"/> null), or - with a group id - to that
-/// group's steps; <paramref name="AfterId"/> inserts right after an item of the same layer, whichever layer that is.
+/// group's steps. <paramref name="AfterId"/> inserts right after an item of the session and inherits that item's layer
+/// (<paramref name="GroupId"/> is ignored in that case).
 /// </summary>
 public sealed record TodoAddRequest(
     string SessionId,
@@ -172,9 +215,9 @@ public interface ITodoStore
     /// <summary>
     /// Null arguments leave the field unchanged; returns null when the item does not exist. A status of
     /// <see cref="TodoStatus.InProgress"/> also returns the session's other in-progress item to
-    /// <see cref="TodoStatus.Pending"/> in the same write.
+    /// <see cref="TodoStatus.Pending"/> in the same write, reported as <see cref="TodoUpdateOutcome.Paused"/>.
     /// </summary>
-    Task<TodoItem?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, CancellationToken ct);
+    Task<TodoUpdateOutcome?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, CancellationToken ct);
 
     /// <summary>
     /// <see cref="UpdateAsync(string, string?, TodoStatus?, string?, CancellationToken)"/> plus the step fields, in one
@@ -182,7 +225,7 @@ public interface ITodoStore
     /// </summary>
     /// <para>The default body serves stores that predate step fields (alternate implementations): without step values it is the plain
     /// update, with them it throws <see cref="NotSupportedException"/>. <c>SqliteTodoStore</c> overrides every new member.</para>
-    Task<TodoItem?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, TodoStepFields? step, CancellationToken ct) =>
+    Task<TodoUpdateOutcome?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, TodoStepFields? step, CancellationToken ct) =>
         step is null || (step.CommitSubject is null && step.Summary is null && step.Verification is null && step.Artifacts is null)
             ? UpdateAsync(id, title, status, note, ct)
             : throw new NotSupportedException("This todo store does not keep step fields.");
@@ -199,10 +242,11 @@ public interface ITodoStore
         throw new NotSupportedException("This todo store does not keep step artifacts.");
 
     /// <summary>
-    /// Identity-preserving batch reconcile for a group's steps (ThinkRail <c>todo_write</c> semantics): never touches loose
-    /// items and never deletes existing <see cref="TodoStatus.Done"/> items.
+    /// Identity-preserving reconcile of the whole grouped plan (<c>todo_write</c> semantics): matches steps by flattened
+    /// group + step title, keeps progress and loose items, preserves completed steps, re-establishes the one in-progress
+    /// invariant and clears the plan summary.
     /// </summary>
-    Task<TodoReconcileResult> ReconcileAsync(string sessionId, string groupTitle, IReadOnlyList<TodoWriteItem> items, CancellationToken ct) =>
+    Task ReplaceAllAsync(string sessionId, IReadOnlyList<TodoWriteGroup> groups, CancellationToken ct) =>
         throw new NotSupportedException("This todo store does not support batch reconcile.");
 
     /// <summary>
@@ -233,10 +277,11 @@ public interface ITodoGroupStore
     Task<TodoGroup> FindOrCreateGroupAsync(string sessionId, string title, CancellationToken ct);
 
     /// <summary>
-    /// Turns a loose item into a group of its own: the group inherits the item's id and title (<paramref name="title"/> only
-    /// when it should change), and the item leaves the queue. Returns null when the item does not exist (or is a step).
+    /// Turns a loose item into a group of its own: the group inherits the item's id and its title unless <paramref name="title"/>
+    /// replaces it (both flattened), and the item leaves the queue. Grouped steps and missing items return a failure result
+    /// and leave the plan untouched; a title already taken by another group is a <see cref="TodoPromoteFailure.TitleCollision"/>.
     /// </summary>
-    Task<TodoGroup?> PromoteAsync(string itemId, string? title, CancellationToken ct);
+    Task<TodoPromoteResult> PromoteAsync(string itemId, string? title, CancellationToken ct);
 }
 
 /// <summary>Per-session plan summary.</summary>
@@ -246,9 +291,13 @@ public interface IPlanStore
     Task<PlanSummary?> GetPlanSummaryAsync(string sessionId, CancellationToken ct);
 
     /// <summary>
-    /// Replaces the session's plan summary and raises <see cref="ITodoStore.Changed"/> with the session id.
+    /// Replaces the session's plan summary (trimmed) and raises <see cref="ITodoStore.Changed"/> with the session id.
     /// </summary>
     Task<PlanSummary> SetPlanSummaryAsync(string sessionId, string text, CancellationToken ct);
+
+    /// <summary>Deletes the session's plan summary and raises <see cref="ITodoStore.Changed"/> with the session id.</summary>
+    Task ClearPlanSummaryAsync(string sessionId, CancellationToken ct) =>
+        throw new NotSupportedException("This todo store does not support clearing the plan summary.");
 }
 
 public enum StepCommitOutcome

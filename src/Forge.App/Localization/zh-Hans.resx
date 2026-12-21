@@ -47,13 +47,13 @@
     <value>对话</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立;步骤门禁(评审通过、验证非空才允许标为完成)只在提供步骤评审参数时成立——参数关掉就没有步骤结论可取,完成也不受门禁约束。</value>
+    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立：步骤评审开关决定 Agent 能否拿到 spawn_agent 的 review 参数，自动重评开关决定评审要求修改后的行为。评审不会阻止把步骤标记为完成。</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>允许 Agent 发起步骤评审</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>开：Agent 拿到 spawn_agent 的 review 参数，可自行评审步骤，有代码改动的步骤也必须在完成前拿到通过评审。关（默认）：不提供该参数，步骤闸门也随之失效（没有参数就无从拿到步骤结论），但 Reviewer 仍可评审分支。评审面板仍可评审这一步，你也可以手工批准。改后对新建会话生效，已开的会话保持原样。</value>
+    <value>开：Agent 拿到 spawn_agent 的 review 参数，可自行评审步骤。关（默认）：不提供该参数，但 Reviewer 仍可评审分支。评审面板仍可评审步骤。改后对新建会话生效，已开的会话保持原样。</value>
   </data>
   <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
     <value>修完提交后自动重评</value>
@@ -1091,7 +1091,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -4990,7 +4990,7 @@
     <value>计划摘要</value>
   </data>
   <data name="plan.summary.empty" feature="plan" xml:space="preserve">
-    <value>这个会话还没有计划摘要。agent 用 todo 的 add/update 的 text 写入,它同时是 PR 正文的开头。</value>
+    <value>这个会话还没有计划摘要。agent 用 `todo_plan_summary` 写入，它同时是 PR 正文的开头。</value>
   </data>
   <data name="plan.summary.updated" feature="plan" xml:space="preserve">
     <value>更新于 {0}</value>

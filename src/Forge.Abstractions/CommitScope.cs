@@ -4,9 +4,9 @@ namespace Forge.Abstractions;
 public enum SessionCommitScopeKind
 {
     /// <summary>
-    /// The caller owns its whole worktree unconditionally: its commits take everything uncommitted there, and its step gate
-    /// judges the whole tree. Retained for explicit whole-worktree callers; live sessions resolve to <see cref="Own"/> so
-    /// unrelated WIP in the worktree is isolated by turn checkpoints.
+    /// The caller owns its whole worktree unconditionally: its commits take everything uncommitted there. Retained for
+    /// explicit whole-worktree callers; live sessions resolve to <see cref="Own"/> so unrelated WIP in the worktree is
+    /// isolated by turn checkpoints.
     /// </summary>
     Root,
 

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 using Microsoft.Data.Sqlite;
@@ -82,23 +83,26 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
 
     /// <summary>
     /// Appends to the request's layer - the loose queue, or the group it names - or inserts right after
-    /// <paramref name="request"/>.<see cref="TodoAddRequest.AfterId"/> when given. The group must exist in the same
-    /// session and the anchor item must live in the same layer, otherwise nothing is written and an
-    /// <see cref="ArgumentException"/> is thrown.
+    /// <paramref name="request"/>.<see cref="TodoAddRequest.AfterId"/> when given. An anchor item may live in any layer
+    /// of the session (its layer is inherited and <see cref="TodoAddRequest.GroupId"/> ignored); a missing or cross-session
+    /// anchor or an unknown group writes nothing and throws <see cref="ArgumentException"/>. The title is flattened.
     /// </summary>
     public async Task<TodoItem> AddAsync(TodoAddRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         StoragePaths.SafeSegment(request.SessionId, nameof(request));
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Title);
+        var title = FlattenTitle(request.Title);
+        if (title.Length == 0)
+        {
+            throw new ArgumentException("A todo requires a non-empty title.", nameof(request));
+        }
+
+        var note = string.IsNullOrEmpty(request.Note) ? null : request.Note;
         var item = await _writer.WriteAsync(
             async (connection, transaction) =>
             {
-                await EnsureGroupAsync(connection, transaction, request.SessionId, request.GroupId, nameof(request), ct)
-                    .ConfigureAwait(false);
-                var count = await CountLayerAsync(connection, transaction, request.SessionId, request.GroupId, ct)
-                    .ConfigureAwait(false);
-                var order = count;
+                string? layerGroupId;
+                int order;
                 if (request.AfterId is not null)
                 {
                     var after = await FindAsync(connection, transaction, request.AfterId, ct).ConfigureAwait(false);
@@ -109,27 +113,29 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                             nameof(request));
                     }
 
-                    if (!string.Equals(after.GroupId, request.GroupId, StringComparison.Ordinal))
-                    {
-                        throw new ArgumentException(
-                            $"'{request.AfterId}' is not in the same layer as the new item.",
-                            nameof(request));
-                    }
-
+                    layerGroupId = after.GroupId;
                     order = after.Order + 1;
-                    await ShiftAsync(connection, transaction, request.SessionId, request.GroupId, order, 1, ct)
+                    await ShiftAsync(connection, transaction, request.SessionId, layerGroupId, order, 1, ct)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    layerGroupId = request.GroupId;
+                    await EnsureGroupAsync(connection, transaction, request.SessionId, layerGroupId, nameof(request), ct)
+                        .ConfigureAwait(false);
+                    order = await CountLayerAsync(connection, transaction, request.SessionId, layerGroupId, ct)
                         .ConfigureAwait(false);
                 }
 
                 var created = new TodoItem(
                     Guid.NewGuid().ToString("n"),
                     request.SessionId,
-                    request.Title,
+                    title,
                     TodoStatus.Pending,
-                    request.Note,
+                    note,
                     order,
                     DateTimeOffset.UtcNow,
-                    GroupId: request.GroupId,
+                    GroupId: layerGroupId,
                     Origin: request.Origin);
                 await ExecuteAsync(
                     connection,
@@ -153,19 +159,19 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
         return item;
     }
 
-    public Task<TodoItem?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, CancellationToken ct) =>
+    public Task<TodoUpdateOutcome?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, CancellationToken ct) =>
         UpdateAsync(id, title, status, note, null, ct);
 
     /// <summary>
     /// The plain update plus the agent-written step fields in the same write. A null property of <paramref name="step"/>
-    /// leaves that column unchanged; an empty string clears it (stored as NULL). Moving a step from Done to any other
-    /// status also clears its commit result (<see cref="TodoItem.CommitId"/> and <see cref="TodoItem.CommitError"/>) in
-    /// the same write: a reopened step has no commit outcome any more, and finishing it again commits it afresh. A status
-    /// that stays Done, or is not given, leaves the commit result alone. An item that ends up
-    /// <see cref="TodoStatus.InProgress"/> sends the session's other in-progress item back to
-    /// <see cref="TodoStatus.Pending"/> in the same transaction.
+    /// leaves that column unchanged; an empty string clears it. The title is flattened; a note of <c>""</c> clears it.
+    /// A status of <see cref="TodoStatus.InProgress"/> sends the session's other in-progress item back to
+    /// <see cref="TodoStatus.Pending"/> in the same transaction and returns it in <see cref="TodoUpdateOutcome.Paused"/>.
+    /// Moving a step from Done to any other status clears its step fields (summary, verification, commit subject) and its
+    /// commit result (<see cref="TodoItem.CommitId"/> and <see cref="TodoItem.CommitError"/>), unless the same call
+    /// supplies a fresh step-field value, which wins. A status that stays Done, or is not given, leaves them alone.
     /// </summary>
-    public async Task<TodoItem?> UpdateAsync(
+    public async Task<TodoUpdateOutcome?> UpdateAsync(
         string id,
         string? title,
         TodoStatus? status,
@@ -173,13 +179,18 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
         TodoStepFields? step,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
         StoragePaths.SafeSegment(id, nameof(id));
         if (title is not null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(title);
         }
 
-        var updated = await _writer.WriteAsync<TodoItem?>(
+        var outcome = await _writer.WriteAsync<TodoUpdateOutcome?>(
             async (connection, transaction) =>
             {
                 var existing = await FindAsync(connection, transaction, id, ct).ConfigureAwait(false);
@@ -188,18 +199,18 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     return null;
                 }
 
-                var reopened = existing.Status == TodoStatus.Done && status is { } next && next != TodoStatus.Done;
+                var leavingDone = existing.Status == TodoStatus.Done && status is { } next && next != TodoStatus.Done;
                 var artifacts = MergeArtifacts(existing.Artifacts, step?.Artifacts);
                 var item = existing with
                 {
-                    Title = title ?? existing.Title,
+                    Title = title is null ? existing.Title : FlattenTitle(title),
                     Status = status ?? existing.Status,
-                    Note = note ?? existing.Note,
-                    CommitSubject = MergeStepField(step?.CommitSubject, existing.CommitSubject),
-                    Summary = MergeStepField(step?.Summary, existing.Summary),
-                    Verification = MergeStepField(step?.Verification, existing.Verification),
-                    CommitId = reopened ? null : existing.CommitId,
-                    CommitError = reopened ? null : existing.CommitError,
+                    Note = note is null ? existing.Note : note.Length == 0 ? null : note,
+                    CommitSubject = MergeStepField(step?.CommitSubject, leavingDone ? null : existing.CommitSubject),
+                    Summary = MergeStepField(step?.Summary, leavingDone ? null : existing.Summary),
+                    Verification = MergeStepField(step?.Verification, leavingDone ? null : existing.Verification),
+                    CommitId = leavingDone ? null : existing.CommitId,
+                    CommitError = leavingDone ? null : existing.CommitError,
                     Artifacts = artifacts,
                     UpdatedAt = DateTimeOffset.UtcNow,
                 };
@@ -219,31 +230,51 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
                     ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
                     ("$id", item.Id)).ConfigureAwait(false);
-                if (item.Status == TodoStatus.InProgress)
+
+                var paused = new List<TodoItem>();
+                if (status == TodoStatus.InProgress)
                 {
-                    await ExecuteAsync(
+                    await using (var query = StorageDb.Command(
                         connection,
                         transaction,
-                        "UPDATE todos SET status = $pending, updated_at = $at WHERE session_id = $session AND status = $running AND id <> $id",
-                        ct,
-                        ("$pending", StorageSchema.TodoPending),
-                        ("$running", StorageSchema.TodoInProgress),
-                        ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
-                        ("$session", item.SessionId),
-                        ("$id", item.Id)).ConfigureAwait(false);
+                        $"SELECT {Columns} FROM todos WHERE session_id = $session AND status = $running AND id <> $id ORDER BY order_index, id"))
+                    {
+                        query.Parameters.AddWithValue("$session", item.SessionId);
+                        query.Parameters.AddWithValue("$running", StorageSchema.TodoInProgress);
+                        query.Parameters.AddWithValue("$id", item.Id);
+                        await using var reader = await query.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                        {
+                            paused.Add(ReadItem(reader) with { Status = TodoStatus.Pending, UpdatedAt = item.UpdatedAt });
+                        }
+                    }
+
+                    if (paused.Count > 0)
+                    {
+                        await ExecuteAsync(
+                            connection,
+                            transaction,
+                            "UPDATE todos SET status = $pending, updated_at = $at WHERE session_id = $session AND status = $running AND id <> $id",
+                            ct,
+                            ("$pending", StorageSchema.TodoPending),
+                            ("$running", StorageSchema.TodoInProgress),
+                            ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
+                            ("$session", item.SessionId),
+                            ("$id", item.Id)).ConfigureAwait(false);
+                    }
                 }
 
-                return item;
+                return new TodoUpdateOutcome(item, paused);
             },
             ct);
 
-        if (updated is null)
+        if (outcome is null)
         {
             return null;
         }
 
-        RaiseChanged(updated.SessionId);
-        return updated;
+        RaiseChanged(outcome.Item.SessionId);
+        return outcome;
     }
 
     /// <summary>
@@ -344,281 +375,347 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     }
 
     /// <summary>
-    /// Identity-preserving batch reconcile for a group's steps (ThinkRail <c>todo_write</c> semantics): matches incoming items
-    /// by id then unique title, never touches loose items, never deletes existing <see cref="TodoStatus.Done"/> items, and
-    /// keeps at most one <see cref="TodoStatus.InProgress"/> step across the session.
+    /// Identity-preserving reconcile of the session's whole grouped plan (<c>todo_write</c> semantics): written steps match
+    /// existing agent steps of a group by flattened group + step title (consuming duplicates in order) and keep their id,
+    /// status, summary, verification, commit subject and artifacts - only the note is refreshed. Unmatched written steps are
+    /// created fresh; a status passed for a matched step is ignored. Loose items, completed steps, user items and empty
+    /// promoted groups are carried forward; completed loose agent items move to a <c>Completed</c> group. At most one
+    /// <see cref="TodoStatus.InProgress"/> survives (display order, group steps first), and the session's plan summary is cleared.
     /// </summary>
-    public async Task<TodoReconcileResult> ReconcileAsync(
-        string sessionId,
-        string groupTitle,
-        IReadOnlyList<TodoWriteItem> items,
-        CancellationToken ct)
+    public async Task ReplaceAllAsync(string sessionId, IReadOnlyList<TodoWriteGroup> groups, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
-        ArgumentException.ThrowIfNullOrWhiteSpace(groupTitle);
-        ArgumentNullException.ThrowIfNull(items);
-        var trimmedGroup = groupTitle.Trim();
+        ArgumentNullException.ThrowIfNull(groups);
 
-        var result = await _writer.WriteAsync(
+        // Flatten and validate the input before opening the write transaction.
+        var desired = new List<(string Title, List<(string Title, TodoWriteItem Item)> Items)>(groups.Count);
+        foreach (var group in groups)
+        {
+            if (group is null)
+            {
+                throw new ArgumentException("A todo write group cannot be null.", nameof(groups));
+            }
+
+            var title = FlattenTitle(group.Title ?? string.Empty);
+            if (title.Length == 0)
+            {
+                throw new ArgumentException("A todo write group requires a non-empty title.", nameof(groups));
+            }
+
+            if (group.Todos is null)
+            {
+                throw new ArgumentException($"todo write group '{title}' requires a todos array.", nameof(groups));
+            }
+
+            var items = new List<(string Title, TodoWriteItem Item)>(group.Todos.Count);
+            foreach (var item in group.Todos)
+            {
+                if (item is null)
+                {
+                    throw new ArgumentException($"todo write group '{title}' has a null item.", nameof(groups));
+                }
+
+                var itemTitle = FlattenTitle(item.Title ?? string.Empty);
+                if (itemTitle.Length == 0)
+                {
+                    throw new ArgumentException($"todo write group '{title}' has an item without a title.", nameof(groups));
+                }
+
+                items.Add((itemTitle, item));
+            }
+
+            desired.Add((title, items));
+        }
+
+        await _writer.WriteAsync(
             async (connection, transaction) =>
             {
                 var now = DateTimeOffset.UtcNow;
-                var timestamp = StorageDb.FormatTimestamp(now);
-
-                TodoGroup? group = null;
-                await using (var findGroup = StorageDb.Command(
-                    connection,
-                    transaction,
-                    $"SELECT {GroupColumns} FROM todo_groups WHERE session_id = $session AND title = $title ORDER BY order_index, id LIMIT 1"))
+                var currentGroups = await ReadGroupsAsync(connection, transaction, sessionId, ct).ConfigureAwait(false);
+                var allItems = await ReadSessionItemsAsync(connection, transaction, sessionId, ct).ConfigureAwait(false);
+                var currentById = new Dictionary<string, TodoGroup>(StringComparer.Ordinal);
+                foreach (var group in currentGroups)
                 {
-                    findGroup.Parameters.AddWithValue("$session", sessionId);
-                    findGroup.Parameters.AddWithValue("$title", trimmedGroup);
-                    await using var reader = await findGroup.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                    if (await reader.ReadAsync(ct).ConfigureAwait(false))
-                    {
-                        group = ReadGroup(reader);
-                    }
+                    currentById[group.Id] = group;
                 }
 
-                if (group is null)
+                var byGroup = new Dictionary<string, List<TodoItem>>(StringComparer.Ordinal);
+                var currentLoose = new List<TodoItem>();
+                foreach (var item in allItems)
                 {
-                    int groupCount;
-                    await using (var countCmd = StorageDb.Command(
-                        connection,
-                        transaction,
-                        "SELECT COUNT(*) FROM todo_groups WHERE session_id = $session"))
+                    if (item.GroupId is { } groupId && currentById.ContainsKey(groupId))
                     {
-                        countCmd.Parameters.AddWithValue("$session", sessionId);
-                        groupCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
-                    }
-
-                    group = new TodoGroup(Guid.NewGuid().ToString("n"), sessionId, trimmedGroup, groupCount, now);
-                    await ExecuteAsync(
-                        connection,
-                        transaction,
-                        "INSERT INTO todo_groups (id, session_id, title, order_index, updated_at) VALUES ($id, $session, $title, $order, $at)",
-                        ct,
-                        ("$id", group.Id),
-                        ("$session", group.SessionId),
-                        ("$title", group.Title),
-                        ("$order", group.Order),
-                        ("$at", timestamp)).ConfigureAwait(false);
-                }
-
-                var existing = new List<TodoItem>();
-                await using (var listCmd = StorageDb.Command(
-                    connection,
-                    transaction,
-                    $"SELECT {Columns} FROM todos WHERE session_id = $session AND group_id = $group ORDER BY order_index, id"))
-                {
-                    listCmd.Parameters.AddWithValue("$session", sessionId);
-                    listCmd.Parameters.AddWithValue("$group", group.Id);
-                    await using var reader = await listCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                    {
-                        existing.Add(ReadItem(reader));
-                    }
-                }
-
-                var byId = existing.ToDictionary(static item => item.Id, StringComparer.Ordinal);
-                var titleCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var item in existing)
-                {
-                    titleCounts[item.Title] = titleCounts.TryGetValue(item.Title, out var count) ? count + 1 : 1;
-                }
-
-                var matchedIds = new HashSet<string>(StringComparer.Ordinal);
-                var reopenedIds = new List<string>();
-                var ordered = new List<TodoItem>(items.Count + existing.Count);
-                var added = 0;
-                var updatedCount = 0;
-                string? activeInProgressId = null;
-
-                foreach (var incoming in items)
-                {
-                    if (string.IsNullOrWhiteSpace(incoming.Title))
-                    {
-                        throw new ArgumentException("Each item in todo write must have a non-empty title.", nameof(items));
-                    }
-
-                    var title = incoming.Title.Trim();
-                    TodoItem? match = null;
-                    if (!string.IsNullOrWhiteSpace(incoming.Id) && byId.TryGetValue(incoming.Id, out var idMatch) && matchedIds.Add(idMatch.Id))
-                    {
-                        match = idMatch;
-                    }
-                    else if (string.IsNullOrWhiteSpace(incoming.Id)
-                        && titleCounts.TryGetValue(title, out var count) && count == 1)
-                    {
-                        var titleMatch = existing.First(item => string.Equals(item.Title, title, StringComparison.Ordinal));
-                        if (matchedIds.Add(titleMatch.Id))
+                        if (!byGroup.TryGetValue(groupId, out var steps))
                         {
-                            match = titleMatch;
-                        }
-                    }
-
-                    if (match is not null)
-                    {
-                        var nextStatus = incoming.Status ?? match.Status;
-                        var reopened = match.Status == TodoStatus.Done && nextStatus != TodoStatus.Done;
-                        if (reopened)
-                        {
-                            reopenedIds.Add(match.Id);
+                            byGroup[groupId] = steps = [];
                         }
 
-                        var merged = match with
-                        {
-                            Title = title,
-                            Status = nextStatus,
-                            Note = incoming.Note is null ? match.Note : (incoming.Note.Length == 0 ? null : incoming.Note),
-                            CommitSubject = MergeStepField(incoming.CommitSubject, match.CommitSubject),
-                            Summary = MergeStepField(incoming.Summary, match.Summary),
-                            Verification = MergeStepField(incoming.Verification, match.Verification),
-                            CommitId = reopened ? null : match.CommitId,
-                            CommitError = reopened ? null : match.CommitError,
-                            Artifacts = MergeArtifacts(match.Artifacts, incoming.Artifacts),
-                            UpdatedAt = now,
-                        };
-                        ordered.Add(merged);
-                        updatedCount++;
-                        if (merged.Status == TodoStatus.InProgress)
-                        {
-                            activeInProgressId = merged.Id;
-                        }
+                        steps.Add(item);
                     }
                     else
                     {
-                        var created = new TodoItem(
-                            Guid.NewGuid().ToString("n"),
-                            sessionId,
-                            title,
-                            incoming.Status ?? TodoStatus.Pending,
-                            string.IsNullOrWhiteSpace(incoming.Note) ? null : incoming.Note,
-                            0,
-                            now,
-                            CommitSubject: NullIfEmpty(incoming.CommitSubject),
-                            Summary: NullIfEmpty(incoming.Summary),
-                            Verification: NullIfEmpty(incoming.Verification),
-                            GroupId: group.Id,
-                            Origin: TodoOrigin.Agent,
-                            Artifacts: MergeArtifacts(null, incoming.Artifacts));
-                        ordered.Add(created);
-                        added++;
-                        if (created.Status == TodoStatus.InProgress)
-                        {
-                            activeInProgressId = created.Id;
-                        }
+                        currentLoose.Add(item.GroupId is null ? item : item with { GroupId = null });
                     }
                 }
 
-                // Preserve any omitted done items in place (never delete done steps via batch write).
-                var preservedDone = 0;
-                var removed = 0;
-                var preservedDoneItems = new List<TodoItem>();
-                foreach (var old in existing)
+                // Existing agent grouped steps indexed by flattened (group title, step title), in traversal order.
+                var existingByKey = new Dictionary<string, List<TodoItem>>(StringComparer.Ordinal);
+                foreach (var group in currentGroups)
                 {
-                    if (matchedIds.Contains(old.Id))
+                    if (!byGroup.TryGetValue(group.Id, out var steps))
                     {
                         continue;
                     }
 
-                    if (old.Status == TodoStatus.Done)
+                    var groupKey = FlattenTitle(group.Title);
+                    foreach (var step in steps)
                     {
-                        preservedDoneItems.Add(old);
-                        preservedDone++;
+                        if (step.Origin != TodoOrigin.Agent)
+                        {
+                            continue;
+                        }
+
+                        var key = groupKey + "\0" + FlattenTitle(step.Title);
+                        if (!existingByKey.TryGetValue(key, out var bucket))
+                        {
+                            existingByKey[key] = bucket = [];
+                        }
+
+                        bucket.Add(step);
+                    }
+                }
+
+                var consumed = new HashSet<string>(StringComparer.Ordinal);
+                var freshGroups = new List<TodoGroup>(desired.Count);
+                var freshSteps = new Dictionary<string, List<TodoItem>>(StringComparer.Ordinal);
+                foreach (var (groupTitle, items) in desired)
+                {
+                    var freshId = Guid.NewGuid().ToString("n");
+                    var freshGroup = new TodoGroup(freshId, sessionId, groupTitle, freshGroups.Count, now);
+                    freshGroups.Add(freshGroup);
+                    var steps = new List<TodoItem>(items.Count);
+                    freshSteps[freshId] = steps;
+                    foreach (var (itemTitle, write) in items)
+                    {
+                        var key = groupTitle + "\0" + itemTitle;
+                        TodoItem? hit = null;
+                        if (existingByKey.TryGetValue(key, out var bucket))
+                        {
+                            foreach (var candidate in bucket)
+                            {
+                                if (consumed.Add(candidate.Id))
+                                {
+                                    hit = candidate;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (hit is not null)
+                        {
+                            var merged = hit with { GroupId = freshId };
+                            if (write.Note is not null)
+                            {
+                                merged = merged with
+                                {
+                                    Note = write.Note.Length == 0 ? null : write.Note,
+                                    UpdatedAt = now,
+                                };
+                            }
+
+                            steps.Add(merged);
+                        }
+                        else
+                        {
+                            steps.Add(new TodoItem(
+                                Guid.NewGuid().ToString("n"),
+                                sessionId,
+                                itemTitle,
+                                write.Status ?? TodoStatus.Pending,
+                                string.IsNullOrEmpty(write.Note) ? null : write.Note,
+                                0,
+                                now,
+                                Summary: string.IsNullOrEmpty(write.Summary) ? null : write.Summary,
+                                Verification: string.IsNullOrEmpty(write.Verification) ? null : write.Verification,
+                                GroupId: freshId,
+                                Origin: TodoOrigin.Agent,
+                                Artifacts: MergeArtifacts(null, write.Artifacts)));
+                        }
+                    }
+                }
+
+                // Leftovers carried forward: open or user loose items, user items from rewritten groups, done steps, empty promoted groups.
+                var resultLoose = new List<TodoItem>();
+                foreach (var item in currentLoose)
+                {
+                    if (item.Origin == TodoOrigin.User || item.Status != TodoStatus.Done)
+                    {
+                        resultLoose.Add(item);
+                    }
+                }
+
+                var carriedGroups = new List<TodoGroup>();
+                var carriedSteps = new Dictionary<string, List<TodoItem>>(StringComparer.Ordinal);
+                foreach (var old in currentGroups)
+                {
+                    if (byGroup.TryGetValue(old.Id, out var oldSteps) && oldSteps.Count > 0)
+                    {
+                        continue;
+                    }
+
+                    var oldTitle = FlattenTitle(old.Title);
+                    if (freshGroups.Any(group => string.Equals(group.Title, oldTitle, StringComparison.Ordinal)))
+                    {
+                        continue;
+                    }
+
+                    carriedGroups.Add(old);
+                    carriedSteps[old.Id] = [];
+                }
+
+                foreach (var old in currentGroups)
+                {
+                    if (!byGroup.TryGetValue(old.Id, out var oldSteps) || oldSteps.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var oldTitle = FlattenTitle(old.Title);
+                    var carriedDone = new List<TodoItem>();
+                    foreach (var item in oldSteps)
+                    {
+                        if (consumed.Contains(item.Id))
+                        {
+                            continue;
+                        }
+
+                        if (item.Origin == TodoOrigin.User)
+                        {
+                            resultLoose.Add(item with { GroupId = null });
+                        }
+                        else if (item.Status == TodoStatus.Done)
+                        {
+                            var match = freshGroups.Find(group => string.Equals(group.Title, oldTitle, StringComparison.Ordinal));
+                            if (match is not null)
+                            {
+                                freshSteps[match.Id].Add(item with { GroupId = match.Id });
+                            }
+                            else
+                            {
+                                carriedDone.Add(item);
+                            }
+                        }
+                    }
+
+                    if (carriedDone.Count > 0)
+                    {
+                        var carriedId = Guid.NewGuid().ToString("n");
+                        carriedGroups.Add(new TodoGroup(carriedId, sessionId, old.Title, carriedGroups.Count, now));
+                        carriedSteps[carriedId] = [.. carriedDone.Select(item => item with { GroupId = carriedId })];
+                    }
+                }
+
+                // An agent done item left in the loose lane moves into a Completed group instead of disappearing.
+                var carriedLooseDone = new List<TodoItem>();
+                foreach (var item in currentLoose)
+                {
+                    if (item.Origin == TodoOrigin.Agent && item.Status == TodoStatus.Done)
+                    {
+                        carriedLooseDone.Add(item);
+                    }
+                }
+
+                if (carriedLooseDone.Count > 0)
+                {
+                    var completed = freshGroups.Find(group => string.Equals(group.Title, "Completed", StringComparison.Ordinal));
+                    if (completed is not null)
+                    {
+                        freshSteps[completed.Id].AddRange(carriedLooseDone.Select(item => item with { GroupId = completed.Id }));
                     }
                     else
                     {
-                        await ExecuteAsync(
-                            connection,
-                            transaction,
-                            "DELETE FROM todos WHERE id = $id",
-                            ct,
-                            ("$id", old.Id)).ConfigureAwait(false);
-                        removed++;
+                        var carriedId = Guid.NewGuid().ToString("n");
+                        carriedGroups.Add(new TodoGroup(carriedId, sessionId, "Completed", carriedGroups.Count, now));
+                        carriedSteps[carriedId] = [.. carriedLooseDone.Select(item => item with { GroupId = carriedId })];
                     }
                 }
 
-                var finalList = new List<TodoItem>(preservedDoneItems.Count + ordered.Count);
-                finalList.AddRange(preservedDoneItems);
-                finalList.AddRange(ordered);
-
-                for (var index = 0; index < finalList.Count; index++)
+                // Order: fresh groups then carried groups, steps and loose items dense inside their layer.
+                var orderedGroups = new List<(TodoGroup Group, List<TodoItem> Items)>(freshGroups.Count + carriedGroups.Count);
+                var groupOrder = 0;
+                foreach (var group in freshGroups)
                 {
-                    var item = finalList[index];
-                    if (activeInProgressId is not null && item.Status == TodoStatus.InProgress && !string.Equals(item.Id, activeInProgressId, StringComparison.Ordinal))
-                    {
-                        item = item with { Status = TodoStatus.Pending };
-                    }
-
-                    item = item with { Order = index };
-                    finalList[index] = item;
-
-                    if (byId.ContainsKey(item.Id))
-                    {
-                        await ExecuteAsync(
-                            connection,
-                            transaction,
-                            "UPDATE todos SET title = $title, status = $status, note = $note, order_index = $order, commit_subject = $subject, summary = $summary, verification = $verification, commit_id = $commit, commit_error = $error, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
-                            ct,
-                            ("$title", item.Title),
-                            ("$status", StatusName(item.Status)),
-                            ("$note", item.Note ?? (object)DBNull.Value),
-                            ("$order", item.Order),
-                            ("$subject", item.CommitSubject ?? (object)DBNull.Value),
-                            ("$summary", item.Summary ?? (object)DBNull.Value),
-                            ("$verification", item.Verification ?? (object)DBNull.Value),
-                            ("$commit", item.CommitId ?? (object)DBNull.Value),
-                            ("$error", item.CommitError ?? (object)DBNull.Value),
-                            ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
-                            ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
-                            ("$id", item.Id)).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await ExecuteAsync(
-                            connection,
-                            transaction,
-                            $"INSERT INTO todos ({Columns}) VALUES ($id, $session, $title, $status, $note, $order, $at, $group, $origin, $subject, $summary, $verification, $commit, $error, $artifacts)",
-                            ct,
-                            ("$id", item.Id),
-                            ("$session", item.SessionId),
-                            ("$title", item.Title),
-                            ("$status", StatusName(item.Status)),
-                            ("$note", item.Note ?? (object)DBNull.Value),
-                            ("$order", item.Order),
-                            ("$at", timestamp),
-                            ("$group", item.GroupId ?? (object)DBNull.Value),
-                            ("$origin", OriginName(item.Origin)),
-                            ("$subject", item.CommitSubject ?? (object)DBNull.Value),
-                            ("$summary", item.Summary ?? (object)DBNull.Value),
-                            ("$verification", item.Verification ?? (object)DBNull.Value),
-                            ("$commit", item.CommitId ?? (object)DBNull.Value),
-                            ("$error", item.CommitError ?? (object)DBNull.Value),
-                            ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value)).ConfigureAwait(false);
-                    }
+                    orderedGroups.Add((group with { Order = groupOrder++ }, freshSteps[group.Id]));
                 }
 
-                if (activeInProgressId is not null)
+                foreach (var group in carriedGroups)
                 {
-                    await ExecuteAsync(
-                        connection,
-                        transaction,
-                        "UPDATE todos SET status = $pending, updated_at = $at WHERE session_id = $session AND status = $running AND id <> $id",
-                        ct,
-                        ("$pending", StorageSchema.TodoPending),
-                        ("$running", StorageSchema.TodoInProgress),
-                        ("$at", timestamp),
-                        ("$session", sessionId),
-                        ("$id", activeInProgressId)).ConfigureAwait(false);
+                    orderedGroups.Add((group with { Order = groupOrder++ }, carriedSteps[group.Id]));
                 }
 
-                return new TodoReconcileResult(group, finalList, added, updatedCount, removed, preservedDone, reopenedIds.Count > 0 ? reopenedIds : null);
+                var keptInProgress = false;
+                foreach (var (group, items) in orderedGroups)
+                {
+                    for (var index = 0; index < items.Count; index++)
+                    {
+                        var item = items[index] with { Order = index, GroupId = group.Id };
+                        if (item.Status == TodoStatus.InProgress)
+                        {
+                            if (keptInProgress)
+                            {
+                                item = item with { Status = TodoStatus.Pending, UpdatedAt = now };
+                            }
+                            else
+                            {
+                                keptInProgress = true;
+                            }
+                        }
+
+                        items[index] = item;
+                    }
+                }
+
+                for (var index = 0; index < resultLoose.Count; index++)
+                {
+                    var item = resultLoose[index] with { Order = index, GroupId = null };
+                    if (item.Status == TodoStatus.InProgress)
+                    {
+                        if (keptInProgress)
+                        {
+                            item = item with { Status = TodoStatus.Pending, UpdatedAt = now };
+                        }
+                        else
+                        {
+                            keptInProgress = true;
+                        }
+                    }
+
+                    resultLoose[index] = item;
+                }
+
+                // Rewrite the session's grouped plan and loose lane, and clear the plan summary (replaceAll carries no summary).
+                await ExecuteAsync(connection, transaction, "DELETE FROM todos WHERE session_id = $session", ct, ("$session", sessionId)).ConfigureAwait(false);
+                await ExecuteAsync(connection, transaction, "DELETE FROM todo_groups WHERE session_id = $session", ct, ("$session", sessionId)).ConfigureAwait(false);
+                await ExecuteAsync(connection, transaction, "DELETE FROM plan_summaries WHERE session_id = $session", ct, ("$session", sessionId)).ConfigureAwait(false);
+                foreach (var (group, items) in orderedGroups)
+                {
+                    await InsertGroupAsync(connection, transaction, group, ct).ConfigureAwait(false);
+                    foreach (var item in items)
+                    {
+                        await InsertItemAsync(connection, transaction, item, ct).ConfigureAwait(false);
+                    }
+                }
+
+                foreach (var item in resultLoose)
+                {
+                    await InsertItemAsync(connection, transaction, item, ct).ConfigureAwait(false);
+                }
+
+                return true;
             },
             ct);
 
         RaiseChanged(sessionId);
-        return result;
     }
 
     public Task<PlanSummary?> GetPlanSummaryAsync(string sessionId, CancellationToken ct)
@@ -650,15 +747,16 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             ct);
     }
 
-    /// <summary>Upserts the session's plan summary and raises <see cref="Changed"/> after the commit.</summary>
+    /// <summary>Upserts the trimmed session's plan summary and raises <see cref="Changed"/> after the commit.</summary>
     public async Task<PlanSummary> SetPlanSummaryAsync(string sessionId, string text, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        var normalized = text.Trim();
         var summary = await _writer.WriteAsync(
             async (connection, transaction) =>
             {
-                var written = new PlanSummary(sessionId, text, DateTimeOffset.UtcNow);
+                var written = new PlanSummary(sessionId, normalized, DateTimeOffset.UtcNow);
                 await ExecuteAsync(
                     connection,
                     transaction,
@@ -675,6 +773,25 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
         return summary;
     }
 
+    /// <summary>Deletes the session's plan summary and raises <see cref="Changed"/> after the commit.</summary>
+    public async Task ClearPlanSummaryAsync(string sessionId, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        await _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                await ExecuteAsync(
+                    connection,
+                    transaction,
+                    "DELETE FROM plan_summaries WHERE session_id = $session",
+                    ct,
+                    ("$session", sessionId)).ConfigureAwait(false);
+                return true;
+            },
+            ct);
+        RaiseChanged(sessionId);
+    }
+
     /// <summary>The session's groups - the named plans the steps belong to - ordered by <c>order_index</c>, then id.</summary>
     public Task<IReadOnlyList<TodoGroup>> ListGroupsAsync(string sessionId, CancellationToken ct)
     {
@@ -682,11 +799,11 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
         return _writer.ReadAsync(
             async connection =>
             {
+                var groups = new List<TodoGroup>();
                 await using var command = connection.CreateCommand();
                 command.CommandText =
                     $"SELECT {GroupColumns} FROM todo_groups WHERE session_id = $session ORDER BY order_index, id";
                 command.Parameters.AddWithValue("$session", sessionId);
-                var groups = new List<TodoGroup>();
                 await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
@@ -699,30 +816,36 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     }
 
     /// <summary>
-    /// The session's group whose title is <paramref name="title"/> after trimming (compared byte for byte, i.e. SQLite's
-    /// BINARY collation), or a new empty group appended after the existing ones. Raising <see cref="Changed"/> happens
-    /// only when a group was created: looking an existing one up writes nothing.
+    /// The session's group whose flattened title is <paramref name="title"/> (flattened), or a new empty group appended
+    /// after the existing ones. Raising <see cref="Changed"/> happens only when a group was created: looking an existing
+    /// one up writes nothing.
     /// </summary>
     public async Task<TodoGroup> FindOrCreateGroupAsync(string sessionId, string title, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
-        ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        var wanted = title.Trim();
+        var wanted = FlattenTitle(title);
+        if (wanted.Length == 0)
+        {
+            throw new ArgumentException("A todo group requires a non-empty title.", nameof(title));
+        }
+
         var (group, created) = await _writer.WriteAsync(
             async (connection, transaction) =>
             {
-                var existing = await FindGroupByTitleAsync(connection, transaction, sessionId, wanted, ct).ConfigureAwait(false);
-                if (existing is not null)
+                var existing = await ReadGroupsAsync(connection, transaction, sessionId, ct).ConfigureAwait(false);
+                foreach (var candidate in existing)
                 {
-                    return (existing, false);
+                    if (string.Equals(FlattenTitle(candidate.Title), wanted, StringComparison.Ordinal))
+                    {
+                        return (candidate, false);
+                    }
                 }
 
-                var order = await CountGroupsAsync(connection, transaction, sessionId, ct).ConfigureAwait(false);
                 var appended = new TodoGroup(
                     Guid.NewGuid().ToString("n"),
                     sessionId,
                     wanted,
-                    order,
+                    existing.Count,
                     DateTimeOffset.UtcNow);
                 await InsertGroupAsync(connection, transaction, appended, ct).ConfigureAwait(false);
                 return (appended, true);
@@ -739,62 +862,80 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
 
     /// <summary>
     /// Turns a loose item of the session's queue into a group of its own: the group takes over the item's id, and its
-    /// title unless <paramref name="title"/> (trimmed) replaces it; the item itself leaves the queue, which is renumbered.
-    /// A missing item, or one that already is a step of a group, returns null and writes nothing.
+    /// flattened title unless <paramref name="title"/> replaces it; the item itself leaves the queue, which is renumbered.
+    /// A missing item, a grouped step, an empty resolved title or a title an existing group already takes return the
+    /// matching failure and write nothing.
     /// </summary>
-    public async Task<TodoGroup?> PromoteAsync(string itemId, string? title, CancellationToken ct)
+    public async Task<TodoPromoteResult> PromoteAsync(string itemId, string? title, CancellationToken ct)
     {
-        StoragePaths.SafeSegment(itemId, nameof(itemId));
-        if (title is not null)
+        if (string.IsNullOrWhiteSpace(itemId))
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(title);
+            return TodoPromoteResult.Failed(TodoPromoteFailure.UnknownId);
         }
 
-        var promoted = await _writer.WriteAsync<TodoGroup?>(
+        StoragePaths.SafeSegment(itemId, nameof(itemId));
+        var (result, changedSession) = await _writer.WriteAsync(
             async (connection, transaction) =>
             {
                 var existing = await FindAsync(connection, transaction, itemId, ct).ConfigureAwait(false);
-                if (existing is null || existing.GroupId is not null)
+                if (existing is null)
                 {
-                    return null;
+                    return (TodoPromoteResult.Failed(TodoPromoteFailure.UnknownId), (string?)null);
                 }
 
-                var groupTitle = (title ?? existing.Title).Trim();
-                var group = await FindGroupByTitleAsync(connection, transaction, existing.SessionId, groupTitle, ct).ConfigureAwait(false);
-                if (group is null)
+                if (existing.GroupId is not null)
                 {
-                    var order = await CountGroupsAsync(connection, transaction, existing.SessionId, ct).ConfigureAwait(false);
-                    group = new TodoGroup(
-                        existing.Id,
-                        existing.SessionId,
-                        groupTitle,
-                        order,
-                        DateTimeOffset.UtcNow);
-                    await InsertGroupAsync(connection, transaction, group, ct).ConfigureAwait(false);
+                    return (TodoPromoteResult.Failed(TodoPromoteFailure.GroupedStep), (string?)null);
                 }
 
+                var groupTitle = FlattenTitle(title ?? existing.Title);
+                if (groupTitle.Length == 0)
+                {
+                    return (TodoPromoteResult.Failed(TodoPromoteFailure.EmptyTitle), (string?)null);
+                }
+
+                var groups = await ReadGroupsAsync(connection, transaction, existing.SessionId, ct).ConfigureAwait(false);
+                foreach (var candidate in groups)
+                {
+                    if (string.Equals(FlattenTitle(candidate.Title), groupTitle, StringComparison.Ordinal))
+                    {
+                        return (TodoPromoteResult.Failed(TodoPromoteFailure.TitleCollision), (string?)null);
+                    }
+                }
+
+                var group = new TodoGroup(
+                    existing.Id,
+                    existing.SessionId,
+                    groupTitle,
+                    groups.Count,
+                    DateTimeOffset.UtcNow);
                 await ExecuteAsync(
                     connection,
                     transaction,
                     "DELETE FROM todos WHERE id = $id",
                     ct,
                     ("$id", existing.Id)).ConfigureAwait(false);
+                await InsertGroupAsync(connection, transaction, group, ct).ConfigureAwait(false);
                 await DensifyAsync(connection, transaction, existing.SessionId, null, ct).ConfigureAwait(false);
-                return group;
+                return (TodoPromoteResult.Succeeded(group), existing.SessionId);
             },
             ct);
 
-        if (promoted is null)
+        if (changedSession is not null)
         {
-            return null;
+            RaiseChanged(changedSession);
         }
 
-        RaiseChanged(promoted.SessionId);
-        return promoted;
+        return result;
     }
 
     public async Task<bool> RemoveAsync(string id, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
         StoragePaths.SafeSegment(id, nameof(id));
         var sessionId = await _writer.WriteAsync<string?>(
             async (connection, transaction) =>
@@ -811,7 +952,30 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     "DELETE FROM todos WHERE id = $id",
                     ct,
                     ("$id", id)).ConfigureAwait(false);
-                await DensifyAsync(connection, transaction, existing.SessionId, existing.GroupId, ct).ConfigureAwait(false);
+                if (existing.GroupId is null)
+                {
+                    await DensifyAsync(connection, transaction, existing.SessionId, null, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    var remaining = await CountLayerAsync(connection, transaction, existing.SessionId, existing.GroupId, ct)
+                        .ConfigureAwait(false);
+                    if (remaining == 0)
+                    {
+                        await ExecuteAsync(
+                            connection,
+                            transaction,
+                            "DELETE FROM todo_groups WHERE id = $id",
+                            ct,
+                            ("$id", existing.GroupId)).ConfigureAwait(false);
+                        await DensifyGroupsAsync(connection, transaction, existing.SessionId, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await DensifyAsync(connection, transaction, existing.SessionId, existing.GroupId, ct).ConfigureAwait(false);
+                    }
+                }
+
                 return existing.SessionId;
             },
             ct);
@@ -1140,21 +1304,96 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
         }
     }
 
-    private async Task<TodoGroup?> FindGroupByTitleAsync(
+    private async Task<List<TodoGroup>> ReadGroupsAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string sessionId,
-        string title,
         CancellationToken ct)
     {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText =
-            $"SELECT {GroupColumns} FROM todo_groups WHERE session_id = $session AND title = $title ORDER BY order_index, id LIMIT 1";
+        await using var command = StorageDb.Command(
+            connection,
+            transaction,
+            $"SELECT {GroupColumns} FROM todo_groups WHERE session_id = $session ORDER BY order_index, id");
         command.Parameters.AddWithValue("$session", sessionId);
-        command.Parameters.AddWithValue("$title", title);
+        var groups = new List<TodoGroup>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadGroup(reader) : null;
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            groups.Add(ReadGroup(reader));
+        }
+
+        return groups;
+    }
+
+    private async Task<List<TodoItem>> ReadSessionItemsAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string sessionId,
+        CancellationToken ct)
+    {
+        await using var command = StorageDb.Command(
+            connection,
+            transaction,
+            $"SELECT {Columns} FROM todos WHERE session_id = $session ORDER BY order_index, id");
+        command.Parameters.AddWithValue("$session", sessionId);
+        var items = new List<TodoItem>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            items.Add(ReadItem(reader));
+        }
+
+        return items;
+    }
+
+    private static Task<int> InsertItemAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        TodoItem item,
+        CancellationToken ct) =>
+        ExecuteAsync(
+            connection,
+            transaction,
+            $"INSERT INTO todos ({Columns}) VALUES ($id, $session, $title, $status, $note, $order, $at, $group, $origin, $subject, $summary, $verification, $commit, $error, $artifacts)",
+            ct,
+            ("$id", item.Id),
+            ("$session", item.SessionId),
+            ("$title", item.Title),
+            ("$status", StatusName(item.Status)),
+            ("$note", item.Note ?? (object)DBNull.Value),
+            ("$order", item.Order),
+            ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
+            ("$group", item.GroupId ?? (object)DBNull.Value),
+            ("$origin", OriginName(item.Origin)),
+            ("$subject", item.CommitSubject ?? (object)DBNull.Value),
+            ("$summary", item.Summary ?? (object)DBNull.Value),
+            ("$verification", item.Verification ?? (object)DBNull.Value),
+            ("$commit", item.CommitId ?? (object)DBNull.Value),
+            ("$error", item.CommitError ?? (object)DBNull.Value),
+            ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value));
+
+    private static string FlattenTitle(string title)
+    {
+        var builder = new StringBuilder(title.Length);
+        var gap = false;
+        foreach (var character in title)
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                gap = builder.Length > 0;
+                continue;
+            }
+
+            if (gap)
+            {
+                builder.Append(' ');
+                gap = false;
+            }
+
+            builder.Append(character);
+        }
+
+        return builder.ToString();
     }
 
     private static async Task InsertGroupAsync(
@@ -1187,13 +1426,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             ct,
             ("$session", sessionId),
             ("$group", groupId ?? (object)DBNull.Value));
-
-    private static Task<int> CountGroupsAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string sessionId,
-        CancellationToken ct) =>
-        CountRowsAsync(connection, transaction, "todo_groups", "session_id = $session", ct, ("$session", sessionId));
 
     private static async Task<int> CountRowsAsync(
         SqliteConnection connection,
@@ -1253,6 +1485,39 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                 connection,
                 transaction,
                 "UPDATE todos SET order_index = $order WHERE id = $id AND order_index <> $order",
+                ct,
+                ("$order", index),
+                ("$id", ids[index])).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Renumbers the session's groups 0..n-1 by their existing order.</summary>
+    private static async Task DensifyGroupsAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string sessionId,
+        CancellationToken ct)
+    {
+        await using var query = StorageDb.Command(
+            connection,
+            transaction,
+            "SELECT id FROM todo_groups WHERE session_id = $session ORDER BY order_index, id");
+        query.Parameters.AddWithValue("$session", sessionId);
+        var ids = new List<string>();
+        await using (var reader = await query.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                ids.Add(reader.GetString(0));
+            }
+        }
+
+        for (var index = 0; index < ids.Count; index++)
+        {
+            await ExecuteAsync(
+                connection,
+                transaction,
+                "UPDATE todo_groups SET order_index = $order WHERE id = $id AND order_index <> $order",
                 ct,
                 ("$order", index),
                 ("$id", ids[index])).ConfigureAwait(false);

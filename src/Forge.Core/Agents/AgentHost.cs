@@ -77,11 +77,11 @@ public sealed record AgentHostOptions
     /// </summary>
     public IToolOutputStore? ToolOutputs { get; init; }
 
-    /// <summary>Registers the <c>todo</c> tool when set; the same store backs the TODO panel.</summary>
+    /// <summary>Registers the todo tools when set; the same store backs the TODO panel.</summary>
     public ITodoStore? Todos { get; init; }
 
     /// <summary>
-    /// Commits a checklist step when the <c>todo</c> tool marks it done (only used together with <see cref="Todos"/>).
+    /// Commits a checklist step when a todo tool marks it done (only used together with <see cref="Todos"/>).
     /// Null leaves step commits to the host application, such as the TODO panel.
     /// </summary>
     public IStepCommitter? StepCommitter { get; init; }
@@ -311,7 +311,14 @@ public sealed class AgentHost : IDisposable
             // tools must hold the same instance. Without a store it is in memory only, so a restarted host asks for new reviews.
             stepReviews = new StepReviewLedger(options.StepReviewStore);
             stepLedger = stepReviews;
-            builtIns.Add(new TodoTool(todos, options.StepCommitter, stepReviews));
+            var todoBudget = options.Options.Budget;
+            builtIns.Add(new TodoListTool(todos, todoBudget));
+            builtIns.Add(new TodoAddTool(todos));
+            builtIns.Add(new TodoUpdateTool(todos, options.StepCommitter, stepReviews));
+            builtIns.Add(new TodoPromoteTool(todos));
+            builtIns.Add(new TodoRemoveTool(todos, stepReviews));
+            builtIns.Add(new TodoWriteTool(todos));
+            builtIns.Add(new TodoPlanSummaryTool(todos));
         }
 
         if (options.QuestionHandler is { } questionHandler)
@@ -858,7 +865,7 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>
     /// Replaces the externally supplied tools (the <see cref="AgentHostOptions.Tools"/> part; built-in tools such as
-    /// retrieval, <c>todo</c> and the sub-agent tools stay). Thread-safe. Running loops pick the new set up before their next
+    /// retrieval, the todo tools and the sub-agent tools stay). Thread-safe. Running loops pick the new set up before their next
     /// model request, so a tool approved mid-turn is callable in the same turn; the changed definitions break the prompt
     /// cache once. Same-named external tools never shadow a built-in tool.
     /// </summary>

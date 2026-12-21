@@ -8,9 +8,10 @@ internal static class TodoPrompts
 {
     /// <summary>
     /// The message the TODO panel sends when the user queued an item while the agent had nothing to do. It names the item's id
-    /// so the agent's <c>todo</c> call finds it, and says how the item is taken on: a loose item has to be promoted first.
+    /// so the agent's <c>todo_list</c>/<c>todo_promote</c> calls find it, and says how the item is taken on: a loose item has
+    /// to be promoted first.
     /// </summary>
     public static string WorkItemPrompt(string title, string id) =>
         $"The user queued a todo item: \"{title}\" (id `{id}`).\n"
-        + "Run `todo` `list`, promote this item if loose and add its steps, complete the work, and mark each step `done` with its summary and verification.";
+        + "Run `todo_list`, promote this item with `todo_promote` if it is loose, add its steps with `todo_add`, complete the work, and mark each step `done` with `todo_update` including its summary and verification.";
 }

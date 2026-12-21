@@ -319,9 +319,22 @@ public sealed class PromptAndToolSetTests
         var dir = TempDirectories.Create("forge-todo-desc-");
         try
         {
-            var todo = new TodoTool(TempDirectories.Todos(dir));
-            Assert.DoesNotContain("retry goes through", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("plan approval gate", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
+            var store = TempDirectories.Todos(dir);
+            ITool[] tools =
+            [
+                new TodoListTool(store),
+                new TodoAddTool(store),
+                new TodoUpdateTool(store),
+                new TodoPromoteTool(store),
+                new TodoRemoveTool(store),
+                new TodoWriteTool(store),
+                new TodoPlanSummaryTool(store),
+            ];
+            foreach (var todo in tools)
+            {
+                Assert.DoesNotContain("retry goes through", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("plan approval gate", todo.Definition.Description, StringComparison.OrdinalIgnoreCase);
+            }
         }
         finally
         {

@@ -83,7 +83,13 @@ internal static class ToolFamilies
         ["git_commit"] = StepFamily.Git,
 
         // The turn's own bookkeeping: the plan, the question, a loaded skill, a message to another session.
-        ["todo"] = StepFamily.Session,
+        [TodoListTool.Name] = StepFamily.Session,
+        [TodoAddTool.Name] = StepFamily.Session,
+        [TodoUpdateTool.Name] = StepFamily.Session,
+        [TodoPromoteTool.Name] = StepFamily.Session,
+        [TodoRemoveTool.Name] = StepFamily.Session,
+        [TodoWriteTool.Name] = StepFamily.Session,
+        [TodoPlanSummaryTool.Name] = StepFamily.Session,
         [ToolCatalog.AskUser] = StepFamily.Session,
         ["skill"] = StepFamily.Session,
         [SessionReplies.ToolName] = StepFamily.Session,

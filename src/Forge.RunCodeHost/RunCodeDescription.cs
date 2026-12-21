@@ -180,7 +180,8 @@ public static class RunCodeDescription
     public static readonly string[] NeverCallable =
     [
         "run_code", "session_read", "session_search",
-        "ask_user", "todo", "skill", "spawn_agent",
+        "ask_user", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
+        "skill", "spawn_agent",
         "subagent", "message_session", "wait", "cancel",
     ];
 
@@ -208,7 +209,7 @@ public static class RunCodeDescription
             .Append(" UTF-8 bytes, the truncation note added beyond that; script output hard transport cap ")
             .Append(execution.MaxResultBytes.ToString(CultureInfo.InvariantCulture))
             .Append(" bytes including its note (larger results are truncated before returning).\n")
-            .Append("Boundaries: a run that calls tools ends with a `[--- calls N total ... ---]` ledger, and a call that changed files carries a `[--- changed N files ---]` list; no nesting (a script cannot call `run_code`); excludes harness tools, `mcp_tool_search`, `git_diff`, `git_commit` and extension-authoring tools.\n");
+            .Append("Boundaries: a run that calls tools ends with a `[--- calls N total ... ---]` ledger, and a call that changed files carries a `[--- changed N files ---]` list; no nesting (a script cannot call `run_code`); excludes harness and conversation tools, `git_diff`, `git_commit`, MCP tool search and extension authoring.\n");
         return text.ToString();
     }
 

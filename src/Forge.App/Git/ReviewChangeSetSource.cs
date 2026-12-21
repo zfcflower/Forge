@@ -48,7 +48,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
             // A session whose own paths are empty has nothing of its own to review, and an empty path list in a change set means
             // "the whole worktree" - so this cannot be expressed by narrowing and has to be answered here, before git reads the
-            // shared worktree. The step gate treats the same state as clean, so the two agree.
+            // shared worktree. Narrowing answers an empty review before git reads anything.
             if (narrowing.Empty)
             {
                 return ReviewChangeSetResult.Ok(

@@ -141,7 +141,7 @@ public sealed class ToolPermissionTests : IDisposable
         var rules = new Dictionary<string, ApprovalMode>(StringComparer.Ordinal)
         {
             ["extension_delete"] = ApprovalMode.Ask,
-            ["todo"] = ApprovalMode.Allow,
+            ["todo_write"] = ApprovalMode.Allow,
         };
         var policy = new DefaultApprovalPolicy { ToolRules = rules, Mode = () => ToolPermissionMode.All };
 
@@ -149,7 +149,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.Equal(ApprovalMode.Ask, policy.Evaluate(deletion));
         Assert.Equal(
             ApprovalMode.Allow,
-            policy.Evaluate(new ApprovalRequest("todo", "{}", ToolSideEffect.Write, workspace, Scope: ToolCallScope.OutsideWorkspace)));
+            policy.Evaluate(new ApprovalRequest("todo_write", "{}", ToolSideEffect.Write, workspace, Scope: ToolCallScope.OutsideWorkspace)));
     }
 
     [Fact]
@@ -288,7 +288,7 @@ public sealed class ToolPermissionTests : IDisposable
         Assert.False(IToolCallConfirmation.Of(new ExtensionTool(new SilentAuthoring()), new ToolCall("c", ExtensionToolNames.Extension, """{"action":"list"}""")));
         Assert.Equal(
             ApprovalMode.Allow,
-            workspaceMode.Evaluate(new ApprovalRequest("todo", "{}", ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)));
+            workspaceMode.Evaluate(new ApprovalRequest("todo_write", "{}", ToolSideEffect.Write, workspace, ToolCallScope.OutsideWorkspace)));
     }
 
     [Theory]

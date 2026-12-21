@@ -233,8 +233,8 @@ public sealed partial class ReviewStore : IDisposable
         start = isReview || isRegion ? 0 : start;
         end = isReview || isRegion ? 0 : end;
 
-        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level blocking comment any more
-        // (the step gate asks per step and there is no pull-request gate). Storing one as blocking would put a row in front of a
+        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level blocking comment
+        // (findings that hold a step's review back are step-bound). Storing one as blocking would put a row in front of a
         // person that holds nothing back, so the write itself drops it to note.
         var severity = string.IsNullOrWhiteSpace(comment.StepId) ? ReviewSeverity.Note : comment.Severity;
 

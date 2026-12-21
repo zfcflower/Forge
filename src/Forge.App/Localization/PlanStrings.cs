@@ -16,7 +16,7 @@ internal static partial class PlanStrings
     {
         var text = $"Finish step \"{title}\" (todo id {id}";
         text += groupTitle is { Length: > 0 } ? $", group \"{groupTitle}\"): " : "): ";
-        text += "do the work it describes, then mark it done with the todo tool and record its summary and verification.";
+        text += "do the work it describes, then mark it done with todo_update and record its summary and verification.";
         if (note is { Length: > 0 })
         {
             text += $" The step's note: {note}";

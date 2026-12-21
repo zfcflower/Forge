@@ -49,7 +49,13 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         [
             new StubTool("read"),
             new StubTool(AskUserTool.Name),
-            new StubTool(TodoTool.Name),
+            new StubTool(TodoListTool.Name),
+            new StubTool(TodoAddTool.Name),
+            new StubTool(TodoUpdateTool.Name),
+            new StubTool(TodoPromoteTool.Name),
+            new StubTool(TodoRemoveTool.Name),
+            new StubTool(TodoWriteTool.Name),
+            new StubTool(TodoPlanSummaryTool.Name),
             new StubTool(GitToolNames.Commit),
             .. reviewTools,
         ]);
@@ -545,9 +551,9 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     }
 
     // forge-app-editor — deleting an old handed-off loose item after its turn ended does not stop a later unrelated turn;
-    // PromoteAsync reuses an existing group with the same trimmed title.
+    // PromoteAsync rejects a title an existing group already takes instead of silently merging.
     [Fact]
-    public Task Todo_work_item_clears_on_turn_end_and_promote_deduplicates_group_title() => SharedUi.RunAsync(async () =>
+    public Task Todo_work_item_clears_on_turn_end_and_promote_rejects_an_existing_group_title() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
         var store = TempDirectories.Todos(dir);
@@ -571,9 +577,12 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var loose = await store.AddAsync(new TodoAddRequest(Session, "  Auth refactor  "), ct);
         var promoted = await store.PromoteAsync(loose.Id, null, ct);
 
-        Assert.NotNull(promoted);
-        Assert.Equal(existingGroup.Id, promoted!.Id);
-        Assert.Single(await store.ListGroupsAsync(Session, ct));
+        Assert.False(promoted.Ok);
+        Assert.Equal(TodoPromoteFailure.TitleCollision, promoted.Failure);
+        Assert.Null(promoted.Group);
+        var onlyGroup = Assert.Single(await store.ListGroupsAsync(Session, ct));
+        Assert.Equal(existingGroup.Id, onlyGroup.Id);
+        Assert.Contains(await store.ListAsync(Session, ct), item => item.Id == loose.Id && item.GroupId is null);
     });
 
     private static FileDiff MakeOneLineDiff(string path, string text) => new(

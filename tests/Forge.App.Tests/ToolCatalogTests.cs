@@ -62,7 +62,11 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.Equal(ToolGroups.Files, byName["shell"].Group);
 
         // Core's built-ins: a static table, so one missing name is a page with a row silently gone.
-        Assert.Equal(ToolGroups.Session, byName["todo"].Group);
+        foreach (var name in new[] { "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary" })
+        {
+            Assert.Equal(ToolGroups.Session, byName[name].Group);
+        }
+
         Assert.Equal(ToolGroups.Session, byName[Forge.Abstractions.SessionReplies.ToolName].Group);
         Assert.Equal(ToolOrigin.BuiltIn, byName["spawn_agent"].Origin);
 
@@ -180,7 +184,11 @@ public sealed class ToolCatalogTests : IDisposable
 
         // Everything else on the page is the user's to switch off, and the stored switch is what the next turn applies.
         Assert.True(byName["read"].CanDisable);
-        Assert.True(byName["todo"].CanDisable);
+        foreach (var name in new[] { "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary" })
+        {
+            Assert.True(byName[name].CanDisable);
+        }
+
         Assert.True(byName["spawn_agent"].CanDisable);
     }
 

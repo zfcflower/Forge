@@ -10,8 +10,8 @@ namespace Forge.App.Tests;
 /// <summary>
 /// A blank optional string argument means "not given", so the schema's own default applies — the reading every tool here
 /// promises and the one a model makes when it fills an unused optional field with <c>""</c> instead of omitting it. These
-/// pin the sites that used to answer with an empty name instead: <c>todo add</c> refused a blank <c>afterId</c> as an
-/// unknown anchor, <c>todo update</c> handed a blank <c>title</c> to the store's guard, and <c>spec_graph</c> called a
+/// pin the sites that used to answer with an empty name instead: <c>todo_add</c> refused a blank <c>after</c> as an
+/// unknown anchor, <c>todo_update</c> handed a blank <c>title</c> to the store, and <c>spec_graph</c> called a
 /// blank <c>direction</c>/<c>edge</c> unknown.
 /// </summary>
 public sealed class BlankOptionalArgumentTests : IDisposable
@@ -30,27 +30,27 @@ public sealed class BlankOptionalArgumentTests : IDisposable
     private static string IdOf(ToolResult added)
     {
         Assert.False(added.IsError, added.Content);
-        var content = added.Content;
-        return content[(content.IndexOf('#') + 1)..content.IndexOf(':')];
+        var line = added.Content.Split('\n')[0];
+        return line[(line.IndexOf(" — ", StringComparison.Ordinal) + 3)..];
     }
 
     [Fact]
     public async Task Todo_add_with_a_blank_afterId_appends_to_the_end_of_the_queue()
     {
         await using var store = new SqliteTodoStore(Path.Combine(root, "todos"));
-        var tool = new TodoTool(store);
+        var add = new TodoAddTool(store);
+        var list = new TodoListTool(store);
 
-        var first = IdOf(await CallAsync(tool, """{"operation":"add","title":"first"}"""));
-        var second = IdOf(await CallAsync(tool, """{"operation":"add","title":"second","afterId":""}"""));
+        var first = IdOf(await CallAsync(add, """{"title":"first"}"""));
+        var second = IdOf(await CallAsync(add, """{"title":"second","after":""}"""));
 
-        var listing = await CallAsync(tool, """{"operation":"list"}""");
+        var listing = await CallAsync(list, """{}""");
         Assert.False(listing.IsError, listing.Content);
         Assert.Equal(
             [
-                "0 groups, 2 items:",
-                "Loose (the queue you may promote):",
-                $"  1. {first} first · pending",
-                $"  2. {second} second · pending",
+                $"[ ] first — {first}",
+                $"[ ] second — {second}",
+                "note: nothing is in_progress — flip the step you're working on.",
             ],
             listing.Content.Split('\n'));
     }
@@ -59,14 +59,17 @@ public sealed class BlankOptionalArgumentTests : IDisposable
     public async Task Todo_update_with_a_blank_title_changes_the_other_fields_and_keeps_the_title()
     {
         await using var store = new SqliteTodoStore(Path.Combine(root, "todos"));
-        var tool = new TodoTool(store);
-        var id = IdOf(await CallAsync(tool, """{"operation":"add","title":"third"}"""));
+        var add = new TodoAddTool(store);
+        var update = new TodoUpdateTool(store);
+        var id = IdOf(await CallAsync(add, """{"title":"third"}"""));
 
-        var updated = await CallAsync(tool, $$"""{"operation":"update","id":"{{id}}","title":"","note":"changed"}""");
+        var updated = await CallAsync(update, $$"""{"id":"{{id}}","title":"","note":"changed"}""");
 
         Assert.False(updated.IsError, updated.Content);
-        Assert.Equal($"Updated #{id}: third · pending — changed", updated.Content);
-        Assert.Equal("third", (await store.ListAsync(Session, CancellationToken.None)).Single().Title);
+        Assert.Equal($"Updated: [ ] third — {id}", updated.Content.Split('\n')[0]);
+        var stored = Assert.Single(await store.ListAsync(Session, CancellationToken.None));
+        Assert.Equal("third", stored.Title);
+        Assert.Equal("changed", stored.Note);
     }
 
     [Fact]

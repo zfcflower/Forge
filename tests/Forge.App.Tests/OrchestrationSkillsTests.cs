@@ -1,3 +1,4 @@
+using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Services;
 using Forge.App.Skills;
@@ -53,6 +54,23 @@ public sealed class OrchestrationSkillsTests : IDisposable
 
         Assert.Contains("answer directly without loading `choosing-a-workflow`", text, StringComparison.Ordinal);
         Assert.Contains("load the `choosing-a-workflow` skill before any other tool call", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_root_todo_rule_is_thinkrails_three_line_plan_rule()
+    {
+        Assert.Equal(
+            "This chat has a shared TODO list — your live plan for the conversation, which the user edits too.\n"
+            + "A pending loose item already in that list is promoted into its own group when you take it into work, regardless of size.\n"
+            + "When the user asks for a plan or new work needs at least three substantive execution steps, read the todos skill, create a concise plan once the task is understood enough to plan, and keep it current.",
+            OrchestrationPrompt.TodoRule);
+        Assert.True(OrchestrationPrompt.CanUseTodos(null));
+        Assert.False(OrchestrationPrompt.CanUseTodos(new AgentDefinition(
+            "Restricted",
+            "no todo",
+            "prompt",
+            new ModelSettings("default", ThinkingEffort.Off),
+            ToolPermissions.FromAllowList(["read"]))));
     }
 
     [Fact]

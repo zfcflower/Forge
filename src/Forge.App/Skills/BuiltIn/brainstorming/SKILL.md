@@ -3,7 +3,7 @@ name: brainstorming
 workflow: true
 description: >-
   Use when choosing-a-workflow routes a product behavior change (feature, behavior change, bug fix, proposal): phased
-  product/design interviews, task spec, `todo` plan, reviewed steps. Not for questions, read-only lookups, non-behavior
+  product/design interviews, task spec, todo plan, reviewed steps. Not for questions, read-only lookups, non-behavior
   edits, or PR delivery (`shipping-a-pr`).
 ---
 
@@ -58,7 +58,7 @@ Update after each round. Exactly five sections:
 - `## Unconfirmed assumptions`: assumption, how to settle it, owner.
 - `## Out of scope`: explicit exclusions.
 
-**Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request). In a verification workspace, audit with `verify_specs {"action":"contract"}` and lock with `verify_specs {"action":"lock"}` (user approval) before any product edit; use `contract_change` with a reason for later Spec/invariant/bound-test changes.
+**Gate**: Do not edit source files or create todo plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request). In a verification workspace, audit with `verify_specs {"action":"contract"}` and lock with `verify_specs {"action":"lock"}` (user approval) before any product edit; use `contract_change` with a reason for later Spec/invariant/bound-test changes.
 
 In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — with a verification tag on every rule and a `[SpecRule]` binding in the required layer; then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound. Run `spec_validate` and a full `verify_specs` before closing.
 

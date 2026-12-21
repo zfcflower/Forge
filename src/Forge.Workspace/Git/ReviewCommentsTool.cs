@@ -16,7 +16,7 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
     ReviewCommentsTool.Name,
     "List this session's local review comments (user comments + step-reviewer findings; isolated per session in shared worktrees). " +
     "Shows id, file:lines (or region), author, severity (`note`/`minor`/`major`/`blocking`), state (`open`/`disputed`/`awaiting an answer`/`resolved`/`dismissed`), and sent/draft (ignore `draft` unless asked). " +
-    "Open step-bound `major`/`blocking` comments block `todo done` until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open/blocking; branch-wide comments are always `note`). " +
+    "Open step-bound `major`/`blocking` comments keep a step's review from settling until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; branch-wide comments are always `note`). " +
     "Judge all open comments first, edit code, then resolve each with `review_comment_resolve`.",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Include resolved and dismissed comments (default false: open only)."}},"additionalProperties":false}
@@ -87,7 +87,7 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
             .Append(", ").Append((comments.Count - open - dismissed).ToString(CultureInfo.InvariantCulture)).Append(" resolved, ")
             .Append(dismissed.ToString(CultureInfo.InvariantCulture)).Append(" dismissed. ")
             .Append(all ? "Showing all comments.\n" : "Showing open comments; pass all=true to include resolved and dismissed ones.\n")
-            .Append("A comment with severity major or blocking blocks its step while it is open: only resolving it (apply) or the user dismissing it lifts that, and pushing back keeps it open.\n");
+            .Append("A comment with severity major or blocking keeps its step's review from settling while it is open: only resolving it (apply) or the user dismissing it lifts that, and pushing back keeps it open.\n");
         if (comments.Count >= QueryLimit)
         {
             text.Append("Only the newest ").Append(QueryLimit.ToString(CultureInfo.InvariantCulture))
