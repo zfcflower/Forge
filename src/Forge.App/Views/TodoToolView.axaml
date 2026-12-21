@@ -32,8 +32,6 @@
                            Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" />
             <wc:FluentIcon Data="{StaticResource IconTodoInProgress}" IsVisible="{Binding IsInProgress}"
                            Width="14" Height="14" Foreground="{DynamicResource BrandActionBrush}" />
-            <wc:FluentIcon Data="{StaticResource IconTodoPaused}" IsVisible="{Binding IsPaused}"
-                           Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" />
             <wc:FluentIcon Data="{StaticResource IconTodoDone}" IsVisible="{Binding IsDone}"
                            Width="14" Height="14" Foreground="{DynamicResource StatusSuccessBrush}" />
           </Panel>
@@ -130,8 +128,6 @@
                              Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" />
               <wc:FluentIcon Data="{StaticResource IconTodoInProgress}" IsVisible="{Binding IsInProgress}"
                              Width="14" Height="14" Foreground="{DynamicResource BrandActionBrush}" />
-              <wc:FluentIcon Data="{StaticResource IconTodoPaused}" IsVisible="{Binding IsPaused}"
-                             Width="14" Height="14" Foreground="{DynamicResource TextMutedBrush}" />
               <wc:FluentIcon Data="{StaticResource IconTodoDone}" IsVisible="{Binding IsDone}"
                              Width="14" Height="14" Foreground="{DynamicResource StatusSuccessBrush}" />
             </Panel>

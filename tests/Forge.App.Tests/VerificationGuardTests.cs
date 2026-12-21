@@ -33,6 +33,8 @@ public sealed class VerificationGuardTests : IDisposable
         Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, "src/Demo/SPEC.md", "x"), TestContext.Current.CancellationToken)).Allow);
         Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, "src/New/SPEC.md", "x"), TestContext.Current.CancellationToken)).Allow);
         Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, "tests/Demo.UnitTests/Extra.cs", "x"), TestContext.Current.CancellationToken)).Allow);
+        Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, ".forge/context/_work/TASK-1.md", "notes"), TestContext.Current.CancellationToken)).Allow);
+        Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, "Directory.Build.props", "<Project />"), TestContext.Current.CancellationToken)).Allow);
         Assert.True((await guard.BeforeCallAsync(new ToolGuardRequest("spec_edit", """{"action":"update","id":"demo"}""", ToolSideEffect.Write, workspace), TestContext.Current.CancellationToken)).Allow);
 
         var policyFile = await guard.BeforeCallAsync(WriteCall(workspace, ".forge/verification.json", "{}"), TestContext.Current.CancellationToken);
@@ -44,6 +46,9 @@ public sealed class VerificationGuardTests : IDisposable
             TestContext.Current.CancellationToken);
         Assert.False(shellBeforeLock.Allow);
         Assert.Contains("locked", shellBeforeLock.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.True((await guard.BeforeCallAsync(
+            new ToolGuardRequest("shell", """{"command":"dotnet test --project tests/Demo.E2ETests"}""", ToolSideEffect.Execute, workspace),
+            TestContext.Current.CancellationToken)).Allow);
         Assert.True((await guard.BeforeCallAsync(new ToolGuardRequest("run_code", """{"code":"1"}""", ToolSideEffect.Execute, workspace), TestContext.Current.CancellationToken)).Allow);
         Assert.True((await guard.BeforeCallAsync(new ToolGuardRequest("spawn_agent", "{}", ToolSideEffect.Write, workspace), TestContext.Current.CancellationToken)).Allow);
 
@@ -74,7 +79,8 @@ public sealed class VerificationGuardTests : IDisposable
         Assert.False(outside.Allow);
         Assert.Contains("outside the workspace", outside.Reason, StringComparison.OrdinalIgnoreCase);
         Assert.False((await guard.BeforeCallAsync(WriteCall(workspace, "tests/Demo.UnitTests/Extra.cs", "x"), TestContext.Current.CancellationToken)).Allow);
-        Assert.False((await guard.BeforeCallAsync(WriteCall(workspace, "Directory.Build.props", "<Project />"), TestContext.Current.CancellationToken)).Allow);
+        Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, "Directory.Build.props", "<Project />"), TestContext.Current.CancellationToken)).Allow);
+        Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, ".forge/context/_work/TASK-1.md", "notes"), TestContext.Current.CancellationToken)).Allow);
         Assert.False((await guard.BeforeCallAsync(
             new ToolGuardRequest(
                 "patch",

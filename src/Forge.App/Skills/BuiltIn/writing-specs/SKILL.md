@@ -62,10 +62,10 @@ There is no dedicated rules section: a rule is a **single-line list item in the 
 
 When `verify_specs` is available (active verification workspace), the Spec rules form the frozen contract:
 
-1. Edit Specs, shared invariants and bound layer tests while the contract is unlocked; run `verify_specs {"action":"contract"}` to audit Spec structure, static anti-cheat and rule coverage.
-2. Lock the contract with `verify_specs {"action":"lock"}`; it asks the user for approval, freezes contract files, then allows product-code edits. Product edits before the lock are blocked.
+1. Edit Specs, shared invariants, and bound layer tests while the contract is unlocked (scratch notes under `.forge/context/**` and build configs remain editable without dirtying fingerprints, and read-only / build-test `shell` commands like `dotnet build`/`dotnet test` are allowed to self-test the contract); run `verify_specs {"action":"contract"}` to audit Spec structure, static anti-cheat and rule coverage.
+2. Lock the contract with `verify_specs {"action":"lock"}`; it asks the user for approval, freezes contract/layer files (while keeping build configs semantically audited rather than byte-frozen), then allows product-code edits. Product edits before the lock are blocked.
 3. To change a frozen Spec, invariant or bound test while locked, call `contract_change` with a non-empty reason (and the intended rule ids); wait for user approval, edit, and re-lock. Never edit frozen files through shell/tool workarounds — drift marks the contract tampered and blocks further writes.
-4. After changing product code, run `verify_specs {"action":"verify"}` (optionally with `rules`/`seed` for a targeted inner loop). A full passing run issues a receipt tied to the workspace fingerprint and policy; the turn completion gate requires that receipt.
+4. After changing product code, run `verify_specs {"action":"verify"}` (optionally with `rules`/`seed` for a targeted inner loop). Mid-work turns in an active plan still enforce frozen contract integrity without forcing a full receipt on every turn; a full passing run is required when finishing all plan steps or standalone product edits.
 5. In `FormalE2E` mode never create or modify unit tests or Mock packages; legacy unit-test projects stay frozen and exempt. `[manual]` items are reported in the tool's manual checklist for the user.
 
 ## What goes in

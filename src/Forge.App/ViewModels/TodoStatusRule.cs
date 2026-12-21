@@ -26,7 +26,6 @@ internal static class TodoStatusRule
 
         var allDone = true;
         var inProgress = false;
-        var paused = false;
         foreach (var step in steps)
         {
             switch (status(step))
@@ -35,9 +34,6 @@ internal static class TodoStatusRule
                     continue;
                 case TodoStatus.InProgress:
                     inProgress = true;
-                    break;
-                case TodoStatus.Paused:
-                    paused = true;
                     break;
             }
 
@@ -49,6 +45,6 @@ internal static class TodoStatusRule
             return TodoStatus.Done;
         }
 
-        return inProgress ? TodoStatus.InProgress : paused ? TodoStatus.Paused : TodoStatus.Pending;
+        return inProgress ? TodoStatus.InProgress : TodoStatus.Pending;
     }
 }

@@ -23,6 +23,12 @@ public sealed record ReviewChangeSetRequest
     public string? Commit { get; init; }
 
     /// <summary>
+    /// Multiple commits belonging to one step (oldest to newest) to review as a single contiguous span against the
+    /// oldest commit's first parent. Ignored when <see cref="Commit"/> is set.
+    /// </summary>
+    public IReadOnlyList<string> Commits { get; init; } = [];
+
+    /// <summary>
     /// Starting tree object for a tree-to-tree incremental delta review (paired with <see cref="ToTree"/>); ignored unless
     /// both are set and <see cref="Commit"/> is null.
     /// </summary>

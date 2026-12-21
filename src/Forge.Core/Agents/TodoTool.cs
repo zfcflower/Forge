@@ -24,13 +24,12 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     private const int ListErrorLimit = 200;
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","add","update","remove","promote","plan_summary_get"],"description":"Action to perform."},"id":{"type":"string","description":"Item id from `list` (required for remove/promote; optional for update when only rewriting planSummary)."},"title":{"type":"string","description":"Item title (add/update) or group title override (promote)."},"status":{"type":"string","enum":["pending","in_progress","paused","done"],"description":"New status (update)."},"note":{"type":"string","description":"Short note (add/update; update \"\" clears)."},"group":{"type":"string","description":"Plan group title for `add` (creates if missing; omit for loose queue)."},"commitSubject":{"type":"string","description":"Commit subject in repo style (default: title; update only, \"\" clears)."},"summary":{"type":"string","description":"What the step changed (update only, \"\" clears)."},"verification":{"type":"string","description":"Tests/checks run; required when code changed (update only, \"\" clears)."},"planSummary":{"type":"string","description":"PR plan summary (`## Summary`/`## Changes`/`## Testing`); required on first grouped `add`, rewrites on `update`."},"afterId":{"type":"string","description":"Insert after this item id in the same group/queue (default: append)."}},"required":["operation"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"operation":{"type":"string","enum":["list","write","add","update","remove","promote","plan_summary_get"],"description":"Action to perform. Use `write` for identity-preserving batch reconcile of a plan group."},"id":{"type":"string","description":"Item id from `list` (required for remove/promote; optional for update when only rewriting planSummary)."},"title":{"type":"string","description":"Item title (add/update) or group title override (promote)."},"status":{"type":"string","enum":["pending","in_progress","done"],"description":"New status (update/write)."},"note":{"type":"string","description":"Short note (add/update; update \"\" clears)."},"group":{"type":"string","description":"Plan group title for `add`/`write` (creates if missing; omit on `add` for loose queue; defaults to \"Plan\" on `write`)."},"items":{"type":"array","description":"Batch step list for `write` (identity-preserving reconcile; never touches loose items or deletes done steps).","items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done"]},"note":{"type":"string"},"commitSubject":{"type":"string"},"summary":{"type":"string"},"verification":{"type":"string"},"artifacts":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["file","spec","change","commit"]},"value":{"type":"string"}},"required":["kind","value"]}}},"required":["title"]}},"artifacts":{"type":"array","description":"Artifacts to attach (`file`, `spec`, `change`, `commit`) on `update`.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["file","spec","change","commit"]},"value":{"type":"string"}},"required":["kind","value"]}},"commitSubject":{"type":"string","description":"Single-line commit subject in repo style (default: title; update only, \"\" clears)."},"summary":{"type":"string","description":"What the step changed (update only, \"\" clears)."},"verification":{"type":"string","description":"Tests/checks run (update only, \"\" clears)."},"planSummary":{"type":"string","description":"Optional PR plan summary (`## Summary`/`## Changes`/`## Testing`)."},"afterId":{"type":"string","description":"Insert after this item id in the same group/queue (default: append)."}},"required":["operation"],"additionalProperties":false}""";
 
     private const string Description =
         "Manage this session's checklist (plan groups + loose queue) and plan summary.\n"
-        + "- `add` into a group needs `planSummary` (`## Summary`/`## Changes`/`## Testing`) while the session has none; never `remove` `done` steps.\n"
-        + "- At most one `in_progress` step (starting another reverts the prior to `pending`); `in_progress`/`paused` never commit. `done` commits this session's uncommitted changes; if the commit fails the step stays `done` — fix and set `done` again.\n"
-        + "- Step review gate (if enabled): a code-changing step needs an approving Reviewer (`spawn_agent` with `review.stepId`, no `paths`) matching the current worktree, non-empty real `verification`, and zero open `blocking`/`major` findings; reopening `done` clears approval.\n"
+        + "- Prefer `write` to create or reconcile a plan group in one call (preserves existing ids, never touches loose items, never deletes `done` steps).\n"
+        + "- At most one `in_progress` step (starting another reverts the prior to `pending`). Marking a step `done` commits its changes (with `--no-verify`) or records a `change` artifact fallback; `done` steps cannot be removed.\n"
         + "- Plan approval gate (if enabled): `list` opens with `plan approval is required`; write `planSummary` + steps and tell the user it awaits approval in the plan panel; do not start/reopen grouped steps until approved.";
 
     private readonly ITodoStore store;
@@ -96,6 +95,8 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         string? summary;
         string? verification;
         string? text;
+        IReadOnlyList<TodoArtifact>? artifacts;
+        IReadOnlyList<TodoWriteItem>? writeItems;
         try
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
@@ -121,8 +122,10 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             summary = JsonArguments.OptionalString(root, "summary");
             verification = JsonArguments.OptionalString(root, "verification");
             text = JsonArguments.OptionalString(root, "planSummary");
+            artifacts = ParseArtifacts(root);
+            writeItems = ParseWriteItems(root);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return new ToolResult($"{Name} arguments are invalid: {exception.Message}", IsError: true);
         }
@@ -132,6 +135,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return operation switch
             {
                 "list" => await ListAsync(context.SessionId, context.AgentDepth, ct).ConfigureAwait(false),
+                "write" => await WriteAsync(context.SessionId, group, writeItems, text, ct).ConfigureAwait(false),
                 "add" => await AddAsync(context.SessionId, title, note, afterId, group, text, ct).ConfigureAwait(false),
                 "update" => await UpdateAsync(
                         context.SessionId,
@@ -142,6 +146,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
                         commitSubject,
                         summary,
                         verification,
+                        artifacts,
                         text,
                         context.WorkingDirectory,
                         context.AgentDepth,
@@ -150,7 +155,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
                 "remove" => await RemoveAsync(context.SessionId, id, ct).ConfigureAwait(false),
                 "promote" => await PromoteAsync(context.SessionId, id, title, ct).ConfigureAwait(false),
                 "plan_summary_get" => await PlanSummaryGetAsync(context.SessionId, ct).ConfigureAwait(false),
-                _ => new ToolResult($"{Name} operation must be one of list, add, update, remove, promote, plan_summary_get.", IsError: true),
+                _ => new ToolResult($"{Name} operation must be one of list, write, add, update, remove, promote, plan_summary_get.", IsError: true),
             };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -281,6 +286,59 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         return new ToolResult(builder.ToString().TrimEnd('\n'));
     }
 
+    private async ValueTask<ToolResult> WriteAsync(
+        string sessionId,
+        string? group,
+        IReadOnlyList<TodoWriteItem>? writeItems,
+        string? text,
+        CancellationToken ct)
+    {
+        if (writeItems is null)
+        {
+            return new ToolResult($"{Name} write requires an 'items' array.", IsError: true);
+        }
+
+        var groupTitle = string.IsNullOrWhiteSpace(group) ? "Plan" : group.Trim();
+        var summaryNote = string.Empty;
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var saved = await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
+            summaryNote = $"\nPlan summary saved ({saved.Text.Length} characters).";
+        }
+
+        var result = await store.ReconcileAsync(sessionId, groupTitle, writeItems, ct).ConfigureAwait(false);
+        if (gate is not null && result.ReopenedIds is { Count: > 0 } reopenedIds)
+        {
+            for (var index = 0; index < reopenedIds.Count; index++)
+            {
+                var reopenedId = reopenedIds[index];
+                var existingVerdict = gate.Ledger.Find(sessionId, reopenedId);
+                if (existingVerdict is null || existingVerdict.Verdict == ReviewVerdict.Approve)
+                {
+                    gate.Ledger.Forget(sessionId, reopenedId);
+                }
+            }
+        }
+        var builder = new StringBuilder(160);
+        builder.Append("Reconciled group \"").Append(result.Group.Title).Append("\": ")
+            .Append(result.Items.Count).Append(result.Items.Count == 1 ? " step" : " steps")
+            .Append(" (added ").Append(result.Added)
+            .Append(", updated ").Append(result.Updated)
+            .Append(", removed ").Append(result.Removed);
+        if (result.PreservedDone > 0)
+        {
+            builder.Append(", preserved ").Append(result.PreservedDone).Append(" done");
+        }
+
+        builder.Append(')').Append(summaryNote);
+        if (result.Items.Count > 0 && result.Items.All(static item => item.Status == TodoStatus.Done))
+        {
+            builder.Append("\nAll steps in this group are done; run final verification and request review if not yet reviewed.");
+        }
+
+        return new ToolResult(builder.ToString());
+    }
+
     private async ValueTask<ToolResult> AddAsync(string sessionId, string? title, string? note, string? afterId, string? group, string? text, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(title))
@@ -290,34 +348,24 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
 
         var intoGroup = !string.IsNullOrWhiteSpace(group);
 
-        // A session's first step and its summary are written by one call: until a summary exists there is nothing the user
-        // could approve, so a plan that starts without it can only be laid out twice. Judged before the group is created,
-        // so a refused add leaves no trace at all.
-        if (intoGroup
-            && string.IsNullOrWhiteSpace(text)
-            && (planStore is null || await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null))
-        {
-            return new ToolResult(
-                $"{Name} add into a group requires 'planSummary' while this session has no plan summary (Summary, Changes and Testing sections): the summary and the first step are written together.",
-                IsError: true);
-        }
-
         // The item's layer: a group found or created by title, or the session's loose queue when no group is given.
         TodoGroup? target = intoGroup
             ? await RequireGroupStore().FindOrCreateGroupAsync(sessionId, group!, ct).ConfigureAwait(false)
             : null;
 
-        // Summary first, item second: an add that then fails leaves "a summary and no step", which is harmless and lets the
-        // retry go without 'planSummary'.
         var summaryNote = string.Empty;
         if (!string.IsNullOrWhiteSpace(text))
         {
             var summary = await RequirePlanStore().SetPlanSummaryAsync(sessionId, text, ct).ConfigureAwait(false);
             summaryNote = $"\nPlan summary saved ({summary.Text.Length} characters).";
         }
+        else if (intoGroup
+            && planApprovalRequired?.Invoke() == true
+            && (planStore is null || await planStore.GetPlanSummaryAsync(sessionId, ct).ConfigureAwait(false) is null))
+        {
+            summaryNote = "\nNote: plan approval is enabled and no planSummary is set yet; write one via update(planSummary) before starting steps.";
+        }
 
-        // The store owns the layer rules (the group belongs to the session, afterId sits in the same layer); a mismatch
-        // surfaces as an ArgumentException and comes back as the tool's "failed" result.
         var item = await store.AddAsync(new TodoAddRequest(sessionId, title, note, afterId, target?.Id, TodoOrigin.Agent), ct)
             .ConfigureAwait(false);
         return target is null
@@ -350,7 +398,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return new ToolResult($"No loose checklist item '#{id}' exists.", IsError: true);
         }
 
-        return new ToolResult($"Promoted #{id} into group \"{group.Title}\"; add its steps with add and group \"{group.Title}\".");
+        return new ToolResult($"Promoted #{id} into group \"{group.Title}\"; add its steps with write/add and group \"{group.Title}\".");
     }
 
     private async ValueTask<ToolResult> UpdateAsync(
@@ -362,6 +410,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         string? commitSubject,
         string? summary,
         string? verification,
+        IReadOnlyList<TodoArtifact>? artifacts,
         string? text,
         string workingDirectory,
         int agentDepth,
@@ -372,7 +421,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         if (string.IsNullOrWhiteSpace(id))
         {
             if (title is not null || status is not null || note is not null || commitSubject is not null
-                || summary is not null || verification is not null)
+                || summary is not null || verification is not null || artifacts is not null)
             {
                 return new ToolResult(
                     $"{Name} update without 'id' only rewrites the plan summary; give the 'id' of an item to change it.",
@@ -385,10 +434,10 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
 
         if (title is null && status is null && note is null && commitSubject is null && summary is null && verification is null
-            && string.IsNullOrWhiteSpace(text))
+            && artifacts is null && string.IsNullOrWhiteSpace(text))
         {
             return new ToolResult(
-                $"{Name} update requires 'title', 'status', 'note', 'commitSubject', 'summary', 'verification' or 'planSummary'.",
+                $"{Name} update requires 'title', 'status', 'note', 'commitSubject', 'summary', 'verification', 'artifacts' or 'planSummary'.",
                 IsError: true);
         }
 
@@ -397,7 +446,7 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         {
             if (!TryParseStatus(status, out var value))
             {
-                return new ToolResult($"{Name} status must be pending, in_progress, paused or done.", IsError: true);
+                return new ToolResult($"{Name} status must be pending, in_progress or done.", IsError: true);
             }
 
             parsed = value;
@@ -447,19 +496,24 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             baseline = await gate.CaptureBaselineAsync(sessionId, workingDirectory, ct).ConfigureAwait(false);
         }
 
-        var step = commitSubject is null && summary is null && verification is null && baseline is null
+        var step = commitSubject is null && summary is null && verification is null && baseline is null && artifacts is null
             ? null
-            : new TodoStepFields(commitSubject, summary, verification, baseline);
+            : new TodoStepFields(commitSubject, summary, verification, baseline, artifacts);
         var item = await store.UpdateAsync(id, title, parsed, note, step, ct).ConfigureAwait(false);
         if (item is null)
         {
             return new ToolResult($"No checklist item '#{id}' exists.", IsError: true);
         }
 
-        // A step that leaves done loses the approval it had: the code changed, so the fix has to be reviewed again.
+        // A step that leaves done loses an existing approval (code is changing again), while preserving a RequestChanges
+        // record, Rounds count, and ReviewedShas watermark so fixing + re-marking done triggers delta auto re-review.
         if (gate is not null && before.Status == TodoStatus.Done && parsed is not null && parsed != TodoStatus.Done)
         {
-            gate.Ledger.Forget(sessionId, item.Id);
+            var existingVerdict = gate.Ledger.Find(sessionId, item.Id);
+            if (existingVerdict is null || existingVerdict.Verdict == ReviewVerdict.Approve)
+            {
+                gate.Ledger.Forget(sessionId, item.Id);
+            }
         }
 
         var builder = new StringBuilder(96);
@@ -470,6 +524,17 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         if (committer is not null && finishes && item.Status == TodoStatus.Done)
         {
             await AppendStepCommitAsync(builder, sessionId, committer, item, ct).ConfigureAwait(false);
+        }
+
+        // In-band nudge when all steps in the item's group are now done (ThinkRail alignment).
+        if (finishes && item.Status == TodoStatus.Done && !string.IsNullOrEmpty(item.GroupId))
+        {
+            var allItems = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
+            var groupSteps = allItems.Where(entry => string.Equals(entry.GroupId, item.GroupId, StringComparison.Ordinal)).ToList();
+            if (groupSteps.Count > 0 && groupSteps.All(static entry => entry.Status == TodoStatus.Done))
+            {
+                builder.Append("\nAll steps in this group are done; run final verification and request review if not yet reviewed.");
+            }
         }
 
         return new ToolResult(builder.ToString());
@@ -646,9 +711,24 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             return new ToolResult($"{Name} remove requires the 'id' of an item.", IsError: true);
         }
 
-        if (await FindAsync(sessionId, id, ct).ConfigureAwait(false) is null)
+        var existing = await FindAsync(sessionId, id, ct).ConfigureAwait(false);
+        if (existing is null)
         {
             return NotInSession(id);
+        }
+
+        if (existing.Status == TodoStatus.Done)
+        {
+            return new ToolResult(
+                $"Cannot remove done step '#{id}': completed steps are kept as the session's record (reopen or add a follow-up step instead).",
+                IsError: true);
+        }
+
+        if (gate is not null && gate.Ledger.TryGetReviewPending(sessionId, existing.Id, out _))
+        {
+            return new ToolResult(
+                $"Cannot remove step '#{id}' while a review is currently running for it.",
+                IsError: true);
         }
 
         return await store.RemoveAsync(id, ct).ConfigureAwait(false)
@@ -703,9 +783,20 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     {
         builder.Append("  ").Append(position).Append(". ").Append(item.Id).Append(' ').Append(item.Title)
             .Append(" · ").Append(StatusName(item.Status));
-        if (!string.IsNullOrWhiteSpace(item.CommitId))
+        var commits = item.AllCommitIds();
+        if (commits.Count > 0)
         {
-            builder.Append(" · commit ").Append(item.CommitId.AsSpan(0, Math.Min(ShortCommitLength, item.CommitId.Length)));
+            builder.Append(commits.Count == 1 ? " · commit " : " · commits ");
+            for (var c = 0; c < commits.Count; c++)
+            {
+                if (c > 0)
+                {
+                    builder.Append(", ");
+                }
+
+                var sha = commits[c];
+                builder.Append(sha.AsSpan(0, Math.Min(ShortCommitLength, sha.Length)));
+            }
         }
         else if (!string.IsNullOrWhiteSpace(item.CommitError))
         {
@@ -717,6 +808,18 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         AppendField(builder, "commitSubject", item.CommitSubject);
         AppendField(builder, "summary", item.Summary);
         AppendField(builder, "verification", item.Verification);
+        if (item.Artifacts is { Count: > 0 })
+        {
+            var nonCommit = item.Artifacts.Where(static a => a.Kind != TodoArtifactKind.Commit).ToList();
+            if (nonCommit.Count > 0)
+            {
+                AppendField(
+                    builder,
+                    "artifacts",
+                    string.Join(", ", nonCommit.Select(static a => $"{a.Kind.ToString().ToLowerInvariant()}:{a.Value}")));
+            }
+        }
+
         builder.Append('\n');
     }
 
@@ -734,7 +837,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
     {
         TodoStatus.Done => "done",
         TodoStatus.InProgress => "in_progress",
-        TodoStatus.Paused => "paused",
         _ => "pending",
     };
 
@@ -786,6 +888,99 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
         }
     }
 
+    private static IReadOnlyList<TodoArtifact>? ParseArtifacts(JsonElement parent)
+    {
+        if (!parent.TryGetProperty("artifacts", out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            throw new ArgumentException("'artifacts' must be an array of { kind, value } objects.");
+        }
+
+        var list = new List<TodoArtifact>();
+        foreach (var entry in element.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                throw new ArgumentException("Each artifact must be an object with 'kind' and 'value'.");
+            }
+
+            var kindRaw = JsonArguments.OptionalString(entry, "kind")?.Trim().ToLowerInvariant();
+            var value = JsonArguments.OptionalString(entry, "value")?.Trim();
+            if (string.IsNullOrWhiteSpace(kindRaw) || string.IsNullOrWhiteSpace(value))
+            {
+                throw new ArgumentException("Each artifact requires non-empty 'kind' and 'value'.");
+            }
+
+            var kind = kindRaw switch
+            {
+                "file" => TodoArtifactKind.File,
+                "spec" => TodoArtifactKind.Spec,
+                "change" => TodoArtifactKind.Change,
+                "commit" => TodoArtifactKind.Commit,
+                _ => throw new ArgumentException($"Artifact kind '{kindRaw}' must be one of file, spec, change, commit."),
+            };
+            list.Add(new TodoArtifact(kind, value));
+        }
+
+        return list;
+    }
+
+    private static IReadOnlyList<TodoWriteItem>? ParseWriteItems(JsonElement parent)
+    {
+        if (!parent.TryGetProperty("items", out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            throw new ArgumentException("'items' must be an array.");
+        }
+
+        var list = new List<TodoWriteItem>();
+        foreach (var entry in element.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                throw new ArgumentException("Each item in 'items' must be a JSON object.");
+            }
+
+            var title = JsonArguments.OptionalText(entry, "title");
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                throw new ArgumentException("Each item in 'items' requires a non-empty 'title'.");
+            }
+
+            TodoStatus? parsedStatus = null;
+            var statusRaw = JsonArguments.OptionalString(entry, "status");
+            if (statusRaw is not null)
+            {
+                if (!TryParseStatus(statusRaw, out var value))
+                {
+                    throw new ArgumentException($"Item status '{statusRaw}' must be pending, in_progress or done.");
+                }
+
+                parsedStatus = value;
+            }
+
+            list.Add(new TodoWriteItem(
+                JsonArguments.OptionalString(entry, "id"),
+                title,
+                parsedStatus,
+                JsonArguments.OptionalString(entry, "note"),
+                JsonArguments.OptionalString(entry, "commitSubject"),
+                JsonArguments.OptionalString(entry, "summary"),
+                JsonArguments.OptionalString(entry, "verification"),
+                ParseArtifacts(entry)));
+        }
+
+        return list;
+    }
+
     private static bool TryParseStatus(string value, out TodoStatus status)
     {
         switch (value.Trim().ToLowerInvariant())
@@ -801,11 +996,6 @@ public sealed class TodoTool : ITool, IToolSideEffectResolver
             case "doing":
             case "running":
                 status = TodoStatus.InProgress;
-                return true;
-            case "paused":
-            case "pause":
-            case "waiting":
-                status = TodoStatus.Paused;
                 return true;
             case "done":
             case "completed":

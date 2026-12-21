@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Forge.Abstractions;
 using Microsoft.Data.Sqlite;
 
@@ -18,7 +19,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     private const string InsertColumns =
         "id, session_id, title, status, note, order_index, updated_at, group_id, origin";
 
-    private const string Columns = InsertColumns + ", commit_subject, summary, verification, commit_id, commit_error, baseline_tree";
+    private const string Columns = InsertColumns + ", commit_subject, summary, verification, commit_id, commit_error, baseline_tree, artifacts_json";
 
     private const string GroupColumns = "id, session_id, title, order_index, updated_at";
 
@@ -191,6 +192,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                 }
 
                 var reopened = existing.Status == TodoStatus.Done && status is { } next && next != TodoStatus.Done;
+                var artifacts = MergeArtifacts(existing.Artifacts, step?.Artifacts);
                 var item = existing with
                 {
                     Title = title ?? existing.Title,
@@ -202,12 +204,13 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     CommitId = reopened ? null : existing.CommitId,
                     CommitError = reopened ? null : existing.CommitError,
                     BaselineTree = MergeStepField(step?.BaselineTree, existing.BaselineTree),
+                    Artifacts = artifacts,
                     UpdatedAt = DateTimeOffset.UtcNow,
                 };
                 await ExecuteAsync(
                     connection,
                     transaction,
-                    "UPDATE todos SET title = $title, status = $status, note = $note, commit_subject = $subject, summary = $summary, verification = $verification, commit_id = $commit, commit_error = $error, baseline_tree = $baseline, updated_at = $at WHERE id = $id",
+                    "UPDATE todos SET title = $title, status = $status, note = $note, commit_subject = $subject, summary = $summary, verification = $verification, commit_id = $commit, commit_error = $error, baseline_tree = $baseline, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
                     ct,
                     ("$title", item.Title),
                     ("$status", StatusName(item.Status)),
@@ -218,6 +221,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     ("$commit", item.CommitId ?? (object)DBNull.Value),
                     ("$error", item.CommitError ?? (object)DBNull.Value),
                     ("$baseline", item.BaselineTree ?? (object)DBNull.Value),
+                    ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
                     ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
                     ("$id", item.Id)).ConfigureAwait(false);
                 if (item.Status == TodoStatus.InProgress)
@@ -249,7 +253,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
 
     /// <summary>
     /// Stores the outcome of a step commit: the commit id or the failure reason, never both (an empty string counts as
-    /// absent). Touches no other column except <c>updated_at</c>.
+    /// absent). Touches no other column except <c>updated_at</c> and <c>artifacts_json</c>.
     /// </summary>
     public async Task<TodoItem?> SetCommitResultAsync(string id, string? commitId, string? commitError, CancellationToken ct)
     {
@@ -270,14 +274,18 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     return null;
                 }
 
-                var item = existing with { CommitId = sha, CommitError = error, UpdatedAt = DateTimeOffset.UtcNow };
+                var artifacts = sha is not null
+                    ? AppendArtifact(existing.Artifacts, new TodoArtifact(TodoArtifactKind.Commit, sha))
+                    : existing.Artifacts;
+                var item = existing with { CommitId = sha, CommitError = error, Artifacts = artifacts, UpdatedAt = DateTimeOffset.UtcNow };
                 await ExecuteAsync(
                     connection,
                     transaction,
-                    "UPDATE todos SET commit_id = $commit, commit_error = $error, updated_at = $at WHERE id = $id",
+                    "UPDATE todos SET commit_id = $commit, commit_error = $error, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
                     ct,
                     ("$commit", item.CommitId ?? (object)DBNull.Value),
                     ("$error", item.CommitError ?? (object)DBNull.Value),
+                    ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
                     ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
                     ("$id", item.Id)).ConfigureAwait(false);
                 return item;
@@ -291,6 +299,332 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
 
         RaiseChanged(updated.SessionId);
         return updated;
+    }
+
+    /// <summary>Appends a deduplicated artifact to the given todo item. Returns null when the item does not exist.</summary>
+    public async Task<TodoItem?> AppendArtifactAsync(string id, TodoArtifact artifact, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(id, nameof(id));
+        ArgumentNullException.ThrowIfNull(artifact);
+        if (string.IsNullOrWhiteSpace(artifact.Value))
+        {
+            throw new ArgumentException("Artifact value cannot be empty.", nameof(artifact));
+        }
+
+        var updated = await _writer.WriteAsync<TodoItem?>(
+            async (connection, transaction) =>
+            {
+                var existing = await FindAsync(connection, transaction, id, ct).ConfigureAwait(false);
+                if (existing is null)
+                {
+                    return null;
+                }
+
+                var normalized = new TodoArtifact(artifact.Kind, artifact.Value.Trim());
+                var artifacts = AppendArtifact(existing.Artifacts, normalized);
+                var commitId = normalized.Kind == TodoArtifactKind.Commit && string.IsNullOrWhiteSpace(existing.CommitId)
+                    ? normalized.Value
+                    : existing.CommitId;
+                var item = existing with { Artifacts = artifacts, CommitId = commitId, UpdatedAt = DateTimeOffset.UtcNow };
+                await ExecuteAsync(
+                    connection,
+                    transaction,
+                    "UPDATE todos SET commit_id = $commit, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
+                    ct,
+                    ("$commit", item.CommitId ?? (object)DBNull.Value),
+                    ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
+                    ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
+                    ("$id", item.Id)).ConfigureAwait(false);
+                return item;
+            },
+            ct);
+
+        if (updated is null)
+        {
+            return null;
+        }
+
+        RaiseChanged(updated.SessionId);
+        return updated;
+    }
+
+    /// <summary>
+    /// Identity-preserving batch reconcile for a group's steps (ThinkRail <c>todo_write</c> semantics): matches incoming items
+    /// by id then unique title, never touches loose items, never deletes existing <see cref="TodoStatus.Done"/> items, and
+    /// keeps at most one <see cref="TodoStatus.InProgress"/> step across the session.
+    /// </summary>
+    public async Task<TodoReconcileResult> ReconcileAsync(
+        string sessionId,
+        string groupTitle,
+        IReadOnlyList<TodoWriteItem> items,
+        CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(groupTitle);
+        ArgumentNullException.ThrowIfNull(items);
+        var trimmedGroup = groupTitle.Trim();
+
+        var result = await _writer.WriteAsync(
+            async (connection, transaction) =>
+            {
+                var now = DateTimeOffset.UtcNow;
+                var timestamp = StorageDb.FormatTimestamp(now);
+
+                TodoGroup? group = null;
+                await using (var findGroup = StorageDb.Command(
+                    connection,
+                    transaction,
+                    $"SELECT {GroupColumns} FROM todo_groups WHERE session_id = $session AND title = $title ORDER BY order_index, id LIMIT 1"))
+                {
+                    findGroup.Parameters.AddWithValue("$session", sessionId);
+                    findGroup.Parameters.AddWithValue("$title", trimmedGroup);
+                    await using var reader = await findGroup.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        group = ReadGroup(reader);
+                    }
+                }
+
+                if (group is null)
+                {
+                    int groupCount;
+                    await using (var countCmd = StorageDb.Command(
+                        connection,
+                        transaction,
+                        "SELECT COUNT(*) FROM todo_groups WHERE session_id = $session"))
+                    {
+                        countCmd.Parameters.AddWithValue("$session", sessionId);
+                        groupCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
+                    }
+
+                    group = new TodoGroup(Guid.NewGuid().ToString("n"), sessionId, trimmedGroup, groupCount, now);
+                    await ExecuteAsync(
+                        connection,
+                        transaction,
+                        "INSERT INTO todo_groups (id, session_id, title, order_index, updated_at) VALUES ($id, $session, $title, $order, $at)",
+                        ct,
+                        ("$id", group.Id),
+                        ("$session", group.SessionId),
+                        ("$title", group.Title),
+                        ("$order", group.Order),
+                        ("$at", timestamp)).ConfigureAwait(false);
+                }
+
+                var existing = new List<TodoItem>();
+                await using (var listCmd = StorageDb.Command(
+                    connection,
+                    transaction,
+                    $"SELECT {Columns} FROM todos WHERE session_id = $session AND group_id = $group ORDER BY order_index, id"))
+                {
+                    listCmd.Parameters.AddWithValue("$session", sessionId);
+                    listCmd.Parameters.AddWithValue("$group", group.Id);
+                    await using var reader = await listCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        existing.Add(ReadItem(reader));
+                    }
+                }
+
+                var byId = existing.ToDictionary(static item => item.Id, StringComparer.Ordinal);
+                var titleCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var item in existing)
+                {
+                    titleCounts[item.Title] = titleCounts.TryGetValue(item.Title, out var count) ? count + 1 : 1;
+                }
+
+                var matchedIds = new HashSet<string>(StringComparer.Ordinal);
+                var reopenedIds = new List<string>();
+                var ordered = new List<TodoItem>(items.Count + existing.Count);
+                var added = 0;
+                var updatedCount = 0;
+                string? activeInProgressId = null;
+
+                foreach (var incoming in items)
+                {
+                    if (string.IsNullOrWhiteSpace(incoming.Title))
+                    {
+                        throw new ArgumentException("Each item in todo write must have a non-empty title.", nameof(items));
+                    }
+
+                    var title = incoming.Title.Trim();
+                    TodoItem? match = null;
+                    if (!string.IsNullOrWhiteSpace(incoming.Id) && byId.TryGetValue(incoming.Id, out var idMatch) && matchedIds.Add(idMatch.Id))
+                    {
+                        match = idMatch;
+                    }
+                    else if (string.IsNullOrWhiteSpace(incoming.Id)
+                        && titleCounts.TryGetValue(title, out var count) && count == 1)
+                    {
+                        var titleMatch = existing.First(item => string.Equals(item.Title, title, StringComparison.Ordinal));
+                        if (matchedIds.Add(titleMatch.Id))
+                        {
+                            match = titleMatch;
+                        }
+                    }
+
+                    if (match is not null)
+                    {
+                        var nextStatus = incoming.Status ?? match.Status;
+                        var reopened = match.Status == TodoStatus.Done && nextStatus != TodoStatus.Done;
+                        if (reopened)
+                        {
+                            reopenedIds.Add(match.Id);
+                        }
+
+                        var merged = match with
+                        {
+                            Title = title,
+                            Status = nextStatus,
+                            Note = incoming.Note is null ? match.Note : (incoming.Note.Length == 0 ? null : incoming.Note),
+                            CommitSubject = MergeStepField(incoming.CommitSubject, match.CommitSubject),
+                            Summary = MergeStepField(incoming.Summary, match.Summary),
+                            Verification = MergeStepField(incoming.Verification, match.Verification),
+                            CommitId = reopened ? null : match.CommitId,
+                            CommitError = reopened ? null : match.CommitError,
+                            Artifacts = MergeArtifacts(match.Artifacts, incoming.Artifacts),
+                            UpdatedAt = now,
+                        };
+                        ordered.Add(merged);
+                        updatedCount++;
+                        if (merged.Status == TodoStatus.InProgress)
+                        {
+                            activeInProgressId = merged.Id;
+                        }
+                    }
+                    else
+                    {
+                        var created = new TodoItem(
+                            Guid.NewGuid().ToString("n"),
+                            sessionId,
+                            title,
+                            incoming.Status ?? TodoStatus.Pending,
+                            string.IsNullOrWhiteSpace(incoming.Note) ? null : incoming.Note,
+                            0,
+                            now,
+                            CommitSubject: NullIfEmpty(incoming.CommitSubject),
+                            Summary: NullIfEmpty(incoming.Summary),
+                            Verification: NullIfEmpty(incoming.Verification),
+                            GroupId: group.Id,
+                            Origin: TodoOrigin.Agent,
+                            Artifacts: MergeArtifacts(null, incoming.Artifacts));
+                        ordered.Add(created);
+                        added++;
+                        if (created.Status == TodoStatus.InProgress)
+                        {
+                            activeInProgressId = created.Id;
+                        }
+                    }
+                }
+
+                // Preserve any omitted done items in place (never delete done steps via batch write).
+                var preservedDone = 0;
+                var removed = 0;
+                var preservedDoneItems = new List<TodoItem>();
+                foreach (var old in existing)
+                {
+                    if (matchedIds.Contains(old.Id))
+                    {
+                        continue;
+                    }
+
+                    if (old.Status == TodoStatus.Done)
+                    {
+                        preservedDoneItems.Add(old);
+                        preservedDone++;
+                    }
+                    else
+                    {
+                        await ExecuteAsync(
+                            connection,
+                            transaction,
+                            "DELETE FROM todos WHERE id = $id",
+                            ct,
+                            ("$id", old.Id)).ConfigureAwait(false);
+                        removed++;
+                    }
+                }
+
+                var finalList = new List<TodoItem>(preservedDoneItems.Count + ordered.Count);
+                finalList.AddRange(preservedDoneItems);
+                finalList.AddRange(ordered);
+
+                for (var index = 0; index < finalList.Count; index++)
+                {
+                    var item = finalList[index];
+                    if (activeInProgressId is not null && item.Status == TodoStatus.InProgress && !string.Equals(item.Id, activeInProgressId, StringComparison.Ordinal))
+                    {
+                        item = item with { Status = TodoStatus.Pending };
+                    }
+
+                    item = item with { Order = index };
+                    finalList[index] = item;
+
+                    if (byId.ContainsKey(item.Id))
+                    {
+                        await ExecuteAsync(
+                            connection,
+                            transaction,
+                            "UPDATE todos SET title = $title, status = $status, note = $note, order_index = $order, commit_subject = $subject, summary = $summary, verification = $verification, commit_id = $commit, commit_error = $error, artifacts_json = $artifacts, updated_at = $at WHERE id = $id",
+                            ct,
+                            ("$title", item.Title),
+                            ("$status", StatusName(item.Status)),
+                            ("$note", item.Note ?? (object)DBNull.Value),
+                            ("$order", item.Order),
+                            ("$subject", item.CommitSubject ?? (object)DBNull.Value),
+                            ("$summary", item.Summary ?? (object)DBNull.Value),
+                            ("$verification", item.Verification ?? (object)DBNull.Value),
+                            ("$commit", item.CommitId ?? (object)DBNull.Value),
+                            ("$error", item.CommitError ?? (object)DBNull.Value),
+                            ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value),
+                            ("$at", StorageDb.FormatTimestamp(item.UpdatedAt)),
+                            ("$id", item.Id)).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await ExecuteAsync(
+                            connection,
+                            transaction,
+                            $"INSERT INTO todos ({Columns}) VALUES ($id, $session, $title, $status, $note, $order, $at, $group, $origin, $subject, $summary, $verification, $commit, $error, $baseline, $artifacts)",
+                            ct,
+                            ("$id", item.Id),
+                            ("$session", item.SessionId),
+                            ("$title", item.Title),
+                            ("$status", StatusName(item.Status)),
+                            ("$note", item.Note ?? (object)DBNull.Value),
+                            ("$order", item.Order),
+                            ("$at", timestamp),
+                            ("$group", item.GroupId ?? (object)DBNull.Value),
+                            ("$origin", OriginName(item.Origin)),
+                            ("$subject", item.CommitSubject ?? (object)DBNull.Value),
+                            ("$summary", item.Summary ?? (object)DBNull.Value),
+                            ("$verification", item.Verification ?? (object)DBNull.Value),
+                            ("$commit", item.CommitId ?? (object)DBNull.Value),
+                            ("$error", item.CommitError ?? (object)DBNull.Value),
+                            ("$baseline", item.BaselineTree ?? (object)DBNull.Value),
+                            ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value)).ConfigureAwait(false);
+                    }
+                }
+
+                if (activeInProgressId is not null)
+                {
+                    await ExecuteAsync(
+                        connection,
+                        transaction,
+                        "UPDATE todos SET status = $pending, updated_at = $at WHERE session_id = $session AND status = $running AND id <> $id",
+                        ct,
+                        ("$pending", StorageSchema.TodoPending),
+                        ("$running", StorageSchema.TodoInProgress),
+                        ("$at", timestamp),
+                        ("$session", sessionId),
+                        ("$id", activeInProgressId)).ConfigureAwait(false);
+                }
+
+                return new TodoReconcileResult(group, finalList, added, updatedCount, removed, preservedDone, reopenedIds.Count > 0 ? reopenedIds : null);
+            },
+            ct);
+
+        RaiseChanged(sessionId);
+        return result;
     }
 
     public Task<PlanSummary?> GetPlanSummaryAsync(string sessionId, CancellationToken ct)
@@ -727,7 +1061,6 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     {
         TodoStatus.Pending => StorageSchema.TodoPending,
         TodoStatus.InProgress => StorageSchema.TodoInProgress,
-        TodoStatus.Paused => StorageSchema.TodoPaused,
         TodoStatus.Done => StorageSchema.TodoDone,
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown todo status."),
     };
@@ -736,13 +1069,13 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     {
         StorageSchema.TodoPending => TodoStatus.Pending,
         StorageSchema.TodoInProgress => TodoStatus.InProgress,
-        StorageSchema.TodoPaused => TodoStatus.Paused,
+        StorageSchema.TodoPaused => TodoStatus.Pending,
         StorageSchema.TodoDone => TodoStatus.Done,
         _ => throw StorageDb.Malformed(
             databasePath,
             "status",
             row,
-            $"'{value}' is not one of Pending, InProgress, Paused, Done",
+            $"'{value}' is not one of Pending, InProgress, Done",
             null),
     };
 
@@ -804,7 +1137,125 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             StorageDb.ReadOptionalText(reader, 13, "commit_error", _databasePath, row),
             StorageDb.ReadOptionalText(reader, 7, "group_id", _databasePath, row),
             ParseOrigin(StorageDb.ReadOptionalText(reader, 8, "origin", _databasePath, row), _databasePath, row),
-            StorageDb.ReadOptionalText(reader, 14, "baseline_tree", _databasePath, row));
+            StorageDb.ReadOptionalText(reader, 14, "baseline_tree", _databasePath, row),
+            DeserializeArtifacts(StorageDb.ReadOptionalText(reader, 15, "artifacts_json", _databasePath, row)));
+    }
+
+    private static IReadOnlyList<TodoArtifact>? AppendArtifact(IReadOnlyList<TodoArtifact>? existing, TodoArtifact next)
+    {
+        var list = existing is null ? new List<TodoArtifact>(1) : new List<TodoArtifact>(existing);
+        var comparison = next.Kind == TodoArtifactKind.Commit ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!list.Any(item => item.Kind == next.Kind && string.Equals(item.Value, next.Value, comparison)))
+        {
+            list.Add(next);
+        }
+
+        return list;
+    }
+
+    private static IReadOnlyList<TodoArtifact>? MergeArtifacts(IReadOnlyList<TodoArtifact>? existing, IReadOnlyList<TodoArtifact>? incoming)
+    {
+        if (incoming is null || incoming.Count == 0)
+        {
+            return existing;
+        }
+
+        var list = existing is null ? new List<TodoArtifact>(incoming.Count) : new List<TodoArtifact>(existing);
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var artifact = incoming[i];
+            if (string.IsNullOrWhiteSpace(artifact.Value))
+            {
+                continue;
+            }
+
+            var normalized = new TodoArtifact(artifact.Kind, artifact.Value.Trim());
+            var comparison = normalized.Kind == TodoArtifactKind.Commit ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!list.Any(item => item.Kind == normalized.Kind && string.Equals(item.Value, normalized.Value, comparison)))
+            {
+                list.Add(normalized);
+            }
+        }
+
+        return list.Count == 0 ? null : list;
+    }
+
+    private static string? SerializeArtifacts(IReadOnlyList<TodoArtifact>? artifacts)
+    {
+        if (artifacts is null || artifacts.Count == 0)
+        {
+            return null;
+        }
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            for (var i = 0; i < artifacts.Count; i++)
+            {
+                var item = artifacts[i];
+                writer.WriteStartObject();
+                writer.WriteString("kind", item.Kind.ToString().ToLowerInvariant());
+                writer.WriteString("value", item.Value);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private static IReadOnlyList<TodoArtifact>? DeserializeArtifacts(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var list = new List<TodoArtifact>();
+            foreach (var entry in document.RootElement.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var value = entry.TryGetProperty("value", out var valueEl) && valueEl.ValueKind == JsonValueKind.String
+                    ? valueEl.GetString()
+                    : null;
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    continue;
+                }
+
+                var kindRaw = entry.TryGetProperty("kind", out var kindEl) && kindEl.ValueKind == JsonValueKind.String
+                    ? kindEl.GetString()?.Trim().ToLowerInvariant()
+                    : null;
+                var kind = kindRaw switch
+                {
+                    "spec" => TodoArtifactKind.Spec,
+                    "change" => TodoArtifactKind.Change,
+                    "commit" => TodoArtifactKind.Commit,
+                    _ => TodoArtifactKind.File,
+                };
+                list.Add(new TodoArtifact(kind, value.Trim()));
+            }
+
+            return list.Count == 0 ? null : list;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private TodoGroup ReadGroup(SqliteDataReader reader)

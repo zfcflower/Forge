@@ -79,8 +79,11 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             string? baseRevision;
             IReadOnlyList<ReviewCommit> commits;
             bool commitsTruncated;
-            var singleCommit = !string.IsNullOrWhiteSpace(request.Commit);
+            var singleCommit = !string.IsNullOrWhiteSpace(request.Commit)
+                || (request.Commits.Count == 1 && !string.IsNullOrWhiteSpace(request.Commits[0]));
+            var multiCommit = !singleCommit && request.Commits.Count > 1;
             var treeDelta = !singleCommit
+                && !multiCommit
                 && !string.IsNullOrWhiteSpace(request.FromTree)
                 && !string.IsNullOrWhiteSpace(request.ToTree);
             GitDiffSnapshot snapshot;
@@ -145,15 +148,16 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             }
             else if (singleCommit)
             {
+                var targetCommit = !string.IsNullOrWhiteSpace(request.Commit) ? request.Commit! : request.Commits[0];
                 // Resolve first: `git log <missing sha>` exits 128 with git's own fatal line, and a step whose commit was
                 // rebased away or collected must come back as something the model can act on.
-                var commitSha = await git.RevParseAsync(directory, request.Commit + "^{commit}", ct).ConfigureAwait(false);
+                var commitSha = await git.RevParseAsync(directory, targetCommit + "^{commit}", ct).ConfigureAwait(false);
                 var matches = commitSha is null
                     ? []
                     : await git.GetCommitsAsync(directory, exclude: string.Empty, head: commitSha, limit: 1, ct).ConfigureAwait(false);
                 if (matches.Count == 0)
                 {
-                    return ReviewChangeSetResult.Failed($"Commit '{request.Commit}' does not exist in this repository.");
+                    return ReviewChangeSetResult.Failed($"Commit '{targetCommit}' does not exist in this repository.");
                 }
 
                 var commit = matches[0];
@@ -169,6 +173,89 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
                 commits = [new ReviewCommit(commit.Sha, commit.Subject)];
                 head = commit.Sha;
+                commitsTruncated = false;
+            }
+            else if (multiCommit)
+            {
+                // Resolve every commit in chronological order; fail explicitly if any commit is missing.
+                var resolved = new List<GitCommitInfo>(request.Commits.Count);
+                for (var index = 0; index < request.Commits.Count; index++)
+                {
+                    var arg = request.Commits[index];
+                    var sha = await git.RevParseAsync(directory, arg + "^{commit}", ct).ConfigureAwait(false);
+                    var info = sha is null
+                        ? []
+                        : await git.GetCommitsAsync(directory, exclude: string.Empty, head: sha, limit: 1, ct).ConfigureAwait(false);
+                    if (info.Count == 0)
+                    {
+                        return ReviewChangeSetResult.Failed($"Commit '{arg}' does not exist in this repository.");
+                    }
+
+                    resolved.Add(info[0]);
+                }
+
+                // Check whether the commits form a contiguous parent chain; if interleaved unrelated commits sit in
+                // between, diff each commit against its own first parent so unrelated commits never leak into the review.
+                var contiguous = true;
+                for (var index = 1; index < resolved.Count; index++)
+                {
+                    if (resolved[index].ParentShas.Count == 0
+                        || !string.Equals(resolved[index].ParentShas[0], resolved[index - 1].Sha, StringComparison.Ordinal))
+                    {
+                        contiguous = false;
+                        break;
+                    }
+                }
+
+                baseRevision = resolved[0].ParentShas.Count > 0 ? resolved[0].ParentShas[0] : null;
+                if (contiguous)
+                {
+                    var options = new GitDiffOptions
+                    {
+                        From = baseRevision ?? GitCli.EmptyTreeSha,
+                        To = resolved[^1].Sha,
+                        Paths = paths,
+                    };
+                    snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    var combinedFilesByPath = new Dictionary<string, FileDiff>(StringComparer.Ordinal);
+                    var textParts = new List<string>(resolved.Count);
+                    for (var index = 0; index < resolved.Count; index++)
+                    {
+                        var commit = resolved[index];
+                        var partOptions = new GitDiffOptions
+                        {
+                            From = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : GitCli.EmptyTreeSha,
+                            To = commit.Sha,
+                            Paths = paths,
+                        };
+                        var part = await git.GetDiffSnapshotAsync(directory, partOptions, ct).ConfigureAwait(false);
+                        foreach (var file in part.Files)
+                        {
+                            combinedFilesByPath[file.Path] = file;
+                        }
+
+                        if (!string.IsNullOrEmpty(part.Text))
+                        {
+                            textParts.Add(part.Text.TrimEnd('\n'));
+                        }
+                    }
+
+                    var combinedFiles = combinedFilesByPath.Values.ToList();
+                    combinedFiles.Sort(static (left, right) => string.CompareOrdinal(left.Path, right.Path));
+                    snapshot = new GitDiffSnapshot(string.Join("\n", textParts), combinedFiles);
+                }
+
+                var spanCommits = new List<ReviewCommit>(resolved.Count);
+                for (var index = resolved.Count - 1; index >= 0; index--)
+                {
+                    spanCommits.Add(new ReviewCommit(resolved[index].Sha, resolved[index].Subject));
+                }
+
+                commits = spanCommits;
+                head = resolved[^1].Sha;
                 commitsTruncated = false;
             }
             else

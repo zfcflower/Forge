@@ -263,6 +263,7 @@ public sealed class AgentHost : IDisposable
     /// review arguments at all.
     /// </summary>
     private readonly ReviewStarter? reviewStarter;
+    private readonly Func<ReviewFixPolicy>? reviewFix;
     private readonly StepReviewLedger? stepLedger;
     private readonly IStepChangeProbe? stepChangeProbe;
     private readonly ITodoStore? stepTodos;
@@ -359,6 +360,7 @@ public sealed class AgentHost : IDisposable
         // without running a turn, and spawn_agent's reviewer kind. The package, the delta base, the ledger rule and the report
         // text live there once, so no two of them can drift apart. Built here so SpawnAgentTool can hold it: a spawn that names
         // the reviewer kind must run this pipeline, never a bare read-only child whose text nobody would parse.
+        reviewFix = options.ReviewFix;
         ReviewRunner? runner = null;
         if (options.Reviews is { } reviews)
         {
@@ -617,6 +619,15 @@ public sealed class AgentHost : IDisposable
             ? starter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct)
             : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review a step."));
 
+    /// <summary>Starts a serial "Review All" queue over every completed step with unreviewed or unapproved work.</summary>
+    public Task<ReviewStartResult> StartReviewAllAsync(
+        string sessionId,
+        string workingDirectory,
+        CancellationToken ct = default) =>
+        reviewStarter is { } starter
+            ? starter.StartReviewAllAsync(sessionId, workingDirectory, ct)
+            : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review steps."));
+
     /// <summary>
     /// The one automatic re-review a committed fix is worth (<c>preferences.reviewAutoRereview</c>): after a fix hand-off the
     /// step is committed, and one delta review of what changed since the last one is what says whether the fix answered the
@@ -647,7 +658,8 @@ public sealed class AgentHost : IDisposable
 
         // The claim is taken before the review starts so two commits racing each other cannot both start one; a start that then
         // fails leaves the claim spent, which costs at most one skipped re-review rather than a second review of the fix.
-        if (!stepLedger.TryClaimAutoRereview(sessionId, stepId))
+        var maxAutoCycles = reviewFix?.Invoke().MaxRounds ?? ReviewFixPolicy.Default.MaxRounds;
+        if (!stepLedger.TryClaimAutoRereview(sessionId, stepId, maxAutoCycles))
         {
             return false;
         }

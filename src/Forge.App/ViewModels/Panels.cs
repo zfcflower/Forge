@@ -2059,7 +2059,6 @@ internal sealed class TodoRowViewModel : NotifyingObject
             }
 
             OnPropertyChanged(nameof(IsDone));
-            OnPropertyChanged(nameof(IsPaused));
             OnPropertyChanged(nameof(IsInProgress));
             OnPropertyChanged(nameof(IsPending));
             OnPropertyChanged(nameof(StatusName));
@@ -2071,8 +2070,6 @@ internal sealed class TodoRowViewModel : NotifyingObject
     public TodoOrigin Origin { get; }
 
     public bool IsDone => status == TodoStatus.Done;
-
-    public bool IsPaused => status == TodoStatus.Paused;
 
     public bool IsInProgress => status == TodoStatus.InProgress;
 
@@ -2149,7 +2146,6 @@ internal sealed class TodoRowViewModel : NotifyingObject
     internal static string StatusKey(TodoStatus status) => status switch
     {
         TodoStatus.InProgress => InspectorStrings.Keys.TodoStatusInProgress,
-        TodoStatus.Paused => InspectorStrings.Keys.TodoStatusPaused,
         TodoStatus.Done => InspectorStrings.Keys.TodoStatusDone,
         _ => InspectorStrings.Keys.TodoStatusPending,
     };
@@ -2238,7 +2234,6 @@ internal sealed class TodoGroupViewModel : NotifyingObject
             }
 
             OnPropertyChanged(nameof(IsDone));
-            OnPropertyChanged(nameof(IsPaused));
             OnPropertyChanged(nameof(IsInProgress));
             OnPropertyChanged(nameof(IsPending));
             OnPropertyChanged(nameof(StatusName));
@@ -2246,8 +2241,6 @@ internal sealed class TodoGroupViewModel : NotifyingObject
     }
 
     public bool IsDone => status == TodoStatus.Done;
-
-    public bool IsPaused => status == TodoStatus.Paused;
 
     public bool IsInProgress => status == TodoStatus.InProgress;
 

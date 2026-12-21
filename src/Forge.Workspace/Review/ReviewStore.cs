@@ -98,6 +98,7 @@ public sealed partial class ReviewStore : IDisposable
             at TEXT NOT NULL,
             tree TEXT NULL,
             rounds INTEGER NOT NULL DEFAULT 0,
+            reviewed_shas_json TEXT NULL,
             PRIMARY KEY (session_id, step_id)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS review_conclusions (
@@ -1300,6 +1301,7 @@ public sealed partial class ReviewStore : IDisposable
                 command.CommandText = SchemaSql;
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 await AddMissingCommentColumnsAsync(connection, ct).ConfigureAwait(false);
+                await AddMissingStepVerdictColumnsAsync(connection, ct).ConfigureAwait(false);
                 initialized = true;
             }
             finally

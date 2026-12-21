@@ -68,7 +68,7 @@ public static class VerificationPrompt
             freezeSpecsAndInvariants
                 ? "While locked, Spec/layer/invariant files are frozen: use contract_change and wait for approval to change the contract. "
                 : "While locked, bound layer tests and verification config are frozen; this policy leaves Spec/invariant edits unfrozen. ",
-            "A turn with file changes may finish only after a passing verify_specs receipt for the current workspace fingerprint.\n",
+            "A final turn (when all plan steps are done, or standalone edits outside a plan) may finish only after a passing verify_specs receipt for the current workspace fingerprint; mid-work turns still enforce frozen contract integrity.\n",
             "</verification-contract>");
     }
 

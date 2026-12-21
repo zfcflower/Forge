@@ -525,7 +525,7 @@ public sealed class VerificationEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task Nested_build_props_mock_reference_is_rejected_and_frozen_after_lock()
+    public async Task Nested_build_props_mock_reference_is_rejected_while_benign_build_props_edits_do_not_tamper_lock()
     {
         var mockWorkspace = VerificationTestSupport.CreateWorkspace(Path.Combine(root, "mock-props"));
         VerificationTestSupport.Write(
@@ -542,14 +542,24 @@ public sealed class VerificationEngineTests : IDisposable
         var workspace = VerificationTestSupport.CreateWorkspace(Path.Combine(root, "nested-props"));
         var locked = await engine.LockContractAsync(workspace, VerificationPolicy.Default, TestContext.Current.CancellationToken);
         Assert.True(locked.Succeeded, locked.Report.ToJson());
+
+        // Harmless build config edits (e.g. LangVersion) must not trip Tampered.
         VerificationTestSupport.Write(
             workspace,
             "tests/Directory.Build.props",
-            "<Project><ItemGroup><PropertyGroup><DefineConstants>X</DefineConstants></PropertyGroup></ItemGroup></Project>");
-        var integrity = engine.VerifyIntegrity(workspace, VerificationPolicy.Default);
+            "<Project><PropertyGroup><LangVersion>preview</LangVersion></PropertyGroup></Project>");
+        var harmless = engine.VerifyIntegrity(workspace, VerificationPolicy.Default);
+        Assert.True(harmless.Intact);
+        Assert.Empty(harmless.DriftedPaths);
 
-        Assert.False(integrity.Intact);
-        Assert.Contains("tests/Directory.Build.props", integrity.DriftedPaths);
+        // Injecting dangerous MSBuild directives (e.g. DefineConstants / Compile Remove / Exec) must trip Tampered.
+        VerificationTestSupport.Write(
+            workspace,
+            "tests/Directory.Build.props",
+            "<Project><PropertyGroup><DefineConstants>SKIP_CHECKS</DefineConstants></PropertyGroup></Project>");
+        var tampered = engine.VerifyIntegrity(workspace, VerificationPolicy.Default);
+        Assert.False(tampered.Intact);
+        Assert.Contains("tests/Directory.Build.props", tampered.DriftedPaths);
     }
 
     [Fact]

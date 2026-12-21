@@ -39,9 +39,9 @@ Boundary clarifications:
 ## Verification contract overlay
 
 When the workspace has an active verification contract (the system prompt shows a `<verification-contract>` block), every
-route also obeys it: contract edits happen unlocked, `verify_specs {"action":"contract"}` audits, `verify_specs {"action":"lock"}`
+route also obeys it: contract edits (plus `.forge/context/**` scratch and build/test self-checks) happen unlocked, `verify_specs {"action":"contract"}` audits, `verify_specs {"action":"lock"}`
 needs user approval before product edits, frozen contract files change only through user-approved `contract_change`, and a
-full passing `verify_specs` run is required before a turn that changed files may finish. In `FormalE2E` mode never edit unit-test
+full passing `verify_specs` run is required on final delivery (when all plan steps are done, or standalone edits outside a plan; mid-work turns still enforce frozen contract integrity). In `FormalE2E` mode never edit unit-test
 projects or add Mock frameworks; bind rules in the allowed Formal/E2E layers. Do not bypass the guard through other tools or
 sub-agents.
 

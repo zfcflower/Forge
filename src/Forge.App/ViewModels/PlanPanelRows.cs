@@ -99,11 +99,9 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     public bool IsInProgress => status == TodoStatus.InProgress;
 
-    public bool IsPaused => status == TodoStatus.Paused;
-
     public bool IsPending => status == TodoStatus.Pending;
 
-    /// <summary>The accessible name of the row's status icon ("not started", "in progress", "paused", "done").</summary>
+    /// <summary>The accessible name of the row's status icon ("not started", "in progress", "done").</summary>
     public string StatusName => Loc.Instance[TodoRowViewModel.StatusKey(status)];
 
     // ---------------------------------------------------------------- the group shape
@@ -481,7 +479,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(Status));
         OnPropertyChanged(nameof(IsDone));
         OnPropertyChanged(nameof(IsInProgress));
-        OnPropertyChanged(nameof(IsPaused));
         OnPropertyChanged(nameof(IsPending));
         OnPropertyChanged(nameof(StatusName));
         OnPropertyChanged(nameof(CanHandoff));

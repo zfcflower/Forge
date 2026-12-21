@@ -17,48 +17,51 @@ The checklist is shared live with the user (they can reorder, add loose items, a
    - Group titles name an outcome ("Skill source badge in settings"), not a process ("step 2").
    - **A step is a unit of review and commit, not a unit of activity.** Split where a reviewer could approve one part and reject another, and where the commit would stand on its own. Do not split by file, by layer, or by mechanical action ("add the field", "wire it up", "update the docs"): a slice that cannot fail, be reviewed, or be committed alone belongs to the step around it. A plan written after the code already exists is one step — never mark a step done with "carried by step N". Use `afterId` to insert out of order.
    - To take on a loose user item, `promote` it into a group first, then `add` steps under that group. Never execute a loose item directly, and leave unrelated loose items untouched.
-   - The **first `add` into a group** on a session with no plan summary **requires `planSummary`** (`## Summary` / `## Changes` / `## Testing`) in the same call.
-3. **One step `in_progress` at a time**: marking a step `in_progress` returns any previous `in_progress` step to `pending`. `in_progress` and `paused` (waiting on external input/review/dependency) never commit. Finish one step before starting the next.
+   - The **first `add` into a group** may include `planSummary` (`## Summary` / `## Changes` / `## Testing`), though it is optional until plan approval or PR delivery (`PrBodyRenderer` generates a fallback `## Summary` from steps when absent).
+   - Use `write` (`operation: "write"`, `items: [...]`, optional `group` defaulting to `"Plan"`, optional `planSummary`) to reconcile an entire step list in one call: matches by `id` then unique `title`, preserves `done` items, never touches loose items, and enforces a single `in_progress` step.
+3. **One step `in_progress` at a time**: marking a step `in_progress` returns any previous `in_progress` step to `pending` (only `pending`, `in_progress`, and `done` exist). Finish one step before starting the next.
 4. **Parallelize inside the step**: when the `in_progress` step splits into pieces that touch disjoint files and do not depend on each other (or needs independent read-only investigations first), spawn one `Worker` (or `Scout` for read-only research) per piece in the same response (`spawn_agent`) instead of doing them serially. Have concurrent Workers sharing one worktree skip shared full builds/tests. Each sub-agent wakes you with its own report as it finishes — integrate only once every spawned id has reported, then run the combined verification before marking the step `done` (`done` commits this session's owned changes, including its Workers' edits, so finishing early commits incomplete work).
 
 ## Operations quick reference
 
 | Operation | Purpose |
 |---|---|
-| `list` | Read groups, steps, ids, loose queue, and plan-approval status (if enabled). |
-| `add` | Add a step (`title` + `group`; `planSummary` required on first grouped add without a summary) or loose item (omit `group`). Optional `note`, `afterId`. |
-| `update` | Update a step by `id` (`title`, `status`, `note`, `summary`, `verification`, `commitSubject`, `planSummary`), or omit `id` with `planSummary` to rewrite only the plan summary. |
+| `list` | Read groups, steps, ids, artifacts/commits, loose queue, and plan-approval status (if enabled). |
+| `add` | Add a step (`title` + `group`; optional `planSummary`, `note`, `afterId`) or loose item (omit `group`). |
+| `write` | Batch-reconcile a group's step list (`items`, optional `group` defaulting to `"Plan"`, optional `planSummary`); matches by `id` then unique `title`, preserves `done` steps, never touches loose items. |
+| `update` | Update a step by `id` (`title`, `status`, `note`, `summary`, `verification`, `commitSubject`, `artifacts`, `planSummary`), or omit `id` with `planSummary` to rewrite only the plan summary. |
 | `promote` | Turn a loose item (`id`) into a group (optional `title` override). |
-| `remove` | Delete a mistaken item by `id` — **never** delete `done` steps (they generate the PR's `## Plan`). |
+| `remove` | Delete a mistaken item by `id` — code-enforced guard blocks deleting `done` steps or steps with an in-flight review. |
 | `plan_summary_get` | Read the current plan summary. |
 
 ## Completing a step (`status: "done"`)
 
-Marking a step `done` **commits this session's uncommitted changes** (its own turns plus any `Worker` sub-agents it spawned; unrelated worktree WIP stays untouched) as that step. Pass all receipt fields in the **same `update` call**:
+Marking a step `done` **commits this session's uncommitted changes** (`--no-verify`, single-line subject from `commitSubject` or `title`) and appends the commit SHA to the step's `artifacts` (1 step can accumulate multiple commits across fixes; if commit fails, changed paths are recorded as `change` artifacts as a fallback). Pass receipt fields in the **same `update` call**:
 
-- `summary`: what changed and why (key decisions the diff cannot show) — becomes the commit body and PR plan entry.
+- `summary`: what changed and why (key decisions the diff cannot show) — shown in the PR `## Plan` entry.
 - `verification`: concrete `check → result` entries (command + outcome; Markdown list for multiple checks; never `"tests pass"`). Write `not verified` honestly if nothing was run. Kept on the step/PR, excluded from commit message.
 - `commitSubject`: one imperative line matching repo style (check recent commits via `git_log` with `limit: 20`); defaults to step title.
+- `artifacts`: optional array of `{kind: "file"|"spec"|"change"|"commit", value}` attached to the step.
 
-If the commit fails, the step remains `done`; fix the cause and call `update` with `status: "done"` again.
+If the commit fails, the step remains `done`; fix the cause and call `update` with `status: "done"` again. When all steps in a group are `done`, run final verification (including full `verify_specs` in a verification workspace) and request review if not yet reviewed.
 
-## Step completion gate (code-enforced)
+## Review flow & optional step completion gate
 
-When the review arguments (`spawn_agent` with `kind: "Reviewer"` and a `review` object) are available (`preferences.reviewToolEnabled`) and step review is enabled (`preferences.stepReviewRequired`, on by default), a step that changed code (dirty worktree, its own commit, or tree differing from baseline) passes `done` **only when all three hold**:
-
-1. **Approving review on current content**: `spawn_agent {"kind": "Reviewer", "task": "<what this step is supposed to do>", "review": {"stepId": "<id>"}}` (without `review.paths` — path-filtered reviews do not bind to the worktree fingerprint) returned an `approve` verdict matching the current worktree state. Reviews run in the background and arrive as a `<background-result kind="subagent">` message — never start a second review of the same content; keep advancing other work, and when nothing else is left, end your turn so the report starts it.
-2. **Real verification**: `verification` is non-empty and not `not verified`.
-3. **No open `blocking` or `major` review findings**: an approving verdict alone does not close findings — resolve fixed findings via `review_comment_resolve` using the `[#N]` id from the review report (`verdict: "apply"`), or wait for the user to dismiss them (`push_back` leaves them open and blocking).
+- **Default flow (`stepReviewRequired` off, ThinkRail-aligned)**: mark the step `done` (which commits and records its SHA in `artifacts`), then review the step via `spawn_agent {"kind": "Reviewer", "task": "...", "review": {"stepId": "<id>"}}` (or batch-review completed steps via **Review All**). Multi-commit steps review all commits in the step; re-reviews use the persisted `reviewedShas` watermark to diff only unreviewed fix commits, and automatic re-reviews are capped by durable `MaxRounds` (default 3).
+- **Strict pre-done gate (`preferences.stepReviewRequired` on)**: when enabled together with `preferences.reviewToolEnabled`, a step that changed code passes `done` **only when all three hold**:
+  1. **Approving review on current content**: `spawn_agent` Reviewer with `review.stepId` (no `review.paths`) returned `approve` matching the current worktree fingerprint. Never start a second review of the same content while one is running.
+  2. **Real verification**: `verification` is non-empty and not `not verified`.
+  3. **No open `blocking` or `major` review findings**: resolve fixed findings via `review_comment_resolve` (`verdict: "apply"`), or wait for user dismissal (`push_back` leaves them open).
 
 Steps with no code changes pass without review.
 
-On a `request_changes` verdict, or an `approve` report that says the step is **not settled** because earlier findings are still open, follow the review report's **Next step** instruction:
-- When auto-fix is enabled and under the round limit: fix all findings together in the working tree (do **not** manually commit — `done` commits the step), resolve fixed findings via `review_comment_resolve` using the `[#N]` id from the review report, and call the same `spawn_agent` step review again.
+On a `request_changes` verdict (or an `approve` report that says the step is **not settled** because earlier findings are still open), follow the report's **Next step**:
+- When auto-fix is enabled and under the round limit: fix findings together, resolve fixed findings via `review_comment_resolve` using the `[#N]` id, and mark the step `done` (committing the fix and triggering delta re-review) or call `spawn_agent` step review again.
 - When auto-fix is disabled or the round limit is reached: report the findings to the user and wait for their decision.
 
 ## Reopening for fixes
 
-For review findings, failing tests, or corrections to a finished step, reopen **the same step id** (`status: "in_progress"`) instead of adding a new step. Reopening clears its prior review approval so the fix is reviewed before going `done` again.
+For review findings, failing tests, or corrections to a finished step, reopen **the same step id** (`status: "in_progress"`) instead of adding a new step. Reopening an approved step clears its approval; reopening a `request_changes` step preserves its `reviewedShas` watermark and round count so the fix commit triggers a true delta re-review.
 
 ## Plan approval (when enabled)
 

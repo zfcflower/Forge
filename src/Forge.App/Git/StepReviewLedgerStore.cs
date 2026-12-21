@@ -14,7 +14,7 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
         {
             entries.Add(new StepReviewEntry(
                 row.StepId,
-                new StepReviewRecord((ReviewVerdict)row.Verdict, row.CommitId, row.At, row.Tree),
+                new StepReviewRecord((ReviewVerdict)row.Verdict, row.CommitId, row.At, row.Tree, row.ReviewedShas),
                 row.Rounds));
         }
 
@@ -23,7 +23,15 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
 
     public Task SaveAsync(string sessionId, StepReviewEntry entry, CancellationToken ct) =>
         reviews.SaveStepVerdictAsync(
-            new StepVerdictRow(sessionId, entry.StepId, (int)entry.Record.Verdict, entry.Record.CommitId, entry.Record.At, entry.Record.Tree, entry.Rounds),
+            new StepVerdictRow(
+                sessionId,
+                entry.StepId,
+                (int)entry.Record.Verdict,
+                entry.Record.CommitId,
+                entry.Record.At,
+                entry.Record.Tree,
+                entry.Rounds,
+                entry.Record.ReviewedShas),
             ct);
 
     public Task DeleteAsync(string sessionId, string stepId, CancellationToken ct) =>

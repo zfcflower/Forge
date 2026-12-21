@@ -54,7 +54,12 @@ public interface IStepChangeProbe
 /// read-only beside the step. <see cref="Tree"/> is the
 /// content fingerprint of the worktree the reviewer was shown; null when it could not be taken, which no later check accepts.
 /// </summary>
-public sealed record StepReviewRecord(ReviewVerdict Verdict, string? CommitId, DateTimeOffset At, string? Tree = null);
+public sealed record StepReviewRecord(
+    ReviewVerdict Verdict,
+    string? CommitId,
+    DateTimeOffset At,
+    string? Tree = null,
+    IReadOnlyList<string>? ReviewedShas = null);
 
 /// <summary>One persisted ledger entry: a step's last verdict and its count of non-approving rounds.</summary>
 public sealed record StepReviewEntry(string StepId, StepReviewRecord Record, int Rounds);
@@ -224,22 +229,33 @@ public sealed class StepReviewLedger
     /// Stores the verdict of a finished step review. A blank session or step id is ignored (such a call cannot be matched to
     /// a step later), and so is a blank commit id, which stays <c>null</c>.
     /// </summary>
-    public void Record(string sessionId, string stepId, ReviewVerdict verdict, string? commitId, string? tree = null)
+    public void Record(
+        string sessionId,
+        string stepId,
+        ReviewVerdict verdict,
+        string? commitId,
+        string? tree = null,
+        IReadOnlyList<string>? reviewedShas = null)
     {
         if (!IsUsable(sessionId) || !IsUsable(stepId))
         {
             return;
         }
 
-        var record = new StepReviewRecord(
-            verdict,
-            string.IsNullOrWhiteSpace(commitId) ? null : commitId,
-            DateTimeOffset.UtcNow,
-            string.IsNullOrWhiteSpace(tree) ? null : tree);
+        var normalizedCommit = string.IsNullOrWhiteSpace(commitId) ? null : commitId.Trim();
+        var normalizedTree = string.IsNullOrWhiteSpace(tree) ? null : tree.Trim();
 
         // The memory change and the queued write happen under one lock, so the database sees the same order as memory.
         lock (chainLock)
         {
+            records.TryGetValue((sessionId, stepId), out var previous);
+            var mergedShas = MergeReviewedShas(previous?.ReviewedShas, reviewedShas, normalizedCommit);
+            var record = new StepReviewRecord(
+                verdict,
+                normalizedCommit,
+                DateTimeOffset.UtcNow,
+                normalizedTree,
+                mergedShas);
             records[(sessionId, stepId)] = record;
             int count;
             if (verdict == ReviewVerdict.Approve)
@@ -254,6 +270,89 @@ public sealed class StepReviewLedger
 
             PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, count));
         }
+    }
+
+    /// <summary>
+    /// Returns the commit SHAs belonging to <paramref name="step"/> that have not yet been recorded in this step's
+    /// <see cref="StepReviewRecord.ReviewedShas"/> watermark.
+    /// </summary>
+    public IReadOnlyList<string> UnreviewedShas(string sessionId, TodoItem step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        var all = step.AllCommitIds();
+        if (all.Count == 0)
+        {
+            return [];
+        }
+
+        var record = Find(sessionId, step.Id);
+        if (record is null)
+        {
+            return all;
+        }
+
+        var reviewed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (record.ReviewedShas is { Count: > 0 })
+        {
+            for (var index = 0; index < record.ReviewedShas.Count; index++)
+            {
+                reviewed.Add(record.ReviewedShas[index]);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(record.CommitId))
+        {
+            reviewed.Add(record.CommitId);
+        }
+
+        var unreviewed = new List<string>(all.Count);
+        for (var index = 0; index < all.Count; index++)
+        {
+            if (!reviewed.Contains(all[index]))
+            {
+                unreviewed.Add(all[index]);
+            }
+        }
+
+        return unreviewed;
+    }
+
+    private static IReadOnlyList<string>? MergeReviewedShas(
+        IReadOnlyList<string>? existing,
+        IReadOnlyList<string>? added,
+        string? commitId)
+    {
+        var merged = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        static void AddIfNew(List<string> target, HashSet<string> seenSet, string? sha)
+        {
+            if (!string.IsNullOrWhiteSpace(sha))
+            {
+                var trimmed = sha.Trim();
+                if (seenSet.Add(trimmed))
+                {
+                    target.Add(trimmed);
+                }
+            }
+        }
+
+        if (existing is not null)
+        {
+            for (var index = 0; index < existing.Count; index++)
+            {
+                AddIfNew(merged, seen, existing[index]);
+            }
+        }
+
+        if (added is not null)
+        {
+            for (var index = 0; index < added.Count; index++)
+            {
+                AddIfNew(merged, seen, added[index]);
+            }
+        }
+
+        AddIfNew(merged, seen, commitId);
+        return merged.Count == 0 ? null : merged;
     }
 
     /// <summary>
@@ -408,16 +507,22 @@ public sealed class StepReviewLedger
     /// <para>In memory only: a restart forgets the claim, and the cost of that is one extra review rather than a loop, because a
     /// round whose verdict is an approve claims nothing at all.</para>
     /// </summary>
-    public bool TryClaimAutoRereview(string sessionId, string stepId)
+    public bool TryClaimAutoRereview(string sessionId, string stepId, int maxAutoCycles = 3)
     {
         if (!IsUsable(sessionId) || !IsUsable(stepId))
         {
             return false;
         }
 
+        var cap = Math.Max(1, maxAutoCycles);
         lock (chainLock)
         {
             if (!records.TryGetValue((sessionId, stepId), out var record) || record.Verdict == ReviewVerdict.Approve)
+            {
+                return false;
+            }
+
+            if (rounds.TryGetValue((sessionId, stepId), out var usedRounds) && usedRounds >= cap)
             {
                 return false;
             }

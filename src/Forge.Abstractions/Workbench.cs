@@ -36,20 +36,46 @@ public interface IProjectRegistry
 
 /// <summary>
 /// A checklist item's state. One step at a time is <see cref="InProgress"/>: a store that starts a step returns the
-/// session's previous in-progress step to <see cref="Pending"/> in the same write. <see cref="Paused"/> means the step
-/// waits for something outside the agent (a review, an answer, a dependency) and never commits.
+/// session's previous in-progress step to <see cref="Pending"/> in the same write.
 /// </summary>
-public enum TodoStatus { Pending, InProgress, Paused, Done }
+public enum TodoStatus { Pending, InProgress, Done }
 
 /// <summary>Who put the item on the checklist: the agent's plan, or the user's queue in the TODO panel.</summary>
 public enum TodoOrigin { Agent, User }
+
+/// <summary>Kind of artifact attached to a TODO step, aligned with ThinkRail's artifact model.</summary>
+public enum TodoArtifactKind { File, Spec, Change, Commit }
+
+/// <summary>One typed artifact attached to a TODO step (file path, spec path, changed file path, or commit SHA).</summary>
+public sealed record TodoArtifact(TodoArtifactKind Kind, string Value);
+
+/// <summary>One item payload for identity-preserving batch reconciliation (<c>todo write</c>).</summary>
+public sealed record TodoWriteItem(
+    string? Id,
+    string Title,
+    TodoStatus? Status = null,
+    string? Note = null,
+    string? CommitSubject = null,
+    string? Summary = null,
+    string? Verification = null,
+    IReadOnlyList<TodoArtifact>? Artifacts = null);
+
+/// <summary>Outcome of an identity-preserving batch reconcile (<c>todo write</c>).</summary>
+public sealed record TodoReconcileResult(
+    TodoGroup Group,
+    IReadOnlyList<TodoItem> Items,
+    int Added,
+    int Updated,
+    int Removed,
+    int PreservedDone,
+    IReadOnlyList<string>? ReopenedIds = null);
 
 /// <summary>
 /// One checklist item: either a step of a group (<see cref="GroupId"/> non-null) or a loose item of the session's queue.
 /// <see cref="Order"/> is dense and zero-based inside its own layer - the loose queue, or one group. The trailing step
 /// fields belong to step commits: <see cref="CommitSubject"/>, <see cref="Summary"/> and <see cref="Verification"/> are
 /// written by the agent; <see cref="CommitId"/> and <see cref="CommitError"/> are the outcome of the last step commit, at
-/// most one of them non-null.
+/// most one of them non-null; <see cref="Artifacts"/> holds every commit/change/spec/file artifact across fix cycles.
 /// </summary>
 public sealed record TodoItem(
     string Id,
@@ -66,11 +92,40 @@ public sealed record TodoItem(
     string? CommitError = null,
     string? GroupId = null,
     TodoOrigin Origin = TodoOrigin.Agent,
-    string? BaselineTree = null);
+    string? BaselineTree = null,
+    IReadOnlyList<TodoArtifact>? Artifacts = null)
+{
+    /// <summary>All commit SHAs attached to this step in chronological order (artifacts plus latest CommitId).</summary>
+    public IReadOnlyList<string> AllCommitIds()
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Artifacts is not null)
+        {
+            for (var i = 0; i < Artifacts.Count; i++)
+            {
+                var artifact = Artifacts[i];
+                if (artifact.Kind == TodoArtifactKind.Commit
+                    && !string.IsNullOrWhiteSpace(artifact.Value)
+                    && seen.Add(artifact.Value.Trim()))
+                {
+                    result.Add(artifact.Value.Trim());
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(CommitId) && seen.Add(CommitId.Trim()))
+        {
+            result.Add(CommitId.Trim());
+        }
+
+        return result;
+    }
+}
 
 /// <summary>
 /// A named plan in the session's TODO panel: a title plus the steps that belong to it (<c>TodoItem.GroupId</c>). A group
-/// has no status of its own - the panel derives it from the steps (all done, one in progress, one paused, else pending).
+/// has no status of its own - the panel derives it from the steps (all done, one in progress, else pending).
 /// <see cref="Order"/> is dense and zero-based across the session's groups.
 /// </summary>
 public sealed record TodoGroup(string Id, string SessionId, string Title, int Order, DateTimeOffset UpdatedAt);
@@ -95,7 +150,8 @@ public sealed record TodoStepFields(
     string? CommitSubject = null,
     string? Summary = null,
     string? Verification = null,
-    string? BaselineTree = null);
+    string? BaselineTree = null,
+    IReadOnlyList<TodoArtifact>? Artifacts = null);
 
 /// <summary>
 /// The session-level plan summary (Summary / Changes / Testing sections) that becomes the PR body. The trailing fields are
@@ -141,7 +197,7 @@ public interface ITodoStore
     /// <para>The default body serves stores that predate step fields (alternate implementations): without step values it is the plain
     /// update, with them it throws <see cref="NotSupportedException"/>. <c>SqliteTodoStore</c> overrides every new member.</para>
     Task<TodoItem?> UpdateAsync(string id, string? title, TodoStatus? status, string? note, TodoStepFields? step, CancellationToken ct) =>
-        step is null || (step.CommitSubject is null && step.Summary is null && step.Verification is null && step.BaselineTree is null)
+        step is null || (step.CommitSubject is null && step.Summary is null && step.Verification is null && step.BaselineTree is null && step.Artifacts is null)
             ? UpdateAsync(id, title, status, note, ct)
             : throw new NotSupportedException("This todo store does not keep step fields.");
 
@@ -151,6 +207,17 @@ public interface ITodoStore
     /// </summary>
     Task<TodoItem?> SetCommitResultAsync(string id, string? commitId, string? commitError, CancellationToken ct) =>
         throw new NotSupportedException("This todo store does not keep step commit results.");
+
+    /// <summary>Appends a deduplicated artifact to the given todo item. Returns null when the item does not exist.</summary>
+    Task<TodoItem?> AppendArtifactAsync(string id, TodoArtifact artifact, CancellationToken ct) =>
+        throw new NotSupportedException("This todo store does not keep step artifacts.");
+
+    /// <summary>
+    /// Identity-preserving batch reconcile for a group's steps (ThinkRail <c>todo_write</c> semantics): never touches loose
+    /// items and never deletes existing <see cref="TodoStatus.Done"/> items.
+    /// </summary>
+    Task<TodoReconcileResult> ReconcileAsync(string sessionId, string groupTitle, IReadOnlyList<TodoWriteItem> items, CancellationToken ct) =>
+        throw new NotSupportedException("This todo store does not support batch reconcile.");
 
     /// <summary>
     /// Adds an item to the loose queue or to a group, recording who added it. The default body serves stores that predate

@@ -20,12 +20,14 @@ public enum VerificationPathKind
     LegacyTests,
     BuildConfig,
     PolicyFile,
+    WorkspaceScratch,
 }
 
 /// <summary>Path classification rules shared by the guard, the linter and the baseline builder.</summary>
 public static class VerificationPaths
 {
     public const string PolicyRelativePath = ".forge/verification.json";
+    public const string ContextScratchPrefix = ".forge/context";
 
     public static VerificationPathKind Classify(string relativePath)
     {
@@ -33,6 +35,12 @@ public static class VerificationPaths
         if (relative.Equals(PolicyRelativePath, StringComparison.OrdinalIgnoreCase))
         {
             return VerificationPathKind.PolicyFile;
+        }
+
+        if (relative.Equals(ContextScratchPrefix, StringComparison.OrdinalIgnoreCase)
+            || IsUnderNormalizedPrefix(relative, ContextScratchPrefix))
+        {
+            return VerificationPathKind.WorkspaceScratch;
         }
 
         // Single-pass segment scan preserving the exact priority order: Specs > FormalTests > E2ETests > UnitTests > LegacyTests.
@@ -116,7 +124,7 @@ public static class VerificationPaths
         VerificationPathKind.UnitTests;
 
     public static bool IsContractPath(VerificationPathKind kind) => IsLayerProject(kind)
-        || kind is VerificationPathKind.ExistingSpec or VerificationPathKind.SpecCandidate or VerificationPathKind.BuildConfig;
+        || kind is VerificationPathKind.ExistingSpec or VerificationPathKind.SpecCandidate;
 
     public static bool IsUnderDirectory(string relativePath, string directory)
     {
@@ -162,7 +170,9 @@ public static class WorkspaceFiles
         // DirectoryInfo/FileInfo objects and calling Path.GetRelativePath per entry.
         foreach (var entry in FileWalker.Walk(root, root, maxDepth: 64, filter, CancellationToken.None))
         {
-            if (!entry.IsDirectory && !entry.IsLink)
+            if (!entry.IsDirectory
+                && !entry.IsLink
+                && VerificationPaths.Classify(entry.RelativePath) != VerificationPathKind.WorkspaceScratch)
             {
                 files.Add((entry.RelativePath, entry.FullPath));
             }

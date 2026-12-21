@@ -236,6 +236,7 @@ public sealed class ReviewRunner
         ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(step);
         var narrowed = paths ?? [];
+        var stepCommits = step.AllCommitIds();
         return new ReviewRunRequest
         {
             Brief = StepBrief(step, focus, intent),
@@ -243,7 +244,8 @@ public sealed class ReviewRunner
             {
                 WorkingDirectory = context.WorkingDirectory,
                 SessionId = context.SessionId,
-                Commit = step.CommitId,
+                Commit = stepCommits.Count == 1 ? stepCommits[0] : null,
+                Commits = stepCommits,
                 Paths = narrowed,
             },
             Step = step,
@@ -498,6 +500,10 @@ public sealed class ReviewRunner
     /// <summary>Whether this runner can resolve a checklist step at all (its host has a todo store).</summary>
     public bool HasChecklist => todos is not null;
 
+    internal ITodoStore? Todos => todos;
+
+    internal StepReviewLedger? Ledger => ledger;
+
     /// <summary>
     /// What a step review is told: the step's own record, and what the caller wants concentrated on. A step whose commit never
     /// landed (step commits switched off, or nothing to commit) is reviewed as the branch plus the working tree, and the intent
@@ -538,6 +544,25 @@ public sealed class ReviewRunner
             return (request.Brief, request.ChangeSet, null);
         }
 
+        // Multi-commit watermark delta (ThinkRail reviewedShas): when the step has new commits not yet in ReviewedShas,
+        // review only those unreviewed commits.
+        var unreviewed = ledger.UnreviewedShas(request.Context.SessionId, step);
+        if (unreviewed.Count > 0 && step.AllCommitIds().Count > unreviewed.Count)
+        {
+            var watermark = !string.IsNullOrWhiteSpace(last.CommitId)
+                ? last.CommitId
+                : (last.ReviewedShas is { Count: > 0 } ? last.ReviewedShas[^1] : unreviewed[0]);
+            return (
+                request.Brief with { Focus = RereviewFocus(request.Brief.Focus, watermark) },
+                request.ChangeSet with
+                {
+                    Commit = unreviewed.Count == 1 ? unreviewed[0] : null,
+                    Commits = unreviewed,
+                    Base = null,
+                },
+                watermark);
+        }
+
         if (string.IsNullOrWhiteSpace(step.CommitId)
             && !string.IsNullOrWhiteSpace(last.Tree)
             && !string.IsNullOrWhiteSpace(currentTree))
@@ -545,7 +570,7 @@ public sealed class ReviewRunner
             var fromTree = last.Tree.Trim();
             return (
                 request.Brief with { Focus = TreeDeltaRereviewFocus(request.Brief.Focus, fromTree) },
-                request.ChangeSet with { Commit = null, Base = null, FromTree = fromTree, ToTree = currentTree.Trim() },
+                request.ChangeSet with { Commit = null, Commits = [], Base = null, FromTree = fromTree, ToTree = currentTree.Trim() },
                 fromTree);
         }
 
@@ -561,7 +586,7 @@ public sealed class ReviewRunner
             // Range form, not a commit: the delta runs from the reviewed commit to the working tree, so the step's own commit
             // is not what is reviewed again (and a request carrying both would be read as the single-commit form, which ignores
             // the base and would silently review the same commit a second time).
-            request.ChangeSet with { Commit = null, Base = from },
+            request.ChangeSet with { Commit = null, Commits = [], Base = from },
             from);
     }
 
@@ -719,7 +744,14 @@ public sealed class ReviewRunner
                 // Stored rounds are loaded first so the count keeps growing across a restart instead of starting over.
                 // Not cancellable: the reviewer already finished, and a stopped turn must not make its verdict disappear.
                 await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
-                ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, tree);
+                var reviewedShas = new List<string>(changeSet.Commits.Count + 1);
+                // changeSet.Commits is newest-first; store ReviewedShas chronologically (oldest -> newest).
+                for (var index = changeSet.Commits.Count - 1; index >= 0; index--)
+                {
+                    reviewedShas.Add(changeSet.Commits[index].Sha);
+                }
+
+                ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, tree, reviewedShas);
             }
 
             if (ownsStep && step is not null)

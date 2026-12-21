@@ -208,18 +208,11 @@ internal sealed class StepCommitter : IStepCommitter
         return result;
     }
 
-    /// <summary>The commit message of a step: subject, and after a blank line the summary. Verification is not part of it.</summary>
+    /// <summary>The commit message of a step: single-line commit subject (falling back to title), aligned with ThinkRail.</summary>
     internal static string BuildMessage(TodoItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        var subject = FirstLine(item.CommitSubject) ?? FirstLine(item.Title) ?? FallbackSubject;
-        if (string.IsNullOrWhiteSpace(item.Summary))
-        {
-            return subject;
-        }
-
-        var body = item.Summary.Trim().Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        return subject + "\n\n" + body;
+        return FirstLine(item.CommitSubject) ?? FirstLine(item.Title) ?? FallbackSubject;
     }
 
     /// <summary>The first non-blank line of <paramref name="text"/>, trimmed; null when there is none.</summary>
@@ -286,6 +279,7 @@ internal sealed class StepCommitter : IStepCommitter
             var operation = await git.GetConflictStateAsync(directory, ct).ConfigureAwait(false);
             if (operation.InProgress)
             {
+                await TryRecordChangeFallbackAsync(item.Id, changes).ConfigureAwait(false);
                 return await FailAsync(
                         item,
                         $"A {OperationName(operation.Operation)} is in progress in the worktree; finish or abort it, then retry the commit.")
@@ -295,6 +289,7 @@ internal sealed class StepCommitter : IStepCommitter
             var branch = await git.GetBranchStatusAsync(directory, ct).ConfigureAwait(false);
             if (branch.IsDetached)
             {
+                await TryRecordChangeFallbackAsync(item.Id, changes).ConfigureAwait(false);
                 return await FailAsync(item, "HEAD is detached; check out a branch for the step to land on, then retry the commit.").ConfigureAwait(false);
             }
 
@@ -306,8 +301,8 @@ internal sealed class StepCommitter : IStepCommitter
             try
             {
                 commit = paths.Count > 0
-                    ? await git.CommitPathsAsync(directory, paths, BuildMessage(item), alsoCommitted, ct).ConfigureAwait(false)
-                    : await git.CommitAsync(directory, [], BuildMessage(item), ct).ConfigureAwait(false);
+                    ? await git.CommitPathsAsync(directory, paths, BuildMessage(item), alsoCommitted, noVerify: true, ct).ConfigureAwait(false)
+                    : await git.CommitAsync(directory, [], BuildMessage(item), noVerify: true, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!string.IsNullOrWhiteSpace(previousHead))
             {
@@ -334,6 +329,7 @@ internal sealed class StepCommitter : IStepCommitter
                 await UnstageAsync(directory, [.. paths, .. alsoCommitted]).ConfigureAwait(false);
             }
 
+            await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
             return await FailAsync(item, "git commit failed: " + FailureText(exception)).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsExpected(exception))
@@ -343,7 +339,49 @@ internal sealed class StepCommitter : IStepCommitter
                 await UnstageAsync(directory, [.. paths, .. alsoCommitted]).ConfigureAwait(false);
             }
 
+            await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
             return await FailAsync(item, "The step could not be committed: " + exception.Message).ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryRecordChangeFallbackAsync(string itemId, IReadOnlyList<GitStatusEntry> changes)
+    {
+        var changedPaths = new List<string>(changes.Count);
+        for (var i = 0; i < changes.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(changes[i].Path))
+            {
+                changedPaths.Add(changes[i].Path);
+            }
+        }
+
+        await TryRecordChangePathsFallbackAsync(itemId, changedPaths).ConfigureAwait(false);
+    }
+
+    private async Task TryRecordChangePathsFallbackAsync(string itemId, IReadOnlyList<string> changedPaths)
+    {
+        if (changedPaths.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            for (var i = 0; i < changedPaths.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(changedPaths[i]))
+                {
+                    await store.AppendArtifactAsync(itemId, new TodoArtifact(TodoArtifactKind.Change, changedPaths[i]), CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (NotSupportedException)
+        {
+            // Minimal test doubles without artifact persistence simply skip change fallback.
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            AppLogs.StepCommit.ZLogWarning($"could not record change artifact fallback for step '{itemId}': {exception.Message}");
         }
     }
 

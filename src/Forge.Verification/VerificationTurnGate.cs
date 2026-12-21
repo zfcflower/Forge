@@ -8,7 +8,10 @@ namespace Forge.Verification;
 /// verification report (or a cached receipt matching the current workspace fingerprint and policy) before the turn may end.
 /// Failures feed the compact structured report back to the model; the Core loop owns the automatic repair round cap.
 /// </summary>
-public sealed class VerificationTurnGate(VerificationEngine engine, Func<string, VerificationPolicy> policyProvider) : ITurnCompletionGate
+public sealed class VerificationTurnGate(
+    VerificationEngine engine,
+    Func<string, VerificationPolicy> policyProvider,
+    Func<string, string, CancellationToken, ValueTask<bool>>? isMidWorkTurn = null) : ITurnCompletionGate
 {
     private readonly Lock gate = new();
     private readonly Dictionary<string, TurnBaseline> baselines = new(StringComparer.Ordinal);
@@ -71,6 +74,12 @@ public sealed class VerificationTurnGate(VerificationEngine engine, Func<string,
         {
             return TurnCompletionDecision.Deny(
                 "The locked verification contract drifted and is marked tampered. Call contract_change and wait for user approval before finishing.");
+        }
+
+        if (isMidWorkTurn is not null && await isMidWorkTurn(context.SessionId, workspace, ct).ConfigureAwait(false))
+        {
+            ClearBaseline(context.SessionId);
+            return TurnCompletionDecision.Allowed;
         }
 
         var current = currentFingerprint ?? WorkspaceFiles.Fingerprint(workspace);

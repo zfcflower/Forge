@@ -961,7 +961,30 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.Verification = verificationEngine;
         runtimeServices.VerificationPolicy = verificationPolicy;
         runtimeServices.ToolGuard = verificationGuard;
-        runtimeServices.CompletionGate = new VerificationTurnGate(verificationEngine, verificationPolicy);
+        runtimeServices.CompletionGate = new VerificationTurnGate(
+            verificationEngine,
+            verificationPolicy,
+            async (sessionId, workspace, ct) =>
+            {
+                if (verificationEngine.StateFor(workspace).Phase == ContractPhase.Unlocked)
+                {
+                    return true;
+                }
+
+                var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+                var grouped = items.Where(static item => item.GroupId is not null).ToList();
+                if (grouped.Count == 0)
+                {
+                    return false;
+                }
+
+                // Scope mid-work check to the active group (the group with an in-progress step, or the most recently
+                // updated group) so a dormant pending step in another group never permanently bypasses final verification.
+                var activeGroupId = grouped.FirstOrDefault(static item => item.Status == TodoStatus.InProgress)?.GroupId
+                    ?? grouped.OrderByDescending(static item => item.UpdatedAt).First().GroupId;
+                return grouped.Any(item => string.Equals(item.GroupId, activeGroupId, StringComparison.Ordinal)
+                    && item.Status != TodoStatus.Done);
+            });
         runtimeServices.ToolOutputs = outputs;
         // Late-bound like the step committer above: the window (which runs the root turns and owns the transcripts) is only
         // created after this composition, and the host reads the seam when a delivery actually happens.

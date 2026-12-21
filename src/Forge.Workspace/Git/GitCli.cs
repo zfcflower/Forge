@@ -618,10 +618,18 @@ public sealed partial class GitCli
     /// meantime, so the caller never loses the id of a commit that exists. The read-back is bounded by
     /// <see cref="DefaultTimeout"/> and fails with <see cref="GitException"/> like any other command.
     /// </summary>
+    public Task<GitCommit> CommitAsync(
+        string workingDirectory,
+        IReadOnlyList<string> paths,
+        string message,
+        CancellationToken ct = default) =>
+        CommitAsync(workingDirectory, paths, message, noVerify: false, ct);
+
     public async Task<GitCommit> CommitAsync(
         string workingDirectory,
         IReadOnlyList<string> paths,
         string message,
+        bool noVerify,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
@@ -636,7 +644,9 @@ public sealed partial class GitCli
 
         await RunCheckedAsync(workingDirectory, add, ct).ConfigureAwait(false);
 
-        var commit = Args("commit", "-F", "-");
+        var commit = noVerify
+            ? Args("commit", "--no-verify", "-F", "-")
+            : Args("commit", "-F", "-");
         var result = await RunCoreAsync(
                 workingDirectory,
                 commit,

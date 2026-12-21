@@ -47,8 +47,28 @@ public static class PrBodyRenderer
         }
 
         return body.Length == 0
-            ? "## " + PlanHeading + "\n\n" + plan + "\n"
+            ? RenderFallbackSummary(steps) + "\n\n## " + PlanHeading + "\n\n" + plan + "\n"
             : ReplaceSection(body, PlanHeading, plan);
+    }
+
+    private static string RenderFallbackSummary(IReadOnlyList<TodoItem> steps)
+    {
+        var completed = steps.Where(static step => step.Status == TodoStatus.Done).ToList();
+        var source = completed.Count > 0 ? completed : steps;
+        var builder = new StringBuilder(256);
+        builder.Append("## Summary\n\n");
+        foreach (var step in source)
+        {
+            builder.Append("- ").Append(OneLine(step.Title));
+            if (!string.IsNullOrWhiteSpace(step.Summary))
+            {
+                builder.Append(": ").Append(OneLine(step.Summary));
+            }
+
+            builder.Append('\n');
+        }
+
+        return builder.ToString().TrimEnd();
     }
 
     /// <summary>
@@ -224,17 +244,27 @@ public static class PrBodyRenderer
     private static void AppendStep(StringBuilder plan, TodoItem step, int number)
     {
         plan.Append(number.ToString(CultureInfo.InvariantCulture)).Append(". **").Append(OneLine(step.Title)).Append("**");
-        if (!string.IsNullOrWhiteSpace(step.CommitId))
+        var commits = step.AllCommitIds();
+        if (commits.Count > 0)
         {
-            var sha = step.CommitId.Trim();
-            plan.Append(" (`").Append(sha.Length <= ShortShaLength ? sha : sha[..ShortShaLength]).Append("`)");
+            plan.Append(" (");
+            for (var c = 0; c < commits.Count; c++)
+            {
+                if (c > 0)
+                {
+                    plan.Append(", ");
+                }
+
+                var sha = commits[c];
+                plan.Append('`').Append(sha.Length <= ShortShaLength ? sha : sha[..ShortShaLength]).Append('`');
+            }
+
+            plan.Append(')');
         }
 
-        // A done step carries no marker; the other three states say what they are.
         plan.Append(step.Status switch
         {
             TodoStatus.InProgress => " _(in progress)_",
-            TodoStatus.Paused => " _(paused)_",
             TodoStatus.Done => string.Empty,
             _ => " _(pending)_",
         });

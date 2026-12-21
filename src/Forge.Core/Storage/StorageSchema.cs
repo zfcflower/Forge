@@ -117,14 +117,15 @@ internal static partial class StorageSchema
         CREATE INDEX IF NOT EXISTS ix_projects_order ON projects (sort_order, added_at);
 
         CREATE TABLE IF NOT EXISTS todos (
-            id          TEXT PRIMARY KEY,
-            session_id  TEXT NOT NULL,
-            title       TEXT NOT NULL,
-            status      TEXT NOT NULL,
-            note        TEXT NULL,
-            order_index INTEGER NOT NULL,
-            updated_at  TEXT NOT NULL,
-            baseline_tree TEXT NULL
+            id             TEXT PRIMARY KEY,
+            session_id     TEXT NOT NULL,
+            title          TEXT NOT NULL,
+            status         TEXT NOT NULL,
+            note           TEXT NULL,
+            order_index    INTEGER NOT NULL,
+            updated_at     TEXT NOT NULL,
+            baseline_tree  TEXT NULL,
+            artifacts_json TEXT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_todos_session ON todos (session_id, order_index);
 
@@ -346,6 +347,7 @@ internal static partial class StorageSchema
         await DropFallbackTablesAsync(connection, ct).ConfigureAwait(false);
         await EnsureSessionSearchAsync(connection, ct).ConfigureAwait(false);
         await EnsureSessionWrittenPathsAsync(connection, ct).ConfigureAwait(false);
+        await EnsureTodoArtifactsColumnAsync(connection, ct).ConfigureAwait(false);
     }
 
     /// <summary>Creates the session write journal's side table when the file does not have it yet; idempotent on every open.</summary>
@@ -355,6 +357,10 @@ internal static partial class StorageSchema
         command.CommandText = SessionWrittenPathsSql;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
+
+    /// <summary>Adds <c>artifacts_json</c> to <c>todos</c> when opening a database created before step artifacts existed.</summary>
+    private static Task EnsureTodoArtifactsColumnAsync(SqliteConnection connection, CancellationToken ct) =>
+        EnsureColumnAsync(connection, "todos", "artifacts_json", "TEXT NULL", ct);
 
     /// <summary>Drops the search tables of the removed no-FTS5 fallback; idempotent, so every later open is two lookups.</summary>
     private static async Task DropFallbackTablesAsync(SqliteConnection connection, CancellationToken ct)
@@ -428,7 +434,14 @@ internal static partial class StorageSchema
 
         await using var alter = connection.CreateCommand();
         alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
-        await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException exception) when (exception.SqliteErrorCode == 1 && exception.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+        {
+            // Another connection added the column concurrently between probe and ALTER.
+        }
     }
 
     public static void ThrowIfNewer(int version, string databasePath)

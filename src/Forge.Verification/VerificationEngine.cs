@@ -16,6 +16,26 @@ public sealed record WorkspaceActivityInfo(bool Active, IReadOnlySet<string> Spe
 /// </summary>
 public sealed class VerificationEngine
 {
+    private const string BuildSemanticPrefix = "build-semantic:";
+    private static readonly string[] DangerousBuildTokens =
+    [
+        "<Target",
+        "<Exec",
+        "<Compile",
+        "<DefaultItemExcludes",
+        "<EnableDefaultCompileItems",
+        "<IsTestProject",
+        "<DefineConstants",
+        "<InternalsVisibleTo",
+        "<Import",
+        "Moq",
+        "NSubstitute",
+        "FakeItEasy",
+        "JustMock",
+        "RhinoMocks",
+        "TypeMock",
+    ];
+
     private readonly VerificationStateStore states;
     private readonly IVerificationProcessRunner runner;
     private readonly TimeProvider timeProvider;
@@ -310,10 +330,13 @@ public sealed class VerificationEngine
 
         foreach (var (relative, fullPath) in files)
         {
-            if (string.Equals(relative, VerificationPaths.PolicyRelativePath, StringComparison.OrdinalIgnoreCase)
-                || VerificationPaths.Classify(relative) == VerificationPathKind.BuildConfig)
+            if (string.Equals(relative, VerificationPaths.PolicyRelativePath, StringComparison.OrdinalIgnoreCase))
             {
                 contractFiles[relative] = WorkspaceFiles.Sha256Hex(File.ReadAllBytes(fullPath));
+            }
+            else if (VerificationPaths.Classify(relative) == VerificationPathKind.BuildConfig)
+            {
+                contractFiles[BuildSemanticPrefix + relative] = BuildConfigAntiCheatFingerprint(fullPath);
             }
         }
 
@@ -399,7 +422,15 @@ public sealed class VerificationEngine
             }
 
             var kind = VerificationPaths.Classify(relative);
-            var frozenNewPath = kind is VerificationPathKind.BuildConfig or VerificationPathKind.FormalTests or VerificationPathKind.E2ETests or VerificationPathKind.UnitTests
+            if (kind == VerificationPathKind.BuildConfig
+                && !state.ContractFiles.ContainsKey(BuildSemanticPrefix + relative)
+                && BuildConfigAntiCheatFingerprint(current[relative]).Length > 0)
+            {
+                drift.Add(relative);
+                continue;
+            }
+
+            var frozenNewPath = kind is VerificationPathKind.FormalTests or VerificationPathKind.E2ETests or VerificationPathKind.UnitTests
                 || (policy.FreezeSpecsAndInvariants && kind is VerificationPathKind.SpecCandidate or VerificationPathKind.SpecsProject);
             if (frozenNewPath
                 || (policy.FreezeSpecsAndInvariants
@@ -713,11 +744,70 @@ public sealed class VerificationEngine
     {
         foreach (var pair in baseline)
         {
+            if (pair.Key.StartsWith(BuildSemanticPrefix, StringComparison.Ordinal))
+            {
+                var relative = pair.Key[BuildSemanticPrefix.Length..];
+                if (!current.TryGetValue(relative, out var buildPath))
+                {
+                    if (pair.Value.Length > 0)
+                    {
+                        drift.Add(relative);
+                    }
+                }
+                else if (!string.Equals(BuildConfigAntiCheatFingerprint(buildPath), pair.Value, StringComparison.Ordinal))
+                {
+                    drift.Add(relative);
+                }
+
+                continue;
+            }
+
             if (!current.TryGetValue(pair.Key, out var fullPath) || WorkspaceFiles.HashFile(fullPath) != pair.Value)
             {
                 drift.Add(pair.Key);
             }
         }
+    }
+
+    /// <summary>
+    /// Computes a semantic anti-cheat fingerprint over security-relevant MSBuild directives in a build configuration file.
+    /// Harmless edits (adding packages, bumping LangVersion, updating solution entries) keep the fingerprint unchanged,
+    /// while injecting targets, Exec tasks, DefineConstants, Compile removals, test disables, or mocks triggers drift.
+    /// </summary>
+    private static string BuildConfigAntiCheatFingerprint(string fullPath)
+    {
+        string text;
+        try
+        {
+            text = File.ReadAllText(fullPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return "unreadable";
+        }
+
+        var relevant = new List<string>();
+        foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            for (var index = 0; index < DangerousBuildTokens.Length; index++)
+            {
+                if (line.Contains(DangerousBuildTokens[index], StringComparison.OrdinalIgnoreCase))
+                {
+                    relevant.Add(line);
+                    break;
+                }
+            }
+        }
+
+        return relevant.Count == 0
+            ? string.Empty
+            : WorkspaceFiles.Sha256Hex(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", relevant)));
     }
 
     private static void CheckDirectories(

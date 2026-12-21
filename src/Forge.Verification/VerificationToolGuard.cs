@@ -128,19 +128,27 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
 
             foreach (var target in targets.Paths)
             {
-                if (!IsContractTarget(target, root))
+                if (!IsAllowedBeforeLock(target, root))
                 {
                     return ToolGuardDecision.Deny(
                         $"Contract is not locked: '{target.Relative}' is product code. Finish the contract audit, lock it with {VerificationToolNames.VerifySpecs} action=lock (user approval required), then edit product code.");
+                }
+
+                if (target.Kind == VerificationPathKind.BuildConfig && ContainsDangerousBuildDirective(request.ArgumentsJson))
+                {
+                    return ToolGuardDecision.Deny(
+                        $"Contract is not locked: '{target.Relative}' cannot add MSBuild <Target> or <Exec> directives before locking the contract.");
                 }
             }
 
             return ToolGuardDecision.Allowed;
         }
 
-        // Non-path side-effecting tools: contract phase allows harness/control tools and script orchestration whose inner
-        // calls are guarded individually; unknown mutations wait for the lock.
-        if (HarnessTools.Contains(tool) || string.Equals(tool, "run_code", StringComparison.Ordinal))
+        // Non-path side-effecting tools: contract phase allows harness/control tools, script orchestration whose inner
+        // calls are guarded individually, and safe read-only/build-test shell commands for contract self-testing.
+        if (HarnessTools.Contains(tool)
+            || string.Equals(tool, "run_code", StringComparison.Ordinal)
+            || (string.Equals(tool, "shell", StringComparison.Ordinal) && IsSafeUnlockedShellCommand(request.ArgumentsJson)))
         {
             return ToolGuardDecision.Allowed;
         }
@@ -211,10 +219,83 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         return false;
     }
 
-    private bool IsContractTarget(WriteTarget target, string root) =>
-        target.Kind == VerificationPathKind.ExistingSpec
+    private bool IsAllowedBeforeLock(WriteTarget target, string root) =>
+        target.Kind is VerificationPathKind.WorkspaceScratch or VerificationPathKind.BuildConfig or VerificationPathKind.ExistingSpec
         || (target.Kind == VerificationPathKind.SpecCandidate && (engine.IsExistingSpecPath(root, target.Relative) || string.Equals(Path.GetFileName(target.Relative), "SPEC.md", StringComparison.OrdinalIgnoreCase)))
         || VerificationPaths.IsContractPath(target.Kind);
+
+    private static bool IsSafeUnlockedShellCommand(string argumentsJson)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("command", out var commandProp)
+                || commandProp.ValueKind != JsonValueKind.String)
+            {
+                return false;
+            }
+
+            var command = (commandProp.GetString() ?? string.Empty).Trim();
+            if (command.Length == 0 || command.IndexOfAny(['>', '<', '|', ';', '&', '`', '\n', '\r']) >= 0 || command.Contains("$(", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (StartsWithVerb(command, "dotnet build")
+                || StartsWithVerb(command, "dotnet test")
+                || StartsWithVerb(command, "dotnet restore"))
+            {
+                return true;
+            }
+
+            if (StartsWithVerb(command, "git status")
+                || StartsWithVerb(command, "git diff")
+                || StartsWithVerb(command, "git log")
+                || StartsWithVerb(command, "git show")
+                || StartsWithVerb(command, "git rev-parse"))
+            {
+                return !HasGitOutputOption(command);
+            }
+
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasGitOutputOption(string command)
+    {
+        foreach (var token in command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.Equals("--output", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("-o", StringComparison.Ordinal)
+                || token.StartsWith("--output=", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsDangerousBuildDirective(string argumentsJson) =>
+        !string.IsNullOrWhiteSpace(argumentsJson)
+        && (argumentsJson.Contains("<Exec", StringComparison.OrdinalIgnoreCase)
+            || argumentsJson.Contains("<Target", StringComparison.OrdinalIgnoreCase));
+
+    private static bool StartsWithVerb(string command, string prefix) =>
+        command.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+        || (command.Length > prefix.Length
+            && command.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && char.IsWhiteSpace(command[prefix.Length]));
 
     private TargetAnalysis AnalyzeWriteTargets(string tool, string argumentsJson, string root)
     {
