@@ -24,7 +24,7 @@ internal static class AcpLinePump
         ArgumentNullException.ThrowIfNull(onLine);
 
         var readBuffer = ArrayPool<byte>.Shared.Rent(ReadChunkBytes);
-        var line = new byte[InitialLineBytes];
+        byte[]? line = null;
         var length = 0;
         try
         {
@@ -36,33 +36,53 @@ internal static class AcpLinePump
                     break;
                 }
 
-                var chunk = readBuffer.AsSpan(0, read);
-                while (!chunk.IsEmpty)
+                var offset = 0;
+                while (offset < read)
                 {
-                    var newline = chunk.IndexOf((byte)'\n');
-                    var segment = newline < 0 ? chunk : chunk[..newline];
-                    if (!TryAppend(ref line, ref length, segment))
-                    {
-                        throw new AcpProtocolException($"A line of the ACP agent's output exceeded {MaxLineBytes / (1024 * 1024)} MiB.");
-                    }
-
+                    var remaining = readBuffer.AsSpan(offset, read - offset);
+                    var newline = remaining.IndexOf((byte)'\n');
                     if (newline < 0)
                     {
+                        if (!TryAppend(ref line, ref length, remaining))
+                        {
+                            throw new AcpProtocolException($"A line of the ACP agent's output exceeded {MaxLineBytes / (1024 * 1024)} MiB.");
+                        }
+
                         break;
                     }
 
-                    chunk = chunk[(newline + 1)..];
-                    if (length > 0 && line[length - 1] == (byte)'\r')
+                    if (length == 0)
                     {
-                        length--;
+                        // Zero-copy fast path: the complete line already sits contiguously inside readBuffer.
+                        var segLen = newline;
+                        if (segLen > 0 && readBuffer[offset + segLen - 1] == (byte)'\r')
+                        {
+                            segLen--;
+                        }
+
+                        onLine(readBuffer.AsMemory(offset, segLen));
+                    }
+                    else
+                    {
+                        if (!TryAppend(ref line, ref length, remaining[..newline]))
+                        {
+                            throw new AcpProtocolException($"A line of the ACP agent's output exceeded {MaxLineBytes / (1024 * 1024)} MiB.");
+                        }
+
+                        if (length > 0 && line![length - 1] == (byte)'\r')
+                        {
+                            length--;
+                        }
+
+                        onLine(line.AsMemory(0, length));
+                        length = 0;
                     }
 
-                    onLine(line.AsMemory(0, length));
-                    length = 0;
+                    offset += newline + 1;
                 }
             }
 
-            if (length > 0)
+            if (length > 0 && line is not null)
             {
                 if (line[length - 1] == (byte)'\r')
                 {
@@ -75,24 +95,36 @@ internal static class AcpLinePump
         finally
         {
             ArrayPool<byte>.Shared.Return(readBuffer);
+            if (line is not null)
+            {
+                ArrayPool<byte>.Shared.Return(line);
+            }
         }
     }
 
-    private static bool TryAppend(ref byte[] line, ref int length, ReadOnlySpan<byte> segment)
+    private static bool TryAppend(ref byte[]? line, ref int length, ReadOnlySpan<byte> segment)
     {
-        if (length + segment.Length > line.Length)
+        var needed = length + segment.Length;
+        if (needed > MaxLineBytes)
         {
-            var size = Math.Min(MaxLineBytes, Math.Max(line.Length * 2, length + segment.Length));
-            if (size < length + segment.Length)
-            {
-                return false;
-            }
+            return false;
+        }
 
-            Array.Resize(ref line, size);
+        if (line is null)
+        {
+            line = ArrayPool<byte>.Shared.Rent(Math.Max(InitialLineBytes, needed));
+        }
+        else if (needed > line.Length)
+        {
+            var size = Math.Min(MaxLineBytes, Math.Max(line.Length * 2, needed));
+            var grown = ArrayPool<byte>.Shared.Rent(size);
+            line.AsSpan(0, length).CopyTo(grown);
+            ArrayPool<byte>.Shared.Return(line);
+            line = grown;
         }
 
         segment.CopyTo(line.AsSpan(length));
-        length += segment.Length;
+        length = needed;
         return true;
     }
 }

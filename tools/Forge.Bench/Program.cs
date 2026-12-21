@@ -268,6 +268,11 @@ internal static class Program
         {
             yield return scenario;
         }
+
+        foreach (var scenario in ProtocolScenarios.Create())
+        {
+            yield return scenario;
+        }
     }
 
     /// <summary>Applies the filter and <c>--quick</c>, recording what was left out so the report can say so.</summary>

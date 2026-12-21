@@ -28,6 +28,7 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
     private readonly Stream output;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private readonly ArrayBufferWriter<byte> buffer = new(8 * 1024);
+    private readonly Utf8JsonWriter jsonWriter;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> pending = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long nextId;
@@ -39,6 +40,7 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(output);
         this.output = output;
+        jsonWriter = new Utf8JsonWriter(buffer);
     }
 
     /// <summary>Receives each notification and request of the agent, on the reading thread, in order. Must not wait: the
@@ -83,26 +85,22 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
                 return;
             }
 
-            var hasId = root.TryGetProperty("id", out var idElement);
-            var hasMethod = root.TryGetProperty("method", out var methodElement);
+            var hasId = root.TryGetProperty("id"u8, out var idElement);
+            var hasMethod = root.TryGetProperty("method"u8, out var methodElement);
             if (hasId && !hasMethod)
             {
                 DispatchResponse(root, idElement);
                 return;
             }
 
-            if (!hasMethod)
+            if (!hasMethod || Message is not { } handler)
             {
                 return;
             }
 
             var method = methodElement.GetString() ?? string.Empty;
             AcpRequestId? requestId = hasId && AcpRequestId.TryRead(idElement, out var parsedId) ? parsedId : null;
-            var parameters = root.TryGetProperty("params", out var paramsElement) ? paramsElement.Clone() : default;
-            if (Message is not { } handler)
-            {
-                return;
-            }
+            var parameters = root.TryGetProperty("params"u8, out var paramsElement) ? paramsElement.Clone() : default;
 
             try
             {
@@ -144,16 +142,17 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
                 static state => ((TaskCompletionSource<JsonElement>)state!).TrySetCanceled(),
                 reply);
             await WriteFrameAsync(
-                    writer =>
+                    (method, id, writeParams),
+                    static (writer, state) =>
                     {
                         writer.WriteStartObject();
-                        writer.WriteString("jsonrpc", "2.0");
-                        writer.WriteString("method", method);
-                        writer.WriteNumber("id", id);
-                        if (writeParams is not null)
+                        writer.WriteString("jsonrpc"u8, "2.0"u8);
+                        writer.WriteString("method"u8, state.method);
+                        writer.WriteNumber("id"u8, state.id);
+                        if (state.writeParams is not null)
                         {
-                            writer.WritePropertyName("params");
-                            writeParams(writer);
+                            writer.WritePropertyName("params"u8);
+                            state.writeParams(writer);
                         }
 
                         writer.WriteEndObject();
@@ -193,15 +192,16 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ThrowIfClosed(method);
         return WriteFrameAsync(
-            writer =>
+            (method, writeParams),
+            static (writer, state) =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("jsonrpc", "2.0");
-                writer.WriteString("method", method);
-                if (writeParams is not null)
+                writer.WriteString("jsonrpc"u8, "2.0"u8);
+                writer.WriteString("method"u8, state.method);
+                if (state.writeParams is not null)
                 {
-                    writer.WritePropertyName("params");
-                    writeParams(writer);
+                    writer.WritePropertyName("params"u8);
+                    state.writeParams(writer);
                 }
 
                 writer.WriteEndObject();
@@ -214,14 +214,15 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
     {
         ThrowIfClosed("answer");
         return WriteFrameAsync(
-            writer =>
+            (id, writeResult),
+            static (writer, state) =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("jsonrpc", "2.0");
-                writer.WritePropertyName("id");
-                id.WriteTo(writer);
-                writer.WritePropertyName("result");
-                writeResult(writer);
+                writer.WriteString("jsonrpc"u8, "2.0"u8);
+                writer.WritePropertyName("id"u8);
+                state.id.WriteTo(writer);
+                writer.WritePropertyName("result"u8);
+                state.writeResult(writer);
                 writer.WriteEndObject();
             },
             cancellationToken);
@@ -233,15 +234,16 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(message);
         ThrowIfClosed("answer");
         return WriteFrameAsync(
-            writer =>
+            (id, code, message),
+            static (writer, state) =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("jsonrpc", "2.0");
-                writer.WritePropertyName("id");
-                id.WriteTo(writer);
-                writer.WriteStartObject("error");
-                writer.WriteNumber("code", code);
-                writer.WriteString("message", message);
+                writer.WriteString("jsonrpc"u8, "2.0"u8);
+                writer.WritePropertyName("id"u8);
+                state.id.WriteTo(writer);
+                writer.WriteStartObject("error"u8);
+                writer.WriteNumber("code"u8, state.code);
+                writer.WriteString("message"u8, state.message);
                 writer.WriteEndObject();
                 writer.WriteEndObject();
             },
@@ -284,10 +286,10 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
             return;
         }
 
-        if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("error"u8, out var error) && error.ValueKind == JsonValueKind.Object)
         {
-            var code = error.TryGetProperty("code", out var codeElement) && codeElement.TryGetInt32(out var parsed) ? parsed : -1;
-            var message = error.TryGetProperty("message", out var messageElement)
+            var code = error.TryGetProperty("code"u8, out var codeElement) && codeElement.TryGetInt32(out var parsed) ? parsed : -1;
+            var message = error.TryGetProperty("message"u8, out var messageElement)
                 ? messageElement.GetString() ?? "Unknown error"
                 : "Unknown error";
             reply.TrySetException(code == AcpErrorCodes.AuthRequired
@@ -296,13 +298,17 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
             return;
         }
 
-        reply.TrySetResult(root.TryGetProperty("result", out var result) ? result.Clone() : default);
+        reply.TrySetResult(root.TryGetProperty("result"u8, out var result) ? result.Clone() : default);
     }
 
-    private async Task WriteFrameAsync(Action<Utf8JsonWriter> writeEnvelope, CancellationToken cancellationToken)
+    private async Task WriteFrameAsync<TState>(TState state, Action<Utf8JsonWriter, TState> writeEnvelope, CancellationToken cancellationToken)
     {
         ThrowIfClosed("write");
-        await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!writeLock.Wait(0, cancellationToken))
+        {
+            await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         try
         {
             if (writeError is { } prior)
@@ -310,11 +316,11 @@ internal sealed class AcpJsonRpcTransport : IAsyncDisposable
                 throw new AcpConnectionClosedException($"The ACP agent's input closed after an earlier write failed: {prior.Message}", prior);
             }
 
-            buffer.Clear();
-            using (var writer = new Utf8JsonWriter(buffer))
-            {
-                writeEnvelope(writer);
-            }
+            // Reuse the single writer & buffer under writeLock; ResetWrittenCount avoids zero-filling the whole buffer.
+            buffer.ResetWrittenCount();
+            jsonWriter.Reset(buffer);
+            writeEnvelope(jsonWriter, state);
+            jsonWriter.Flush();
 
             var newLine = buffer.GetSpan(1);
             newLine[0] = (byte)'\n';

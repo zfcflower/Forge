@@ -58,39 +58,55 @@ public sealed class AcpSegmentMapper
     /// </summary>
     public void OnUpdate(JsonElement parameters)
     {
-        if (Discard || !AcpJson.TryGetObject(parameters, "update", out var update))
+        if (Discard
+            || parameters.ValueKind != JsonValueKind.Object
+            || !parameters.TryGetProperty("update"u8, out var update)
+            || update.ValueKind != JsonValueKind.Object
+            || !update.TryGetProperty("sessionUpdate"u8, out var kind)
+            || kind.ValueKind != JsonValueKind.String)
         {
             return;
         }
 
-        switch (AcpJson.GetString(update, "sessionUpdate"))
+        // Match UTF-8 discriminator bytes directly to avoid allocating a sessionUpdate string on every streaming token.
+        if (kind.ValueEquals("agent_message_chunk"u8))
         {
-            case "agent_message_chunk":
-                AppendText(update);
-                return;
-            case "agent_thought_chunk":
-                AppendThinking(update);
-                return;
-            case "tool_call":
-                OnToolCall(update);
-                return;
-            case "tool_call_update":
-                OnToolCallUpdate(update);
-                return;
-            case "usage_update":
-                UsageUpdated?.Invoke(new AcpUsageUpdate(
-                    (long?)AcpJson.GetUInt64(update, "used"),
-                    (long?)AcpJson.GetUInt64(update, "size")));
-                return;
-            case "config_option_update":
-                if (update.TryGetProperty("configOptions", out var reported))
-                {
-                    ConfigUpdated?.Invoke(AcpSessionConfig.Parse(reported));
-                }
+            AppendText(update);
+            return;
+        }
 
-                return;
-            default:
-                return;
+        if (kind.ValueEquals("agent_thought_chunk"u8))
+        {
+            AppendThinking(update);
+            return;
+        }
+
+        if (kind.ValueEquals("tool_call"u8))
+        {
+            OnToolCall(update);
+            return;
+        }
+
+        if (kind.ValueEquals("tool_call_update"u8))
+        {
+            OnToolCallUpdate(update);
+            return;
+        }
+
+        if (kind.ValueEquals("usage_update"u8))
+        {
+            UsageUpdated?.Invoke(new AcpUsageUpdate(
+                (long?)AcpJson.GetUInt64(update, "used"),
+                (long?)AcpJson.GetUInt64(update, "size")));
+            return;
+        }
+
+        if (kind.ValueEquals("config_option_update"u8))
+        {
+            if (update.TryGetProperty("configOptions"u8, out var reported))
+            {
+                ConfigUpdated?.Invoke(AcpSessionConfig.Parse(reported));
+            }
         }
     }
 
@@ -104,9 +120,12 @@ public sealed class AcpSegmentMapper
         lock (gate)
         {
             final = new AcpSegment(FlushLocked(forceText: true), IsFinal: true);
-            foreach (var id in openCalls.ToArray())
+            if (openCalls.Count > 0)
             {
-                ResolveLocked(id, new AcpToolResult("The agent ended the turn before this tool call reported a result.", IsError: true));
+                foreach (var id in openCalls.ToArray())
+                {
+                    ResolveLocked(id, new AcpToolResult("The agent ended the turn before this tool call reported a result.", IsError: true));
+                }
             }
         }
 
@@ -121,9 +140,12 @@ public sealed class AcpSegmentMapper
     {
         lock (gate)
         {
-            foreach (var id in openCalls.ToArray())
+            if (openCalls.Count > 0)
             {
-                ResolveLocked(id, new AcpToolResult(reason, IsError: true));
+                foreach (var id in openCalls.ToArray())
+                {
+                    ResolveLocked(id, new AcpToolResult(reason, IsError: true));
+                }
             }
         }
     }
@@ -152,17 +174,7 @@ public sealed class AcpSegmentMapper
 
     private void AppendText(JsonElement update)
     {
-        if (!AcpJson.TryGetObject(update, "content", out var content))
-        {
-            return;
-        }
-
-        if (!string.Equals(AcpJson.GetString(content, "type"), "text", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (AcpJson.GetString(content, "text") is not { Length: > 0 } chunk)
+        if (!TryGetTextChunk(update, out var chunk))
         {
             return;
         }
@@ -175,17 +187,7 @@ public sealed class AcpSegmentMapper
 
     private void AppendThinking(JsonElement update)
     {
-        if (!AcpJson.TryGetObject(update, "content", out var content))
-        {
-            return;
-        }
-
-        if (!string.Equals(AcpJson.GetString(content, "type"), "text", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (AcpJson.GetString(content, "text") is not { Length: > 0 } chunk)
+        if (!TryGetTextChunk(update, out var chunk))
         {
             return;
         }
@@ -194,6 +196,25 @@ public sealed class AcpSegmentMapper
         {
             thinking.Append(chunk);
         }
+    }
+
+    private static bool TryGetTextChunk(JsonElement update, out string chunk)
+    {
+        if (update.TryGetProperty("content"u8, out var content)
+            && content.ValueKind == JsonValueKind.Object
+            && content.TryGetProperty("type"u8, out var typeElement)
+            && typeElement.ValueKind == JsonValueKind.String
+            && typeElement.ValueEquals("text"u8)
+            && content.TryGetProperty("text"u8, out var textElement)
+            && textElement.ValueKind == JsonValueKind.String
+            && textElement.GetString() is { Length: > 0 } value)
+        {
+            chunk = value;
+            return true;
+        }
+
+        chunk = string.Empty;
+        return false;
     }
 
     private void OnToolCall(JsonElement update)
