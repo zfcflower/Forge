@@ -428,7 +428,7 @@ internal sealed class PluginToolCatalog : IDisposable
                     ForgeLog.Warn("plugin.tool_call", $"the inner tool '{call.ToolName}' failed", exception);
                     return new ToolCallResponse
                     {
-                        Content = Truncate(
+                        Content = Forge.RunCodeHost.TextBounds.Truncate(
                             $"{exception.GetType().Name}: {exception.Message}", Math.Max(1, innerResultBytes()), "tool result"),
                         IsError = true,
                     };
@@ -453,7 +453,7 @@ internal sealed class PluginToolCatalog : IDisposable
 
                 return new ToolCallResponse
                 {
-                    Content = Truncate(content, Math.Max(1, innerResultBytes()), "tool result"),
+                    Content = Forge.RunCodeHost.TextBounds.Truncate(content, Math.Max(1, innerResultBytes()), "tool result"),
                     IsError = isError,
                 };
             }
@@ -610,24 +610,6 @@ internal sealed class PluginToolCatalog : IDisposable
             : $"the working directory '{context.WorkingDirectory}' is not a fully qualified path";
 
     private static ToolCallResponse Refused(string content) => new() { Content = content, IsError = true };
-
-    private static string Truncate(string text, int maxBytes, string what)
-    {
-        var totalBytes = OutputText.ByteCount(text);
-        if (totalBytes <= maxBytes)
-        {
-            return text;
-        }
-
-        var end = OutputText.PrefixWithinBytes(text.AsSpan(), maxBytes, out var keptBytes);
-        return string.Concat(
-            text.AsSpan(0, end),
-            "\n",
-            HarnessMarkers.FactJoin(
-                what + " truncated",
-                "kept " + keptBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " of "
-                + totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " bytes"));
-    }
 
     private static bool SameDescriptors(IReadOnlyList<ITool> current, IReadOnlyList<PluginToolDescriptor> descriptors)
     {
