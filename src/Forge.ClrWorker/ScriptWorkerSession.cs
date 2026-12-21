@@ -4,6 +4,7 @@ using System.Text.Json;
 using Forge.Logging;
 using Forge.Plugin.Sdk;
 using Forge.Scripting;
+using Forge.Scripting.Tools;
 using Forge.ScriptRuntime;
 using Forge.Worker.Contracts;
 
@@ -36,7 +37,7 @@ internal sealed class ScriptWorkerSession : IWorkerSession
     /// pre-warmed worker waits in the supervisor's ready pool. Exits immediately between steps if the real script
     /// arrives first, and never touches user code or host tools.
     /// </summary>
-    internal void StartIdleWarmUp()
+    public void StartIdleWarmUp()
     {
         if (Volatile.Read(ref executed) != 0)
         {
@@ -50,6 +51,7 @@ internal sealed class ScriptWorkerSession : IWorkerSession
     {
         try
         {
+            await Task.Delay(15).ConfigureAwait(false);
             if (Volatile.Read(ref executed) != 0)
             {
                 return;
@@ -96,17 +98,28 @@ internal sealed class ScriptWorkerSession : IWorkerSession
 
             _ = ScriptArtifact.Sha256(ReadOnlySpan<byte>.Empty);
 
+            var alc = new System.Runtime.Loader.AssemblyLoadContext("forge-clrworker-warmup", isCollectible: true);
+            alc.Unload();
+
             if (Volatile.Read(ref executed) != 0)
             {
                 return;
             }
 
             var settings = new ScriptRunSettings(
-                [new ToolDeclaration("warmup", string.Empty, "{}", ToolSideEffect.ReadOnly)],
+                [
+                    new ToolDeclaration("warmup", string.Empty, "{}", ToolSideEffect.ReadOnly),
+                    new ToolDeclaration("read", string.Empty, "{}", ToolSideEffect.ReadOnly),
+                ],
                 new CodeExecutionOptions(),
                 TimeoutMilliseconds: 1000);
             _ = await ScriptHarness.RunAsync(
-                static (_, _) => Task.FromResult<object?>(null),
+                static async (globals, ct) =>
+                {
+                    var result = await globals.Tools.CallAsync("warmup", new { n = 0 }, ct).ConfigureAwait(false);
+                    _ = await globals.Tools.CallAsync(new ReadRequest("a"), ct).ConfigureAwait(false);
+                    return result;
+                },
                 NoopWarmUpHost.Instance,
                 settings,
                 CancellationToken.None).ConfigureAwait(false);
@@ -117,12 +130,18 @@ internal sealed class ScriptWorkerSession : IWorkerSession
         }
     }
 
-    private sealed class NoopWarmUpHost : IHostFacade
+    private sealed class NoopWarmUpHost : IScriptHostFacade
     {
         public static readonly NoopWarmUpHost Instance = new();
 
         public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct) =>
-            Task.FromResult(new HostToolResult(string.Empty));
+            Task.FromResult(new HostToolResult("ok"));
+
+        public ValueTask<HostToolResult> CallToolUtf8Async(
+            string name,
+            ReadOnlyMemory<byte> argumentsUtf8,
+            CancellationToken ct) =>
+            ValueTask.FromResult(new HostToolResult("ok"));
     }
 
     public async Task<WorkerPayload> HandleRequestAsync(string type, WorkerPayload payload, CancellationToken ct)

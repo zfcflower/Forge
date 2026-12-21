@@ -11,6 +11,10 @@ namespace Forge.ClrWorker;
 internal interface IWorkerSession : IDisposable
 {
     Task<WorkerPayload> HandleRequestAsync(string type, WorkerPayload payload, CancellationToken ct);
+
+    void StartIdleWarmUp()
+    {
+    }
 }
 
 /// <summary>

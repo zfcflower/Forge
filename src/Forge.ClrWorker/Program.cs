@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Pipes;
+using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Logging;
 using Forge.Worker.Contracts;
@@ -220,14 +221,7 @@ public static class Program
             return FatalError;
         }
 
-        if (session is ScriptWorkerSession scriptSession)
-        {
-            scriptSession.StartIdleWarmUp();
-        }
-        else if (session is CompileWorkerSession compileSession)
-        {
-            compileSession.StartIdleWarmUp();
-        }
+        session.StartIdleWarmUp();
 
         var cause = await channel.Completion.ConfigureAwait(false);
         if (cause is not null)
@@ -241,9 +235,18 @@ public static class Program
 
     private static IWorkerSession CreateSession(string mode, WorkerChannel channel) => mode switch
     {
-        WorkerProtocol.ModeScript => new ScriptWorkerSession(channel),
-        WorkerProtocol.ModePlugin => new PluginWorkerSession(channel),
-        WorkerProtocol.ModeCompile => new CompileWorkerSession(),
+        WorkerProtocol.ModeScript => CreateScriptSession(channel),
+        WorkerProtocol.ModePlugin => CreatePluginSession(channel),
+        WorkerProtocol.ModeCompile => CreateCompileSession(),
         _ => throw new WorkerProtocolException($"Unsupported worker mode '{mode}'."),
     };
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IWorkerSession CreateScriptSession(WorkerChannel channel) => new ScriptWorkerSession(channel);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IWorkerSession CreatePluginSession(WorkerChannel channel) => new PluginWorkerSession(channel);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IWorkerSession CreateCompileSession() => new CompileWorkerSession();
 }

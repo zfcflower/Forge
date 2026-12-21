@@ -13,9 +13,11 @@ namespace Forge.ClrWorker;
 internal sealed class CompileWorkerSession : IWorkerSession
 {
     private readonly ScriptCodeCompiler scriptCompiler = new();
+    private int requestSeen;
 
     public async Task<WorkerPayload> HandleRequestAsync(string type, WorkerPayload payload, CancellationToken ct)
     {
+        Volatile.Write(ref requestSeen, 1);
         switch (type)
         {
             case WorkerProtocol.OperationCompilePlugin:
@@ -116,7 +118,26 @@ internal sealed class CompileWorkerSession : IWorkerSession
         }
     }
 
-    internal void StartIdleWarmUp() => _ = scriptCompiler.WarmUpAsync();
+    public void StartIdleWarmUp()
+    {
+        if (Volatile.Read(ref requestSeen) != 0)
+        {
+            return;
+        }
+
+        _ = WarmUpIfIdleAsync();
+    }
+
+    private async Task WarmUpIfIdleAsync()
+    {
+        await Task.Delay(100).ConfigureAwait(false);
+        if (Volatile.Read(ref requestSeen) != 0)
+        {
+            return;
+        }
+
+        await scriptCompiler.WarmUpAsync().ConfigureAwait(false);
+    }
 
     public void Dispose()
     {
