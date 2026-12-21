@@ -6,134 +6,326 @@
              x:DataType="settings:VerificationSettingsSectionViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <!-- The verification policy page: two modes, one scope switch (global default or the active workspace's override), then
-       the four advanced guardrails. Every edit saves immediately through VerificationPolicyService and re-reads the same
-       effective policy the title-row badge and the runtime policy consumers use. -->
-  <StackPanel Spacing="6">
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.intro], Source={x:Static loc:Loc.Instance}}" />
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.phaseNotice], Source={x:Static loc:Loc.Instance}}"
-               AutomationProperties.AutomationId="verification-phase-notice" />
 
-    <TextBlock Classes="h2"
-               Margin="0,18,0,0"
-               Text="{Binding [verification.scope], Source={x:Static loc:Loc.Instance}}" />
-    <StackPanel Orientation="Horizontal" Spacing="16">
-      <RadioButton GroupName="verification-scope"
-                   IsChecked="{Binding IsGlobalScope, Mode=TwoWay}"
-                   Content="{Binding [verification.scope.global], Source={x:Static loc:Loc.Instance}}"
-                   AutomationProperties.AutomationId="verification-scope-global"
-                   AutomationProperties.Name="{Binding [verification.scope.global], Source={x:Static loc:Loc.Instance}}" />
-      <RadioButton GroupName="verification-scope"
-                   IsChecked="{Binding IsWorkspaceScope, Mode=TwoWay}"
-                   Content="{Binding [verification.scope.workspace], Source={x:Static loc:Loc.Instance}}"
-                   AutomationProperties.AutomationId="verification-scope-workspace"
-                   AutomationProperties.Name="{Binding [verification.scope.workspace], Source={x:Static loc:Loc.Instance}}" />
-    </StackPanel>
-    <StackPanel Spacing="6" IsVisible="{Binding IsWorkspaceScope}">
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding WorkspacePathText}"
-                 AutomationProperties.AutomationId="verification-workspace-path" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 IsVisible="{Binding UsesInheritedPolicy}"
-                 Text="{Binding [verification.scope.inherited], Source={x:Static loc:Loc.Instance}}"
-                 AutomationProperties.AutomationId="verification-workspace-inherited" />
-      <Button Classes="outline"
-              HorizontalAlignment="Left"
-              IsVisible="{Binding HasWorkspaceOverride}"
-              Command="{Binding ClearWorkspaceOverrideCommand}"
-              Content="{Binding [verification.scope.clear], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="verification-clear-workspace"
-              AutomationProperties.Name="{Binding [verification.scope.clear], Source={x:Static loc:Loc.Instance}}" />
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [verification.section], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle"
+                 Text="{Binding [verification.intro], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-row-desc"
+                 Text="{Binding [verification.phaseNotice], Source={x:Static loc:Loc.Instance}}"
+                 AutomationProperties.AutomationId="verification-phase-notice" />
     </StackPanel>
 
-    <TextBlock Classes="h2"
-               Margin="0,18,0,0"
-               Text="{Binding [verification.mode], Source={x:Static loc:Loc.Instance}}" />
-    <RadioButton GroupName="verification-mode"
-                 IsChecked="{Binding IsHybrid, Mode=TwoWay}"
-                 Content="{Binding [verification.mode.hybrid], Source={x:Static loc:Loc.Instance}}"
-                 AutomationProperties.AutomationId="verification-mode-hybrid"
-                 AutomationProperties.Name="{Binding [verification.mode.hybrid], Source={x:Static loc:Loc.Instance}}" />
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.mode.hybridHint], Source={x:Static loc:Loc.Instance}}" />
-    <RadioButton GroupName="verification-mode"
-                 Margin="0,6,0,0"
-                 IsChecked="{Binding IsFormalE2E, Mode=TwoWay}"
-                 Content="{Binding [verification.mode.formalE2e], Source={x:Static loc:Loc.Instance}}"
-                 AutomationProperties.AutomationId="verification-mode-formal-e2e"
-                 AutomationProperties.Name="{Binding [verification.mode.formalE2e], Source={x:Static loc:Loc.Instance}}" />
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.mode.formalE2eHint], Source={x:Static loc:Loc.Instance}}" />
+    <!-- Scope & Mode -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [verification.scope], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Spacing="8">
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <RadioButton GroupName="verification-scope"
+                             IsChecked="{Binding IsGlobalScope, Mode=TwoWay}"
+                             Content="{Binding [verification.scope.global], Source={x:Static loc:Loc.Instance}}"
+                             AutomationProperties.AutomationId="verification-scope-global"
+                             AutomationProperties.Name="{Binding [verification.scope.global], Source={x:Static loc:Loc.Instance}}" />
+                <RadioButton GroupName="verification-scope"
+                             IsChecked="{Binding IsWorkspaceScope, Mode=TwoWay}"
+                             Content="{Binding [verification.scope.workspace], Source={x:Static loc:Loc.Instance}}"
+                             AutomationProperties.AutomationId="verification-scope-workspace"
+                             AutomationProperties.Name="{Binding [verification.scope.workspace], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <StackPanel Spacing="6" IsVisible="{Binding IsWorkspaceScope}">
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding WorkspacePathText}"
+                           AutomationProperties.AutomationId="verification-workspace-path" />
+                <TextBlock Classes="settings-row-desc"
+                           IsVisible="{Binding UsesInheritedPolicy}"
+                           Text="{Binding [verification.scope.inherited], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="verification-workspace-inherited" />
+                <Button Classes="outline"
+                        HorizontalAlignment="Left"
+                        IsVisible="{Binding HasWorkspaceOverride}"
+                        Command="{Binding ClearWorkspaceOverrideCommand}"
+                        Content="{Binding [verification.scope.clear], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="verification-clear-workspace"
+                        AutomationProperties.Name="{Binding [verification.scope.clear], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [verification.mode], Source={x:Static loc:Loc.Instance}}" />
+              <RadioButton GroupName="verification-mode"
+                           IsChecked="{Binding IsHybrid, Mode=TwoWay}"
+                           Content="{Binding [verification.mode.hybrid], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="verification-mode-hybrid"
+                           AutomationProperties.Name="{Binding [verification.mode.hybrid], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc" Margin="24,0,0,4"
+                         Text="{Binding [verification.mode.hybridHint], Source={x:Static loc:Loc.Instance}}" />
+              <RadioButton GroupName="verification-mode"
+                           IsChecked="{Binding IsFormalE2E, Mode=TwoWay}"
+                           Content="{Binding [verification.mode.formalE2e], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="verification-mode-formal-e2e"
+                           AutomationProperties.Name="{Binding [verification.mode.formalE2e], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc" Margin="24,0,0,0"
+                         Text="{Binding [verification.mode.formalE2eHint], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
 
-    <TextBlock Classes="h2"
-               Margin="0,18,0,0"
-               Text="{Binding [verification.guardrails], Source={x:Static loc:Loc.Instance}}" />
-    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox Grid.Column="1"
-                IsChecked="{Binding FreezeSpecsAndInvariants, Mode=TwoWay}"
-                AutomationProperties.AutomationId="verification-freeze-specs"
-                AutomationProperties.Name="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.freezeSpecsHint], Source={x:Static loc:Loc.Instance}}" />
+    <!-- Guardrails -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [verification.guardrails], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [verification.freezeSpecsHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding FreezeSpecsAndInvariants, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="verification-freeze-specs"
+                            AutomationProperties.Name="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [verification.traceability], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [verification.traceabilityHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding RequireFullTraceability, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="verification-traceability"
+                            AutomationProperties.Name="{Binding [verification.traceability], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [verification.vacuous], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [verification.vacuousHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding RejectVacuousProofs, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="verification-vacuous"
+                            AutomationProperties.Name="{Binding [verification.vacuous], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [verification.legacyExemption], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [verification.legacyExemptionHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding ExemptLegacyUnitTests, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="verification-legacy-exemption"
+                            AutomationProperties.Name="{Binding [verification.legacyExemption], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
 
-    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [verification.traceability], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox Grid.Column="1"
-                IsChecked="{Binding RequireFullTraceability, Mode=TwoWay}"
-                AutomationProperties.AutomationId="verification-traceability"
-                AutomationProperties.Name="{Binding [verification.traceability], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.traceabilityHint], Source={x:Static loc:Loc.Instance}}" />
+    <Border Classes="group-card danger" IsVisible="{Binding HasProblem}">
+      <Border Classes="group-row">
+        <TextBlock Classes="settings-row-desc"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   Text="{Binding Problem}"
+                   AutomationProperties.AutomationId="verification-problem" />
+      </Border>
+    </Border>
 
-    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [verification.vacuous], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox Grid.Column="1"
-                IsChecked="{Binding RejectVacuousProofs, Mode=TwoWay}"
-                AutomationProperties.AutomationId="verification-vacuous"
-                AutomationProperties.Name="{Binding [verification.vacuous], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.vacuousHint], Source={x:Static loc:Loc.Instance}}" />
+    <!-- Review workflow gates (migrated from Agents) -->
+    <StackPanel IsVisible="{Binding HasReviewPreferences}">
+      <TextBlock Classes="group-title"
+                 Text="{Binding [agents.groupReview], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <TextBlock Classes="settings-row-desc"
+                       Text="{Binding [agents.review.intro], Source={x:Static loc:Loc.Instance}}" />
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [agents.review.tool], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [agents.review.toolHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding ReviewToolEnabled, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="agents-review-tool"
+                            AutomationProperties.Name="{Binding [agents.review.tool], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [agents.review.stepRequired], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [agents.review.stepRequiredHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding StepReviewRequired, Mode=TwoWay}"
+                            IsEnabled="{Binding ReviewToolEnabled}"
+                            AutomationProperties.AutomationId="agents-step-review-required"
+                            AutomationProperties.Name="{Binding [agents.review.stepRequired], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [agents.plan.approvalRequired], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [agents.plan.approvalRequiredHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding PlanApprovalRequired, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="agents-plan-approval-required"
+                            AutomationProperties.Name="{Binding [agents.plan.approvalRequired], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [agents.review.autoFix], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [agents.review.autoFixHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding ReviewAutoFix, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="agents-review-auto-fix"
+                            AutomationProperties.Name="{Binding [agents.review.autoFix], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [agents.review.autoRereview], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [agents.review.autoRereviewHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding ReviewAutoRereview, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="agents-review-auto-rereview"
+                            AutomationProperties.Name="{Binding [agents.review.autoRereview], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [agents.review.maxRounds], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [agents.review.maxRoundsHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="{Binding MinReviewRounds}"
+                             Maximum="{Binding MaxReviewRounds}"
+                             IsEnabled="{Binding ReviewAutoFix}"
+                             Value="{Binding ReviewAutoFixMaxRounds, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="agents-review-max-rounds"
+                             AutomationProperties.Name="{Binding [agents.review.maxRounds], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
 
-    <Grid ColumnDefinitions="200,*" Margin="0,9,0,0">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [verification.legacyExemption], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox Grid.Column="1"
-                IsChecked="{Binding ExemptLegacyUnitTests, Mode=TwoWay}"
-                AutomationProperties.AutomationId="verification-legacy-exemption"
-                AutomationProperties.Name="{Binding [verification.legacyExemption], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [verification.legacyExemptionHint], Source={x:Static loc:Loc.Instance}}" />
-
-    <TextBlock Classes="caption"
-               IsVisible="{Binding HasProblem}"
-               TextWrapping="Wrap"
-               Foreground="{DynamicResource StatusErrorBrush}"
-               Text="{Binding Problem}"
-               AutomationProperties.AutomationId="verification-problem" />
+    <!-- Review package limits (migrated from Git) -->
+    <StackPanel IsVisible="{Binding HasReviewPreferences}">
+      <Expander Header="{Binding [git.settings.reviewHint], Source={x:Static loc:Loc.Instance}}"
+                HorizontalAlignment="Stretch"
+                Padding="0">
+        <Border Classes="group-card" Margin="0,8,0,0">
+          <StackPanel>
+            <Border Classes="group-row">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                           Text="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
+                <NumericUpDown Grid.Column="1" Classes="settings-number"
+                               Minimum="1000" Maximum="500000" Increment="1000"
+                               Value="{Binding ReviewDiffMaxChars, Mode=TwoWay}"
+                               AutomationProperties.AutomationId="git-review-diff-chars"
+                               AutomationProperties.Name="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
+              </Grid>
+            </Border>
+            <Border Classes="group-divider" />
+            <Border Classes="group-row">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                           Text="{Binding [git.settings.reviewCommits], Source={x:Static loc:Loc.Instance}}" />
+                <NumericUpDown Grid.Column="1" Classes="settings-number"
+                               Minimum="5" Maximum="500" Increment="5"
+                               Value="{Binding ReviewMaxCommits, Mode=TwoWay}"
+                               AutomationProperties.AutomationId="git-review-commits"
+                               AutomationProperties.Name="{Binding [git.settings.reviewCommits], Source={x:Static loc:Loc.Instance}}" />
+              </Grid>
+            </Border>
+            <Border Classes="group-divider" />
+            <Border Classes="group-row">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                           Text="{Binding [git.settings.reviewFiles], Source={x:Static loc:Loc.Instance}}" />
+                <NumericUpDown Grid.Column="1" Classes="settings-number"
+                               Minimum="20" Maximum="2000" Increment="10"
+                               Value="{Binding ReviewMaxFiles, Mode=TwoWay}"
+                               AutomationProperties.AutomationId="git-review-files"
+                               AutomationProperties.Name="{Binding [git.settings.reviewFiles], Source={x:Static loc:Loc.Instance}}" />
+              </Grid>
+            </Border>
+            <Border Classes="group-divider" />
+            <Border Classes="group-row">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                           Text="{Binding [git.settings.reviewFieldChars], Source={x:Static loc:Loc.Instance}}" />
+                <NumericUpDown Grid.Column="1" Classes="settings-number"
+                               Minimum="200" Maximum="20000" Increment="100"
+                               Value="{Binding ReviewFieldMaxChars, Mode=TwoWay}"
+                               AutomationProperties.AutomationId="git-review-field-chars"
+                               AutomationProperties.Name="{Binding [git.settings.reviewFieldChars], Source={x:Static loc:Loc.Instance}}" />
+              </Grid>
+            </Border>
+          </StackPanel>
+        </Border>
+      </Expander>
+    </StackPanel>
   </StackPanel>
 </UserControl>

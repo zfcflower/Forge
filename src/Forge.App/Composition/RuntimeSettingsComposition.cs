@@ -64,14 +64,14 @@ internal static class RuntimeSettingsComposition
             SettingsGroups.Agent,
             "IconBot"));
 
-        SectionViewTemplate.Register<IdleArchiveSettingsSectionViewModel>(static () => new IdleArchiveSettingsSectionView());
+        SectionViewTemplate.Register<TerminalSettingsSectionViewModel>(static () => new TerminalSettingsSectionView());
         settings.Add(new SettingsSection(
-            SettingsSectionIds.IdleArchive,
-            AgentSettingsStrings.Keys.IdleArchiveSection,
-            SettingsSectionIds.IdleArchiveOrder,
-            new IdleArchiveSettingsSectionViewModel(preferences),
-            SettingsGroups.System,
-            "IconArchive"));
+            SettingsSectionIds.Terminal,
+            CoreStrings.Keys.SettingsSectionTerminal,
+            SettingsSectionIds.TerminalOrder,
+            new TerminalSettingsSectionViewModel(preferences),
+            SettingsGroups.Interface,
+            "IconTerminal"));
 
         // The guide owns no platform state of its own, so it builds the notifier it probes with; the notification center keeps
         // its own instance, because a cancelled toast must not reach into the guide's probe. The wizard (wave W9) reads the

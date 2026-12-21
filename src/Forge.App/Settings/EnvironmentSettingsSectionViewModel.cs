@@ -22,6 +22,7 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     private const string GitHubCliDownloadUrl = "https://cli.github.com/";
 
     private readonly PrerequisiteService service;
+    private readonly AppPreferences? preferences;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private CancellationTokenSource? installCancellation;
     private PendingInstall? pending;
@@ -30,10 +31,11 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     private string installStatus = string.Empty;
     private double progressPercent;
 
-    public EnvironmentSettingsSectionViewModel(PrerequisiteService service)
+    public EnvironmentSettingsSectionViewModel(PrerequisiteService service, AppPreferences? preferences = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         this.service = service;
+        this.preferences = preferences;
         RecheckCommand = new AsyncRelayCommand(_ => service.Refresh());
         ConfirmInstallCommand = new AsyncRelayCommand(InstallAsync, () => !isInstalling);
         DismissInstallCommand = new RelayCommand(() => SetPending(null), () => !isInstalling);
@@ -154,9 +156,34 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
         private set => Set(ref progressPercent, value);
     }
 
+    public bool HasDiagnosticsPreferences => preferences is not null;
+
+    public string InspectorTailLinesLabel => ResourceInspectorStrings.ResourcesSettingsTailLines;
+
+    public string InspectorTailLinesHint => ResourceInspectorStrings.ResourcesSettingsTailLinesHint;
+
+    public int MinInspectorTailLines => AppPreferences.MinInspectorLogTailLines;
+
+    public int MaxInspectorTailLines => AppPreferences.MaxInspectorLogTailLines;
+
+    /// <summary>Lines of a running command the transcript shows when its row is expanded (20 to 1000).</summary>
+    public int InspectorTailLines
+    {
+        get => preferences?.InspectorLogTailLines ?? 200;
+        set
+        {
+            if (preferences is null) return;
+            preferences.InspectorLogTailLines = value;
+            OnPropertyChanged();
+        }
+    }
+
     public void Reload()
     {
         ReloadDependencies();
+        OnPropertyChanged(nameof(InspectorTailLines));
+        OnPropertyChanged(nameof(InspectorTailLinesLabel));
+        OnPropertyChanged(nameof(InspectorTailLinesHint));
         _ = service.Refresh();
     }
 

@@ -6,57 +6,127 @@
              x:DataType="settings:ProjectsSettingsSectionViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <!-- The `projects` section body: how long a clone may run, and where a cloned or created project goes. Both write the
-       live preferences, so the next add-project dialog uses them without a restart; the directory picker itself is the
-       view's, because it needs a window, and answers through CloneDirectory. -->
-  <StackPanel Spacing="6">
-    <Grid ColumnDefinitions="180,*" Margin="0,3,0,0">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [settings.projects.timeoutLabel], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="{Binding MinCloneTimeoutSeconds}"
-                     Maximum="{Binding MaxCloneTimeoutSeconds}"
-                     Value="{Binding CloneTimeoutSeconds, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="settings-projects-timeout"
-                     AutomationProperties.Name="{Binding [settings.projects.timeoutLabel], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [settings.projects.timeoutHint], Source={x:Static loc:Loc.Instance}}" />
 
-    <Grid ColumnDefinitions="180,*,Auto,Auto" Margin="0,9,0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [settings.projects.directoryLabel], Source={x:Static loc:Loc.Instance}}" />
-      <TextBox Grid.Column="1"
-               IsReadOnly="True"
-               Text="{Binding EffectiveDirectoryText}"
-               AutomationProperties.AutomationId="settings-projects-directory"
-               AutomationProperties.Name="{Binding [settings.projects.directoryLabel], Source={x:Static loc:Loc.Instance}}" />
-      <Button Grid.Column="2"
-              Classes="outline"
-              Margin="8,0,0,0"
-              Content="{Binding [settings.projects.browse], Source={x:Static loc:Loc.Instance}}"
-              Command="{Binding BrowseCommand}"
-              AutomationProperties.AutomationId="settings-projects-browse"
-              AutomationProperties.Name="{Binding [settings.projects.browse], Source={x:Static loc:Loc.Instance}}" />
-      <Button Grid.Column="3"
-              Classes="outline"
-              Margin="8,0,0,0"
-              Content="{Binding [settings.projects.clear], Source={x:Static loc:Loc.Instance}}"
-              Command="{Binding ClearCommand}"
-              AutomationProperties.AutomationId="settings-projects-clear"
-              AutomationProperties.Name="{Binding [settings.projects.clear], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               IsVisible="{Binding HasCloneDirectoryError}"
-               Foreground="{DynamicResource StatusErrorBrush}"
-               TextWrapping="Wrap"
-               Text="{Binding CloneDirectoryError}" />
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [settings.projects.directoryHint], Source={x:Static loc:Loc.Instance}}" />
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [projectFlow.sectionTitle], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle"
+                 Text="{Binding [settings.projects.directoryHint], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <!-- Clone & directory -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [projectFlow.sectionTitle], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [settings.projects.directoryLabel], Source={x:Static loc:Loc.Instance}}" />
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0"
+                         Classes="mono"
+                         IsReadOnly="True"
+                         Text="{Binding EffectiveDirectoryText}"
+                         AutomationProperties.AutomationId="settings-projects-directory"
+                         AutomationProperties.Name="{Binding [settings.projects.directoryLabel], Source={x:Static loc:Loc.Instance}}" />
+                <Button Grid.Column="1"
+                        Classes="outline"
+                        Content="{Binding [settings.projects.browse], Source={x:Static loc:Loc.Instance}}"
+                        Command="{Binding BrowseCommand}"
+                        AutomationProperties.AutomationId="settings-projects-browse"
+                        AutomationProperties.Name="{Binding [settings.projects.browse], Source={x:Static loc:Loc.Instance}}" />
+                <Button Grid.Column="2"
+                        Classes="outline"
+                        Content="{Binding [settings.projects.clear], Source={x:Static loc:Loc.Instance}}"
+                        Command="{Binding ClearCommand}"
+                        AutomationProperties.AutomationId="settings-projects-clear"
+                        AutomationProperties.Name="{Binding [settings.projects.clear], Source={x:Static loc:Loc.Instance}}" />
+              </Grid>
+              <TextBlock Classes="settings-row-desc"
+                         IsVisible="{Binding HasCloneDirectoryError}"
+                         Foreground="{DynamicResource StatusErrorBrush}"
+                         Text="{Binding CloneDirectoryError}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [settings.projects.timeoutLabel], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [settings.projects.timeoutHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="{Binding MinCloneTimeoutSeconds}"
+                             Maximum="{Binding MaxCloneTimeoutSeconds}"
+                             Value="{Binding CloneTimeoutSeconds, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="settings-projects-timeout"
+                             AutomationProperties.Name="{Binding [settings.projects.timeoutLabel], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Idle-workspace archiving (merged from standalone idle-archive section) -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [idleArchive.section], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [idleArchive.enabled], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [idleArchive.enabledHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding IdleArchiveEnabled, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="idle-archive-enabled"
+                            AutomationProperties.Name="{Binding [idleArchive.enabled], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row" IsEnabled="{Binding CanConfigureIdleArchive}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                         Text="{Binding [idleArchive.days], Source={x:Static loc:Loc.Instance}}" />
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="{Binding MinIdleArchiveDays}"
+                             Maximum="{Binding MaxIdleArchiveDays}"
+                             Value="{Binding IdleArchiveDays, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="idle-archive-days"
+                             AutomationProperties.Name="{Binding [idleArchive.days], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row" IsEnabled="{Binding CanConfigureIdleArchive}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                         Text="{Binding [idleArchive.scope], Source={x:Static loc:Loc.Instance}}" />
+              <ComboBox Grid.Column="1" Classes="settings-combo"
+                        ItemsSource="{Binding IdleArchiveScopes}"
+                        SelectedItem="{Binding SelectedIdleArchiveScope, Mode=TwoWay}"
+                        AutomationProperties.AutomationId="idle-archive-scope"
+                        AutomationProperties.Name="{Binding [idleArchive.scope], Source={x:Static loc:Loc.Instance}}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="settings:IdleArchiveScopeOption">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
   </StackPanel>
 </UserControl>

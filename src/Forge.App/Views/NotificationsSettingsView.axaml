@@ -7,22 +7,32 @@
              x:DataType="notif:NotificationsSettingsViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <!-- The `notifications` page: the one switch that decides whether anything is shown at all, in the window or on the
-       desktop, then the system permission that decides whether anything can be shown at all. They were two sections; both
-       answer "will a notification arrive". -->
-  <StackPanel Spacing="6">
-    <CheckBox Content="{Binding [notifications.enabled], Source={x:Static loc:Loc.Instance}}"
-              IsChecked="{Binding Enabled, Mode=TwoWay}"
-              AutomationProperties.AutomationId="notifications-enabled"
-              AutomationProperties.Name="{Binding [notifications.enabled], Source={x:Static loc:Loc.Instance}}" />
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [notifications.enabledHint], Source={x:Static loc:Loc.Instance}}" />
+  <!-- The `notifications` page: the master switch and OS permission status. -->
+  <StackPanel Classes="settings-page">
+    <Border Classes="group-card">
+      <Border Classes="group-row">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="settings-row-title"
+                       Text="{Binding [notifications.enabled], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="settings-row-desc"
+                       Text="{Binding [notifications.enabledHint], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1"
+                        Classes="settings-switch"
+                        IsChecked="{Binding Enabled, Mode=TwoWay}"
+                        AutomationProperties.AutomationId="notifications-enabled"
+                        AutomationProperties.Name="{Binding [notifications.enabled], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
+      </Border>
+    </Border>
 
-    <TextBlock Classes="h2"
-               Margin="0,18,0,0"
-               Text="{Binding [notifications.permission.section], Source={x:Static loc:Loc.Instance}}" />
-    <views:NotificationPermissionSettingsView DataContext="{Binding Permission}" />
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title"
+                 Text="{Binding [notifications.permission.section], Source={x:Static loc:Loc.Instance}}" />
+      <views:NotificationPermissionSettingsView DataContext="{Binding Permission}" />
+    </StackPanel>
   </StackPanel>
 </UserControl>

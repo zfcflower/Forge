@@ -1,0 +1,131 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:settings="using:Forge.App.Settings"
+             x:Class="Forge.App.Views.TerminalSettingsSectionView"
+             x:DataType="settings:TerminalSettingsSectionViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+  </UserControl.Styles>
+
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [settings.section.terminal], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle"
+                 Text="{Binding [settings.section.terminal.subtitle], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <!-- Appearance -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [settings.terminal.group.appearance], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [terminal.settings.fontFamily], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [terminal.settings.fontsHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <TextBox Grid.Column="1"
+                       Classes="mono settings-input"
+                       Text="{Binding TerminalFontFamily, Mode=TwoWay}"
+                       PlaceholderText="{Binding [terminal.settings.fontFamily.placeholder], Source={x:Static loc:Loc.Instance}}"
+                       AutomationProperties.AutomationId="settings-terminal-font-family"
+                       AutomationProperties.Name="{Binding [terminal.settings.fontFamily], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1"
+                             Classes="settings-number"
+                             Minimum="8"
+                             Maximum="{Binding MaxTerminalFontSize}"
+                             Value="{Binding TerminalFontSize, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="settings-terminal-font-size"
+                             AutomationProperties.Name="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Shell & session -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [settings.terminal.group.shell], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Classes="settings-row-title"
+                             Text="{Binding [terminal.settings.shell], Source={x:Static loc:Loc.Instance}}" />
+                  <Border Classes="group-badge warning">
+                    <TextBlock Classes="group-badge-text"
+                               Text="{Binding [settings.badge.newTerminal], Source={x:Static loc:Loc.Instance}}" />
+                  </Border>
+                </StackPanel>
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [terminal.settings.hint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <TextBox Grid.Column="1"
+                       Classes="mono settings-input"
+                       Text="{Binding TerminalShell, Mode=TwoWay}"
+                       PlaceholderText="pwsh"
+                       AutomationProperties.AutomationId="settings-terminal-shell"
+                       AutomationProperties.Name="{Binding [terminal.settings.shell], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock Classes="settings-row-title"
+                             Text="{Binding [terminal.settings.arguments], Source={x:Static loc:Loc.Instance}}" />
+                  <Border Classes="group-badge warning">
+                    <TextBlock Classes="group-badge-text"
+                               Text="{Binding [settings.badge.newTerminal], Source={x:Static loc:Loc.Instance}}" />
+                  </Border>
+                </StackPanel>
+              </StackPanel>
+              <TextBox Grid.Column="1"
+                       Classes="mono settings-input"
+                       Text="{Binding TerminalArguments, Mode=TwoWay}"
+                       PlaceholderText="-l"
+                       AutomationProperties.AutomationId="settings-terminal-arguments"
+                       AutomationProperties.Name="{Binding [terminal.settings.arguments], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1"
+                             Classes="settings-number"
+                             Minimum="{Binding MinTerminalScrollbackLines}"
+                             Maximum="{Binding MaxTerminalScrollbackLines}"
+                             Increment="1000"
+                             Value="{Binding TerminalScrollbackLines, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="settings-terminal-scrollback"
+                             AutomationProperties.Name="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </StackPanel>
+</UserControl>

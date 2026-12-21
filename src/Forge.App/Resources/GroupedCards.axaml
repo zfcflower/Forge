@@ -88,6 +88,48 @@
     <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
+  <!-- Semantic badge variants built on Tokens.axaml so every settings page shares one pill vocabulary. -->
+  <Style Selector="Border.group-badge.info">
+    <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BrandTintBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.group-badge.info TextBlock.group-badge-text">
+    <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
+  </Style>
+
+  <Style Selector="Border.group-badge.success">
+    <Setter Property="Background" Value="{DynamicResource StatusSuccessTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusSuccessTintEdgeBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.group-badge.success TextBlock.group-badge-text">
+    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+  </Style>
+
+  <Style Selector="Border.group-badge.warning">
+    <Setter Property="Background" Value="{DynamicResource StatusWarningTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusWarningTintEdgeBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.group-badge.warning TextBlock.group-badge-text">
+    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+  </Style>
+
+  <Style Selector="Border.group-badge.danger">
+    <Setter Property="Background" Value="{DynamicResource StatusErrorTintBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorTintEdgeBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.group-badge.danger TextBlock.group-badge-text">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <!-- Danger zone card: visually isolated with the subtle error edge token. -->
+  <Style Selector="Border.group-card.danger">
+    <Setter Property="BorderBrush" Value="{DynamicResource StatusErrorTintEdgeBrush}" />
+  </Style>
+
   <!-- A row that is switched off keeps its place but reads as inactive: no whole-card transparency, no hidden controls. -->
   <Style Selector="Border.group-row.off TextBlock.group-row-title">
     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
@@ -102,5 +144,75 @@
     <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
     <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
     <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <!-- Unified settings page skeleton: single max-width column, consistent header and setting-row controls. -->
+  <Style Selector="StackPanel.settings-page">
+    <Setter Property="MaxWidth" Value="760" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Spacing" Value="16" />
+    <Setter Property="Margin" Value="4,0,12,24" />
+  </Style>
+
+  <Style Selector="StackPanel.settings-page.wide">
+    <Setter Property="MaxWidth" Value="960" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="TextBlock.settings-page-title">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeLg}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="TextBlock.settings-page-subtitle">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="TextBlock.settings-row-title">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeBase}" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="TextBlock.settings-row-desc">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="ToggleSwitch.settings-switch">
+    <Setter Property="OnContent" Value="" />
+    <Setter Property="OffContent" Value="" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="ComboBox.settings-combo">
+    <Setter Property="MinWidth" Value="180" />
+    <Setter Property="MaxWidth" Value="240" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="NumericUpDown.settings-number">
+    <Setter Property="Width" Value="132" />
+    <Setter Property="MinWidth" Value="132" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="TextBox.settings-input">
+    <Setter Property="Width" Value="220" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+
+  <Style Selector="TextBox.settings-input-wide">
+    <Setter Property="Width" Value="300" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
   </Style>
 </Styles>

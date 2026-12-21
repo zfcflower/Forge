@@ -197,8 +197,8 @@ public sealed class VerificationSettingsUiTests : IDisposable
     private static RadioButton Radio(Visual view, string id) =>
         Control<RadioButton>(view, id);
 
-    private static CheckBox Check(Visual view, string id) =>
-        Control<CheckBox>(view, id);
+    private static ToggleSwitch Check(Visual view, string id) =>
+        Control<ToggleSwitch>(view, id);
 
     private static T Control<T>(Visual view, string id)
         where T : Control =>

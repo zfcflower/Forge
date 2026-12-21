@@ -1236,16 +1236,40 @@
     <value>重新加载设置</value>
   </data>
   <data name="settings.group.agent" feature="core" xml:space="preserve">
-    <value>AGENT</value>
+    <value>模型与智能体</value>
   </data>
   <data name="settings.group.interface" feature="core" xml:space="preserve">
-    <value>界面</value>
+    <value>通用与工作台</value>
+  </data>
+  <data name="settings.group.toolsExtensions" feature="core" xml:space="preserve">
+    <value>工具与扩展</value>
   </data>
   <data name="settings.group.repository" feature="core" xml:space="preserve">
-    <value>仓库与项目</value>
+    <value>自动化与仓库</value>
   </data>
   <data name="settings.group.system" feature="core" xml:space="preserve">
-    <value>系统</value>
+    <value>系统与诊断</value>
+  </data>
+  <data name="settings.section.terminal" feature="core" xml:space="preserve">
+    <value>终端</value>
+  </data>
+  <data name="settings.section.terminal.subtitle" feature="core" xml:space="preserve">
+    <value>交互式终端的字体、默认 Shell、启动参数与回滚缓冲设置。</value>
+  </data>
+  <data name="settings.terminal.group.appearance" feature="core" xml:space="preserve">
+    <value>外观</value>
+  </data>
+  <data name="settings.terminal.group.shell" feature="core" xml:space="preserve">
+    <value>Shell 与会话</value>
+  </data>
+  <data name="settings.badge.newTerminal" feature="core" xml:space="preserve">
+    <value>新终端生效</value>
+  </data>
+  <data name="settings.badge.restart" feature="core" xml:space="preserve">
+    <value>需要重启</value>
+  </data>
+  <data name="settings.diagnostics.group" feature="core" xml:space="preserve">
+    <value>诊断设置</value>
   </data>
 
   <data name="settings.section.paths" feature="core" xml:space="preserve">

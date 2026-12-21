@@ -278,50 +278,6 @@ internal sealed class GitSettingsSectionViewModel : ObservableObject, IDisposabl
         }
     }
 
-    /// <summary>Characters of diff a review package carries before it cuts and says so (1000 to 500000).</summary>
-    public int ReviewDiffMaxChars
-    {
-        get => preferences.GitReviewDiffMaxChars;
-        set
-        {
-            preferences.GitReviewDiffMaxChars = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Commit lines a review package lists (5 to 500).</summary>
-    public int ReviewMaxCommits
-    {
-        get => preferences.GitReviewMaxCommits;
-        set
-        {
-            preferences.GitReviewMaxCommits = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>File lines a review package lists (20 to 2000).</summary>
-    public int ReviewMaxFiles
-    {
-        get => preferences.GitReviewMaxFiles;
-        set
-        {
-            preferences.GitReviewMaxFiles = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Characters kept of each intent, step text, focus, commit subject and the narrowed-to path list in a review package (200 to 20000).</summary>
-    public int ReviewFieldMaxChars
-    {
-        get => preferences.GitReviewFieldMaxChars;
-        set
-        {
-            preferences.GitReviewFieldMaxChars = value;
-            OnPropertyChanged();
-        }
-    }
-
     /// <summary>
     /// Full path of the hosting platform's command line tool; empty means the tool's own name looked up on PATH. Stored in
     /// the adapter's preference (<c>gitGhPath</c> for the GitHub adapter, the only one) and picked up by the next platform

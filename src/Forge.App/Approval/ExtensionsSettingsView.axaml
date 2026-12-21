@@ -8,17 +8,15 @@
 
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <Style Selector="Border.origin-badge">
-      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Padding" Value="6,1" />
-    </Style>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
 
-  <StackPanel Spacing="6">
+  <StackPanel Classes="settings-page">
 
-    <Grid ColumnDefinitions="*,Auto">
-      <TextBlock Classes="h2"
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <TextBlock Classes="group-title"
+                 Margin="0"
+                 VerticalAlignment="Center"
                  Text="{Binding InstalledTitle}"
                  AutomationProperties.AutomationId="extensions-installed-title" />
       <Button Grid.Column="1"
@@ -37,58 +35,52 @@
     </Border>
 
     <!-- Installed extensions: state, tools, enable/disable, delete with a second confirmation. -->
-    <StackPanel Spacing="4" IsVisible="{Binding ShowExtensions}">
+    <StackPanel Spacing="6" IsVisible="{Binding ShowExtensions}">
       <ItemsControl ItemsSource="{Binding Installed}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="ap:InstalledExtensionViewModel">
-            <Border Classes="card" Margin="0,0,0,6" Padding="8">
-              <StackPanel Spacing="2">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
-                  <SelectableTextBlock Classes="mono" Text="{Binding Id}" />
-                  <TextBlock Grid.Column="1" Classes="caption" Margin="8,0" Text="{Binding Version}" />
-                  <Border Grid.Column="2" Classes="origin-badge" Margin="0,0,6,0">
-                    <TextBlock Classes="caption" Text="{Binding OriginText}" />
+            <Border Classes="group-card" Margin="0,0,0,8" Padding="14,10">
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                  <SelectableTextBlock Classes="mono" VerticalAlignment="Center" Text="{Binding Id}" />
+                  <TextBlock Grid.Column="1" Classes="caption" VerticalAlignment="Center" Text="{Binding Version}" />
+                  <Border Grid.Column="2" Classes="group-badge accent">
+                    <TextBlock Classes="group-badge-text" Text="{Binding OriginText}" />
                   </Border>
-                  <TextBlock Grid.Column="3" Classes="caption" Text="{Binding StatusText}" />
+                  <TextBlock Grid.Column="3" Classes="caption" VerticalAlignment="Center" Text="{Binding StatusText}" />
                 </Grid>
-                <TextBlock Classes="caption"
+                <TextBlock Classes="settings-row-desc"
                            IsVisible="{Binding HasTools}"
-                           TextWrapping="Wrap"
                            Text="{Binding ToolsText}" />
                 <TextBlock Classes="caption"
                            IsVisible="{Binding HasError}"
                            TextWrapping="Wrap"
                            Foreground="{DynamicResource StatusErrorBrush}"
                            Text="{Binding ErrorText}" />
-                <WrapPanel Margin="0,4,0,0">
+                <WrapPanel Margin="0,4,0,0" ItemSpacing="6" LineSpacing="6">
                   <Button Classes="outline"
-                          Margin="0,0,6,6"
                           IsVisible="{Binding CanEnable}"
                           Command="{Binding EnableCommand}"
                           Content="{Binding [extensions.settings.enable], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-enable" />
                   <Button Classes="outline"
-                          Margin="0,0,6,6"
                           IsVisible="{Binding CanDisable}"
                           Command="{Binding DisableCommand}"
                           Content="{Binding [extensions.settings.disable], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-disable" />
                   <Button Classes="flat"
-                          Margin="0,0,6,6"
                           Foreground="{DynamicResource StatusErrorBrush}"
                           IsVisible="{Binding ShowDelete}"
                           Command="{Binding DeleteCommand}"
                           Content="{Binding [extensions.settings.delete], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-delete" />
                   <Button Classes="flat"
-                          Margin="0,0,6,6"
                           Foreground="{DynamicResource StatusErrorBrush}"
                           IsVisible="{Binding ShowConfirmDelete}"
                           Command="{Binding ConfirmDeleteCommand}"
                           Content="{Binding [extensions.settings.deleteConfirm], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-delete-confirm" />
                   <Button Classes="outline"
-                          Margin="0,0,6,6"
                           IsVisible="{Binding ShowConfirmDelete}"
                           Command="{Binding CancelDeleteCommand}"
                           Content="{Binding [extensions.settings.cancel], Source={x:Static loc:Loc.Instance}}"
@@ -105,43 +97,42 @@
     </StackPanel>
 
     <!-- Repository: browse a repo.json index, install or update a package, or install a local zip. -->
-    <StackPanel Spacing="4" IsVisible="{Binding ShowExtensions}">
-      <TextBlock Classes="h2"
+    <StackPanel Spacing="0" IsVisible="{Binding ShowExtensions}">
+      <TextBlock Classes="group-title"
                  Text="{Binding RepositoryTitle}"
                  AutomationProperties.AutomationId="extensions-repository-title" />
-      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
-        <TextBox Grid.Row="0"
-                 Grid.Column="0"
-                 PlaceholderText="{Binding [extensions.settings.repositoryUrl], Source={x:Static loc:Loc.Instance}}"
-                 Text="{Binding RepositoryUrl, Mode=TwoWay}"
-                 AutomationProperties.AutomationId="extensions-repository-url" />
-        <Button Grid.Row="0"
-                Grid.Column="1"
-                Classes="outline"
-                Margin="6,0,0,0"
-                Command="{Binding BrowseRepositoryCommand}"
-                Content="{Binding RepositoryBrowseText}"
-                AutomationProperties.AutomationId="extensions-repository-browse" />
-        <Button Grid.Row="1"
-                Grid.ColumnSpan="2"
-                Classes="ghost"
-                Margin="0,4,0,0"
-                HorizontalContentAlignment="Left"
-                Click="OnInstallLocalZipClick"
-                Content="{Binding [extensions.settings.installLocalZip], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="extensions-install-local-zip" />
-      </Grid>
-      <Border Classes="notice error" IsVisible="{Binding HasRepositoryProblem}">
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding RepositoryProblem}" />
+      <Border Classes="group-card" Padding="14,12">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Grid.Column="0"
+                     PlaceholderText="{Binding [extensions.settings.repositoryUrl], Source={x:Static loc:Loc.Instance}}"
+                     Text="{Binding RepositoryUrl, Mode=TwoWay}"
+                     AutomationProperties.AutomationId="extensions-repository-url" />
+            <Button Grid.Column="1"
+                    Classes="outline"
+                    Command="{Binding BrowseRepositoryCommand}"
+                    Content="{Binding RepositoryBrowseText}"
+                    AutomationProperties.AutomationId="extensions-repository-browse" />
+          </Grid>
+          <Button Classes="ghost"
+                  HorizontalAlignment="Left"
+                  Click="OnInstallLocalZipClick"
+                  Content="{Binding [extensions.settings.installLocalZip], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="extensions-install-local-zip" />
+          <Border Classes="notice error" IsVisible="{Binding HasRepositoryProblem}">
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding RepositoryProblem}" />
+          </Border>
+        </StackPanel>
       </Border>
-      <ItemsControl ItemsSource="{Binding Repository}">
+
+      <ItemsControl ItemsSource="{Binding Repository}" Margin="0,8,0,0">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="ap:RepositoryPackageViewModel">
-            <Border Classes="card" Margin="0,0,0,6" Padding="8">
-              <StackPanel Spacing="2">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
-                  <SelectableTextBlock Classes="mono" Text="{Binding Id}" />
-                  <TextBlock Grid.Column="1" Classes="caption" Margin="8,0" Text="{Binding Version}" />
+            <Border Classes="group-card" Margin="0,0,0,8" Padding="14,10">
+              <StackPanel Spacing="3">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                  <SelectableTextBlock Classes="mono" VerticalAlignment="Center" Text="{Binding Id}" />
+                  <TextBlock Grid.Column="1" Classes="caption" VerticalAlignment="Center" Text="{Binding Version}" />
                   <Button Grid.Column="2"
                           Classes="outline"
                           Command="{Binding InstallCommand}"
@@ -149,16 +140,14 @@
                           AutomationProperties.AutomationId="extensions-repository-install" />
                   <Button Grid.Column="3"
                           Classes="outline"
-                          Margin="4,0,0,0"
                           IsVisible="{Binding IsInstalling}"
                           Command="{Binding CancelCommand}"
                           Content="{Binding [extensions.settings.repositoryCancel], Source={x:Static loc:Loc.Instance}}"
                           AutomationProperties.AutomationId="extensions-repository-cancel" />
                 </Grid>
-                <TextBlock Classes="caption" Text="{Binding Title}" />
-                <TextBlock Classes="caption"
+                <TextBlock Classes="settings-row-title" Text="{Binding Title}" />
+                <TextBlock Classes="settings-row-desc"
                            IsVisible="{Binding HasDescription}"
-                           TextWrapping="Wrap"
                            Text="{Binding Description}" />
                 <TextBlock Classes="caption"
                            IsVisible="{Binding IsInstalled}"
@@ -172,21 +161,22 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <TextBlock Classes="caption"
+                 Margin="0,6,0,0"
                  IsVisible="{Binding ShowRepositoryEmpty}"
                  Text="{Binding [extensions.settings.repositoryNoPackages], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
     <!-- Staged drafts: each one opens the same approval card the agent would have shown. -->
-    <StackPanel Spacing="4" IsVisible="{Binding ShowExtensions}">
-      <TextBlock Classes="h2" Text="{Binding PendingTitle}" AutomationProperties.AutomationId="extensions-pending-title" />
+    <StackPanel Spacing="0" IsVisible="{Binding ShowExtensions}">
+      <TextBlock Classes="group-title" Text="{Binding PendingTitle}" AutomationProperties.AutomationId="extensions-pending-title" />
       <ItemsControl ItemsSource="{Binding Pending}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="ap:PendingExtensionViewModel">
-            <Border Classes="card" Margin="0,0,0,6" Padding="8">
-              <StackPanel Spacing="2">
-                <Grid ColumnDefinitions="Auto,*,Auto">
-                  <SelectableTextBlock Classes="mono" Text="{Binding Id}" />
-                  <TextBlock Grid.Column="1" Classes="caption" Margin="8,0" Text="{Binding Version}" />
+            <Border Classes="group-card" Margin="0,0,0,8" Padding="14,10">
+              <StackPanel Spacing="3">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                  <SelectableTextBlock Classes="mono" VerticalAlignment="Center" Text="{Binding Id}" />
+                  <TextBlock Grid.Column="1" Classes="caption" VerticalAlignment="Center" Text="{Binding Version}" />
                   <Button Grid.Column="2"
                           Classes="outline"
                           Command="{Binding OpenCommand}"
@@ -209,12 +199,12 @@
                  Text="{Binding [extensions.settings.noPending], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
 
-    <!-- The approval engine's own records: what was approved, at which version, and when. Read-only, like it was as its own
-         section; the actions belong to the rows above and to the approval cards. -->
-    <TextBlock Classes="h2"
-               Margin="0,18,0,0"
-               Text="{Binding [settings.approvals.title], Source={x:Static loc:Loc.Instance}}" />
-    <views:InstrumentSectionView DataContext="{Binding Approvals}" />
+    <!-- The approval engine's own records: what was approved, at which version, and when. -->
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title"
+                 Text="{Binding [settings.approvals.title], Source={x:Static loc:Loc.Instance}}" />
+      <views:InstrumentSectionView DataContext="{Binding Approvals}" />
+    </StackPanel>
 
   </StackPanel>
 </UserControl>

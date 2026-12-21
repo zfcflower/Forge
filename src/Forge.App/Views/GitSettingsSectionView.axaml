@@ -4,154 +4,130 @@
              xmlns:loc="using:Forge.App.Localization"
              x:Class="Forge.App.Views.GitSettingsSectionView"
              x:DataType="git:GitSettingsSectionViewModel">
-  <!-- The `git` section body: pull strategy, network timeout, step commits and the review rows of wave W17b, the checks
-       wait timing, the review package limits and the hosting platform, each edited live on the preference it belongs to. This
-       control is the section's view: SectionViewTemplate is matched before the app-level templates. -->
-  <StackPanel Spacing="6">
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.pullStrategy], Source={x:Static loc:Loc.Instance}}" />
-      <ComboBox Grid.Column="1"
-                ItemsSource="{Binding PullStrategies}"
-                SelectedItem="{Binding SelectedPullStrategy, Mode=TwoWay}"
-                AutomationProperties.AutomationId="git-pull-strategy"
-                AutomationProperties.Name="{Binding [git.settings.pullStrategy], Source={x:Static loc:Loc.Instance}}">
-        <ComboBox.ItemTemplate>
-          <DataTemplate x:DataType="git:GitPullStrategyOption">
-            <TextBlock Text="{Binding Label}" />
-          </DataTemplate>
-        </ComboBox.ItemTemplate>
-      </ComboBox>
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.networkTimeout], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="10"
-                     Maximum="600"
-                     Increment="10"
-                     Value="{Binding NetworkTimeoutSeconds, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-network-timeout"
-                     AutomationProperties.Name="{Binding [git.settings.networkTimeout], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [git.settings.networkTimeoutHint], Source={x:Static loc:Loc.Instance}}" />
-    <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.stepCommits], Source={x:Static loc:Loc.Instance}}" />
-      <CheckBox Grid.Column="1"
-                IsChecked="{Binding StepCommits, Mode=TwoWay}"
-                AutomationProperties.AutomationId="git-step-commits"
-                AutomationProperties.Name="{Binding [git.settings.stepCommits], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [git.settings.stepCommitsHint], Source={x:Static loc:Loc.Instance}}" />
-    <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="1000"
-                     Maximum="500000"
-                     Increment="1000"
-                     Value="{Binding ReviewDiffMaxChars, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-review-diff-chars"
-                     AutomationProperties.Name="{Binding [git.settings.reviewDiffChars], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.reviewCommits], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="5"
-                     Maximum="500"
-                     Increment="5"
-                     Value="{Binding ReviewMaxCommits, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-review-commits"
-                     AutomationProperties.Name="{Binding [git.settings.reviewCommits], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.reviewFiles], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="20"
-                     Maximum="2000"
-                     Increment="10"
-                     Value="{Binding ReviewMaxFiles, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-review-files"
-                     AutomationProperties.Name="{Binding [git.settings.reviewFiles], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.reviewFieldChars], Source={x:Static loc:Loc.Instance}}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="200"
-                     Maximum="20000"
-                     Increment="100"
-                     Value="{Binding ReviewFieldMaxChars, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="git-review-field-chars"
-                     AutomationProperties.Name="{Binding [git.settings.reviewFieldChars], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [git.settings.reviewHint], Source={x:Static loc:Loc.Instance}}" />
-    <!-- Hosting platform (App SPEC "托管平台绑定与设置"): the same rows and words on every platform; only the detail line and
-         the tool path's placeholder come from the adapter. Checked again each time the section is shown. -->
-    <Grid ColumnDefinitions="150,*" Margin="0,9,0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+  </UserControl.Styles>
+
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [git.settings.section], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle"
+                 Text="{Binding [git.settings.networkTimeoutHint], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <!-- Git behavior -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [git.settings.section], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                         Text="{Binding [git.settings.pullStrategy], Source={x:Static loc:Loc.Instance}}" />
+              <ComboBox Grid.Column="1" Classes="settings-combo"
+                        ItemsSource="{Binding PullStrategies}"
+                        SelectedItem="{Binding SelectedPullStrategy, Mode=TwoWay}"
+                        AutomationProperties.AutomationId="git-pull-strategy"
+                        AutomationProperties.Name="{Binding [git.settings.pullStrategy], Source={x:Static loc:Loc.Instance}}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="git:GitPullStrategyOption">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [git.settings.networkTimeout], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [git.settings.networkTimeoutHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="10" Maximum="600" Increment="10"
+                             Value="{Binding NetworkTimeoutSeconds, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="git-network-timeout"
+                             AutomationProperties.Name="{Binding [git.settings.networkTimeout], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [git.settings.stepCommits], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [git.settings.stepCommitsHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding StepCommits, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="git-step-commits"
+                            AutomationProperties.Name="{Binding [git.settings.stepCommits], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Hosting platform -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
                  Text="{Binding [git.settings.platform], Source={x:Static loc:Loc.Instance}}" />
-      <TextBlock Grid.Column="1"
-                 VerticalAlignment="Center"
-                 TextWrapping="Wrap"
-                 Text="{Binding PlatformStatusText}"
-                 AutomationProperties.AutomationId="git-platform-status" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               IsVisible="{Binding HasPlatformDetail}"
-               Text="{Binding PlatformDetail}"
-               AutomationProperties.AutomationId="git-platform-detail" />
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label"
-                 VerticalAlignment="Center"
-                 Text="{Binding [git.settings.platformToolPath], Source={x:Static loc:Loc.Instance}}" />
-      <TextBox Grid.Column="1"
-               MinWidth="260"
-               HorizontalAlignment="Left"
-               PlaceholderText="{Binding PlatformToolPlaceholder}"
-               Text="{Binding PlatformToolPath, Mode=TwoWay}"
-               AutomationProperties.AutomationId="git-platform-tool-path"
-               AutomationProperties.Name="{Binding [git.settings.platformToolPath], Source={x:Static loc:Loc.Instance}}" />
-    </Grid>
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [git.settings.platformToolPathHint], Source={x:Static loc:Loc.Instance}}" />
-    <WrapPanel Orientation="Horizontal">
-      <Button Classes="outline"
-              Margin="0,0,6,0"
-              IsEnabled="{Binding CanCheckPlatform}"
-              Command="{Binding CheckPlatformCommand}"
-              Content="{Binding [git.settings.platformCheck], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="git-platform-check" />
-      <Button Classes="outline"
-              Margin="0,0,6,0"
-              IsVisible="{Binding CanSignIn}"
-              Command="{Binding SignInCommand}"
-              Content="{Binding [git.settings.platformSignIn], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="git-platform-sign-in" />
-      <Button Classes="outline"
-              IsVisible="{Binding HasSetupUrl}"
-              Command="{Binding OpenSetupPageCommand}"
-              Content="{Binding [git.settings.platformSetup], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="git-platform-setup" />
-    </WrapPanel>
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="4" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding PlatformStatusText}"
+                           AutomationProperties.AutomationId="git-platform-status" />
+                <TextBlock Classes="settings-row-desc"
+                           IsVisible="{Binding HasPlatformDetail}"
+                           Text="{Binding PlatformDetail}"
+                           AutomationProperties.AutomationId="git-platform-detail" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="outline"
+                        IsEnabled="{Binding CanCheckPlatform}"
+                        Command="{Binding CheckPlatformCommand}"
+                        Content="{Binding [git.settings.platformCheck], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="git-platform-check" />
+                <Button Classes="primary"
+                        IsVisible="{Binding CanSignIn}"
+                        Command="{Binding SignInCommand}"
+                        Content="{Binding [git.settings.platformSignIn], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="git-platform-sign-in" />
+                <Button Classes="outline"
+                        IsVisible="{Binding HasSetupUrl}"
+                        Command="{Binding OpenSetupPageCommand}"
+                        Content="{Binding [git.settings.platformSetup], Source={x:Static loc:Loc.Instance}}"
+                        AutomationProperties.AutomationId="git-platform-setup" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [git.settings.platformToolPath], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [git.settings.platformToolPathHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <TextBox Grid.Column="1" Classes="mono settings-input-wide"
+                       PlaceholderText="{Binding PlatformToolPlaceholder}"
+                       Text="{Binding PlatformToolPath, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="git-platform-tool-path"
+                       AutomationProperties.Name="{Binding [git.settings.platformToolPath], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
   </StackPanel>
 </UserControl>

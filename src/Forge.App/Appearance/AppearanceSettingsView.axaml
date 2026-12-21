@@ -7,109 +7,149 @@
              x:DataType="appearance:AppearanceSettingsViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <StackPanel Spacing="{StaticResource Space4}">
+  <StackPanel Classes="settings-page">
 
-    <!-- The UI language: "follow the system" (naming what it resolves to) and every shipped language, each named in its own
-         script. First, because it is the choice that changes every other label on the page. -->
-    <StackPanel Spacing="{StaticResource Space2}" DataContext="{Binding Language}" x:DataType="loc:LanguageSettingsViewModel">
-      <TextBlock Classes="h2" Text="{Binding [language.section.title], Source={x:Static loc:Loc.Instance}}" />
-      <ItemsControl ItemsSource="{Binding Choices}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="loc:LanguageChoice">
-            <RadioButton GroupName="ui-language" Content="{Binding Text}" IsChecked="{Binding IsSelected, Mode=TwoWay}" />
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-      <TextBlock Classes="caption" Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding Hint}" />
-    </StackPanel>
-
-    <!-- Theme: the whole window's light/dark variant, pinned or following the OS. The group's heading names the choice, so the
-         capsule sits straight under it and the row carries no label of its own. -->
-    <StackPanel Spacing="{StaticResource Space2}">
-      <TextBlock Classes="h2" Text="{Binding [appearance.theme.title], Source={x:Static loc:Loc.Instance}}" />
-      <views:SegmentPicker Labels="{Binding ThemeLabels}" SelectedIndex="{Binding ThemeIndex}" />
-    </StackPanel>
-
-    <!-- Interface font: the tree, tabs, chat and buttons. The field holds the family chain as tags, in order. -->
-    <StackPanel Spacing="{StaticResource Space2}">
-      <TextBlock Classes="h2" Text="{Binding Ui.Title}" />
-
-      <StackPanel Spacing="2">
-        <TextBlock Classes="label" Text="{Binding Ui.FamilyLabel}" />
-        <views:TagField DataContext="{Binding Ui}" AutomationProperties.AutomationId="appearance-ui-family" />
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding Ui.EffectiveText}"
-                   AutomationProperties.AutomationId="appearance-ui-family-effective" />
-      </StackPanel>
-
-      <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding Ui.SizeLabel}" />
-        <NumericUpDown Width="96"
-                       Value="{Binding Ui.Size}"
-                       Minimum="{x:Static appearance:FontGroupViewModel.MinSizeDecimal}"
-                       Maximum="{x:Static appearance:FontGroupViewModel.MaxSizeDecimal}"
-                       Increment="{x:Static appearance:FontGroupViewModel.SizeStepDecimal}"
-                       AutomationProperties.AutomationId="appearance-ui-size"
-                       AutomationProperties.Name="{Binding Ui.SizeLabel}" />
-        <Button Classes="link"
-                VerticalAlignment="Center"
-                Command="{Binding Ui.ResetCommand}"
-                Content="{Binding Ui.ResetText}"
-                AutomationProperties.AutomationId="appearance-ui-reset" />
-      </StackPanel>
-
-      <Border Background="{DynamicResource SurfaceSubtleBrush}"
-              CornerRadius="{StaticResource RadiusMd}"
-              Padding="{StaticResource PaddingCard}">
-        <TextBlock Text="{Binding Ui.PreviewText}"
-                   FontFamily="{Binding Ui.PreviewFamily}"
-                   FontSize="{Binding Ui.PreviewSize}"
-                   AutomationProperties.AutomationId="appearance-ui-preview" />
+    <!-- Language: follow the system or pick a shipped language. -->
+    <StackPanel Spacing="0" DataContext="{Binding Language}" x:DataType="loc:LanguageSettingsViewModel">
+      <TextBlock Classes="group-title" Text="{Binding [language.section.title], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <Border Classes="group-row">
+          <StackPanel Spacing="8">
+            <ItemsControl ItemsSource="{Binding Choices}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="loc:LanguageChoice">
+                  <RadioButton GroupName="ui-language"
+                               Margin="0,2"
+                               Content="{Binding Text}"
+                               IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="settings-row-desc" Text="{Binding Hint}" />
+          </StackPanel>
+        </Border>
       </Border>
     </StackPanel>
 
-    <!-- Code font: file preview, diff, tool arguments/results and the terminal. -->
-    <StackPanel Spacing="{StaticResource Space2}">
-      <TextBlock Classes="h2" Text="{Binding Code.Title}" />
+    <!-- Theme: light/dark variant or follow OS. -->
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding [appearance.theme.title], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <Border Classes="group-row">
+          <views:SegmentPicker Labels="{Binding ThemeLabels}" SelectedIndex="{Binding ThemeIndex}" />
+        </Border>
+      </Border>
+    </StackPanel>
 
-      <StackPanel Spacing="2">
-        <TextBlock Classes="label" Text="{Binding Code.FamilyLabel}" />
-        <views:TagField DataContext="{Binding Code}" AutomationProperties.AutomationId="appearance-code-family" />
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding Code.EffectiveText}"
-                   AutomationProperties.AutomationId="appearance-code-family-effective" />
-      </StackPanel>
+    <!-- Interface font: family chain tags, size, and live preview. -->
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding Ui.Title}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="settings-row-title" Text="{Binding Ui.FamilyLabel}" />
+              <views:TagField DataContext="{Binding Ui}" AutomationProperties.AutomationId="appearance-ui-family" />
+              <TextBlock Classes="settings-row-desc"
+                         Text="{Binding Ui.EffectiveText}"
+                         AutomationProperties.AutomationId="appearance-ui-family-effective" />
+            </StackPanel>
+          </Border>
 
-      <StackPanel Orientation="Horizontal" Spacing="{StaticResource Space2}">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding Code.SizeLabel}" />
-        <NumericUpDown Width="96"
-                       Value="{Binding Code.Size}"
-                       Minimum="{x:Static appearance:FontGroupViewModel.MinSizeDecimal}"
-                       Maximum="{x:Static appearance:FontGroupViewModel.MaxSizeDecimal}"
-                       Increment="{x:Static appearance:FontGroupViewModel.SizeStepDecimal}"
-                       AutomationProperties.AutomationId="appearance-code-size"
-                       AutomationProperties.Name="{Binding Code.SizeLabel}" />
-        <Button Classes="link"
-                VerticalAlignment="Center"
-                Command="{Binding Code.ResetCommand}"
-                Content="{Binding Code.ResetText}"
-                AutomationProperties.AutomationId="appearance-code-reset" />
-      </StackPanel>
+          <Border Classes="group-divider" />
 
-      <Border Background="{DynamicResource SurfaceSubtleBrush}"
-              CornerRadius="{StaticResource RadiusMd}"
-              Padding="{StaticResource PaddingCard}">
-        <TextBlock Text="{Binding Code.PreviewText}"
-                   FontFamily="{Binding Code.PreviewFamily}"
-                   FontSize="{Binding Code.PreviewSize}"
-                   AutomationProperties.AutomationId="appearance-code-preview" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+              <TextBlock Classes="settings-row-title"
+                         VerticalAlignment="Center"
+                         Text="{Binding Ui.SizeLabel}" />
+              <NumericUpDown Grid.Column="1"
+                             Width="96"
+                             Value="{Binding Ui.Size}"
+                             Minimum="{x:Static appearance:FontGroupViewModel.MinSizeDecimal}"
+                             Maximum="{x:Static appearance:FontGroupViewModel.MaxSizeDecimal}"
+                             Increment="{x:Static appearance:FontGroupViewModel.SizeStepDecimal}"
+                             AutomationProperties.AutomationId="appearance-ui-size"
+                             AutomationProperties.Name="{Binding Ui.SizeLabel}" />
+              <Button Grid.Column="2"
+                      Classes="link"
+                      VerticalAlignment="Center"
+                      Command="{Binding Ui.ResetCommand}"
+                      Content="{Binding Ui.ResetText}"
+                      AutomationProperties.AutomationId="appearance-ui-reset" />
+            </Grid>
+          </Border>
+
+          <Border Classes="group-divider" />
+
+          <Border Classes="group-row">
+            <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                    CornerRadius="{StaticResource RadiusMd}"
+                    Padding="{StaticResource PaddingCard}">
+              <TextBlock Text="{Binding Ui.PreviewText}"
+                         FontFamily="{Binding Ui.PreviewFamily}"
+                         FontSize="{Binding Ui.PreviewSize}"
+                         AutomationProperties.AutomationId="appearance-ui-preview" />
+            </Border>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Code font: family chain tags, size, and live preview. -->
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding Code.Title}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="settings-row-title" Text="{Binding Code.FamilyLabel}" />
+              <views:TagField DataContext="{Binding Code}" AutomationProperties.AutomationId="appearance-code-family" />
+              <TextBlock Classes="settings-row-desc"
+                         Text="{Binding Code.EffectiveText}"
+                         AutomationProperties.AutomationId="appearance-code-family-effective" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="group-divider" />
+
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+              <TextBlock Classes="settings-row-title"
+                         VerticalAlignment="Center"
+                         Text="{Binding Code.SizeLabel}" />
+              <NumericUpDown Grid.Column="1"
+                             Width="96"
+                             Value="{Binding Code.Size}"
+                             Minimum="{x:Static appearance:FontGroupViewModel.MinSizeDecimal}"
+                             Maximum="{x:Static appearance:FontGroupViewModel.MaxSizeDecimal}"
+                             Increment="{x:Static appearance:FontGroupViewModel.SizeStepDecimal}"
+                             AutomationProperties.AutomationId="appearance-code-size"
+                             AutomationProperties.Name="{Binding Code.SizeLabel}" />
+              <Button Grid.Column="2"
+                      Classes="link"
+                      VerticalAlignment="Center"
+                      Command="{Binding Code.ResetCommand}"
+                      Content="{Binding Code.ResetText}"
+                      AutomationProperties.AutomationId="appearance-code-reset" />
+            </Grid>
+          </Border>
+
+          <Border Classes="group-divider" />
+
+          <Border Classes="group-row">
+            <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                    CornerRadius="{StaticResource RadiusMd}"
+                    Padding="{StaticResource PaddingCard}">
+              <TextBlock Text="{Binding Code.PreviewText}"
+                         FontFamily="{Binding Code.PreviewFamily}"
+                         FontSize="{Binding Code.PreviewSize}"
+                         AutomationProperties.AutomationId="appearance-code-preview" />
+            </Border>
+          </Border>
+        </StackPanel>
       </Border>
     </StackPanel>
 

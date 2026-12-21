@@ -131,7 +131,7 @@ internal static class AutomationComposition
                 action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
                 name => bridge.Confirm?.Invoke(name) ?? Task.FromResult(true),
                 selectableOutsideRoot),
-            SettingsGroups.Agent,
+            SettingsGroups.Repository,
             "IconBolt");
 
     /// <summary>The next <paramref name="count"/> fire times of one trigger in local time, or why it is invalid.</summary>

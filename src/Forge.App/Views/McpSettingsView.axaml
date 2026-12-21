@@ -9,12 +9,7 @@
 
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <Style Selector="Border.mcp-badge">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Padding" Value="6,1" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
     <Style Selector="TextBlock.mcp-error">
       <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
     </Style>
@@ -25,60 +20,60 @@
 
   <!-- The mcp section: manage the servers of mcp.json. All user-facing text is bound to the Loc table; the view only
        arranges it. Every control the tests or automation touch carries an AutomationId from the mcp-* family. -->
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Spacing="8">
+  <StackPanel Classes="settings-page wide">
 
-      <!-- 1. Hint + action bar. -->
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <Button Classes="primary"
-                Command="{Binding AddCommand}"
-                Content="{Binding [settings.mcp.page.add], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="mcp-add"
-                AutomationProperties.Name="{Binding [settings.mcp.page.add], Source={x:Static loc:Loc.Instance}}" />
-        <Button Classes="ghost"
-                Command="{Binding ImportCommand}"
-                Content="{Binding [settings.mcp.page.import], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="mcp-import"
-                AutomationProperties.Name="{Binding [settings.mcp.page.import], Source={x:Static loc:Loc.Instance}}" />
-        <Button Classes="ghost"
-                Content="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="mcp-presets"
-                AutomationProperties.Name="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}">
-          <Button.Flyout>
-            <Flyout Placement="BottomEdgeAlignedLeft">
-              <ScrollViewer Classes="menu-body">
-                <ItemsControl ItemsSource="{Binding Presets}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="set:McpPresetOptionViewModel">
-                      <views:MenuRow Command="{Binding ApplyCommand}">
-                        <StackPanel Spacing="1">
-                          <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Classes="menu-label" Text="{Binding Title}" />
-                            <Border Classes="mcp-badge" IsVisible="{Binding NeedsPath}">
-                              <TextBlock Classes="caption"
-                                         Text="{Binding [settings.mcp.preset.needsPath], Source={x:Static loc:Loc.Instance}}" />
-                            </Border>
-                          </StackPanel>
-                          <TextBlock Classes="menu-hint" Text="{Binding Description}" TextWrapping="Wrap" />
+    <!-- 1. Hint + action bar. -->
+    <TextBlock Classes="settings-page-subtitle" Text="{Binding Hint}" />
+    <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+      <Button Classes="primary"
+              Command="{Binding AddCommand}"
+              Content="{Binding [settings.mcp.page.add], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="mcp-add"
+              AutomationProperties.Name="{Binding [settings.mcp.page.add], Source={x:Static loc:Loc.Instance}}" />
+      <Button Classes="outline"
+              Command="{Binding ImportCommand}"
+              Content="{Binding [settings.mcp.page.import], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="mcp-import"
+              AutomationProperties.Name="{Binding [settings.mcp.page.import], Source={x:Static loc:Loc.Instance}}" />
+      <Button Classes="outline"
+              Content="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="mcp-presets"
+              AutomationProperties.Name="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}">
+        <Button.Flyout>
+          <Flyout Placement="BottomEdgeAlignedLeft">
+            <ScrollViewer Classes="menu-body">
+              <ItemsControl ItemsSource="{Binding Presets}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="set:McpPresetOptionViewModel">
+                    <views:MenuRow Command="{Binding ApplyCommand}">
+                      <StackPanel Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Classes="menu-label" Text="{Binding Title}" />
+                          <Border Classes="group-badge" IsVisible="{Binding NeedsPath}">
+                            <TextBlock Classes="group-badge-text"
+                                       Text="{Binding [settings.mcp.preset.needsPath], Source={x:Static loc:Loc.Instance}}" />
+                          </Border>
                         </StackPanel>
-                      </views:MenuRow>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-            </Flyout>
-          </Button.Flyout>
-        </Button>
-        <Button Classes="ghost"
-                Command="{Binding ReloadCommand}"
-                Content="{Binding [settings.mcp.page.reload], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="mcp-reload"
-                AutomationProperties.Name="{Binding [settings.mcp.page.reload], Source={x:Static loc:Loc.Instance}}" />
-      </StackPanel>
+                        <TextBlock Classes="menu-hint" Text="{Binding Description}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </views:MenuRow>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Flyout>
+        </Button.Flyout>
+      </Button>
+      <Button Classes="ghost"
+              Command="{Binding ReloadCommand}"
+              Content="{Binding [settings.mcp.page.reload], Source={x:Static loc:Loc.Instance}}"
+              AutomationProperties.AutomationId="mcp-reload"
+              AutomationProperties.Name="{Binding [settings.mcp.page.reload], Source={x:Static loc:Loc.Instance}}" />
+    </WrapPanel>
 
-      <!-- 2. Diagnostics and the status line. -->
-      <StackPanel Spacing="2" IsVisible="{Binding HasDiagnostics}" AutomationProperties.AutomationId="mcp-diagnostics">
+    <!-- 2. Diagnostics and the status line. -->
+    <Border Classes="notice error" IsVisible="{Binding HasDiagnostics}" AutomationProperties.AutomationId="mcp-diagnostics">
+      <StackPanel Spacing="2">
         <TextBlock Classes="caption" Text="{Binding [settings.mcp.diag.title], Source={x:Static loc:Loc.Instance}}" />
         <ItemsControl ItemsSource="{Binding Diagnostics}">
           <ItemsControl.ItemTemplate>
@@ -90,533 +85,558 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </StackPanel>
-      <TextBlock Classes="caption"
-                 Classes.mcp-status-error="{Binding StatusIsError}"
-                 IsVisible="{Binding HasStatus}"
-                 TextWrapping="Wrap"
-                 Text="{Binding StatusText}"
-                 AutomationProperties.AutomationId="mcp-status" />
+    </Border>
+    <TextBlock Classes="caption"
+               Classes.mcp-status-error="{Binding StatusIsError}"
+               IsVisible="{Binding HasStatus}"
+               TextWrapping="Wrap"
+               Text="{Binding StatusText}"
+               AutomationProperties.AutomationId="mcp-status" />
 
-      <!-- 3. The server list. -->
-      <ItemsControl ItemsSource="{Binding Servers}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="set:McpServerRowViewModel">
-            <Border Classes="turn-card" Padding="10" Margin="0,0,0,8" AutomationProperties.AutomationId="mcp-server-row">
-              <StackPanel Spacing="6">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                  <StackPanel Grid.Column="0"
-                              Orientation="Horizontal"
-                              Spacing="6"
-                              VerticalAlignment="Center"
-                              MaxWidth="340">
-                    <TextBlock Text="{Binding Name}"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
-                    <Border Classes="mcp-badge">
-                      <TextBlock Classes="caption" Text="{Binding TransportText}" />
-                    </Border>
-                    <Border Classes="mcp-badge">
-                      <TextBlock Classes="caption" Text="{Binding ScopeText}" />
-                    </Border>
-                  </StackPanel>
-                  <TextBlock Grid.Column="1"
-                             Classes="caption"
-                             VerticalAlignment="Center"
-                             Text="{Binding StatusText}" />
-                  <CheckBox Grid.Column="2"
+    <!-- 3. The server list. -->
+    <ItemsControl ItemsSource="{Binding Servers}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="set:McpServerRowViewModel">
+          <Border Classes="group-card" Padding="14,10" Margin="0,0,0,8" AutomationProperties.AutomationId="mcp-server-row">
+            <StackPanel Spacing="6">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                <StackPanel Grid.Column="0"
+                            Orientation="Horizontal"
+                            Spacing="6"
                             VerticalAlignment="Center"
-                            IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="mcp-server-enabled"
-                            AutomationProperties.Name="{Binding Name}" />
-                  <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4">
-                    <Button Classes="outline"
-                            Command="{Binding ToggleRunningCommand}"
-                            Content="{Binding RunningToggleText}"
-                            AutomationProperties.AutomationId="mcp-server-running"
-                            AutomationProperties.Name="{Binding RunningToggleText}" />
-                    <Button Classes="outline"
-                            Command="{Binding RestartCommand}"
-                            Content="{Binding [settings.mcp.row.restart], Source={x:Static loc:Loc.Instance}}"
-                            AutomationProperties.AutomationId="mcp-server-restart"
-                            AutomationProperties.Name="{Binding [settings.mcp.row.restart], Source={x:Static loc:Loc.Instance}}" />
-                    <Button Classes="outline"
-                            Command="{Binding SignInCommand}"
-                            Content="{Binding [settings.mcp.row.signIn], Source={x:Static loc:Loc.Instance}}"
-                            IsVisible="{Binding NeedsSignIn}"
-                            AutomationProperties.AutomationId="mcp-server-signin"
-                            AutomationProperties.Name="{Binding Name}" />
-                    <Button Classes="outline"
-                            Command="{Binding SignOutCommand}"
-                            Content="{Binding [settings.mcp.row.signOut], Source={x:Static loc:Loc.Instance}}"
-                            IsVisible="{Binding IsSignedIn}"
-                            AutomationProperties.AutomationId="mcp-server-signout"
-                            AutomationProperties.Name="{Binding Name}" />
-                    <Button Classes="outline"
-                            Command="{Binding TestCommand}"
-                            Content="{Binding [settings.mcp.row.test], Source={x:Static loc:Loc.Instance}}"
-                            AutomationProperties.AutomationId="mcp-server-test"
-                            AutomationProperties.Name="{Binding [settings.mcp.row.test], Source={x:Static loc:Loc.Instance}}" />
-                    <Button Classes="outline"
-                            Command="{Binding EditCommand}"
-                            Content="{Binding [settings.mcp.row.edit], Source={x:Static loc:Loc.Instance}}"
-                            AutomationProperties.AutomationId="mcp-server-edit"
-                            AutomationProperties.Name="{Binding [settings.mcp.row.edit], Source={x:Static loc:Loc.Instance}}" />
-                    <Button Classes="flat"
-                            Foreground="{DynamicResource StatusErrorBrush}"
-                            Command="{Binding DeleteCommand}"
-                            Content="{Binding [settings.mcp.row.delete], Source={x:Static loc:Loc.Instance}}"
-                            AutomationProperties.AutomationId="mcp-server-delete"
-                            AutomationProperties.Name="{Binding [settings.mcp.row.delete], Source={x:Static loc:Loc.Instance}}" />
-                  </StackPanel>
-                </Grid>
+                            MaxWidth="340">
+                  <TextBlock Classes="settings-row-title"
+                             Text="{Binding Name}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                  <Border Classes="group-badge">
+                    <TextBlock Classes="group-badge-text" Text="{Binding TransportText}" />
+                  </Border>
+                  <Border Classes="group-badge info">
+                    <TextBlock Classes="group-badge-text" Text="{Binding ScopeText}" />
+                  </Border>
+                </StackPanel>
+                <TextBlock Grid.Column="1"
+                           Classes="caption"
+                           VerticalAlignment="Center"
+                           Text="{Binding StatusText}" />
+                <ToggleSwitch Grid.Column="2"
+                              Classes="settings-switch"
+                              IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="mcp-server-enabled"
+                              AutomationProperties.Name="{Binding Name}" />
+                <WrapPanel Grid.Column="3" Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
+                  <Button Classes="outline"
+                          Command="{Binding ToggleRunningCommand}"
+                          Content="{Binding RunningToggleText}"
+                          AutomationProperties.AutomationId="mcp-server-running"
+                          AutomationProperties.Name="{Binding RunningToggleText}" />
+                  <Button Classes="outline"
+                          Command="{Binding RestartCommand}"
+                          Content="{Binding [settings.mcp.row.restart], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="mcp-server-restart"
+                          AutomationProperties.Name="{Binding [settings.mcp.row.restart], Source={x:Static loc:Loc.Instance}}" />
+                  <Button Classes="outline"
+                          Command="{Binding SignInCommand}"
+                          Content="{Binding [settings.mcp.row.signIn], Source={x:Static loc:Loc.Instance}}"
+                          IsVisible="{Binding NeedsSignIn}"
+                          AutomationProperties.AutomationId="mcp-server-signin"
+                          AutomationProperties.Name="{Binding Name}" />
+                  <Button Classes="outline"
+                          Command="{Binding SignOutCommand}"
+                          Content="{Binding [settings.mcp.row.signOut], Source={x:Static loc:Loc.Instance}}"
+                          IsVisible="{Binding IsSignedIn}"
+                          AutomationProperties.AutomationId="mcp-server-signout"
+                          AutomationProperties.Name="{Binding Name}" />
+                  <Button Classes="outline"
+                          Command="{Binding TestCommand}"
+                          Content="{Binding [settings.mcp.row.test], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="mcp-server-test"
+                          AutomationProperties.Name="{Binding [settings.mcp.row.test], Source={x:Static loc:Loc.Instance}}" />
+                  <Button Classes="outline"
+                          Command="{Binding EditCommand}"
+                          Content="{Binding [settings.mcp.row.edit], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="mcp-server-edit"
+                          AutomationProperties.Name="{Binding [settings.mcp.row.edit], Source={x:Static loc:Loc.Instance}}" />
+                  <Button Classes="flat"
+                          Foreground="{DynamicResource StatusErrorBrush}"
+                          Command="{Binding DeleteCommand}"
+                          Content="{Binding [settings.mcp.row.delete], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="mcp-server-delete"
+                          AutomationProperties.Name="{Binding [settings.mcp.row.delete], Source={x:Static loc:Loc.Instance}}" />
+                </WrapPanel>
+              </Grid>
 
-                <Button Classes="link"
-                        HorizontalAlignment="Left"
-                        Command="{Binding ToggleExpandCommand}"
-                        Content="{Binding ExpandText}"
-                        AutomationProperties.Name="{Binding ExpandText}" />
+              <Button Classes="link"
+                      HorizontalAlignment="Left"
+                      Command="{Binding ToggleExpandCommand}"
+                      Content="{Binding ExpandText}"
+                      AutomationProperties.Name="{Binding ExpandText}" />
 
-                <StackPanel Spacing="6" IsVisible="{Binding IsExpanded}">
-                  <TextBlock Classes="caption mcp-error"
-                             IsVisible="{Binding HasError}"
-                             TextWrapping="Wrap"
-                             Text="{Binding ErrorText}" />
-                  <StackPanel Spacing="2" IsVisible="{Binding HasStderr}">
-                    <TextBlock Classes="caption" Text="{Binding [settings.mcp.row.stderr], Source={x:Static loc:Loc.Instance}}" />
-                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
-                      <SelectableTextBlock Classes="mono"
-                                           Text="{Binding StderrTailText}"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextSecondaryBrush}" />
-                    </ScrollViewer>
-                  </StackPanel>
-
-                  <StackPanel Spacing="2">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Classes="label" Text="{Binding [settings.mcp.row.tools], Source={x:Static loc:Loc.Instance}}" />
-                      <Button Classes="link"
-                              Command="{Binding RefreshToolsCommand}"
-                              Content="{Binding [settings.mcp.row.refreshTools], Source={x:Static loc:Loc.Instance}}"
-                              AutomationProperties.AutomationId="mcp-server-refresh-tools"
-                              AutomationProperties.Name="{Binding [settings.mcp.row.refreshTools], Source={x:Static loc:Loc.Instance}}" />
-                    </StackPanel>
-                    <ItemsControl ItemsSource="{Binding Tools}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="set:McpToolRowViewModel">
-                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,2">
-                            <TextBlock Classes="mono" Text="{Binding Name}" />
-                            <TextBlock Grid.Column="1"
-                                       Classes="caption"
-                                       Text="{Binding Description}"
-                                       TextWrapping="Wrap"
-                                       IsVisible="{Binding HasDescription}" />
-                            <Border Grid.Column="2" Classes="mcp-badge">
-                              <TextBlock Classes="caption" Text="{Binding SideEffectText}" />
-                            </Border>
-                          </Grid>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Classes="caption"
-                               IsVisible="{Binding ToolsTruncated}"
-                               Text="{Binding ToolsTruncatedText}" />
-                    <TextBlock Classes="caption"
-                               IsVisible="{Binding ToolsEmpty}"
-                               Text="{Binding [settings.mcp.row.toolsEmpty], Source={x:Static loc:Loc.Instance}}" />
-                  </StackPanel>
-
-                  <StackPanel Spacing="2" IsVisible="{Binding IsHttp}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Classes="label" Text="{Binding [settings.mcp.resource.title], Source={x:Static loc:Loc.Instance}}" />
-                      <Button Classes="link"
-                              Command="{Binding RefreshResourcesCommand}"
-                              Content="{Binding [settings.mcp.resource.refresh], Source={x:Static loc:Loc.Instance}}"
-                              AutomationProperties.AutomationId="mcp-server-refresh-resources"
-                              AutomationProperties.Name="{Binding [settings.mcp.resource.refresh], Source={x:Static loc:Loc.Instance}}" />
-                    </StackPanel>
-                    <TextBlock Classes="caption"
-                               IsVisible="{Binding HasResourceUpdated}"
-                               Text="{Binding ResourceUpdatedText}"
-                               TextWrapping="Wrap" />
-                    <ItemsControl ItemsSource="{Binding Resources}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="set:McpResourceRowViewModel">
-                          <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2">
-                            <TextBlock Classes="mono"
-                                       Text="{Binding Name}"
-                                       TextTrimming="CharacterEllipsis" />
-                            <Border Grid.Column="1" Classes="mcp-badge" IsVisible="{Binding IsSubscribed}">
-                              <TextBlock Classes="caption" Text="{Binding [settings.mcp.resource.subscribed], Source={x:Static loc:Loc.Instance}}" />
-                            </Border>
-                            <Button Grid.Column="2"
-                                    Classes="link"
-                                    Command="{Binding ReadCommand}"
-                                    Content="{Binding [settings.mcp.resource.read], Source={x:Static loc:Loc.Instance}}" />
-                            <Button Grid.Column="3"
-                                    Classes="link"
-                                    Command="{Binding SubscribeCommand}"
-                                    Content="{Binding SubscribeText}" />
-                          </Grid>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Classes="caption"
-                               IsVisible="{Binding ResourcesEmpty}"
-                               Text="{Binding [settings.mcp.resource.empty], Source={x:Static loc:Loc.Instance}}" />
+              <StackPanel Spacing="6" IsVisible="{Binding IsExpanded}">
+                <TextBlock Classes="caption mcp-error"
+                           IsVisible="{Binding HasError}"
+                           TextWrapping="Wrap"
+                           Text="{Binding ErrorText}" />
+                <StackPanel Spacing="2" IsVisible="{Binding HasStderr}">
+                  <TextBlock Classes="caption" Text="{Binding [settings.mcp.row.stderr], Source={x:Static loc:Loc.Instance}}" />
+                  <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
                     <SelectableTextBlock Classes="mono"
-                                         IsVisible="{Binding HasResourceReadResult}"
-                                         Text="{Binding ResourceReadResultText}"
+                                         Text="{Binding StderrTailText}"
                                          TextWrapping="Wrap"
                                          Foreground="{DynamicResource TextSecondaryBrush}" />
-                  </StackPanel>
-
-                  <TextBlock Classes="caption"
-                             IsVisible="{Binding HasTestResult}"
-                             TextWrapping="Wrap"
-                             Text="{Binding TestResultText}" />
+                  </ScrollViewer>
                 </StackPanel>
+
+                <StackPanel Spacing="2">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Classes="label" Text="{Binding [settings.mcp.row.tools], Source={x:Static loc:Loc.Instance}}" />
+                    <Button Classes="link"
+                            Command="{Binding RefreshToolsCommand}"
+                            Content="{Binding [settings.mcp.row.refreshTools], Source={x:Static loc:Loc.Instance}}"
+                            AutomationProperties.AutomationId="mcp-server-refresh-tools"
+                            AutomationProperties.Name="{Binding [settings.mcp.row.refreshTools], Source={x:Static loc:Loc.Instance}}" />
+                  </StackPanel>
+                  <ItemsControl ItemsSource="{Binding Tools}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="set:McpToolRowViewModel">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,2">
+                          <TextBlock Classes="mono" Text="{Binding Name}" />
+                          <TextBlock Grid.Column="1"
+                                     Classes="caption"
+                                     Text="{Binding Description}"
+                                     TextWrapping="Wrap"
+                                     IsVisible="{Binding HasDescription}" />
+                          <Border Grid.Column="2" Classes="group-badge">
+                            <TextBlock Classes="group-badge-text" Text="{Binding SideEffectText}" />
+                          </Border>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Classes="caption"
+                             IsVisible="{Binding ToolsTruncated}"
+                             Text="{Binding ToolsTruncatedText}" />
+                  <TextBlock Classes="caption"
+                             IsVisible="{Binding ToolsEmpty}"
+                             Text="{Binding [settings.mcp.row.toolsEmpty], Source={x:Static loc:Loc.Instance}}" />
+                </StackPanel>
+
+                <StackPanel Spacing="2" IsVisible="{Binding IsHttp}">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Classes="label" Text="{Binding [settings.mcp.resource.title], Source={x:Static loc:Loc.Instance}}" />
+                    <Button Classes="link"
+                            Command="{Binding RefreshResourcesCommand}"
+                            Content="{Binding [settings.mcp.resource.refresh], Source={x:Static loc:Loc.Instance}}"
+                            AutomationProperties.AutomationId="mcp-server-refresh-resources"
+                            AutomationProperties.Name="{Binding [settings.mcp.resource.refresh], Source={x:Static loc:Loc.Instance}}" />
+                  </StackPanel>
+                  <TextBlock Classes="caption"
+                             IsVisible="{Binding HasResourceUpdated}"
+                             Text="{Binding ResourceUpdatedText}"
+                             TextWrapping="Wrap" />
+                  <ItemsControl ItemsSource="{Binding Resources}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="set:McpResourceRowViewModel">
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2">
+                          <TextBlock Classes="mono"
+                                     Text="{Binding Name}"
+                                     TextTrimming="CharacterEllipsis" />
+                          <Border Grid.Column="1" Classes="group-badge success" IsVisible="{Binding IsSubscribed}">
+                            <TextBlock Classes="group-badge-text" Text="{Binding [settings.mcp.resource.subscribed], Source={x:Static loc:Loc.Instance}}" />
+                          </Border>
+                          <Button Grid.Column="2"
+                                  Classes="link"
+                                  Command="{Binding ReadCommand}"
+                                  Content="{Binding [settings.mcp.resource.read], Source={x:Static loc:Loc.Instance}}" />
+                          <Button Grid.Column="3"
+                                  Classes="link"
+                                  Command="{Binding SubscribeCommand}"
+                                  Content="{Binding SubscribeText}" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Classes="caption"
+                             IsVisible="{Binding ResourcesEmpty}"
+                             Text="{Binding [settings.mcp.resource.empty], Source={x:Static loc:Loc.Instance}}" />
+                  <SelectableTextBlock Classes="mono"
+                                       IsVisible="{Binding HasResourceReadResult}"
+                                       Text="{Binding ResourceReadResultText}"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <TextBlock Classes="caption"
+                           IsVisible="{Binding HasTestResult}"
+                           TextWrapping="Wrap"
+                           Text="{Binding TestResultText}" />
               </StackPanel>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding EmptyText}"
-                 IsVisible="{Binding !HasServers}" />
-
-      <!-- 4. The entry editor. -->
-      <Border Classes="turn-card" Padding="12" IsVisible="{Binding IsEditing}">
-        <StackPanel Spacing="6">
-          <TextBlock Classes="h2" Text="{Binding Editor.Title}" />
-
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Center"
-                       Text="{Binding [settings.mcp.editor.name], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     Text="{Binding Editor.Name, Mode=TwoWay}"
-                     PlaceholderText="{Binding [settings.mcp.editor.namePlaceholder], Source={x:Static loc:Loc.Instance}}"
-                     AutomationProperties.AutomationId="mcp-editor-name"
-                     AutomationProperties.Name="{Binding [settings.mcp.editor.name], Source={x:Static loc:Loc.Instance}}" />
-          </Grid>
-
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Center"
-                       Text="{Binding [settings.mcp.editor.transport], Source={x:Static loc:Loc.Instance}}" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
-              <RadioButton GroupName="mcp-transport"
-                           IsChecked="{Binding Editor.IsStdio, Mode=TwoWay}"
-                           Content="{Binding [settings.mcp.editor.transport.stdio], Source={x:Static loc:Loc.Instance}}" />
-              <RadioButton GroupName="mcp-transport"
-                           IsChecked="{Binding Editor.IsHttp, Mode=TwoWay}"
-                           Content="{Binding [settings.mcp.editor.transport.http], Source={x:Static loc:Loc.Instance}}" />
             </StackPanel>
-          </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsStdio}">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Center"
-                       Text="{Binding [settings.mcp.editor.command], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     Text="{Binding Editor.Command, Mode=TwoWay}"
-                     PlaceholderText="{Binding [settings.mcp.editor.commandPlaceholder], Source={x:Static loc:Loc.Instance}}"
-                     AutomationProperties.AutomationId="mcp-editor-command"
-                     AutomationProperties.Name="{Binding [settings.mcp.editor.command], Source={x:Static loc:Loc.Instance}}" />
-          </Grid>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding EmptyText}"
+               IsVisible="{Binding !HasServers}" />
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsStdio}">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Top"
-                       Text="{Binding [settings.mcp.editor.args], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     Classes="multiline"
-                     Text="{Binding Editor.ArgsText, Mode=TwoWay}"
-                     PlaceholderText="{Binding [settings.mcp.editor.argsPlaceholder], Source={x:Static loc:Loc.Instance}}"
-                     AutomationProperties.AutomationId="mcp-editor-args"
-                     AutomationProperties.Name="{Binding [settings.mcp.editor.args], Source={x:Static loc:Loc.Instance}}" />
-          </Grid>
+    <!-- 4. The entry editor. -->
+    <Border Classes="group-card" Padding="14,12" IsVisible="{Binding IsEditing}">
+      <StackPanel Spacing="8">
+        <TextBlock Classes="h2" Text="{Binding Editor.Title}" />
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsStdio}">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Center"
-                       Text="{Binding [settings.mcp.editor.cwd], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     Text="{Binding Editor.WorkingDirectory, Mode=TwoWay}"
-                     PlaceholderText="{Binding [settings.mcp.editor.cwdPlaceholder], Source={x:Static loc:Loc.Instance}}" />
-          </Grid>
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [settings.mcp.editor.name], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Text="{Binding Editor.Name, Mode=TwoWay}"
+                   PlaceholderText="{Binding [settings.mcp.editor.namePlaceholder], Source={x:Static loc:Loc.Instance}}"
+                   AutomationProperties.AutomationId="mcp-editor-name"
+                   AutomationProperties.Name="{Binding [settings.mcp.editor.name], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsHttp}">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Center"
-                       Text="{Binding [settings.mcp.editor.url], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     Text="{Binding Editor.Url, Mode=TwoWay}"
-                     PlaceholderText="{Binding [settings.mcp.editor.urlPlaceholder], Source={x:Static loc:Loc.Instance}}" />
-          </Grid>
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [settings.mcp.editor.transport], Source={x:Static loc:Loc.Instance}}" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+            <RadioButton GroupName="mcp-transport"
+                         IsChecked="{Binding Editor.IsStdio, Mode=TwoWay}"
+                         Content="{Binding [settings.mcp.editor.transport.stdio], Source={x:Static loc:Loc.Instance}}" />
+            <RadioButton GroupName="mcp-transport"
+                         IsChecked="{Binding Editor.IsHttp, Mode=TwoWay}"
+                         Content="{Binding [settings.mcp.editor.transport.http], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
+        </Grid>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Top"
-                       Text="{Binding [settings.mcp.editor.env], Source={x:Static loc:Loc.Instance}}" />
-            <StackPanel Grid.Column="1" Spacing="4">
-              <ItemsControl ItemsSource="{Binding Editor.EnvRows}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="set:McpKeyValueRowViewModel">
-                    <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="6" Margin="0,2">
-                      <TextBox Text="{Binding Key, Mode=TwoWay}"
-                               PlaceholderText="{Binding [settings.mcp.editor.envKey], Source={x:Static loc:Loc.Instance}}" />
-                      <TextBox Grid.Column="1"
-                               Text="{Binding Value, Mode=TwoWay}"
-                               PlaceholderText="{Binding [settings.mcp.editor.envValue], Source={x:Static loc:Loc.Instance}}" />
-                      <Button Grid.Column="2"
-                              Classes="outline"
-                              Command="{Binding RemoveCommand}"
-                              Content="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}"
-                              AutomationProperties.Name="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <Button Classes="link"
-                      HorizontalAlignment="Left"
-                      Command="{Binding Editor.AddEnvCommand}"
-                      Content="{Binding [settings.mcp.editor.addRow], Source={x:Static loc:Loc.Instance}}" />
-            </StackPanel>
-          </Grid>
+        <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsStdio}">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [settings.mcp.editor.command], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Text="{Binding Editor.Command, Mode=TwoWay}"
+                   PlaceholderText="{Binding [settings.mcp.editor.commandPlaceholder], Source={x:Static loc:Loc.Instance}}"
+                   AutomationProperties.AutomationId="mcp-editor-command"
+                   AutomationProperties.Name="{Binding [settings.mcp.editor.command], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Top"
-                       Text="{Binding [settings.mcp.editor.headers], Source={x:Static loc:Loc.Instance}}" />
-            <StackPanel Grid.Column="1" Spacing="4">
-              <ItemsControl ItemsSource="{Binding Editor.HeaderRows}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="set:McpKeyValueRowViewModel">
-                    <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="6" Margin="0,2">
-                      <TextBox Text="{Binding Key, Mode=TwoWay}"
-                               PlaceholderText="{Binding [settings.mcp.editor.headersKey], Source={x:Static loc:Loc.Instance}}" />
-                      <TextBox Grid.Column="1"
-                               Text="{Binding Value, Mode=TwoWay}"
-                               PlaceholderText="{Binding [settings.mcp.editor.headersValue], Source={x:Static loc:Loc.Instance}}" />
-                      <Button Grid.Column="2"
-                              Classes="outline"
-                              Command="{Binding RemoveCommand}"
-                              Content="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}"
-                              AutomationProperties.Name="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <Button Classes="link"
-                      HorizontalAlignment="Left"
-                      Command="{Binding Editor.AddHeaderCommand}"
-                      Content="{Binding [settings.mcp.editor.addRow], Source={x:Static loc:Loc.Instance}}" />
-            </StackPanel>
-          </Grid>
+        <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsStdio}">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Top"
+                     Text="{Binding [settings.mcp.editor.args], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Classes="multiline"
+                   Text="{Binding Editor.ArgsText, Mode=TwoWay}"
+                   PlaceholderText="{Binding [settings.mcp.editor.argsPlaceholder], Source={x:Static loc:Loc.Instance}}"
+                   AutomationProperties.AutomationId="mcp-editor-args"
+                   AutomationProperties.Name="{Binding [settings.mcp.editor.args], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Top"
-                       Text="{Binding [settings.mcp.editor.readOnlyTools], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Grid.Column="1"
-                     Classes="multiline"
-                     Text="{Binding Editor.ReadOnlyToolsText, Mode=TwoWay}" />
-          </Grid>
+        <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsStdio}">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [settings.mcp.editor.cwd], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Text="{Binding Editor.WorkingDirectory, Mode=TwoWay}"
+                   PlaceholderText="{Binding [settings.mcp.editor.cwdPlaceholder], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Center"
-                       Text="{Binding [settings.mcp.editor.timeout], Source={x:Static loc:Loc.Instance}}" />
-            <NumericUpDown Grid.Column="1"
-                           Value="{Binding Editor.TimeoutSeconds, Mode=TwoWay}"
-                           FormatString="0.###"
-                           Minimum="0"
-                           Maximum="{x:Static set:McpServerEditorViewModel.MaxTimeoutBound}" />
-          </Grid>
+        <Grid ColumnDefinitions="150,*" Margin="0,2" IsVisible="{Binding Editor.IsHttp}">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [settings.mcp.editor.url], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Text="{Binding Editor.Url, Mode=TwoWay}"
+                   PlaceholderText="{Binding [settings.mcp.editor.urlPlaceholder], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
 
-          <Grid ColumnDefinitions="150,*" Margin="0,2">
-            <TextBlock Classes="label"
-                       VerticalAlignment="Top"
-                       Text="{Binding [settings.mcp.editor.saveTarget], Source={x:Static loc:Loc.Instance}}" />
-            <StackPanel Grid.Column="1" Spacing="2">
-              <RadioButton GroupName="mcp-target"
-                           IsChecked="{Binding Editor.SaveToGlobal, Mode=TwoWay}"
-                           Content="{Binding Editor.GlobalTargetText}" />
-              <RadioButton GroupName="mcp-target"
-                           IsVisible="{Binding Editor.HasProjectTarget}"
-                           IsChecked="{Binding Editor.SaveToProject, Mode=TwoWay}"
-                           Content="{Binding Editor.ProjectTargetText}" />
-            </StackPanel>
-          </Grid>
-
-          <TextBlock Classes="caption"
-                     TextWrapping="Wrap"
-                     IsVisible="{Binding Editor.HasShadowWarning}"
-                     AutomationProperties.AutomationId="mcp-editor-shadow-warning"
-                     Text="{Binding Editor.ShadowWarningText}" />
-
-          <StackPanel Spacing="2" IsVisible="{Binding Editor.HasIssues}">
-            <TextBlock Classes="caption mcp-error" Text="{Binding [settings.mcp.editor.issue], Source={x:Static loc:Loc.Instance}}" />
-            <ItemsControl ItemsSource="{Binding Editor.Issues}">
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Top"
+                     Text="{Binding [settings.mcp.editor.env], Source={x:Static loc:Loc.Instance}}" />
+          <StackPanel Grid.Column="1" Spacing="4">
+            <ItemsControl ItemsSource="{Binding Editor.EnvRows}">
               <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="sys:String">
-                  <TextBlock Classes="caption mcp-error" Text="{Binding}" TextWrapping="Wrap" />
+                <DataTemplate x:DataType="set:McpKeyValueRowViewModel">
+                  <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="6" Margin="0,2">
+                    <TextBox Text="{Binding Key, Mode=TwoWay}"
+                             PlaceholderText="{Binding [settings.mcp.editor.envKey], Source={x:Static loc:Loc.Instance}}" />
+                    <TextBox Grid.Column="1"
+                             Text="{Binding Value, Mode=TwoWay}"
+                             PlaceholderText="{Binding [settings.mcp.editor.envValue], Source={x:Static loc:Loc.Instance}}" />
+                    <Button Grid.Column="2"
+                            Classes="outline"
+                            Command="{Binding RemoveCommand}"
+                            Content="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}"
+                            AutomationProperties.Name="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}" />
+                  </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <Button Classes="link"
+                    HorizontalAlignment="Left"
+                    Command="{Binding Editor.AddEnvCommand}"
+                    Content="{Binding [settings.mcp.editor.addRow], Source={x:Static loc:Loc.Instance}}" />
           </StackPanel>
+        </Grid>
 
-          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
-            <Button Classes="primary"
-                    Command="{Binding SaveCommand}"
-                    Content="{Binding [settings.mcp.editor.save], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="mcp-editor-save"
-                    AutomationProperties.Name="{Binding [settings.mcp.editor.save], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="ghost"
-                    Command="{Binding CancelEditCommand}"
-                    Content="{Binding [settings.mcp.editor.cancel], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="mcp-editor-cancel"
-                    AutomationProperties.Name="{Binding [settings.mcp.editor.cancel], Source={x:Static loc:Loc.Instance}}" />
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Top"
+                     Text="{Binding [settings.mcp.editor.headers], Source={x:Static loc:Loc.Instance}}" />
+          <StackPanel Grid.Column="1" Spacing="4">
+            <ItemsControl ItemsSource="{Binding Editor.HeaderRows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="set:McpKeyValueRowViewModel">
+                  <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="6" Margin="0,2">
+                    <TextBox Text="{Binding Key, Mode=TwoWay}"
+                             PlaceholderText="{Binding [settings.mcp.editor.headersKey], Source={x:Static loc:Loc.Instance}}" />
+                    <TextBox Grid.Column="1"
+                             Text="{Binding Value, Mode=TwoWay}"
+                             PlaceholderText="{Binding [settings.mcp.editor.headersValue], Source={x:Static loc:Loc.Instance}}" />
+                    <Button Grid.Column="2"
+                            Classes="outline"
+                            Command="{Binding RemoveCommand}"
+                            Content="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}"
+                            AutomationProperties.Name="{Binding [settings.mcp.editor.removeRow], Source={x:Static loc:Loc.Instance}}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Classes="link"
+                    HorizontalAlignment="Left"
+                    Command="{Binding Editor.AddHeaderCommand}"
+                    Content="{Binding [settings.mcp.editor.addRow], Source={x:Static loc:Loc.Instance}}" />
           </StackPanel>
-        </StackPanel>
-      </Border>
+        </Grid>
 
-      <!-- 5. The import panel. -->
-      <Border Classes="turn-card" Padding="12" IsVisible="{Binding IsImportOpen}">
-        <StackPanel Spacing="6">
-          <TextBlock Classes="h2" Text="{Binding [settings.mcp.import.title], Source={x:Static loc:Loc.Instance}}" />
-          <TextBlock Classes="caption"
-                     TextWrapping="Wrap"
-                     Text="{Binding [settings.mcp.import.hint], Source={x:Static loc:Loc.Instance}}" />
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Top"
+                     Text="{Binding [settings.mcp.editor.readOnlyTools], Source={x:Static loc:Loc.Instance}}" />
+          <TextBox Grid.Column="1"
+                   Classes="multiline"
+                   Text="{Binding Editor.ReadOnlyToolsText, Mode=TwoWay}" />
+        </Grid>
 
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <RadioButton GroupName="mcp-import-target"
-                         IsChecked="{Binding ImportToGlobal, Mode=TwoWay}"
-                         Content="{Binding ImportGlobalTargetText}" />
-            <RadioButton GroupName="mcp-import-target"
-                         IsVisible="{Binding HasImportProjectTarget}"
-                         IsChecked="{Binding ImportToProject, Mode=TwoWay}"
-                         Content="{Binding ImportProjectTargetText}" />
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Center"
+                     Text="{Binding [settings.mcp.editor.timeout], Source={x:Static loc:Loc.Instance}}" />
+          <NumericUpDown Grid.Column="1"
+                         Classes="settings-number"
+                         HorizontalAlignment="Left"
+                         Value="{Binding Editor.TimeoutSeconds, Mode=TwoWay}"
+                         FormatString="0.###"
+                         Minimum="0"
+                         Maximum="{x:Static set:McpServerEditorViewModel.MaxTimeoutBound}" />
+        </Grid>
+
+        <Grid ColumnDefinitions="150,*" Margin="0,2">
+          <TextBlock Classes="label"
+                     VerticalAlignment="Top"
+                     Text="{Binding [settings.mcp.editor.saveTarget], Source={x:Static loc:Loc.Instance}}" />
+          <StackPanel Grid.Column="1" Spacing="2">
+            <RadioButton GroupName="mcp-target"
+                         IsChecked="{Binding Editor.SaveToGlobal, Mode=TwoWay}"
+                         Content="{Binding Editor.GlobalTargetText}" />
+            <RadioButton GroupName="mcp-target"
+                         IsVisible="{Binding Editor.HasProjectTarget}"
+                         IsChecked="{Binding Editor.SaveToProject, Mode=TwoWay}"
+                         Content="{Binding Editor.ProjectTargetText}" />
           </StackPanel>
+        </Grid>
 
-          <ItemsControl ItemsSource="{Binding ImportCandidates}">
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding Editor.HasShadowWarning}"
+                   AutomationProperties.AutomationId="mcp-editor-shadow-warning"
+                   Text="{Binding Editor.ShadowWarningText}" />
+
+        <StackPanel Spacing="2" IsVisible="{Binding Editor.HasIssues}">
+          <TextBlock Classes="caption mcp-error" Text="{Binding [settings.mcp.editor.issue], Source={x:Static loc:Loc.Instance}}" />
+          <ItemsControl ItemsSource="{Binding Editor.Issues}">
             <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="set:McpImportCandidateViewModel">
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2">
-                  <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                            AutomationProperties.Name="{Binding Name}" />
-                  <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="2"
-                             Classes="caption"
-                             VerticalAlignment="Center"
-                             Text="{Binding Detail}"
-                             TextTrimming="CharacterEllipsis"
-                             IsVisible="{Binding HasDetail}" />
-                  <Border Grid.Column="3" Classes="mcp-badge" IsVisible="{Binding HasSource}">
-                    <TextBlock Classes="caption" Text="{Binding SourceText}" />
-                  </Border>
-                  <Border Grid.Column="4" Classes="mcp-badge">
-                    <TextBlock Classes="caption" Text="{Binding TransportText}" />
-                  </Border>
-                  <Border Grid.Column="5" Classes="mcp-badge" IsVisible="{Binding AlreadyExists}">
-                    <TextBlock Classes="caption" Text="{Binding [settings.mcp.import.exists], Source={x:Static loc:Loc.Instance}}" />
-                  </Border>
-                </Grid>
+              <DataTemplate x:DataType="sys:String">
+                <TextBlock Classes="caption mcp-error" Text="{Binding}" TextWrapping="Wrap" />
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+        </StackPanel>
 
-          <TextBlock Classes="caption"
-                     IsVisible="{Binding ImportEmpty}"
-                     Text="{Binding [settings.mcp.import.none], Source={x:Static loc:Loc.Instance}}" />
-          <TextBlock Classes="caption"
-                     TextWrapping="Wrap"
-                     Text="{Binding ImportSummary}" />
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
+          <Button Classes="primary"
+                  Command="{Binding SaveCommand}"
+                  Content="{Binding [settings.mcp.editor.save], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="mcp-editor-save"
+                  AutomationProperties.Name="{Binding [settings.mcp.editor.save], Source={x:Static loc:Loc.Instance}}" />
+          <Button Classes="ghost"
+                  Command="{Binding CancelEditCommand}"
+                  Content="{Binding [settings.mcp.editor.cancel], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="mcp-editor-cancel"
+                  AutomationProperties.Name="{Binding [settings.mcp.editor.cancel], Source={x:Static loc:Loc.Instance}}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
 
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <Button Classes="primary"
-                    Command="{Binding ApplyImportCommand}"
-                    Content="{Binding [settings.mcp.import.apply], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="mcp-import-apply"
-                    AutomationProperties.Name="{Binding [settings.mcp.import.apply], Source={x:Static loc:Loc.Instance}}" />
-            <Button Classes="ghost"
-                    Command="{Binding CancelImportCommand}"
-                    Content="{Binding [settings.mcp.import.cancel], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.Name="{Binding [settings.mcp.import.cancel], Source={x:Static loc:Loc.Instance}}" />
-          </StackPanel>
+    <!-- 5. The import panel. -->
+    <Border Classes="group-card" Padding="14,12" IsVisible="{Binding IsImportOpen}">
+      <StackPanel Spacing="8">
+        <TextBlock Classes="h2" Text="{Binding [settings.mcp.import.title], Source={x:Static loc:Loc.Instance}}" />
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding [settings.mcp.import.hint], Source={x:Static loc:Loc.Instance}}" />
+
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <RadioButton GroupName="mcp-import-target"
+                       IsChecked="{Binding ImportToGlobal, Mode=TwoWay}"
+                       Content="{Binding ImportGlobalTargetText}" />
+          <RadioButton GroupName="mcp-import-target"
+                       IsVisible="{Binding HasImportProjectTarget}"
+                       IsChecked="{Binding ImportToProject, Mode=TwoWay}"
+                       Content="{Binding ImportProjectTargetText}" />
+        </StackPanel>
+
+        <ItemsControl ItemsSource="{Binding ImportCandidates}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="set:McpImportCandidateViewModel">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2">
+                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                          AutomationProperties.Name="{Binding Name}" />
+                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2"
+                           Classes="caption"
+                           VerticalAlignment="Center"
+                           Text="{Binding Detail}"
+                           TextTrimming="CharacterEllipsis"
+                           IsVisible="{Binding HasDetail}" />
+                <Border Grid.Column="3" Classes="group-badge" IsVisible="{Binding HasSource}">
+                  <TextBlock Classes="group-badge-text" Text="{Binding SourceText}" />
+                </Border>
+                <Border Grid.Column="4" Classes="group-badge">
+                  <TextBlock Classes="group-badge-text" Text="{Binding TransportText}" />
+                </Border>
+                <Border Grid.Column="5" Classes="group-badge warning" IsVisible="{Binding AlreadyExists}">
+                  <TextBlock Classes="group-badge-text" Text="{Binding [settings.mcp.import.exists], Source={x:Static loc:Loc.Instance}}" />
+                </Border>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <TextBlock Classes="caption"
+                   IsVisible="{Binding ImportEmpty}"
+                   Text="{Binding [settings.mcp.import.none], Source={x:Static loc:Loc.Instance}}" />
+        <TextBlock Classes="caption"
+                   TextWrapping="Wrap"
+                   Text="{Binding ImportSummary}" />
+
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Classes="primary"
+                  Command="{Binding ApplyImportCommand}"
+                  Content="{Binding [settings.mcp.import.apply], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="mcp-import-apply"
+                  AutomationProperties.Name="{Binding [settings.mcp.import.apply], Source={x:Static loc:Loc.Instance}}" />
+          <Button Classes="ghost"
+                  Command="{Binding CancelImportCommand}"
+                  Content="{Binding [settings.mcp.import.cancel], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.Name="{Binding [settings.mcp.import.cancel], Source={x:Static loc:Loc.Instance}}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- 6. The four default parameters, written straight into the live preferences. -->
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title"
+                 Text="{Binding [settings.mcp.pref.heading], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [settings.mcp.pref.requestTimeout], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [settings.mcp.pref.requestTimeoutHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1"
+                             Classes="settings-number"
+                             Minimum="5"
+                             Maximum="600"
+                             Increment="5"
+                             Value="{Binding McpRequestTimeoutSeconds, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="mcp-request-timeout"
+                             AutomationProperties.Name="{Binding [settings.mcp.pref.requestTimeout], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+
+          <Border Classes="group-divider" />
+
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [settings.mcp.pref.reconnectDelay], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [settings.mcp.pref.reconnectDelayHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1"
+                             Classes="settings-number"
+                             Minimum="1"
+                             Maximum="60"
+                             Value="{Binding McpReconnectInitialDelaySeconds, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="mcp-reconnect-delay"
+                             AutomationProperties.Name="{Binding [settings.mcp.pref.reconnectDelay], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+
+          <Border Classes="group-divider" />
+
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [settings.mcp.pref.toolLimit], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [settings.mcp.pref.toolLimitHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1"
+                             Classes="settings-number"
+                             Minimum="0"
+                             Maximum="1000"
+                             Increment="10"
+                             Value="{Binding McpToolSearchLimit, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="mcp-tool-limit"
+                             AutomationProperties.Name="{Binding [settings.mcp.pref.toolLimit], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+
+          <Border Classes="group-divider" />
+
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [settings.mcp.pref.stderrLines], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [settings.mcp.pref.stderrLinesHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1"
+                             Classes="settings-number"
+                             Minimum="20"
+                             Maximum="2000"
+                             Increment="20"
+                             Value="{Binding McpStderrTailLines, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="mcp-stderr-lines"
+                             AutomationProperties.Name="{Binding [settings.mcp.pref.stderrLines], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
         </StackPanel>
       </Border>
-
-      <!-- 6. The four default parameters, written straight into the live preferences. -->
-      <TextBlock Classes="h2"
-                 Margin="0,8,0,0"
-                 Text="{Binding [settings.mcp.pref.heading], Source={x:Static loc:Loc.Instance}}" />
-
-      <Grid ColumnDefinitions="220,*" Margin="0,3">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding [settings.mcp.pref.requestTimeout], Source={x:Static loc:Loc.Instance}}" />
-        <NumericUpDown Grid.Column="1"
-                       Minimum="5"
-                       Maximum="600"
-                       Increment="5"
-                       Value="{Binding McpRequestTimeoutSeconds, Mode=TwoWay}"
-                       AutomationProperties.AutomationId="mcp-request-timeout"
-                       AutomationProperties.Name="{Binding [settings.mcp.pref.requestTimeout], Source={x:Static loc:Loc.Instance}}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding [settings.mcp.pref.requestTimeoutHint], Source={x:Static loc:Loc.Instance}}" />
-
-      <Grid ColumnDefinitions="220,*" Margin="0,3">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding [settings.mcp.pref.reconnectDelay], Source={x:Static loc:Loc.Instance}}" />
-        <NumericUpDown Grid.Column="1"
-                       Minimum="1"
-                       Maximum="60"
-                       Value="{Binding McpReconnectInitialDelaySeconds, Mode=TwoWay}"
-                       AutomationProperties.AutomationId="mcp-reconnect-delay"
-                       AutomationProperties.Name="{Binding [settings.mcp.pref.reconnectDelay], Source={x:Static loc:Loc.Instance}}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding [settings.mcp.pref.reconnectDelayHint], Source={x:Static loc:Loc.Instance}}" />
-
-      <Grid ColumnDefinitions="220,*" Margin="0,3">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding [settings.mcp.pref.toolLimit], Source={x:Static loc:Loc.Instance}}" />
-        <NumericUpDown Grid.Column="1"
-                       Minimum="0"
-                       Maximum="1000"
-                       Increment="10"
-                       Value="{Binding McpToolSearchLimit, Mode=TwoWay}"
-                       AutomationProperties.AutomationId="mcp-tool-limit"
-                       AutomationProperties.Name="{Binding [settings.mcp.pref.toolLimit], Source={x:Static loc:Loc.Instance}}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding [settings.mcp.pref.toolLimitHint], Source={x:Static loc:Loc.Instance}}" />
-
-      <Grid ColumnDefinitions="220,*" Margin="0,3">
-        <TextBlock Classes="label"
-                   VerticalAlignment="Center"
-                   Text="{Binding [settings.mcp.pref.stderrLines], Source={x:Static loc:Loc.Instance}}" />
-        <NumericUpDown Grid.Column="1"
-                       Minimum="20"
-                       Maximum="2000"
-                       Increment="20"
-                       Value="{Binding McpStderrTailLines, Mode=TwoWay}"
-                       AutomationProperties.AutomationId="mcp-stderr-lines"
-                       AutomationProperties.Name="{Binding [settings.mcp.pref.stderrLines], Source={x:Static loc:Loc.Instance}}" />
-      </Grid>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding [settings.mcp.pref.stderrLinesHint], Source={x:Static loc:Loc.Instance}}" />
     </StackPanel>
-  </ScrollViewer>
+  </StackPanel>
 </UserControl>

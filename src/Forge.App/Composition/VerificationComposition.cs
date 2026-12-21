@@ -19,7 +19,8 @@ internal static class VerificationComposition
         var section = new VerificationSettingsSectionViewModel(
             composition.Verification,
             () => composition.ActiveSessionWorkspace(),
-            composition.WorkspaceDirectory);
+            composition.WorkspaceDirectory,
+            composition.Preferences);
         settings.Add(new SettingsSection(
             SettingsSectionIds.Verification,
             VerificationStrings.Keys.VerificationSection,

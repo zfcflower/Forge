@@ -20,6 +20,7 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
     private readonly VerificationPolicyService service;
     private readonly Func<string?> workspace;
     private readonly string fallbackWorkspace;
+    private readonly AppPreferences? preferences;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private VerificationScope scope = VerificationScope.Global;
     private string workspaceDirectory;
@@ -31,7 +32,8 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
     public VerificationSettingsSectionViewModel(
         VerificationPolicyService service,
         Func<string?> workspace,
-        string fallbackWorkspace)
+        string fallbackWorkspace,
+        AppPreferences? preferences = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentNullException.ThrowIfNull(workspace);
@@ -39,6 +41,7 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         this.service = service;
         this.workspace = workspace;
         this.fallbackWorkspace = IOPath.Normalize(fallbackWorkspace);
+        this.preferences = preferences;
         ClearWorkspaceOverrideCommand = new RelayCommand(ClearWorkspaceOverride, () => HasWorkspaceOverride);
         workspaceDirectory = ResolveWorkspace();
         LoadState();
@@ -176,6 +179,124 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
 
     public RelayCommand ClearWorkspaceOverrideCommand { get; }
 
+    // ---- Review workflow gates & package limits (migrated from Agents & Git) ----
+
+    public bool HasReviewPreferences => preferences is not null;
+
+    public int MinReviewRounds => AppPreferences.MinReviewAutoFixMaxRounds;
+
+    public int MaxReviewRounds => AppPreferences.MaxReviewAutoFixMaxRounds;
+
+    public bool ReviewToolEnabled
+    {
+        get => preferences?.ReviewToolEnabled ?? true;
+        set
+        {
+            if (preferences is null) return;
+            preferences.ReviewToolEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool StepReviewRequired
+    {
+        get => preferences?.StepReviewRequired ?? false;
+        set
+        {
+            if (preferences is null) return;
+            preferences.StepReviewRequired = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool PlanApprovalRequired
+    {
+        get => preferences?.PlanApprovalRequired ?? false;
+        set
+        {
+            if (preferences is null) return;
+            preferences.PlanApprovalRequired = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ReviewAutoFix
+    {
+        get => preferences?.ReviewAutoFix ?? true;
+        set
+        {
+            if (preferences is null) return;
+            preferences.ReviewAutoFix = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ReviewAutoRereview
+    {
+        get => preferences?.ReviewAutoRereview ?? true;
+        set
+        {
+            if (preferences is null) return;
+            preferences.ReviewAutoRereview = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int ReviewAutoFixMaxRounds
+    {
+        get => preferences?.ReviewAutoFixMaxRounds ?? 3;
+        set
+        {
+            if (preferences is null) return;
+            preferences.ReviewAutoFixMaxRounds = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int ReviewDiffMaxChars
+    {
+        get => preferences?.GitReviewDiffMaxChars ?? 48_000;
+        set
+        {
+            if (preferences is null) return;
+            preferences.GitReviewDiffMaxChars = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int ReviewMaxCommits
+    {
+        get => preferences?.GitReviewMaxCommits ?? 50;
+        set
+        {
+            if (preferences is null) return;
+            preferences.GitReviewMaxCommits = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int ReviewMaxFiles
+    {
+        get => preferences?.GitReviewMaxFiles ?? 200;
+        set
+        {
+            if (preferences is null) return;
+            preferences.GitReviewMaxFiles = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int ReviewFieldMaxChars
+    {
+        get => preferences?.GitReviewFieldMaxChars ?? 2_000;
+        set
+        {
+            if (preferences is null) return;
+            preferences.GitReviewFieldMaxChars = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>Re-reads hand edits from disk and reloads the active scope; called when the section is shown.</summary>
     public void Reload()
     {
@@ -187,6 +308,16 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         service.Refresh();
         workspaceDirectory = ResolveWorkspace();
         LoadState();
+        OnPropertyChanged(nameof(ReviewToolEnabled));
+        OnPropertyChanged(nameof(StepReviewRequired));
+        OnPropertyChanged(nameof(PlanApprovalRequired));
+        OnPropertyChanged(nameof(ReviewAutoFix));
+        OnPropertyChanged(nameof(ReviewAutoRereview));
+        OnPropertyChanged(nameof(ReviewAutoFixMaxRounds));
+        OnPropertyChanged(nameof(ReviewDiffMaxChars));
+        OnPropertyChanged(nameof(ReviewMaxCommits));
+        OnPropertyChanged(nameof(ReviewMaxFiles));
+        OnPropertyChanged(nameof(ReviewFieldMaxChars));
     }
 
     public void Dispose()

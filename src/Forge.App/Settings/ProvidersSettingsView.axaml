@@ -1,4 +1,4 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:wc="using:Forge.App.Workbench.Controls"
              xmlns:loc="using:Forge.App.Localization"
@@ -7,10 +7,11 @@
              x:DataType="settings:ProvidersSettingsViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
     <Style Selector="Border.provider-row">
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
       <Setter Property="BorderThickness" Value="0,0,0,1" />
-      <Setter Property="Padding" Value="0,10" />
+      <Setter Property="Padding" Value="14,10" />
     </Style>
     <Style Selector="Ellipse.provider-state">
       <Setter Property="Width" Value="8" />
@@ -34,12 +35,14 @@
     </Style>
   </UserControl.Styles>
 
-  <StackPanel Spacing="14">
+  <StackPanel Classes="settings-page wide">
     <!-- Top banner: no connected provider means no agent can run. -->
     <Border IsVisible="{Binding ShowsNeedProviderBanner}"
             Background="{DynamicResource SurfaceHoverBrush}"
-            CornerRadius="6"
-            Padding="12,8"
+            BorderBrush="{DynamicResource StatusWarningBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource RadiusLg}"
+            Padding="14,10"
             AutomationProperties.AutomationId="providers-banner">
       <TextBlock Text="{Binding BannerText}"
                  TextWrapping="Wrap"
@@ -47,245 +50,245 @@
     </Border>
 
     <!-- The fetched catalog: the layer between the compiled table and what a provider reports. -->
-    <StackPanel Spacing="3">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <TextBlock Classes="label"
-                     Text="{Binding CatalogLabel}"
-                     VerticalAlignment="Center" />
-          <TextBlock Text="{Binding CatalogStatusText}"
-                     Foreground="{DynamicResource TextSecondaryBrush}"
-                     VerticalAlignment="Center" />
+    <Border Classes="group-card">
+      <Border Classes="group-row">
+        <StackPanel Spacing="6">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding CatalogLabel}"
+                         VerticalAlignment="Center" />
+              <TextBlock Text="{Binding CatalogStatusText}"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBox Grid.Column="1"
+                     MinWidth="220"
+                     Text="{Binding CatalogSourceUrl, Mode=TwoWay}"
+                     LostFocus="OnCatalogSourceCommit"
+                     KeyDown="OnCatalogSourceKeyDown"
+                     AutomationProperties.AutomationId="providers-catalog-source"
+                     AutomationProperties.Name="{Binding CatalogSourceLabel}" />
+            <Button Grid.Column="2"
+                    Classes="outline"
+                    Command="{Binding UpdateCatalogCommand}"
+                    AutomationProperties.AutomationId="providers-catalog-update">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="14" Height="14" />
+                <TextBlock Text="{Binding CatalogActionText}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </Grid>
+          <TextBlock Classes="settings-row-desc" Text="{Binding CatalogSourceHint}" />
+          <TextBlock IsVisible="{Binding HasCatalogProblem}"
+                     TextWrapping="Wrap"
+                     Text="{Binding CatalogProblem}"
+                     Foreground="{DynamicResource StatusErrorBrush}" />
         </StackPanel>
-        <TextBox Grid.Column="1"
-                 MinWidth="220"
-                 Text="{Binding CatalogSourceUrl, Mode=TwoWay}"
-                 LostFocus="OnCatalogSourceCommit"
-                 KeyDown="OnCatalogSourceKeyDown"
-                 AutomationProperties.AutomationId="providers-catalog-source"
-                 AutomationProperties.Name="{Binding CatalogSourceLabel}" />
+      </Border>
+    </Border>
+
+    <!-- 1. Connected: what is already set up. -->
+    <StackPanel Spacing="0">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Margin="2,0,0,6">
+        <TextBlock Classes="group-title" Margin="0" Text="{Binding ConnectedTitle}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1"
+                   Classes="caption"
+                   VerticalAlignment="Center"
+                   Text="{Binding ModelStatsText}"
+                   AutomationProperties.AutomationId="providers-model-stats" />
         <Button Grid.Column="2"
-                Classes="outline"
-                Command="{Binding UpdateCatalogCommand}"
-                AutomationProperties.AutomationId="providers-catalog-update">
+                Classes="ghost"
+                Command="{Binding RefreshCommand}"
+                AutomationProperties.AutomationId="providers-refresh">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="14" Height="14" />
-            <TextBlock Text="{Binding CatalogActionText}" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding RefreshText}" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
       </Grid>
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding CatalogSourceHint}" />
-      <TextBlock IsVisible="{Binding HasCatalogProblem}"
-                 TextWrapping="Wrap"
-                 Text="{Binding CatalogProblem}"
-                 Foreground="{DynamicResource StatusErrorBrush}" />
+
+      <Border Classes="group-card">
+        <ItemsControl ItemsSource="{Binding Rows}" AutomationProperties.AutomationId="providers-connected">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="settings:ProviderRowViewModel">
+              <Border Classes="provider-row">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Classes="settings-row-title" Text="{Binding Name}" VerticalAlignment="Center" />
+                    <Border Classes="group-badge accent" IsVisible="{Binding IsDefault}">
+                      <TextBlock Classes="group-badge-text" Text="{Binding DefaultText}" />
+                    </Border>
+                  </StackPanel>
+
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding CredentialText}"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+
+                  <ComboBox Grid.Column="2"
+                            IsVisible="{Binding SupportsCacheTtl}"
+                            ItemsSource="{Binding CacheTtlOptions}"
+                            SelectedItem="{Binding SelectedCacheTtl, Mode=TwoWay}"
+                            MinWidth="104"
+                            VerticalAlignment="Center"
+                            ToolTip.Tip="{Binding CacheTtlTooltip}"
+                            AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-cache-ttl-{0}}"
+                            AutomationProperties.Name="{Binding CacheTtlTooltip}" />
+
+                  <Ellipse Grid.Column="3"
+                           Classes="provider-state"
+                           Classes.ready="{Binding IsReady}"
+                           Classes.warning="{Binding NeedsKey}"
+                           Classes.signin="{Binding NeedsSignIn}"
+                           Classes.error="{Binding HasError}"
+                           Classes.unprobed="{Binding IsUnprobed}"
+                           ToolTip.Tip="{Binding StatusTooltip}"
+                           VerticalAlignment="Center" />
+
+                  <Button Grid.Column="4"
+                          Classes="outline"
+                          Click="OnEditClick"
+                          ToolTip.Tip="{Binding EditText}"
+                          AutomationProperties.Name="{Binding EditText}"
+                          AutomationProperties.AutomationId="{Binding Id}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <wc:FluentIcon Data="{StaticResource IconEdit}" Width="14" Height="14" />
+                      <TextBlock Text="{Binding EditText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button Grid.Column="5"
+                          Classes="outline"
+                          Click="OnModelsClick"
+                          ToolTip.Tip="{Binding StatusText}"
+                          AutomationProperties.Name="{Binding ModelsLabel}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <wc:FluentIcon Data="{StaticResource IconEye}" Width="14" Height="14" />
+                      <TextBlock Text="{Binding ModelsLabel}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button Grid.Column="6"
+                          Classes="outline"
+                          IsVisible="{Binding !IsDefault}"
+                          Click="OnMakeDefaultClick"
+                          Content="{Binding MakeDefaultText}"
+                          AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-default-{0}}" />
+
+                  <Button Grid.Column="7"
+                          Classes="flat"
+                          Foreground="{DynamicResource StatusErrorBrush}"
+                          Click="OnDeleteClick"
+                          Content="{Binding DeleteText}"
+                          AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-delete-{0}}" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
     </StackPanel>
-
-    <!-- 1. Connected: what is already set up. -->
-    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-      <TextBlock Classes="h2" Text="{Binding ConnectedTitle}" VerticalAlignment="Center" />
-      <TextBlock Grid.Column="1"
-                 Classes="caption"
-                 VerticalAlignment="Center"
-                 Text="{Binding ModelStatsText}"
-                 AutomationProperties.AutomationId="providers-model-stats" />
-      <Button Grid.Column="2"
-              Classes="ghost"
-              Command="{Binding RefreshCommand}"
-              AutomationProperties.AutomationId="providers-refresh">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <wc:FluentIcon Data="{StaticResource IconRefresh}" Width="14" Height="14" />
-          <TextBlock Text="{Binding RefreshText}" VerticalAlignment="Center" />
-        </StackPanel>
-      </Button>
-    </Grid>
-
-    <ItemsControl ItemsSource="{Binding Rows}" AutomationProperties.AutomationId="providers-connected">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="settings:ProviderRowViewModel">
-          <Border Classes="provider-row">
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                <Border IsVisible="{Binding IsDefault}"
-                        Background="{DynamicResource SurfaceHoverBrush}"
-                        CornerRadius="4"
-                        Padding="6,1">
-                  <TextBlock Text="{Binding DefaultText}"
-                             FontSize="{DynamicResource FontSizeXs}"
-                             Foreground="{DynamicResource BrandActionBrush}" />
-                </Border>
-              </StackPanel>
-
-              <TextBlock Grid.Column="1"
-                         Text="{Binding CredentialText}"
-                         Foreground="{DynamicResource TextMutedBrush}"
-                         VerticalAlignment="Center"
-                         TextTrimming="CharacterEllipsis" />
-
-              <!-- The cache lifetime, on the row it belongs to and only for the vendors that have one (Anthropic's breakpoints,
-                   OpenAI's retention). It saves on change; every other vendor caches on its own terms with nothing to set. -->
-              <ComboBox Grid.Column="2"
-                        IsVisible="{Binding SupportsCacheTtl}"
-                        ItemsSource="{Binding CacheTtlOptions}"
-                        SelectedItem="{Binding SelectedCacheTtl, Mode=TwoWay}"
-                        MinWidth="104"
-                        VerticalAlignment="Center"
-                        ToolTip.Tip="{Binding CacheTtlTooltip}"
-                        AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-cache-ttl-{0}}"
-                        AutomationProperties.Name="{Binding CacheTtlTooltip}" />
-
-              <Ellipse Grid.Column="3"
-                       Classes="provider-state"
-                       Classes.ready="{Binding IsReady}"
-                       Classes.warning="{Binding NeedsKey}"
-                       Classes.signin="{Binding NeedsSignIn}"
-                       Classes.error="{Binding HasError}"
-                       Classes.unprobed="{Binding IsUnprobed}"
-                       ToolTip.Tip="{Binding StatusTooltip}"
-                       VerticalAlignment="Center" />
-
-              <Button Grid.Column="4"
-                      Classes="outline"
-                      Click="OnEditClick"
-                      ToolTip.Tip="{Binding EditText}"
-                      AutomationProperties.Name="{Binding EditText}"
-                      AutomationProperties.AutomationId="{Binding Id}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <wc:FluentIcon Data="{StaticResource IconEdit}" Width="14" Height="14" />
-                  <TextBlock Text="{Binding EditText}" VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-
-              <Button Grid.Column="5"
-                      Classes="outline"
-                      Click="OnModelsClick"
-                      ToolTip.Tip="{Binding StatusText}"
-                      AutomationProperties.Name="{Binding ModelsLabel}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <wc:FluentIcon Data="{StaticResource IconEye}" Width="14" Height="14" />
-                  <TextBlock Text="{Binding ModelsLabel}" VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-
-              <Button Grid.Column="6"
-                      Classes="outline"
-                      IsVisible="{Binding !IsDefault}"
-                      Click="OnMakeDefaultClick"
-                      Content="{Binding MakeDefaultText}"
-                      AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-default-{0}}" />
-
-              <Button Grid.Column="7"
-                      Classes="flat"
-                      Foreground="{DynamicResource StatusErrorBrush}"
-                      Click="OnDeleteClick"
-                      Content="{Binding DeleteText}"
-                      AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-delete-{0}}" />
-            </Grid>
-          </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
 
     <TextBlock Classes="caption"
                IsVisible="{Binding HasProblem}"
                TextWrapping="Wrap"
                Text="{Binding Problem}" />
 
-    <!-- Entries the app no longer connects (the removed Claude direct disguise): listed apart, explained, dropped on save. -->
-    <StackPanel Spacing="4"
+    <!-- Entries the app no longer connects. -->
+    <StackPanel Spacing="0"
                 IsVisible="{Binding HasRemovedRows}"
                 AutomationProperties.AutomationId="providers-removed">
-      <TextBlock Classes="h2" Text="{Binding RemovedTitle}" />
-      <ItemsControl ItemsSource="{Binding RemovedRows}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="settings:RemovedProviderRowViewModel">
-            <Border Classes="provider-row">
-              <StackPanel Spacing="2">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                  <Border Background="{DynamicResource SurfaceHoverBrush}"
-                          CornerRadius="4"
-                          Padding="6,1">
-                    <TextBlock Text="{Binding Badge}"
-                               FontSize="{DynamicResource FontSizeXs}"
-                               Foreground="{DynamicResource StatusWarningBrush}" />
-                  </Border>
+      <TextBlock Classes="group-title" Text="{Binding RemovedTitle}" />
+      <Border Classes="group-card">
+        <ItemsControl ItemsSource="{Binding RemovedRows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="settings:RemovedProviderRowViewModel">
+              <Border Classes="provider-row">
+                <StackPanel Spacing="2">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Classes="settings-row-title" Text="{Binding Name}" VerticalAlignment="Center" />
+                    <Border Classes="group-badge warning">
+                      <TextBlock Classes="group-badge-text" Text="{Binding Badge}" />
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Classes="settings-row-desc" Text="{Binding Hint}" />
                 </StackPanel>
-                <TextBlock Classes="caption"
-                           TextWrapping="Wrap"
-                           Text="{Binding Hint}" />
-              </StackPanel>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
     </StackPanel>
 
     <!-- 2. Custom: any OpenAI-compatible server, typed by hand. -->
-    <Border Classes="divider" Margin="0,6" />
-
-    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-      <StackPanel Spacing="4" VerticalAlignment="Center">
-        <TextBlock Classes="h2" Text="{Binding CustomTitle}" />
-        <TextBlock Classes="caption"
-                   Text="{Binding CustomHint}"
-                   TextWrapping="Wrap" />
-      </StackPanel>
-      <Button Grid.Column="1"
-              Classes="ghost"
-              Click="OnAcpClick"
-              VerticalAlignment="Center"
-              Content="{Binding AcpText}"
-              AutomationProperties.AutomationId="providers-add-acp" />
-      <Button Grid.Column="2"
-              Classes="primary"
-              Click="OnAddClick"
-              VerticalAlignment="Center"
-              AutomationProperties.AutomationId="providers-add">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <wc:FluentIcon Data="{StaticResource IconPlus}" Width="14" Height="14" />
-          <TextBlock Text="{Binding AddServerText}" VerticalAlignment="Center" />
-        </StackPanel>
-      </Button>
-    </Grid>
-
-    <!-- 3. Built-in: the vendors this app knows, each with the ways it can be reached. -->
-    <Border Classes="divider" Margin="0,6" />
-
-    <StackPanel Spacing="4">
-      <TextBlock Classes="h2" Text="{Binding BuiltInTitle}" />
-      <TextBlock Classes="caption"
-                 Text="{Binding BuiltInHint}"
-                 TextWrapping="Wrap" />
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding CustomTitle}" />
+      <Border Classes="group-card">
+        <Border Classes="group-row">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+            <TextBlock Classes="settings-row-desc"
+                       VerticalAlignment="Center"
+                       Text="{Binding CustomHint}" />
+            <Button Grid.Column="1"
+                    Classes="outline"
+                    Click="OnAcpClick"
+                    VerticalAlignment="Center"
+                    Content="{Binding AcpText}"
+                    AutomationProperties.AutomationId="providers-add-acp" />
+            <Button Grid.Column="2"
+                    Classes="primary"
+                    Click="OnAddClick"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="providers-add">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <wc:FluentIcon Data="{StaticResource IconPlus}" Width="14" Height="14" />
+                <TextBlock Text="{Binding AddServerText}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </Grid>
+        </Border>
+      </Border>
     </StackPanel>
 
-    <ItemsControl ItemsSource="{Binding BuiltInRows}" AutomationProperties.AutomationId="providers-builtin">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="settings:BuiltInProviderRowViewModel">
-          <Border Classes="provider-row">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <TextBlock Text="{Binding Name}"
-                         VerticalAlignment="Center" />
+    <!-- 3. Built-in: the vendors this app knows, each with the ways it can be reached. -->
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding BuiltInTitle}" />
+      <TextBlock Classes="caption"
+                 Margin="2,0,0,6"
+                 Text="{Binding BuiltInHint}"
+                 TextWrapping="Wrap" />
+      <Border Classes="group-card">
+        <ItemsControl ItemsSource="{Binding BuiltInRows}" AutomationProperties.AutomationId="providers-builtin">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="settings:BuiltInProviderRowViewModel">
+              <Border Classes="provider-row">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <TextBlock Classes="settings-row-title"
+                             Text="{Binding Name}"
+                             VerticalAlignment="Center" />
 
-              <Button Grid.Column="1"
-                      Classes="outline"
-                      IsVisible="{Binding ShowsLogin}"
-                      Click="OnLoginClick"
-                      Content="{Binding LoginText}"
-                      AutomationProperties.AutomationId="{Binding Preset.Id, StringFormat=provider-login-{0}}" />
+                  <Button Grid.Column="1"
+                          Classes="outline"
+                          IsVisible="{Binding ShowsLogin}"
+                          Click="OnLoginClick"
+                          Content="{Binding LoginText}"
+                          AutomationProperties.AutomationId="{Binding Preset.Id, StringFormat=provider-login-{0}}" />
 
-              <Button Grid.Column="2"
-                      Classes="outline"
-                      IsVisible="{Binding ShowsApiKey}"
-                      Click="OnApiKeyClick"
-                      Content="{Binding ApiKeyText}"
-                      AutomationProperties.AutomationId="{Binding Preset.Id, StringFormat=provider-apikey-{0}}" />
-            </Grid>
-          </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
+                  <Button Grid.Column="2"
+                          Classes="outline"
+                          IsVisible="{Binding ShowsApiKey}"
+                          Click="OnApiKeyClick"
+                          Content="{Binding ApiKeyText}"
+                          AutomationProperties.AutomationId="{Binding Preset.Id, StringFormat=provider-apikey-{0}}" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+    </StackPanel>
 
   </StackPanel>
 </UserControl>

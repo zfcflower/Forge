@@ -4,80 +4,51 @@
              x:Class="Forge.App.Views.InstrumentSectionView"
              x:DataType="set:InstrumentSettingsSectionViewModel">
   <UserControl.Styles>
-    <!-- The source badge of a row that came from one of several folders (a skill): the same three readings the prompts
-         section gives a template of the same origin — a neutral pill for built-in, the accent for global, an info outline
-         for the project's own folder. -->
-    <Style Selector="Border.scope-badge">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Padding" Value="6,1" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style Selector="Border.scope-badge.global">
-      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
-    </Style>
-    <Style Selector="Border.scope-badge.project">
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource StatusInfoBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style Selector="TextBlock.scope-badge-text">
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-    <Style Selector="Border.global TextBlock.scope-badge-text">
-      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
-    </Style>
-    <Style Selector="Border.project TextBlock.scope-badge-text">
-      <Setter Property="Foreground" Value="{DynamicResource StatusInfoBrush}" />
-    </Style>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <!-- The body the four instrument sections share: a hint, a read-only row list and the empty state. It is a view rather
-       than a keyed DataTemplate so each section's template refers to a type the compiler checks instead of a resource key
-       that would only fail the moment a section is selected. -->
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Spacing="8">
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
+  <!-- The body shared by read-only instrument sections: a hint, a grouped card of rows, and the empty state. -->
+  <StackPanel Spacing="8">
+    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
+    <Border Classes="group-card" IsVisible="{Binding HasRows}">
       <ItemsControl ItemsSource="{Binding Rows}" AutomationProperties.AutomationId="instrument-section-rows">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="set:InstrumentRow">
-            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,3">
-              <StackPanel Spacing="1">
-                <TextBlock Text="{Binding Title}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                <TextBlock Classes="caption"
-                           Text="{Binding Detail}"
-                           IsVisible="{Binding HasDetail}"
-                           TextWrapping="Wrap"
-                           MaxWidth="520" />
-              </StackPanel>
-              <Border Grid.Column="1"
-                      Classes="scope-badge"
-                      Classes.global="{Binding IsGlobal}"
-                      Classes.project="{Binding IsProject}"
-                      Margin="12,0,0,0"
-                      VerticalAlignment="Top"
-                      IsVisible="{Binding HasScope}"
-                      AutomationProperties.AutomationId="instrument-row-scope">
-                <TextBlock Classes="scope-badge-text" Text="{Binding ScopeText}" />
-              </Border>
-              <TextBlock Grid.Column="2"
-                         Classes="caption"
-                         Margin="12,0,0,0"
-                         VerticalAlignment="Top"
-                         MaxWidth="240"
-                         Text="{Binding Trailing}"
-                         IsVisible="{Binding HasTrailing}"
-                         TextWrapping="NoWrap"
-                         TextTrimming="CharacterEllipsis"
-                         ToolTip.Tip="{Binding Trailing}" />
-            </Grid>
+            <Border Classes="group-row" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="settings-row-title" Text="{Binding Title}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="settings-row-desc"
+                             Text="{Binding Detail}"
+                             IsVisible="{Binding HasDetail}"
+                             MaxWidth="520" />
+                </StackPanel>
+                <Border Grid.Column="1"
+                        Classes="group-badge"
+                        Classes.accent="{Binding IsGlobal}"
+                        Classes.info="{Binding IsProject}"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding HasScope}"
+                        AutomationProperties.AutomationId="instrument-row-scope">
+                  <TextBlock Classes="group-badge-text" Text="{Binding ScopeText}" />
+                </Border>
+                <TextBlock Grid.Column="2"
+                           Classes="caption"
+                           VerticalAlignment="Center"
+                           MaxWidth="240"
+                           Text="{Binding Trailing}"
+                           IsVisible="{Binding HasTrailing}"
+                           TextWrapping="NoWrap"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Trailing}" />
+              </Grid>
+            </Border>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding EmptyText}"
-                 IsVisible="{Binding !HasRows}" />
-    </StackPanel>
-  </ScrollViewer>
+    </Border>
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding EmptyText}"
+               IsVisible="{Binding !HasRows}" />
+  </StackPanel>
 </UserControl>

@@ -11,7 +11,6 @@ internal static class FeatureComposition
     public static void RegisterAll(AppComposition composition, SettingsSections settings)
     {
         RuntimeSettingsComposition.Register(composition, settings);
-        PaletteComposition.Register(composition, settings);
         ViewerSettingsComposition.Register(composition);
         ProjectsComposition.Register(composition, settings);
         UpdatesComposition.Register(composition, settings);

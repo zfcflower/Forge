@@ -7,334 +7,304 @@
              x:DataType="set:ToolsSettingsSectionViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <!-- The `tools` section body: the run_code script block on top, then the active session's catalog grouped by origin:
-       built-in groups carry a switch per tool, extension and MCP tools are read-only here. -->
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Spacing="10">
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
-      <!-- The global permission mode: read by every session's approval policy on each evaluation, so a change reaches the next
-           tool call without a restart. Two radios rather than a combo box because the choice decides what the product asks about. -->
-      <StackPanel Spacing="6">
-        <TextBlock Classes="h2" Text="{Binding PermissionHeading}" />
-        <StackPanel Orientation="Horizontal" Spacing="18">
-          <RadioButton GroupName="tools-permission"
-                       IsChecked="{Binding PermissionWorkspace, Mode=TwoWay}"
-                       Content="{Binding PermissionWorkspaceLabel}"
-                       AutomationProperties.AutomationId="settings-tools-permission-workspace"
-                       AutomationProperties.Name="{Binding PermissionWorkspaceLabel}" />
-          <RadioButton GroupName="tools-permission"
-                       IsChecked="{Binding PermissionAll, Mode=TwoWay}"
-                       Content="{Binding PermissionAllLabel}"
-                       AutomationProperties.AutomationId="settings-tools-permission-all"
-                       AutomationProperties.Name="{Binding PermissionAllLabel}" />
+
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [settings.tools.title], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle" Text="{Binding Hint}" />
+    </StackPanel>
+
+    <!-- Global tool permission -->
+    <StackPanel>
+      <TextBlock Classes="group-title" Text="{Binding PermissionHeading}" />
+      <Border Classes="group-card">
+        <Border Classes="group-row">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="18">
+              <RadioButton GroupName="tools-permission"
+                           IsChecked="{Binding PermissionWorkspace, Mode=TwoWay}"
+                           Content="{Binding PermissionWorkspaceLabel}"
+                           AutomationProperties.AutomationId="settings-tools-permission-workspace"
+                           AutomationProperties.Name="{Binding PermissionWorkspaceLabel}" />
+              <RadioButton GroupName="tools-permission"
+                           IsChecked="{Binding PermissionAll, Mode=TwoWay}"
+                           Content="{Binding PermissionAllLabel}"
+                           AutomationProperties.AutomationId="settings-tools-permission-all"
+                           AutomationProperties.Name="{Binding PermissionAllLabel}" />
+            </StackPanel>
+            <TextBlock Classes="settings-row-desc" Text="{Binding PermissionHint}" />
+          </StackPanel>
+        </Border>
+      </Border>
+    </StackPanel>
+
+    <!-- Shell execution & search paths -->
+    <StackPanel>
+      <TextBlock Classes="group-title" Text="{Binding LimitsTitle}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title" Text="{Binding IgnoredDirectoriesLabel}" />
+                <TextBlock Classes="settings-row-desc" Text="{Binding IgnoredDirectoriesHint}" />
+              </StackPanel>
+              <TextBox Grid.Column="1" Classes="settings-input-wide"
+                       Text="{Binding IgnoredDirectories, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="settings-ignore-directories"
+                       AutomationProperties.Name="{Binding IgnoredDirectoriesLabel}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [tools.shell.path], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [tools.shell.pathHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <TextBox Grid.Column="1" Classes="mono settings-input-wide"
+                       Text="{Binding ToolsShellPath, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="settings-tools-shell-path"
+                       AutomationProperties.Name="{Binding [tools.shell.path], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [tools.shell.ripgrep], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [tools.shell.ripgrepHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <TextBox Grid.Column="1" Classes="mono settings-input-wide"
+                       Text="{Binding ToolsRipgrepPath, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="settings-tools-ripgrep-path"
+                       AutomationProperties.Name="{Binding [tools.shell.ripgrep], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [tools.shell.timeout], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [tools.shell.timeoutHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="{Binding MinBashTimeoutSeconds}"
+                             Maximum="{Binding MaxBashTimeoutSeconds}"
+                             Value="{Binding BashTimeoutSeconds, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="settings-tools-bash-timeout"
+                             AutomationProperties.Name="{Binding [tools.shell.timeout], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
         </StackPanel>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PermissionHint}" />
-      </StackPanel>
-      <Separator Margin="0,4,0,0" />
-      <!-- Wave W14: what a run_code script may call, how many calls it keeps in flight and how much text comes back. -->
-      <StackPanel Spacing="6">
-        <TextBlock Classes="h2"
-                   
-                   Text="{Binding [codeMode.settings.heading], Source={x:Static loc:Loc.Instance}}" />
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [codeMode.settings.hint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [codeMode.settings.concurrency], Source={x:Static loc:Loc.Instance}}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinCodeScriptMaxConcurrentCalls}"
-                         Maximum="{Binding MaxCodeScriptMaxConcurrentCalls}"
-                         Value="{Binding CodeScriptMaxConcurrentCalls, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-code-concurrency"
-                         AutomationProperties.Name="{Binding [codeMode.settings.concurrency], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [codeMode.settings.concurrencyHint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [codeMode.settings.innerResultBytes], Source={x:Static loc:Loc.Instance}}" />
-          <!-- The floor is the session's inline output limit, so a value that would not run cannot be typed in. -->
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinCodeScriptInnerResultBytes}"
-                         Maximum="{Binding MaxCodeScriptInnerResultBytes}"
-                         Value="{Binding CodeScriptInnerResultBytes, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-code-inner-result-bytes"
-                         AutomationProperties.Name="{Binding [codeMode.settings.innerResultBytes], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [codeMode.settings.innerResultBytesHint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [codeMode.settings.tools], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Grid.Column="1"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding CodeScriptTools, Mode=TwoWay}"
-                   AutomationProperties.AutomationId="settings-code-tools"
-                   AutomationProperties.Name="{Binding [codeMode.settings.tools], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [codeMode.settings.toolsHint], Source={x:Static loc:Loc.Instance}}" />
-      </StackPanel>
-      <Separator Margin="0,4,0,0" />
-      <!-- Context footprint: what one tool result may put into the conversation. Read per call (bash, grep) or when a
-           session host is built (inline output limit). -->
-      <StackPanel Spacing="6">
-        <TextBlock Classes="h2" Text="{Binding LimitsTitle}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding IgnoredDirectoriesLabel}" />
-          <TextBox Grid.Column="1"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding IgnoredDirectories, Mode=TwoWay}"
-                   AutomationProperties.AutomationId="settings-ignore-directories"
-                   AutomationProperties.Name="{Binding IgnoredDirectoriesLabel}" />
-        </Grid>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding IgnoredDirectoriesHint}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding SpillLabel}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinSpillBytes}"
-                         Maximum="{Binding MaxSpillBytes}"
-                         Increment="1024"
-                         Value="{Binding SpillBytes, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-artifact-spill"
-                         AutomationProperties.Name="{Binding SpillLabel}" />
-        </Grid>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SpillHint}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding InspectorTailLinesLabel}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinInspectorTailLines}"
-                         Maximum="{Binding MaxInspectorTailLines}"
-                         Increment="50"
-                         Value="{Binding InspectorTailLines, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="inspector-tail-lines"
-                         AutomationProperties.Name="{Binding InspectorTailLinesLabel}" />
-        </Grid>
-        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding InspectorTailLinesHint}" />
-      </StackPanel>
-      <Separator Margin="0,4,0,0" />
-      <!-- Wave W17a: how the terminal looks and which shell it starts. The font fields follow the code font of the appearance
-           section until they are given a value of their own. -->
-      <StackPanel Spacing="6">
-        <TextBlock Classes="h2"
-                   
-                   Text="{Binding [terminal.settings.section], Source={x:Static loc:Loc.Instance}}" />
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [terminal.settings.fontsHint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [terminal.settings.fontFamily], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Grid.Column="1"
-                   Classes="mono"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding TerminalFontFamily, Mode=TwoWay}"
-                   PlaceholderText="{Binding [terminal.settings.fontFamily.placeholder], Source={x:Static loc:Loc.Instance}}"
-                   AutomationProperties.AutomationId="settings-terminal-font-family"
-                   AutomationProperties.Name="{Binding [terminal.settings.fontFamily], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="8"
-                         Maximum="{Binding MaxTerminalFontSize}"
-                         Value="{Binding TerminalFontSize, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-terminal-font-size"
-                         AutomationProperties.Name="{Binding [terminal.settings.fontSize], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [terminal.settings.shell], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Grid.Column="1"
-                   Classes="mono"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding TerminalShell, Mode=TwoWay}"
-                   PlaceholderText="pwsh"
-                   AutomationProperties.AutomationId="settings-terminal-shell"
-                   AutomationProperties.Name="{Binding [terminal.settings.shell], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [terminal.settings.arguments], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Grid.Column="1"
-                   Classes="mono"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding TerminalArguments, Mode=TwoWay}"
-                   PlaceholderText="-l"
-                   AutomationProperties.AutomationId="settings-terminal-arguments"
-                   AutomationProperties.Name="{Binding [terminal.settings.arguments], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinTerminalScrollbackLines}"
-                         Maximum="{Binding MaxTerminalScrollbackLines}"
-                         Increment="1000"
-                         Value="{Binding TerminalScrollbackLines, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-terminal-scrollback"
-                         AutomationProperties.Name="{Binding [terminal.settings.scrollback], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [tools.shell.path], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Grid.Column="1"
-                   Classes="mono"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding ToolsShellPath, Mode=TwoWay}"
-                   AutomationProperties.AutomationId="settings-tools-shell-path"
-                   AutomationProperties.Name="{Binding [tools.shell.path], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [tools.shell.pathHint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [tools.shell.ripgrep], Source={x:Static loc:Loc.Instance}}" />
-          <TextBox Grid.Column="1"
-                   Classes="mono"
-                   HorizontalAlignment="Stretch"
-                   Text="{Binding ToolsRipgrepPath, Mode=TwoWay}"
-                   AutomationProperties.AutomationId="settings-tools-ripgrep-path"
-                   AutomationProperties.Name="{Binding [tools.shell.ripgrep], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [tools.shell.ripgrepHint], Source={x:Static loc:Loc.Instance}}" />
-        <Grid ColumnDefinitions="180,*" Margin="0,9,0,3">
-          <TextBlock Classes="label"
-                     VerticalAlignment="Center"
-                     Text="{Binding [tools.shell.timeout], Source={x:Static loc:Loc.Instance}}" />
-          <NumericUpDown Grid.Column="1"
-                         Minimum="{Binding MinBashTimeoutSeconds}"
-                         Maximum="{Binding MaxBashTimeoutSeconds}"
-                         Value="{Binding BashTimeoutSeconds, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="settings-tools-bash-timeout"
-                         AutomationProperties.Name="{Binding [tools.shell.timeout], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [tools.shell.timeoutHint], Source={x:Static loc:Loc.Instance}}" />
-        <TextBlock Classes="caption"
-                   TextWrapping="Wrap"
-                   Text="{Binding [terminal.settings.hint], Source={x:Static loc:Loc.Instance}}" />
-      </StackPanel>
-      <Separator Margin="0,4,0,0" />
-      <TextBlock Classes="caption"
-                 TextWrapping="Wrap"
-                 Text="{Binding InventoryText}"
-                 IsVisible="{Binding HasInventory}"
-                 AutomationProperties.AutomationId="settings-tools-inventory" />
-      <ItemsControl ItemsSource="{Binding Groups}" AutomationProperties.AutomationId="settings-tools-groups">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="set:ToolGroupViewModel">
-            <StackPanel Spacing="2" Margin="0,4,0,6">
-              <TextBlock Classes="h2" Text="{Binding Title}" />
+      </Border>
+    </StackPanel>
+
+    <!-- run_code script execution -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [codeMode.settings.heading], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <TextBlock Classes="settings-row-desc"
+                       Text="{Binding [codeMode.settings.hint], Source={x:Static loc:Loc.Instance}}" />
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [codeMode.settings.concurrency], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [codeMode.settings.concurrencyHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="{Binding MinCodeScriptMaxConcurrentCalls}"
+                             Maximum="{Binding MaxCodeScriptMaxConcurrentCalls}"
+                             Value="{Binding CodeScriptMaxConcurrentCalls, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="settings-code-concurrency"
+                             AutomationProperties.Name="{Binding [codeMode.settings.concurrency], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [codeMode.settings.innerResultBytes], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [codeMode.settings.innerResultBytesHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <NumericUpDown Grid.Column="1" Classes="settings-number"
+                             Minimum="{Binding MinCodeScriptInnerResultBytes}"
+                             Maximum="{Binding MaxCodeScriptInnerResultBytes}"
+                             Value="{Binding CodeScriptInnerResultBytes, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="settings-code-inner-result-bytes"
+                             AutomationProperties.Name="{Binding [codeMode.settings.innerResultBytes], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [codeMode.settings.tools], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [codeMode.settings.toolsHint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <TextBox Grid.Column="1" Classes="settings-input-wide"
+                       Text="{Binding CodeScriptTools, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="settings-code-tools"
+                       AutomationProperties.Name="{Binding [codeMode.settings.tools], Source={x:Static loc:Loc.Instance}}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Web search & fetch -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [web.section], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card" DataContext="{Binding Web}" x:DataType="webset:WebSettingsSectionViewModel">
+        <StackPanel>
+          <Border Classes="group-row">
+            <TextBlock Classes="settings-row-desc"
+                       Text="{Binding [web.hint], Source={x:Static loc:Loc.Instance}}" />
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <TextBlock Classes="settings-row-title" VerticalAlignment="Center"
+                         Text="{Binding [web.backend], Source={x:Static loc:Loc.Instance}}" />
+              <ComboBox Grid.Column="1" Classes="settings-combo"
+                        ItemsSource="{Binding Backends}"
+                        SelectedItem="{Binding SelectedBackend, Mode=TwoWay}"
+                        AutomationProperties.AutomationId="web-backend">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="webset:WebBackendOption">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Border Width="10">
+                        <Ellipse Width="7" Height="7" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                 Fill="{DynamicResource StatusSuccessBrush}"
+                                 IsVisible="{Binding IsUsable}" />
+                      </Border>
+                      <TextBlock Text="{Binding Label}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" IsVisible="{Binding ShowsKey}" />
+          <Border Classes="group-row" IsVisible="{Binding ShowsKey}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [web.apiKey], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Text="{Binding ApiKeyText, Mode=TwoWay}" PasswordChar="•"
+                       PlaceholderText="{Binding [web.apiKey.placeholder], Source={x:Static loc:Loc.Instance}}"
+                       AutomationProperties.AutomationId="web-api-key" />
+              <TextBlock Classes="settings-row-desc" IsVisible="{Binding HasStoredKey}"
+                         Text="{Binding [web.apiKey.stored], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc" IsVisible="{Binding KeyIsOptional}"
+                         Text="{Binding [web.apiKey.optional], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc" IsVisible="{Binding ShowsSharedKeyNote}"
+                         Text="{Binding [web.apiKey.shared], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" IsVisible="{Binding ShowsUrl}" />
+          <Border Classes="group-row" IsVisible="{Binding ShowsUrl}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [web.searxngUrl], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Classes="mono" Text="{Binding SearxngUrl, Mode=TwoWay}"
+                       PlaceholderText="https://searx.example.org"
+                       AutomationProperties.AutomationId="web-searxng-url" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="primary" Content="{Binding [web.save], Source={x:Static loc:Loc.Instance}}"
+                        Command="{Binding SaveCommand}" AutomationProperties.AutomationId="web-save" />
+                <Button Classes="ghost" Content="{Binding [web.test], Source={x:Static loc:Loc.Instance}}"
+                        Command="{Binding TestCommand}" AutomationProperties.AutomationId="web-test" />
+              </StackPanel>
+              <TextBlock Classes="settings-row-desc" Text="{Binding StatusText}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [web.allowPrivate], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [web.allowPrivate.hint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
+                            IsChecked="{Binding AllowPrivateNetwork, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="web-allow-private" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Tool inventory -->
+    <TextBlock Classes="settings-row-desc"
+               Text="{Binding InventoryText}"
+               IsVisible="{Binding HasInventory}"
+               AutomationProperties.AutomationId="settings-tools-inventory" />
+    <ItemsControl ItemsSource="{Binding Groups}" AutomationProperties.AutomationId="settings-tools-groups">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <StackPanel Spacing="14" />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="set:ToolGroupViewModel">
+          <StackPanel>
+            <TextBlock Classes="group-title" Text="{Binding Title}" />
+            <Border Classes="group-card">
               <ItemsControl ItemsSource="{Binding Tools}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="set:ToolRowViewModel">
-                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
-                      <StackPanel Spacing="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Name}"
-                                   FontFamily="{DynamicResource FontMono}"
-                                   TextTrimming="CharacterEllipsis" />
-                        <TextBlock Classes="caption" Text="{Binding Detail}" IsVisible="{Binding HasDetail}" />
-                      </StackPanel>
-                      <CheckBox Grid.Column="1"
-                                VerticalAlignment="Center"
-                                IsVisible="{Binding CanToggle}"
-                                IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                                AutomationProperties.Name="{Binding Name}"
-                                AutomationProperties.AutomationId="settings-tools-switch" />
-                    </Grid>
+                    <Border Classes="group-row" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource DividerSubtleBrush}">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Name}"
+                                     FontFamily="{DynamicResource FontMono}"
+                                     FontWeight="Medium"
+                                     TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="settings-row-desc" Text="{Binding Detail}" IsVisible="{Binding HasDetail}" />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1"
+                                      Classes="settings-switch"
+                                      IsVisible="{Binding CanToggle}"
+                                      IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                      AutomationProperties.Name="{Binding Name}"
+                                      AutomationProperties.AutomationId="settings-tools-switch" />
+                      </Grid>
+                    </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-            </StackPanel>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-
-      <Separator Margin="0,4,0,0" />
-      <!-- The web block: how web_search and web_fetch reach the web (backend, key or SearXNG address, test, private-network
-           switch). It was a section of its own, which made "which tools exist" and "how the web ones work" two stops. -->
-      <StackPanel Spacing="6">
-        <TextBlock Classes="h2" Text="{Binding [web.section], Source={x:Static loc:Loc.Instance}}" />
-        <StackPanel Spacing="8" DataContext="{Binding Web}" x:DataType="webset:WebSettingsSectionViewModel">
-        <StackPanel Spacing="8">
-          <TextBlock Classes="caption" TextWrapping="Wrap"
-                     Text="{Binding [web.hint], Source={x:Static loc:Loc.Instance}}" />
-          <Grid ColumnDefinitions="150,*" Margin="0,3">
-            <TextBlock Classes="label" VerticalAlignment="Center"
-                       Text="{Binding [web.backend], Source={x:Static loc:Loc.Instance}}" />
-            <ComboBox Grid.Column="1" MinWidth="200"
-                      ItemsSource="{Binding Backends}"
-                      SelectedItem="{Binding SelectedBackend, Mode=TwoWay}"
-                      AutomationProperties.AutomationId="web-backend">
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="webset:WebBackendOption">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <!-- The green dot marks a backend that can search right now; the fixed-width box keeps the labels aligned
-                         while an unusable entry has no dot. -->
-                    <Border Width="10">
-                      <Ellipse Width="7" Height="7" HorizontalAlignment="Left" VerticalAlignment="Center"
-                               Fill="{DynamicResource StatusSuccessBrush}"
-                               IsVisible="{Binding IsUsable}" />
-                    </Border>
-                    <TextBlock Text="{Binding Label}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </Grid>
-          <StackPanel Spacing="4" IsVisible="{Binding ShowsKey}">
-            <TextBlock Classes="label" Text="{Binding [web.apiKey], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Text="{Binding ApiKeyText, Mode=TwoWay}" PasswordChar="•"
-                     PlaceholderText="{Binding [web.apiKey.placeholder], Source={x:Static loc:Loc.Instance}}"
-                     AutomationProperties.AutomationId="web-api-key" />
-            <TextBlock Classes="caption" IsVisible="{Binding HasStoredKey}"
-                       Text="{Binding [web.apiKey.stored], Source={x:Static loc:Loc.Instance}}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding KeyIsOptional}"
-                       Text="{Binding [web.apiKey.optional], Source={x:Static loc:Loc.Instance}}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding ShowsSharedKeyNote}"
-                       Text="{Binding [web.apiKey.shared], Source={x:Static loc:Loc.Instance}}" />
+            </Border>
           </StackPanel>
-          <StackPanel Spacing="4" IsVisible="{Binding ShowsUrl}">
-            <TextBlock Classes="label" Text="{Binding [web.searxngUrl], Source={x:Static loc:Loc.Instance}}" />
-            <TextBox Text="{Binding SearxngUrl, Mode=TwoWay}" PlaceholderText="https://searx.example.org"
-                     AutomationProperties.AutomationId="web-searxng-url" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Classes="primary" Content="{Binding [web.save], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding SaveCommand}" AutomationProperties.AutomationId="web-save" />
-            <Button Classes="ghost" Content="{Binding [web.test], Source={x:Static loc:Loc.Instance}}"
-                    Command="{Binding TestCommand}" AutomationProperties.AutomationId="web-test" />
-          </StackPanel>
-          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding StatusText}" />
-          <CheckBox Content="{Binding [web.allowPrivate], Source={x:Static loc:Loc.Instance}}"
-                    IsChecked="{Binding AllowPrivateNetwork, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="web-allow-private" />
-          <TextBlock Classes="caption" TextWrapping="Wrap"
-                     Text="{Binding [web.allowPrivate.hint], Source={x:Static loc:Loc.Instance}}" />
-        </StackPanel>
-        </StackPanel>
-      </StackPanel>
-    </StackPanel>
-  </ScrollViewer>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
 </UserControl>

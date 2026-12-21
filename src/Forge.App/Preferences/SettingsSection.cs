@@ -75,24 +75,28 @@ internal interface IReloadableSettingsSection
 /// <summary>Well-known section ids and orders, so features agree on placement without coordinating.</summary>
 internal static class SettingsGroups
 {
-    /// <summary>What the agent runs on: providers, the tools and servers it may call, and the approvals in between.</summary>
-    public const string Agent = "agent";
-
-    /// <summary>How the workbench looks and behaves.</summary>
+    /// <summary>How the workbench looks and behaves: appearance, editor, terminal and keymap.</summary>
     public const string Interface = "interface";
 
-    /// <summary>The repositories the agent works in and the projects it may start: git behaviour and how a project is cloned.</summary>
+    /// <summary>Models, agent defaults, context compaction, prompt templates and review/verification gates.</summary>
+    public const string Agent = "agent";
+
+    /// <summary>Capabilities and governance: tools, skills, MCP servers and extensions.</summary>
+    public const string ToolsExtensions = "tools-extensions";
+
+    /// <summary>Automations, Git and project/workspace lifecycle.</summary>
     public const string Repository = "repository";
 
-    /// <summary>Host-level behaviour: extensions and the paths/services the shell found.</summary>
+    /// <summary>Host-level behaviour: network, notifications, updates and environment diagnostics.</summary>
     public const string System = "system";
 
-    /// <summary>The four group headings in page order.</summary>
-    public static IReadOnlyList<string> All { get; } = [Agent, Interface, Repository, System];
+    /// <summary>The five group headings in page order.</summary>
+    public static IReadOnlyList<string> All { get; } = [Interface, Agent, ToolsExtensions, Repository, System];
 
     public static string TitleKey(string group) => group switch
     {
         Interface => Forge.App.Localization.CoreStrings.Keys.SettingsGroupInterface,
+        ToolsExtensions => Forge.App.Localization.CoreStrings.Keys.SettingsGroupToolsExtensions,
         Repository => Forge.App.Localization.CoreStrings.Keys.SettingsGroupRepository,
         System => Forge.App.Localization.CoreStrings.Keys.SettingsGroupSystem,
         _ => Forge.App.Localization.CoreStrings.Keys.SettingsGroupAgent,
@@ -102,93 +106,57 @@ internal static class SettingsGroups
 /// <summary>Well-known section ids and orders, so features agree on placement without coordinating.</summary>
 internal static class SettingsSectionIds
 {
-    public const string Provider = "provider";
+    // 1. General & Workbench (interface)
     public const string Appearance = "appearance";
     public const string Editor = "editor";
-    public const string Git = "git";
-    public const string Notifications = "notifications";
-    public const string Network = "network";
-    public const string Extensions = "extensions";
-
-    /// <summary>The environment check: runtime, git and the extension-side components, each with what it costs and a way out.</summary>
-    public const string Environment = "environment";
-
-    public const string Skills = "skills";
-
-    public const string Mcp = "mcp";
-
-    public const string Tools = "tools";
-
-    /// <summary>The automations page: built-ins, user definitions and their run history (the title-bar entry opens it).</summary>
-    public const string Automations = "automations";
-
-    /// <summary>Prompt templates: commands, agents and the built-in prompt slots, with the user's overrides.</summary>
-    public const string Prompts = "prompts";
-
-    /// <summary>Verification policy: Hybrid or Formal+E2E mode, guardrails and the global/workspace scope.</summary>
-    public const string Verification = "verification";
-
-    // The sections of the settings pages. The ids and orders are allocated here once so no page edits this file; the
-    // feature that owns a section registers it (its Composition module) and picks the group.
-
-    /// <summary>Sub-agent limits (wave W1).</summary>
-    public const string Agents = "agents";
-
-    /// <summary>Idle-workspace archiving (wave W1).</summary>
-    public const string IdleArchive = "idle-archive";
-
-    /// <summary>Palette sources and limits (wave W3).</summary>
-    public const string Palette = "palette";
-
-    /// <summary>File viewers: CSV, notebooks, images (wave W4).</summary>
-
-    /// <summary>Cloning and creating projects (wave W9).</summary>
-    public const string Projects = "projects";
-
-    /// <summary>Update checks and channel (wave W10).</summary>
-    public const string Updates = "updates";
-
-    /// <summary>The keymap: every rebindable shortcut and its overrides (wave W10e).</summary>
+    public const string Terminal = "terminal";
     public const string Keymap = "keymap";
 
-    public const int ProviderOrder = 100;
-    public const int AppearanceOrder = 200;
+    // 2. Models & Agents (agent)
+    public const string Provider = "provider";
+    public const string Agents = "agents";
+    public const string Prompts = "prompts";
+    public const string Verification = "verification";
 
-    /// <summary>The editor sits between the language choice and the terminal: it is a display choice like appearance, not a tool.</summary>
-    public const int EditorOrder = 350;
+    // 3. Tools & Extensions (tools-extensions)
+    public const string Tools = "tools";
+    public const string Skills = "skills";
+    public const string Mcp = "mcp";
+    public const string Extensions = "extensions";
 
-    public const int GitOrder = 500;
+    // 4. Automations & Repositories (repository)
+    public const string Automations = "automations";
+    public const string Git = "git";
+    public const string Projects = "projects";
 
-    /// <summary>The notification switch sits right after git: it is the one place a window-wide preference lives.</summary>
-    public const int NotificationsOrder = 550;
+    // 5. System & Diagnostics (system)
+    public const string Network = "network";
+    public const string Notifications = "notifications";
+    public const string Updates = "updates";
+    public const string Environment = "environment";
 
-    public const int NetworkOrder = 580;
-    public const int ExtensionsOrder = 600;
+    // Orders inside each group
+    public const int AppearanceOrder = 100;
+    public const int EditorOrder = 110;
+    public const int TerminalOrder = 120;
+    public const int KeymapOrder = 130;
 
-    /// <summary>Just before the paths diagnostics: what the machine provides, then where the app keeps its files.</summary>
-    public const int EnvironmentOrder = 880;
+    public const int ProviderOrder = 200;
+    public const int AgentsOrder = 210;
+    public const int PromptsOrder = 220;
+    public const int VerificationOrder = 230;
 
-    public const int SkillsOrder = 710;
+    public const int ToolsOrder = 300;
+    public const int SkillsOrder = 310;
+    public const int McpOrder = 320;
+    public const int ExtensionsOrder = 330;
 
-    public const int McpOrder = 720;
+    public const int AutomationsOrder = 400;
+    public const int GitOrder = 410;
+    public const int ProjectsOrder = 420;
 
-    public const int ToolsOrder = 730;
-
-    public const int AutomationsOrder = 150;
-
-    /// <summary>After the providers (100), before the automations (150).</summary>
-    public const int PromptsOrder = 130;
-
-    /// <summary>After the prompt templates (130), before automations (150).</summary>
-    public const int VerificationOrder = 140;
-
-    public const int AgentsOrder = 120;
-
-    public const int PaletteOrder = 380;
-    public const int ProjectsOrder = 510;
-    public const int IdleArchiveOrder = 570;
-    public const int UpdatesOrder = 800;
-
-    /// <summary>Keyboard shortcuts sit with the interface choices, right after appearance (wave W10e).</summary>
-    public const int KeymapOrder = 210;
+    public const int NetworkOrder = 500;
+    public const int NotificationsOrder = 510;
+    public const int UpdatesOrder = 520;
+    public const int EnvironmentOrder = 530;
 }

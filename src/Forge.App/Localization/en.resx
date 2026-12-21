@@ -1249,16 +1249,40 @@
     <value>Reload settings</value>
   </data>
   <data name="settings.group.agent" feature="core" xml:space="preserve">
-    <value>AGENT</value>
+    <value>MODELS &amp; AGENTS</value>
   </data>
   <data name="settings.group.interface" feature="core" xml:space="preserve">
-    <value>INTERFACE</value>
+    <value>GENERAL &amp; WORKBENCH</value>
+  </data>
+  <data name="settings.group.toolsExtensions" feature="core" xml:space="preserve">
+    <value>TOOLS &amp; EXTENSIONS</value>
   </data>
   <data name="settings.group.repository" feature="core" xml:space="preserve">
-    <value>Repositories &amp; projects</value>
+    <value>AUTOMATIONS &amp; REPOSITORIES</value>
   </data>
   <data name="settings.group.system" feature="core" xml:space="preserve">
-    <value>SYSTEM</value>
+    <value>SYSTEM &amp; DIAGNOSTICS</value>
+  </data>
+  <data name="settings.section.terminal" feature="core" xml:space="preserve">
+    <value>Terminal</value>
+  </data>
+  <data name="settings.section.terminal.subtitle" feature="core" xml:space="preserve">
+    <value>Interactive terminal font, default shell, launch arguments, and scrollback buffer.</value>
+  </data>
+  <data name="settings.terminal.group.appearance" feature="core" xml:space="preserve">
+    <value>Appearance</value>
+  </data>
+  <data name="settings.terminal.group.shell" feature="core" xml:space="preserve">
+    <value>Shell &amp; session</value>
+  </data>
+  <data name="settings.badge.newTerminal" feature="core" xml:space="preserve">
+    <value>New terminals</value>
+  </data>
+  <data name="settings.badge.restart" feature="core" xml:space="preserve">
+    <value>Restart required</value>
+  </data>
+  <data name="settings.diagnostics.group" feature="core" xml:space="preserve">
+    <value>Diagnostics</value>
   </data>
   <data name="settings.section.paths" feature="core" xml:space="preserve">
     <value>Paths and services</value>

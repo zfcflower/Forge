@@ -42,9 +42,8 @@
 
   <!-- The skills page body. Every group of skills is one card of the shared grouped-card standard: its title sits outside the
        card at the top left, and the rows inside are separated by one hairline each. The page owns no second card style. -->
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Spacing="10">
-      <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}" />
+  <StackPanel Classes="settings-page">
+    <TextBlock Classes="settings-page-subtitle" Text="{Binding Hint}" />
 
       <!-- Summary and source bar: what was found, how it splits by source, and the one way to add a skill folder. -->
       <StackPanel Spacing="4">
@@ -174,6 +173,5 @@
                  IsVisible="{Binding !HasGroups}"
                  Text="{Binding EmptyText}"
                  AutomationProperties.AutomationId="skills-empty" />
-    </StackPanel>
-  </ScrollViewer>
+  </StackPanel>
 </UserControl>

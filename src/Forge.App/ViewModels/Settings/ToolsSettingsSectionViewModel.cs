@@ -136,7 +136,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
 
     /// <summary>Smallest result length the field offers: the session's inline output limit, because a smaller number would never run.</summary>
     public int MinCodeScriptInnerResultBytes =>
-        Math.Max(AppPreferences.MinCodeScriptInnerResultBytes, SpillBytes);
+        Math.Max(AppPreferences.MinCodeScriptInnerResultBytes, composition.Preferences.ChatArtifactSpillBytes);
 
     /// <summary>Largest per-call result length the field offers.</summary>
     public int MaxCodeScriptInnerResultBytes => AppPreferences.MaxCodeScriptInnerResultBytes;
@@ -182,43 +182,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         }
     }
 
-    public string SpillLabel => ToolsLimitsStrings.ToolsLimitsSpill;
-    public string SpillHint => ToolsLimitsStrings.ToolsLimitsSpillHint;
-    public int MinSpillBytes => AppPreferences.MinChatArtifactSpillBytes;
 
-    public int MaxSpillBytes => AppPreferences.MaxChatArtifactSpillBytes;
-
-    /// <summary>UTF-8 bytes of a tool result kept inline (half head, half tail) before the full text is saved to a file; also the cap on one read answer (4000 to 256000).</summary>
-    public int SpillBytes
-    {
-        get => composition.Preferences.ChatArtifactSpillBytes;
-        set
-        {
-            composition.Preferences.ChatArtifactSpillBytes = value;
-            OnPropertyChanged();
-            // The script field's floor moves with the inline budget, so its own range is re-read too.
-            OnPropertyChanged(nameof(MinCodeScriptInnerResultBytes));
-        }
-    }
-
-    public string InspectorTailLinesLabel => ResourceInspectorStrings.ResourcesSettingsTailLines;
-
-    public string InspectorTailLinesHint => ResourceInspectorStrings.ResourcesSettingsTailLinesHint;
-
-    public int MinInspectorTailLines => AppPreferences.MinInspectorLogTailLines;
-
-    public int MaxInspectorTailLines => AppPreferences.MaxInspectorLogTailLines;
-
-    /// <summary>Lines of a running command the transcript shows when its row is expanded (20 to 1000).</summary>
-    public int InspectorTailLines
-    {
-        get => composition.Preferences.InspectorLogTailLines;
-        set
-        {
-            composition.Preferences.InspectorLogTailLines = value;
-            OnPropertyChanged();
-        }
-    }
 
     public void Reload()
     {
@@ -249,72 +213,10 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         OnPropertyChanged(nameof(CodeScriptInnerResultBytes));
         OnPropertyChanged(nameof(CodeScriptTools));
         OnPropertyChanged(nameof(IgnoredDirectories));
-        OnPropertyChanged(nameof(SpillBytes));
         OnPropertyChanged(nameof(MinCodeScriptInnerResultBytes));
-        OnPropertyChanged(nameof(InspectorTailLines));
-        OnPropertyChanged(nameof(TerminalFontFamily));
-        OnPropertyChanged(nameof(TerminalFontSize));
         OnPropertyChanged(nameof(ToolsShellPath));
         OnPropertyChanged(nameof(ToolsRipgrepPath));
         OnPropertyChanged(nameof(BashTimeoutSeconds));
-        OnPropertyChanged(nameof(TerminalShell));
-        OnPropertyChanged(nameof(TerminalArguments));
-        OnPropertyChanged(nameof(TerminalScrollbackLines));
-    }
-
-    // ---------------------------------------------------------------- the terminal block, wave W17a
-
-    /// <summary>Font family of the terminal; empty follows the code font of the appearance section.</summary>
-    public string TerminalFontFamily
-    {
-        get => composition.Preferences.TerminalFontFamily;
-        set
-        {
-            composition.Preferences.TerminalFontFamily = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>
-    /// Largest font size the field offers. The field starts at 0 ("follow the code font") and the preference setter clamps
-    /// everything between 1 and 7 up to the smallest real size, so the range it offers is 0 or 8-32.
-    /// </summary>
-    public decimal MaxTerminalFontSize => (decimal)AppPreferences.MaxTerminalFontSize;
-
-    /// <summary>
-    /// Font size of the terminal: 0 follows the code font, anything else is clamped to [8, 32] by the preference setter.
-    /// The field re-reads the stored value, so it shows the clamped number rather than what was typed.
-    /// </summary>
-    public decimal? TerminalFontSize
-    {
-        get => (decimal?)composition.Preferences.TerminalFontSize;
-        set
-        {
-            composition.Preferences.TerminalFontSize = (double?)value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Shell executable of a new terminal; empty means the platform default.</summary>
-    public string TerminalShell
-    {
-        get => composition.Preferences.TerminalShell;
-        set
-        {
-            composition.Preferences.TerminalShell = value;
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Arguments of the shell, space separated with double quotes for grouping.</summary>
-    public string TerminalArguments
-    {
-        get => composition.Preferences.TerminalArguments;
-        set
-        {
-            composition.Preferences.TerminalArguments = value;
-            OnPropertyChanged();
-        }
     }
 
     /// <summary>Shell a script-mode <c>shell</c> call runs in; empty means the platform default.</summary>
@@ -356,25 +258,7 @@ internal sealed class ToolsSettingsSectionViewModel : NotifyingObject, IDisposab
         }
     }
 
-    /// <summary>Smallest scrollback the field offers; it is the range the preference setter clamps to.</summary>
-    public decimal MinTerminalScrollbackLines => AppPreferences.MinScrollbackLines;
 
-    /// <summary>Largest scrollback the field offers.</summary>
-    public decimal MaxTerminalScrollbackLines => AppPreferences.MaxScrollbackLines;
-
-    /// <summary>Scrollback lines a terminal keeps (the preference setter clamps it to 1000–100000).</summary>
-    public decimal TerminalScrollbackLines
-    {
-        get => composition.Preferences.TerminalScrollbackLines;
-        set
-        {
-            composition.Preferences.TerminalScrollbackLines = (int)Math.Clamp(
-                Math.Round(value, MidpointRounding.AwayFromZero),
-                AppPreferences.MinScrollbackLines,
-                AppPreferences.MaxScrollbackLines);
-            OnPropertyChanged();
-        }
-    }
 
     // ---------------------------------------------------------------- tool permission: the global mode behind every approval
 

@@ -974,7 +974,7 @@ internal sealed class AppComposition : IAsyncDisposable
             ExtensionsStrings.Keys.ExtensionsSettingsSection,
             SettingsSectionIds.ExtensionsOrder,
             approvals.SettingsSection,
-            SettingsGroups.System,
+            SettingsGroups.ToolsExtensions,
             "IconSparkle"));
 
         var composition = new AppComposition(
@@ -1079,7 +1079,7 @@ internal sealed class AppComposition : IAsyncDisposable
             InstrumentsStrings.Keys.SettingsSkillsTitle,
             SettingsSectionIds.SkillsOrder,
             new SkillsSettingsSectionViewModel(composition),
-            SettingsGroups.Agent,
+            SettingsGroups.ToolsExtensions,
             "IconBook"));
         // Prompt templates: the project scope is the front session's working directory, which is what sessions resolve
         // (<worktree>/.forge); without a session in front the page offers only the global scope.
@@ -1091,14 +1091,14 @@ internal sealed class AppComposition : IAsyncDisposable
             InstrumentsStrings.Keys.SettingsMcpTitle,
             SettingsSectionIds.McpOrder,
             new McpSettingsSectionViewModel(composition),
-            SettingsGroups.Agent,
+            SettingsGroups.ToolsExtensions,
             "IconServer"));
         settings.Add(new SettingsSection(
             SettingsSectionIds.Tools,
             InstrumentsStrings.Keys.SettingsToolsTitle,
             SettingsSectionIds.ToolsOrder,
             new ToolsSettingsSectionViewModel(composition, new Forge.App.Web.WebSettingsSectionViewModel(webServices)),
-            SettingsGroups.Agent,
+            SettingsGroups.ToolsExtensions,
             "IconWrench"));
 
         FeatureComposition.RegisterAll(composition, settings);

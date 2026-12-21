@@ -5,12 +5,8 @@ using Forge.App.ViewModels;
 namespace Forge.App.Settings;
 
 /// <summary>
-/// The chat settings block of the merged <c>agents</c> page (<see cref="SettingsSectionIds.Agents"/>): whether a tool result's
-/// images reach the model, and which Mermaid diagram types are drawn (wave W11). Edits <see cref="AppPreferences"/> directly, so
-/// the next request or diagram render reads the new values and the preferences store persists them on its debounce.
-/// <para>The labels and hints are <see cref="Loc"/> keys bound in XAML and the heading comes from the section's title
-/// key, so a language switch re-renders all of them without this view model raising anything — it holds no
-/// subscription and needs no disposal.</para>
+/// The chat &amp; context block of the <c>agents</c> page (<see cref="SettingsSectionIds.Agents"/>): whether a tool
+/// result's images reach the model, and the inline artifact spill threshold (<see cref="AppPreferences.ChatArtifactSpillBytes"/>).
 /// </summary>
 internal sealed class ChatSettingsSectionViewModel : ObservableObject
 {
@@ -20,7 +16,6 @@ internal sealed class ChatSettingsSectionViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(preferences);
         this.preferences = preferences;
-        MermaidTypes = new MermaidTypesFieldViewModel(preferences);
     }
 
     /// <summary>
@@ -37,9 +32,30 @@ internal sealed class ChatSettingsSectionViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// The Mermaid allowlist as a multi-select field: the chosen diagram types become tags and the preference is rewritten on
-    /// every edit. A type left unchosen stays an ordinary code block; an empty field means nothing is drawn.
-    /// </summary>
-    public MermaidTypesFieldViewModel MermaidTypes { get; }
+    public string SpillLabel => ToolsLimitsStrings.ToolsLimitsSpill;
+
+    public string SpillHint => ToolsLimitsStrings.ToolsLimitsSpillHint;
+
+    public int MinSpillBytes => AppPreferences.MinChatArtifactSpillBytes;
+
+    public int MaxSpillBytes => AppPreferences.MaxChatArtifactSpillBytes;
+
+    /// <summary>UTF-8 bytes of a tool result kept inline before spilling to an artifact file (4000 to 256000).</summary>
+    public int SpillBytes
+    {
+        get => preferences.ChatArtifactSpillBytes;
+        set
+        {
+            preferences.ChatArtifactSpillBytes = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public void Reload()
+    {
+        OnPropertyChanged(nameof(SendToolImagesToModel));
+        OnPropertyChanged(nameof(SpillBytes));
+        OnPropertyChanged(nameof(SpillLabel));
+        OnPropertyChanged(nameof(SpillHint));
+    }
 }

@@ -4,10 +4,12 @@ using Forge.App.ViewModels;
 
 namespace Forge.App.Settings;
 
+/// <summary>One choice of the archive scope picker: the stored token and its label in the current language.</summary>
+internal sealed record IdleArchiveScopeOption(string Token, string Label);
+
 /// <summary>
-/// The <c>projects</c> settings section: where a cloned or created project goes, and how long a clone may run. Both write
-/// the live preferences, so the next add-project dialog uses them without a restart; the folder picker itself belongs to the
-/// view (it needs a window), which answers by setting <see cref="CloneDirectory"/>.
+/// The <c>projects</c> settings section: where a cloned or created project goes, how long a clone may run, and
+/// idle-workspace archiving (merged from the former standalone <c>idle-archive</c> section).
 /// </summary>
 internal sealed class ProjectsSettingsSectionViewModel : NotifyingObject, IDisposable
 {
@@ -15,14 +17,10 @@ internal sealed class ProjectsSettingsSectionViewModel : NotifyingObject, IDispo
     private readonly string fallbackParentDirectory;
     private string cloneDirectory = string.Empty;
     private InputError? cloneDirectoryError;
+    private IdleArchiveScopeOption[] idleArchiveOptions = CreateIdleArchiveOptions();
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private bool disposed;
 
-    /// <param name="preferences">The live preferences the section edits.</param>
-    /// <param name="fallbackParentDirectory">
-    /// Where projects go while <see cref="CloneDirectory"/> is empty (the parent of the general workspace); shown as the
-    /// effective value so an empty field never reads as "nowhere".
-    /// </param>
     public ProjectsSettingsSectionViewModel(AppPreferences preferences, string fallbackParentDirectory)
     {
         ArgumentNullException.ThrowIfNull(preferences);
@@ -84,21 +82,63 @@ internal sealed class ProjectsSettingsSectionViewModel : NotifyingObject, IDispo
         }
     }
 
-    /// <summary>The inline reason a non-empty directory is not an absolute path; null means acceptable.</summary>
     public string? CloneDirectoryError => cloneDirectoryError is null ? null : InputValidationStrings.Describe(cloneDirectoryError);
 
     public bool HasCloneDirectoryError => cloneDirectoryError is not null;
 
     public bool UsesDefaultDirectory => CloneDirectory.Length == 0;
 
-    /// <summary>The directory the next dialog actually starts in, so an empty field shows what it falls back to.</summary>
     public string EffectiveDirectoryText => UsesDefaultDirectory ? fallbackParentDirectory : CloneDirectory;
 
-    /// <summary>Opens the folder picker; the view subscribes and answers by setting <see cref="CloneDirectory"/>.</summary>
     public RelayCommand BrowseCommand { get; }
 
-    /// <summary>Empties the field, so clones follow the fallback directory again.</summary>
     public RelayCommand ClearCommand { get; }
+
+    // ---- Idle-workspace archiving (merged from idle-archive) ----
+
+    public int MinIdleArchiveDays => AppPreferences.MinIdleArchiveDays;
+
+    public int MaxIdleArchiveDays => AppPreferences.MaxIdleArchiveDays;
+
+    public IReadOnlyList<IdleArchiveScopeOption> IdleArchiveScopes => idleArchiveOptions;
+
+    public bool IdleArchiveEnabled
+    {
+        get => preferences.IdleArchiveEnabled;
+        set
+        {
+            preferences.IdleArchiveEnabled = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanConfigureIdleArchive));
+        }
+    }
+
+    public bool CanConfigureIdleArchive => preferences.IdleArchiveEnabled;
+
+    public int IdleArchiveDays
+    {
+        get => preferences.IdleArchiveDays;
+        set
+        {
+            preferences.IdleArchiveDays = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public IdleArchiveScopeOption SelectedIdleArchiveScope
+    {
+        get => OptionOf(preferences.IdleArchiveScope);
+        set
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            preferences.IdleArchiveScope = value.Token;
+            OnPropertyChanged();
+        }
+    }
 
     public void Dispose()
     {
@@ -111,6 +151,15 @@ internal sealed class ProjectsSettingsSectionViewModel : NotifyingObject, IDispo
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
     }
 
+    private IdleArchiveScopeOption OptionOf(string token) =>
+        idleArchiveOptions.FirstOrDefault(option => string.Equals(option.Token, token, StringComparison.Ordinal)) ?? idleArchiveOptions[0];
+
+    private static IdleArchiveScopeOption[] CreateIdleArchiveOptions() =>
+    [
+        new(Forge.App.Automations.IdleArchiveSettings.AutomationScopeToken, AgentSettingsStrings.IdleArchiveScopeAutomation),
+        new(Forge.App.Automations.IdleArchiveSettings.AllScopeToken, AgentSettingsStrings.IdleArchiveScopeAll),
+    ];
+
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         if (disposed || Environment.CurrentManagedThreadId != uiThread)
@@ -120,6 +169,9 @@ internal sealed class ProjectsSettingsSectionViewModel : NotifyingObject, IDispo
 
         OnPropertyChanged(nameof(CloneDirectoryError));
         OnPropertyChanged(nameof(HasCloneDirectoryError));
+        idleArchiveOptions = CreateIdleArchiveOptions();
+        OnPropertyChanged(nameof(IdleArchiveScopes));
+        OnPropertyChanged(nameof(SelectedIdleArchiveScope));
     }
 
     private void SetCloneDirectoryError(InputError? value)

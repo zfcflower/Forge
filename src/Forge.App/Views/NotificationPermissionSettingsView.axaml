@@ -4,28 +4,48 @@
              xmlns:notif="using:Forge.App.Notifications"
              x:Class="Forge.App.Views.NotificationPermissionSettingsView"
              x:DataType="notif:NotificationPermissionSettingsViewModel">
-  <!-- The `notification-permission` section body: what this process knows about the OS permission (which can only come from
-       a real notification), the two actions that change it, and the switch the first-run wizard reads. -->
-  <StackPanel Spacing="6">
-    <TextBlock TextWrapping="Wrap"
-               Text="{Binding StateText}"
-               AutomationProperties.AutomationId="notification-permission-state" />
-    <StackPanel Orientation="Horizontal" Spacing="6">
-      <Button Classes="ghost"
-              Content="{Binding TestActionText}"
-              Command="{Binding SendTestCommand}"
-              AutomationProperties.AutomationId="notification-permission-test" />
-      <Button Classes="ghost"
-              Content="{Binding [notifications.permission.openSettings], Source={x:Static loc:Loc.Instance}}"
-              Command="{Binding OpenSettingsCommand}"
-              IsVisible="{Binding CanOpenSettings}"
-              AutomationProperties.AutomationId="notification-permission-open-settings" />
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+  </UserControl.Styles>
+  <!-- The `notification-permission` section body: OS permission state, test/settings actions, and first-run reprompt toggle. -->
+  <Border Classes="group-card">
+    <StackPanel>
+      <Border Classes="group-row">
+        <StackPanel Spacing="8">
+          <TextBlock TextWrapping="Wrap"
+                     Text="{Binding StateText}"
+                     AutomationProperties.AutomationId="notification-permission-state" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="outline"
+                    Content="{Binding TestActionText}"
+                    Command="{Binding SendTestCommand}"
+                    AutomationProperties.AutomationId="notification-permission-test" />
+            <Button Classes="ghost"
+                    Content="{Binding [notifications.permission.openSettings], Source={x:Static loc:Loc.Instance}}"
+                    Command="{Binding OpenSettingsCommand}"
+                    IsVisible="{Binding CanOpenSettings}"
+                    AutomationProperties.AutomationId="notification-permission-open-settings" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="group-divider" />
+
+      <Border Classes="group-row">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <StackPanel Spacing="2" VerticalAlignment="Center">
+            <TextBlock Classes="settings-row-title"
+                       Text="{Binding [notifications.permission.reprompt], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="settings-row-desc"
+                       Text="{Binding [notifications.permission.repromptHint], Source={x:Static loc:Loc.Instance}}" />
+          </StackPanel>
+          <ToggleSwitch Grid.Column="1"
+                        Classes="settings-switch"
+                        IsChecked="{Binding Reprompt, Mode=TwoWay}"
+                        AutomationProperties.AutomationId="notification-permission-reprompt"
+                        AutomationProperties.Name="{Binding [notifications.permission.reprompt], Source={x:Static loc:Loc.Instance}}" />
+        </Grid>
+      </Border>
     </StackPanel>
-    <CheckBox Content="{Binding [notifications.permission.reprompt], Source={x:Static loc:Loc.Instance}}"
-              IsChecked="{Binding Reprompt, Mode=TwoWay}"
-              AutomationProperties.AutomationId="notification-permission-reprompt" />
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
-               Text="{Binding [notifications.permission.repromptHint], Source={x:Static loc:Loc.Instance}}" />
-  </StackPanel>
+  </Border>
 </UserControl>

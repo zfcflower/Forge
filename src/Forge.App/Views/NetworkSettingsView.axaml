@@ -1,0 +1,174 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:netset="using:Forge.App.Network"
+             x:Class="Forge.App.Views.NetworkSettingsView"
+             x:DataType="netset:NetworkSettingsSectionViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+  </UserControl.Styles>
+
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [network.section], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle"
+                 Text="{Binding [network.hint], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <Border Classes="group-card danger" IsVisible="{Binding HasLoadProblem}">
+      <Border Classes="group-row">
+        <TextBlock Classes="settings-row-desc"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   Text="{Binding LoadProblemText}" />
+      </Border>
+    </Border>
+
+    <!-- DNS -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [network.dns], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Orientation="Horizontal" Spacing="16">
+              <RadioButton GroupName="network-dns"
+                           IsChecked="{Binding IsDnsSystem, Mode=TwoWay}"
+                           Content="{Binding [network.dns.system], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="network-dns-system" />
+              <RadioButton GroupName="network-dns"
+                           IsChecked="{Binding IsDnsServers, Mode=TwoWay}"
+                           Content="{Binding [network.dns.servers], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="network-dns-servers" />
+              <RadioButton GroupName="network-dns"
+                           IsChecked="{Binding IsDnsDoh, Mode=TwoWay}"
+                           Content="{Binding [network.dns.doh], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="network-dns-doh" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" IsVisible="{Binding IsDnsServers}" />
+          <Border Classes="group-row" IsVisible="{Binding IsDnsServers}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-desc"
+                         Text="{Binding [network.dns.servers.label], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Classes="multiline mono"
+                       Text="{Binding ServersText, Mode=TwoWay}"
+                       PlaceholderText="1.1.1.1"
+                       AutomationProperties.AutomationId="network-dns-servers-text" />
+              <TextBlock Classes="settings-row-desc"
+                         Foreground="{DynamicResource StatusErrorBrush}"
+                         IsVisible="{Binding HasServersError}"
+                         Text="{Binding ServersError}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" IsVisible="{Binding IsDnsDoh}" />
+          <Border Classes="group-row" IsVisible="{Binding IsDnsDoh}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-desc"
+                         Text="{Binding [network.dns.doh.label], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Classes="mono"
+                       Text="{Binding DohUrl, Mode=TwoWay}"
+                       PlaceholderText="https://1.1.1.1/dns-query"
+                       AutomationProperties.AutomationId="network-doh-url" />
+              <TextBlock Classes="settings-row-desc"
+                         Text="{Binding [network.dns.doh.hint], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc"
+                         Foreground="{DynamicResource StatusErrorBrush}"
+                         IsVisible="{Binding HasDohError}"
+                         Text="{Binding DohError}" />
+              <TextBlock Classes="settings-row-desc"
+                         Foreground="{DynamicResource StatusWarningBrush}"
+                         IsVisible="{Binding ShowsDohNameHint}"
+                         Text="{Binding [network.dns.doh.nameHint], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="network-doh-name-hint" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Proxy -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [network.proxy], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Orientation="Horizontal" Spacing="16">
+              <RadioButton GroupName="network-proxy"
+                           IsChecked="{Binding IsProxySystem, Mode=TwoWay}"
+                           Content="{Binding [network.proxy.system], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="network-proxy-system" />
+              <RadioButton GroupName="network-proxy"
+                           IsChecked="{Binding IsProxyNone, Mode=TwoWay}"
+                           Content="{Binding [network.proxy.none], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="network-proxy-none" />
+              <RadioButton GroupName="network-proxy"
+                           IsChecked="{Binding IsProxyManual, Mode=TwoWay}"
+                           Content="{Binding [network.proxy.manual], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="network-proxy-manual" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" IsVisible="{Binding IsProxyManual}" />
+          <Border Classes="group-row" IsVisible="{Binding IsProxyManual}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [network.proxy.url], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Classes="mono"
+                       Text="{Binding ProxyUrl, Mode=TwoWay}"
+                       PlaceholderText="socks5://127.0.0.1:1080"
+                       AutomationProperties.AutomationId="network-proxy-url" />
+              <TextBlock Classes="settings-row-desc"
+                         Text="{Binding [network.proxy.url.hint], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc"
+                         Foreground="{DynamicResource StatusErrorBrush}"
+                         IsVisible="{Binding HasProxyError}"
+                         Text="{Binding ProxyError}" />
+              <TextBlock Classes="settings-row-desc"
+                         Foreground="{DynamicResource StatusWarningBrush}"
+                         IsVisible="{Binding ShowsSocks4Hint}"
+                         Text="{Binding [network.proxy.socks4.hint], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="network-proxy-socks4-hint" />
+              <TextBlock Classes="settings-row-title"
+                         Margin="0,6,0,0"
+                         Text="{Binding [network.proxy.bypass], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Classes="multiline mono"
+                       Text="{Binding BypassText, Mode=TwoWay}"
+                       PlaceholderText="*.corp.example"
+                       AutomationProperties.AutomationId="network-proxy-bypass" />
+              <TextBlock Classes="settings-row-desc"
+                         Foreground="{DynamicResource StatusErrorBrush}"
+                         IsVisible="{Binding HasBypassError}"
+                         Text="{Binding BypassError}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Apply & Test -->
+    <Border Classes="group-card">
+      <Border Classes="group-row">
+        <StackPanel Spacing="8">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="primary"
+                    Content="{Binding [network.apply], Source={x:Static loc:Loc.Instance}}"
+                    Command="{Binding ApplyCommand}"
+                    IsEnabled="{Binding IsValid}"
+                    AutomationProperties.AutomationId="network-apply" />
+            <TextBox Text="{Binding TestHost, Mode=TwoWay}"
+                     MinWidth="220"
+                     PlaceholderText="{Binding [network.test.host], Source={x:Static loc:Loc.Instance}}"
+                     AutomationProperties.AutomationId="network-test-host" />
+            <Button Classes="ghost"
+                    Content="{Binding [network.test], Source={x:Static loc:Loc.Instance}}"
+                    Command="{Binding TestCommand}"
+                    IsEnabled="{Binding IsValid}"
+                    AutomationProperties.AutomationId="network-test" />
+          </StackPanel>
+          <TextBlock Classes="settings-row-desc" Text="{Binding StatusText}" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </StackPanel>
+</UserControl>

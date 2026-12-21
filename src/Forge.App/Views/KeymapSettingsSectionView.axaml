@@ -6,47 +6,49 @@
              x:DataType="settings:KeymapSettingsSectionViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
   <UserControl.Resources>
-    <!-- One row template for all three scope groups: the action name, its current gesture as the rebind target, the default
-         (only while overridden) and the reset button (also only while overridden). -->
+    <!-- One row template for all three scope groups: action name, current gesture rebind button, and reset button. -->
     <DataTemplate x:Key="KeymapRow" x:DataType="settings:KeymapRowViewModel">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Margin="0,3">
-        <TextBlock Grid.Column="0"
-                   Text="{Binding DisplayName}"
-                   VerticalAlignment="Center"
-                   TextTrimming="CharacterEllipsis"
-                   AutomationProperties.AutomationId="{Binding Id, StringFormat=keymap-action-{0}}" />
-        <Button Grid.Column="1"
-                Classes="outline"
-                MinWidth="110"
-                Click="OnRebindClick"
-                ToolTip.Tip="{Binding [keymap.rebind], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="{Binding Id, StringFormat=keymap-rebind-{0}}"
-                AutomationProperties.Name="{Binding DisplayName}">
-          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <TextBlock Classes="mono" Text="{Binding CurrentGestureText}" VerticalAlignment="Center" />
-            <Border IsVisible="{Binding IsOverridden}" Background="{DynamicResource BorderBrush}" Width="1" Height="14" />
-            <TextBlock Classes="caption"
-                       Text="{Binding DefaultGestureLabel}"
-                       VerticalAlignment="Center"
-                       IsVisible="{Binding IsOverridden}"
-                       Foreground="{DynamicResource TextMutedBrush}" />
-          </StackPanel>
-        </Button>
-        <Button Grid.Column="2"
-                Classes="flat"
-                Content="{Binding [keymap.reset], Source={x:Static loc:Loc.Instance}}"
-                Command="{Binding ResetCommand}"
-                IsVisible="{Binding IsOverridden}"
-                AutomationProperties.AutomationId="{Binding Id, StringFormat=keymap-reset-{0}}" />
-      </Grid>
+      <Border Classes="group-row" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+          <TextBlock Grid.Column="0"
+                     Classes="settings-row-title"
+                     Text="{Binding DisplayName}"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis"
+                     AutomationProperties.AutomationId="{Binding Id, StringFormat=keymap-action-{0}}" />
+          <Button Grid.Column="1"
+                  Classes="outline"
+                  MinWidth="110"
+                  Click="OnRebindClick"
+                  ToolTip.Tip="{Binding [keymap.rebind], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="{Binding Id, StringFormat=keymap-rebind-{0}}"
+                  AutomationProperties.Name="{Binding DisplayName}">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Classes="mono" Text="{Binding CurrentGestureText}" VerticalAlignment="Center" />
+              <Border IsVisible="{Binding IsOverridden}" Background="{DynamicResource BorderBrush}" Width="1" Height="14" />
+              <TextBlock Classes="caption"
+                         Text="{Binding DefaultGestureLabel}"
+                         VerticalAlignment="Center"
+                         IsVisible="{Binding IsOverridden}"
+                         Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="2"
+                  Classes="flat"
+                  Content="{Binding [keymap.reset], Source={x:Static loc:Loc.Instance}}"
+                  Command="{Binding ResetCommand}"
+                  IsVisible="{Binding IsOverridden}"
+                  AutomationProperties.AutomationId="{Binding Id, StringFormat=keymap-reset-{0}}" />
+        </Grid>
+      </Border>
     </DataTemplate>
   </UserControl.Resources>
 
-  <StackPanel Spacing="8">
-    <TextBlock Classes="caption"
-               TextWrapping="Wrap"
+  <StackPanel Classes="settings-page">
+    <TextBlock Classes="settings-page-subtitle"
                Text="{Binding Hint}"
                AutomationProperties.AutomationId="keymap-hint" />
 
@@ -58,6 +60,7 @@
                AutomationProperties.AutomationId="keymap-search" />
       <Button Grid.Column="1"
               Classes="outline"
+              Foreground="{DynamicResource StatusErrorBrush}"
               Content="{Binding ResetAllText}"
               Command="{Binding ResetAllCommand}"
               AutomationProperties.AutomationId="keymap-reset-all" />
@@ -67,11 +70,9 @@
     <Border x:Name="CaptureSurface"
             Focusable="True"
             IsVisible="{Binding HasCapture}"
-            Background="{DynamicResource CardBackgroundBrush}"
-            BorderBrush="{DynamicResource BorderStrongBrush}"
-            BorderThickness="1"
-            CornerRadius="6"
-            Padding="10"
+            Classes="group-card"
+            BorderBrush="{DynamicResource BrandActionBrush}"
+            Padding="14,12"
             KeyDown="OnCaptureKeyDown"
             AutomationProperties.AutomationId="keymap-capture">
       <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
@@ -100,13 +101,25 @@
       </Grid>
     </Border>
 
-    <TextBlock Classes="h2" Text="{Binding WindowScopeHeading}" AutomationProperties.AutomationId="keymap-scope-window" />
-    <ItemsControl ItemsSource="{Binding WindowRows}" ItemTemplate="{StaticResource KeymapRow}" />
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding WindowScopeHeading}" AutomationProperties.AutomationId="keymap-scope-window" />
+      <Border Classes="group-card">
+        <ItemsControl ItemsSource="{Binding WindowRows}" ItemTemplate="{StaticResource KeymapRow}" />
+      </Border>
+    </StackPanel>
 
-    <TextBlock Classes="h2" Text="{Binding EditorScopeHeading}" Margin="0,8,0,0" AutomationProperties.AutomationId="keymap-scope-editor" />
-    <ItemsControl ItemsSource="{Binding EditorRows}" ItemTemplate="{StaticResource KeymapRow}" />
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding EditorScopeHeading}" AutomationProperties.AutomationId="keymap-scope-editor" />
+      <Border Classes="group-card">
+        <ItemsControl ItemsSource="{Binding EditorRows}" ItemTemplate="{StaticResource KeymapRow}" />
+      </Border>
+    </StackPanel>
 
-    <TextBlock Classes="h2" Text="{Binding ViewScopeHeading}" Margin="0,8,0,0" AutomationProperties.AutomationId="keymap-scope-view" />
-    <ItemsControl ItemsSource="{Binding ViewRows}" ItemTemplate="{StaticResource KeymapRow}" />
+    <StackPanel Spacing="0">
+      <TextBlock Classes="group-title" Text="{Binding ViewScopeHeading}" AutomationProperties.AutomationId="keymap-scope-view" />
+      <Border Classes="group-card">
+        <ItemsControl ItemsSource="{Binding ViewRows}" ItemTemplate="{StaticResource KeymapRow}" />
+      </Border>
+    </StackPanel>
   </StackPanel>
 </UserControl>

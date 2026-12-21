@@ -3,37 +3,53 @@
              xmlns:settings="using:Forge.App.Settings"
              x:Class="Forge.App.Views.Settings.FilesSettingsSectionView"
              x:DataType="settings:FilesSettingsSectionViewModel">
-  <StackPanel Spacing="6">
-    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Hint}"
-               AutomationProperties.AutomationId="files-settings-hint" />
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding PreviewRowsLabel}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="{Binding MinRows}"
-                     Maximum="{Binding MaxRows}"
-                     Increment="100"
-                     Value="{Binding PreviewRows, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="files-preview-rows"
-                     AutomationProperties.Name="{Binding PreviewRowsLabel}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding NotebookOutputLabel}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="{Binding MinNotebookKilobytes}"
-                     Maximum="{Binding MaxNotebookKilobytes}"
-                     Increment="4"
-                     Value="{Binding NotebookOutputKilobytes, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="files-notebook-output"
-                     AutomationProperties.Name="{Binding NotebookOutputLabel}" />
-    </Grid>
-    <Grid ColumnDefinitions="150,*" Margin="0,3">
-      <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding ImageLimitLabel}" />
-      <NumericUpDown Grid.Column="1"
-                     Minimum="{Binding MinImageMegabytes}"
-                     Maximum="{Binding MaxImageMegabytes}"
-                     Value="{Binding ImageLimitMiB, Mode=TwoWay}"
-                     AutomationProperties.AutomationId="files-image-limit"
-                     AutomationProperties.Name="{Binding ImageLimitLabel}" />
-    </Grid>
+  <StackPanel>
+    <Border Classes="group-row">
+      <StackPanel Spacing="2">
+        <TextBlock Classes="settings-row-desc" Text="{Binding Hint}"
+                   AutomationProperties.AutomationId="files-settings-hint" />
+      </StackPanel>
+    </Border>
+    <Border Classes="group-divider" />
+    <Border Classes="group-row">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+        <TextBlock Classes="settings-row-title" VerticalAlignment="Center" Text="{Binding PreviewRowsLabel}" />
+        <NumericUpDown Grid.Column="1"
+                       Classes="settings-number"
+                       Minimum="{Binding MinRows}"
+                       Maximum="{Binding MaxRows}"
+                       Increment="100"
+                       Value="{Binding PreviewRows, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="files-preview-rows"
+                       AutomationProperties.Name="{Binding PreviewRowsLabel}" />
+      </Grid>
+    </Border>
+    <Border Classes="group-divider" />
+    <Border Classes="group-row">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+        <TextBlock Classes="settings-row-title" VerticalAlignment="Center" Text="{Binding NotebookOutputLabel}" />
+        <NumericUpDown Grid.Column="1"
+                       Classes="settings-number"
+                       Minimum="{Binding MinNotebookKilobytes}"
+                       Maximum="{Binding MaxNotebookKilobytes}"
+                       Increment="4"
+                       Value="{Binding NotebookOutputKilobytes, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="files-notebook-output"
+                       AutomationProperties.Name="{Binding NotebookOutputLabel}" />
+      </Grid>
+    </Border>
+    <Border Classes="group-divider" />
+    <Border Classes="group-row">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+        <TextBlock Classes="settings-row-title" VerticalAlignment="Center" Text="{Binding ImageLimitLabel}" />
+        <NumericUpDown Grid.Column="1"
+                       Classes="settings-number"
+                       Minimum="{Binding MinImageMegabytes}"
+                       Maximum="{Binding MaxImageMegabytes}"
+                       Value="{Binding ImageLimitMiB, Mode=TwoWay}"
+                       AutomationProperties.AutomationId="files-image-limit"
+                       AutomationProperties.Name="{Binding ImageLimitLabel}" />
+      </Grid>
+    </Border>
   </StackPanel>
 </UserControl>
