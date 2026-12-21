@@ -372,5 +372,5 @@ public sealed partial class RunCodeService : IAsyncDisposable
         string? RootRunId,
         CancellationToken Token);
 
-    private readonly record struct TrustedCall(string RunId, IReadOnlyList<string> Chain, int ChildDepth);
+    internal sealed record TrustedCall(string RunId, IReadOnlyList<string> Chain, int ChildDepth);
 }

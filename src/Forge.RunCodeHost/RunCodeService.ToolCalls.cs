@@ -99,7 +99,10 @@ public sealed partial class RunCodeService
 
             try
             {
-                await run.Gate.WaitAsync(token).ConfigureAwait(false);
+                if (!run.Gate.Wait(0, token))
+                {
+                    await run.Gate.WaitAsync(token).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -214,11 +217,14 @@ public sealed partial class RunCodeService
                 // its parallelism slot, file versions).
                 var childContext = run.ChildContextFor(tool.SideEffect, scope);
                 var previous = trustedCall.Value;
-                trustedCall.Value = new TrustedCall(run.RunId, run.Chain, childContext.AgentDepth);
+                trustedCall.Value = run.TrustedCall;
                 ToolResult result;
                 try
                 {
-                    result = await tool.InvokeAsync(toolCall, childContext, token).ConfigureAwait(false);
+                    var invokeTask = tool.InvokeAsync(toolCall, childContext, token);
+                    result = invokeTask.IsCompletedSuccessfully
+                        ? invokeTask.Result
+                        : await invokeTask.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {

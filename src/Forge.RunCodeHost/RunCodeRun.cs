@@ -50,6 +50,7 @@ internal sealed class RunCodeRun
 
         chain[^1] = RunCodeService.RunCodeIdentity;
         Chain = chain;
+        TrustedCall = new RunCodeService.TrustedCall(runId, chain, depth + 1);
         WorkerContext = new WorkerCallContext
         {
             RunId = runId,
@@ -68,6 +69,9 @@ internal sealed class RunCodeRun
 
     /// <summary>The complete trusted chain, this execution included.</summary>
     internal IReadOnlyList<string> Chain { get; }
+
+    /// <summary>Pre-built ambient trusted-call record shared by every inner call of this run.</summary>
+    internal RunCodeService.TrustedCall TrustedCall { get; }
 
     /// <summary>The trusted context the run was started with (session, working directory, depth).</summary>
     internal ToolContext Context { get; }
