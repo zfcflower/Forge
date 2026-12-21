@@ -604,6 +604,65 @@ public sealed class AnthropicProvider : HttpChatProvider
                     continue;
                 }
 
+                // Hot path: content_block_delta accounts for >99% of SSE frames on streamed replies.
+                // Parsing it with a stack-allocated Utf8JsonReader avoids allocating a JsonDocument and
+                // transient "type" strings on every token, falling back to ParseUtf8Chunk on any
+                // unexpected shape or malformed JSON so error semantics stay identical.
+                if (TryParseContentBlockDelta(sse.Data.Span, type, out var fastIndex, out var fastKind, out var fastPayload))
+                {
+                    var state = fastIndex >= 0 && fastIndex < blocks.Count ? blocks[fastIndex] : null;
+                    switch (fastKind)
+                    {
+                        case ContentDeltaKind.Text:
+                            if (fastPayload is { Length: > 0 } text)
+                            {
+                                if (streamStart == 0)
+                                {
+                                    streamStart = Time.GetTimestamp();
+                                }
+
+                                state?.Text.Append(text);
+                                yield return new TextDelta(text);
+                            }
+
+                            break;
+
+                        case ContentDeltaKind.Thinking:
+                            if (fastPayload is { Length: > 0 } thinking)
+                            {
+                                if (streamStart == 0)
+                                {
+                                    streamStart = Time.GetTimestamp();
+                                }
+
+                                state?.Thinking.Append(thinking);
+                                yield return new ThinkingDelta(thinking);
+                            }
+
+                            break;
+
+                        case ContentDeltaKind.Signature:
+                            state?.Signature.Append(fastPayload);
+                            break;
+
+                        case ContentDeltaKind.InputJson:
+                            if (fastPayload is { Length: > 0 } partial)
+                            {
+                                if (streamStart == 0)
+                                {
+                                    streamStart = Time.GetTimestamp();
+                                }
+
+                                state?.Json.Append(partial);
+                                yield return new ToolCallArgumentsDelta(state?.Id ?? string.Empty, partial);
+                            }
+
+                            break;
+                    }
+
+                    continue;
+                }
+
                 using var document = ParseUtf8Chunk(sse.Data);
                 var root = document.RootElement;
                 type = ProviderJson.Str(root, "type"u8) ?? type;
@@ -848,6 +907,270 @@ public sealed class AnthropicProvider : HttpChatProvider
         }
 
         return false;
+    }
+
+    private enum ContentDeltaKind : byte
+    {
+        None = 0,
+        Text = 1,
+        Thinking = 2,
+        Signature = 3,
+        InputJson = 4,
+    }
+
+    private static bool TryParseContentBlockDelta(
+        ReadOnlySpan<byte> utf8Json,
+        string? fallbackEventType,
+        out int index,
+        out ContentDeltaKind kind,
+        out string? payload)
+    {
+        index = -1;
+        kind = ContentDeltaKind.None;
+        payload = null;
+
+        try
+        {
+            var reader = new Utf8JsonReader(utf8Json);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return false;
+            }
+
+            var sawEventType = false;
+            string? text = null;
+            string? thinking = null;
+            string? signature = null;
+            string? partialJson = null;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    break;
+                }
+
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    return false;
+                }
+
+                if (reader.ValueTextEquals("type"u8))
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    if (reader.TokenType == JsonTokenType.String)
+                    {
+                        if (!reader.ValueTextEquals("content_block_delta"u8))
+                        {
+                            return false;
+                        }
+
+                        sawEventType = true;
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+                else if (reader.ValueTextEquals("index"u8))
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var parsedIndex))
+                    {
+                        index = parsedIndex;
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+                else if (reader.ValueTextEquals("delta"u8))
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    if (reader.TokenType != JsonTokenType.StartObject)
+                    {
+                        kind = ContentDeltaKind.None;
+                        reader.Skip();
+                        continue;
+                    }
+
+                    kind = ContentDeltaKind.None;
+                    text = null;
+                    thinking = null;
+                    signature = null;
+                    partialJson = null;
+
+                    while (reader.Read())
+                    {
+                        if (reader.TokenType == JsonTokenType.EndObject)
+                        {
+                            break;
+                        }
+
+                        if (reader.TokenType != JsonTokenType.PropertyName)
+                        {
+                            return false;
+                        }
+
+                        if (reader.ValueTextEquals("type"u8))
+                        {
+                            if (!reader.Read())
+                            {
+                                return false;
+                            }
+
+                            if (reader.TokenType == JsonTokenType.String)
+                            {
+                                if (reader.ValueTextEquals("text_delta"u8) || reader.ValueTextEquals("text"u8))
+                                {
+                                    kind = ContentDeltaKind.Text;
+                                }
+                                else if (reader.ValueTextEquals("thinking_delta"u8) || reader.ValueTextEquals("thinking"u8))
+                                {
+                                    kind = ContentDeltaKind.Thinking;
+                                }
+                                else if (reader.ValueTextEquals("signature_delta"u8) || reader.ValueTextEquals("signature"u8))
+                                {
+                                    kind = ContentDeltaKind.Signature;
+                                }
+                                else if (reader.ValueTextEquals("input_json_delta"u8) || reader.ValueTextEquals("input_json"u8))
+                                {
+                                    kind = ContentDeltaKind.InputJson;
+                                }
+                                else
+                                {
+                                    kind = ContentDeltaKind.None;
+                                }
+                            }
+                            else
+                            {
+                                kind = ContentDeltaKind.None;
+                                reader.Skip();
+                            }
+                        }
+                        else if (reader.ValueTextEquals("text"u8))
+                        {
+                            if (!reader.Read())
+                            {
+                                return false;
+                            }
+
+                            if (reader.TokenType == JsonTokenType.String)
+                            {
+                                text = reader.GetString();
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+                        }
+                        else if (reader.ValueTextEquals("thinking"u8))
+                        {
+                            if (!reader.Read())
+                            {
+                                return false;
+                            }
+
+                            if (reader.TokenType == JsonTokenType.String)
+                            {
+                                thinking = reader.GetString();
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+                        }
+                        else if (reader.ValueTextEquals("signature"u8))
+                        {
+                            if (!reader.Read())
+                            {
+                                return false;
+                            }
+
+                            if (reader.TokenType == JsonTokenType.String)
+                            {
+                                signature = reader.GetString();
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+                        }
+                        else if (reader.ValueTextEquals("partial_json"u8))
+                        {
+                            if (!reader.Read())
+                            {
+                                return false;
+                            }
+
+                            if (reader.TokenType == JsonTokenType.String)
+                            {
+                                partialJson = reader.GetString();
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+                        }
+                        else
+                        {
+                            if (!reader.Read())
+                            {
+                                return false;
+                            }
+
+                            reader.Skip();
+                        }
+                    }
+                }
+                else
+                {
+                    if (!reader.Read())
+                    {
+                        return false;
+                    }
+
+                    reader.Skip();
+                }
+            }
+
+            if (reader.Read())
+            {
+                return false;
+            }
+
+            if (!sawEventType && fallbackEventType != "content_block_delta")
+            {
+                return false;
+            }
+
+            payload = kind switch
+            {
+                ContentDeltaKind.Text => text,
+                ContentDeltaKind.Thinking => thinking,
+                ContentDeltaKind.Signature => signature,
+                ContentDeltaKind.InputJson => partialJson,
+                _ => null,
+            };
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private sealed record WireBlock(ContentBlock Block, int Source);

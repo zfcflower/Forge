@@ -54,28 +54,58 @@ internal sealed class IdleTimeoutStream : Stream
     public override int Read(byte[] buffer, int offset, int count) =>
         ReadAsync(buffer.AsMemory(offset, count), CancellationToken.None).AsTask().GetAwaiter().GetResult();
 
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (idleTimeout == Timeout.InfiniteTimeSpan || idleTimeout <= TimeSpan.Zero)
         {
-            var direct = await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            RecordRead(direct);
-            return direct;
+            var directTask = inner.ReadAsync(buffer, cancellationToken);
+            if (directTask.IsCompletedSuccessfully)
+            {
+                var direct = directTask.Result;
+                RecordRead(direct);
+                return ValueTask.FromResult(direct);
+            }
+
+            return CompleteDirectAsync(directTask);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
 
         var activeCts = EnsureCts(cancellationToken);
-        ITimer? customTimer = null;
-        if (ReferenceEquals(time, TimeProvider.System))
+
+        // Custom TimeProviders (e.g. deterministic test clocks) expect the timer to be registered
+        // before inner.ReadAsync starts, since inner.ReadAsync may immediately signal the clock to advance.
+        if (!ReferenceEquals(time, TimeProvider.System))
         {
-            activeCts.CancelAfter(idleTimeout);
-        }
-        else
-        {
-            customTimer = time.CreateTimer(CancelSource, activeCts, idleTimeout, Timeout.InfiniteTimeSpan);
+            return ReadWithCustomTimerAsync(buffer, activeCts, cancellationToken);
         }
 
+        // Fast path for TimeProvider.System: when the inner stream already has buffered bytes and completes
+        // synchronously, skip arming/disarming the idle timer to avoid TimerQueue lock churn on small SSE chunks.
+        var readTask = inner.ReadAsync(buffer, activeCts.Token);
+        if (readTask.IsCompletedSuccessfully)
+        {
+            var read = readTask.Result;
+            RecordRead(read);
+            return ValueTask.FromResult(read);
+        }
+
+        return AwaitWithSystemTimeoutAsync(readTask, activeCts, cancellationToken);
+    }
+
+    private async ValueTask<int> CompleteDirectAsync(ValueTask<int> readTask)
+    {
+        var direct = await readTask.ConfigureAwait(false);
+        RecordRead(direct);
+        return direct;
+    }
+
+    private async ValueTask<int> ReadWithCustomTimerAsync(
+        Memory<byte> buffer,
+        CancellationTokenSource activeCts,
+        CancellationToken cancellationToken)
+    {
+        using var customTimer = time.CreateTimer(CancelSource, activeCts, idleTimeout, Timeout.InfiniteTimeSpan);
         try
         {
             var read = await inner.ReadAsync(buffer, activeCts.Token).ConfigureAwait(false);
@@ -86,13 +116,27 @@ internal sealed class IdleTimeoutStream : Stream
         {
             throw new TimeoutException($"No response data arrived within {idleTimeout}.", exception);
         }
+    }
+
+    private async ValueTask<int> AwaitWithSystemTimeoutAsync(
+        ValueTask<int> readTask,
+        CancellationTokenSource activeCts,
+        CancellationToken cancellationToken)
+    {
+        activeCts.CancelAfter(idleTimeout);
+        try
+        {
+            var read = await readTask.ConfigureAwait(false);
+            RecordRead(read);
+            return read;
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No response data arrived within {idleTimeout}.", exception);
+        }
         finally
         {
-            if (customTimer is not null)
-            {
-                customTimer.Dispose();
-            }
-            else if (!activeCts.IsCancellationRequested)
+            if (!activeCts.IsCancellationRequested)
             {
                 try
                 {

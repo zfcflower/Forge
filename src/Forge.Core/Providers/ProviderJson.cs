@@ -7,10 +7,11 @@ namespace Forge.Core.Providers;
 internal static class ProviderJson
 {
     /// <summary>
-    /// Maximum UTF-16 chars written in one string segment so worst-case JSON escaping (6 bytes/char) fits
-    /// inside <see cref="ChunkedBuffer"/>'s 80 KiB chunk cap and never forces a large object heap allocation.
+    /// Maximum UTF-16 chars written in one string segment. Keeping segments at 2 KiB chars caps
+    /// <see cref="Utf8JsonWriter"/>'s worst-case 6x span request at ~12 KiB so <see cref="ChunkedBuffer"/>'s
+    /// 80 KiB chunks pack to ~85-90% utilization instead of abandoning 35-45% tail slack per chunk.
     /// </summary>
-    private const int StringSegmentChars = 12 * 1024;
+    private const int StringSegmentChars = 2 * 1024;
 
     private static readonly JsonWriterOptions Options = new()
     {
