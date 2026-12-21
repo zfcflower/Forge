@@ -22,80 +22,131 @@ public static class UnifiedDiffParser
     private const string DiffHeader = "diff --git ";
     private const string NewSidePrefix = " b/";
 
-    public static IReadOnlyList<FileDiff> Parse(string unifiedDiff) => ParseDetailed(unifiedDiff).Files;
+    public static IReadOnlyList<FileDiff> Parse(string unifiedDiff)
+    {
+        ArgumentNullException.ThrowIfNull(unifiedDiff);
+        var state = new ParserState(issues: null);
+        ConsumeAllLines(unifiedDiff.AsSpan(), ref state);
+        return state.Finish();
+    }
 
     public static IReadOnlyList<FileDiff> Parse(TextReader reader)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        return ParseSections(ReadLines(reader), null).ToList();
+        var state = new ParserState(issues: null);
+        while (reader.ReadLine() is { } line)
+        {
+            state.Consume(line.AsSpan());
+        }
+
+        return state.Finish();
     }
 
     public static async Task<IReadOnlyList<FileDiff>> ParseAsync(TextReader reader, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        var text = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-        return Parse(text);
+        // Stream line-by-line rather than ReadToEndAsync to avoid materializing multi-megabyte diffs on the LOH.
+        var state = new ParserState(issues: null);
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            state.Consume(line.AsSpan());
+        }
+
+        return state.Finish();
     }
 
     public static DiffParseResult ParseDetailed(string unifiedDiff)
     {
         ArgumentNullException.ThrowIfNull(unifiedDiff);
         var issues = new List<DiffParseIssue>();
-        var files = ParseSections(SplitLines(unifiedDiff), issues).ToList();
-        return new DiffParseResult(files, issues);
+        var state = new ParserState(issues);
+        ConsumeAllLines(unifiedDiff.AsSpan(), ref state);
+        return new DiffParseResult(state.Finish(), issues);
     }
 
     public static DiffParseResult ParseDetailed(TextReader reader)
     {
         ArgumentNullException.ThrowIfNull(reader);
         var issues = new List<DiffParseIssue>();
-        var files = ParseSections(ReadLines(reader), issues).ToList();
-        return new DiffParseResult(files, issues);
+        var state = new ParserState(issues);
+        while (reader.ReadLine() is { } line)
+        {
+            state.Consume(line.AsSpan());
+        }
+
+        return new DiffParseResult(state.Finish(), issues);
     }
 
     public static IEnumerable<string> SplitLines(string text) => TextLines.Split(text);
 
-    private static IEnumerable<string> ReadLines(TextReader reader)
+    /// <summary>
+    /// Walks <paramref name="text"/> line by line as <see cref="ReadOnlySpan{T}"/> slices (matching
+    /// <see cref="TextLines.Split"/>: split on <c>\n</c>, drop trailing <c>\r</c>, no trailing empty line) so headers
+    /// and metadata never allocate intermediate line strings and hunk lines materialize once.
+    /// </summary>
+    private static void ConsumeAllLines(ReadOnlySpan<char> text, ref ParserState state)
     {
-        while (reader.ReadLine() is { } line)
+        var start = 0;
+        while (start < text.Length)
         {
-            yield return line;
+            var remaining = text[start..];
+            var nl = remaining.IndexOf('\n');
+            ReadOnlySpan<char> line;
+            if (nl < 0)
+            {
+                line = remaining;
+                start = text.Length;
+            }
+            else
+            {
+                line = remaining[..nl];
+                start += nl + 1;
+            }
+
+            if (line.Length > 0 && line[^1] == '\r')
+            {
+                line = line[..^1];
+            }
+
+            state.Consume(line);
         }
     }
 
-    private static IEnumerable<FileDiff> ParseSections(IEnumerable<string> lines, List<DiffParseIssue>? issues)
+    private struct ParserState(List<DiffParseIssue>? issues)
     {
-        Section? section = null;
-        foreach (var line in lines)
+        private readonly List<FileDiff> files = [];
+        private Section? section;
+
+        public void Consume(ReadOnlySpan<char> line)
         {
             if (line.StartsWith(DiffHeader, StringComparison.Ordinal))
             {
                 if (section is not null)
                 {
-                    yield return section.Build();
+                    files.Add(section.Build());
                 }
 
                 section = new Section(issues);
                 section.ReadHeaderPaths(line);
-                continue;
+                return;
             }
 
             if (section is null || section.Skip)
             {
-                continue;
+                return;
             }
 
-            if (line.Length == 0)
+            if (line.IsEmpty)
             {
                 section.FinishHunk();
-                continue;
+                return;
             }
 
             if (section.Hunk is not null)
             {
                 if (section.TryReadHunkLine(line))
                 {
-                    continue;
+                    return;
                 }
 
                 section.FinishHunk();
@@ -124,41 +175,61 @@ public static class UnifiedDiffParser
             }
         }
 
-        if (section is not null)
+        public List<FileDiff> Finish()
         {
-            yield return section.Build();
+            if (section is not null)
+            {
+                files.Add(section.Build());
+                section = null;
+            }
+
+            return files;
         }
     }
 
-    private static string? ParsePath(string value, string? prefix)
+    private static string? ParsePath(ReadOnlySpan<char> value, ReadOnlySpan<char> prefix, string? existing)
     {
-        var text = value;
-        var tab = text.IndexOf('\t');
+        var tab = value.IndexOf('\t');
         if (tab >= 0)
         {
-            text = text[..tab];
+            value = value[..tab];
         }
 
-        if (text.Length == 0)
+        if (value.IsEmpty)
         {
             return null;
         }
 
-        text = GitQuoting.Unquote(text);
-        if (text == "/dev/null")
+        if (value.Length >= 2 && value[0] == '"')
+        {
+            var unquoted = GitQuoting.Unquote(value.ToString());
+            if (unquoted == "/dev/null")
+            {
+                return null;
+            }
+
+            if (!prefix.IsEmpty && unquoted.AsSpan().StartsWith(prefix, StringComparison.Ordinal) && unquoted.Length > prefix.Length)
+            {
+                return unquoted[prefix.Length..];
+            }
+
+            return unquoted;
+        }
+
+        if (value.SequenceEqual("/dev/null"))
         {
             return null;
         }
 
-        if (prefix is not null && text.StartsWith(prefix, StringComparison.Ordinal) && text.Length > prefix.Length)
+        if (!prefix.IsEmpty && value.StartsWith(prefix, StringComparison.Ordinal) && value.Length > prefix.Length)
         {
-            text = text[prefix.Length..];
+            value = value[prefix.Length..];
         }
 
-        return text;
+        return existing is not null && value.SequenceEqual(existing.AsSpan()) ? existing : value.ToString();
     }
 
-    private static bool TryParseRange(string token, out int start, out int count)
+    private static bool TryParseRange(ReadOnlySpan<char> token, out int start, out int count)
     {
         start = 0;
         count = 1;
@@ -167,7 +238,7 @@ public static class UnifiedDiffParser
             return false;
         }
 
-        var body = token.AsSpan(1);
+        var body = token[1..];
         var comma = body.IndexOf(',');
         var startSpan = comma < 0 ? body : body[..comma];
         if (!int.TryParse(startSpan, NumberStyles.None, CultureInfo.InvariantCulture, out start))
@@ -211,7 +282,7 @@ public static class UnifiedDiffParser
 
         private string PathForIssues => NewPath ?? OldPath ?? string.Empty;
 
-        public void ReadHeaderPaths(string line)
+        public void ReadHeaderPaths(ReadOnlySpan<char> line)
         {
             var (oldPath, newPath, ambiguous) = SplitHeaderPaths(line);
             OldPath = oldPath;
@@ -219,32 +290,32 @@ public static class UnifiedDiffParser
             headerPathsAmbiguous = ambiguous;
         }
 
-        public void ReadMetaLine(string line)
+        public void ReadMetaLine(ReadOnlySpan<char> line)
         {
             if (line.StartsWith("old mode ", StringComparison.Ordinal))
             {
-                OldMode = line["old mode ".Length..].Trim();
+                OldMode = line["old mode ".Length..].Trim().ToString();
             }
             else if (line.StartsWith("new mode ", StringComparison.Ordinal))
             {
-                NewMode = line["new mode ".Length..].Trim();
+                NewMode = line["new mode ".Length..].Trim().ToString();
             }
             else if (line.StartsWith("new file mode ", StringComparison.Ordinal))
             {
                 IsNew = true;
-                NewMode = line["new file mode ".Length..].Trim();
+                NewMode = line["new file mode ".Length..].Trim().ToString();
             }
             else if (line.StartsWith("deleted file mode ", StringComparison.Ordinal))
             {
                 IsDeleted = true;
-                OldMode = line["deleted file mode ".Length..].Trim();
+                OldMode = line["deleted file mode ".Length..].Trim().ToString();
             }
             else if (line.StartsWith("similarity index ", StringComparison.Ordinal) || line.StartsWith("dissimilarity index ", StringComparison.Ordinal))
             {
                 var percentIndex = line.IndexOf('%');
-                var startIndex = percentIndex > 0 ? line.LastIndexOf(' ', percentIndex) + 1 : -1;
+                var startIndex = percentIndex > 0 ? line[..percentIndex].LastIndexOf(' ') + 1 : -1;
                 if (startIndex > 0 && percentIndex > startIndex
-                    && int.TryParse(line.AsSpan(startIndex, percentIndex - startIndex), NumberStyles.Integer, CultureInfo.InvariantCulture, out var percent))
+                    && int.TryParse(line.Slice(startIndex, percentIndex - startIndex), NumberStyles.Integer, CultureInfo.InvariantCulture, out var percent))
                 {
                     Similarity = percent;
                 }
@@ -252,28 +323,28 @@ public static class UnifiedDiffParser
             else if (line.StartsWith("rename from ", StringComparison.Ordinal))
             {
                 IsRename = true;
-                OldPath = GitQuoting.Unquote(line["rename from ".Length..]);
+                OldPath = UnquoteSpan(line["rename from ".Length..]);
                 hasExplicitPaths = true;
             }
             else if (line.StartsWith("rename to ", StringComparison.Ordinal))
             {
                 IsRename = true;
-                NewPath = GitQuoting.Unquote(line["rename to ".Length..]);
+                NewPath = UnquoteSpan(line["rename to ".Length..]);
                 hasExplicitPaths = true;
             }
             else if (line.StartsWith("copy from ", StringComparison.Ordinal))
             {
                 IsCopy = true;
-                OldPath = GitQuoting.Unquote(line["copy from ".Length..]);
+                OldPath = UnquoteSpan(line["copy from ".Length..]);
                 hasExplicitPaths = true;
             }
             else if (line.StartsWith("copy to ", StringComparison.Ordinal))
             {
                 IsCopy = true;
-                NewPath = GitQuoting.Unquote(line["copy to ".Length..]);
+                NewPath = UnquoteSpan(line["copy to ".Length..]);
                 hasExplicitPaths = true;
             }
-            else if (line.StartsWith("Binary files ", StringComparison.Ordinal) || line == "GIT binary patch")
+            else if (line.StartsWith("Binary files ", StringComparison.Ordinal) || line.SequenceEqual("GIT binary patch"))
             {
                 IsBinary = true;
             }
@@ -287,13 +358,13 @@ public static class UnifiedDiffParser
             }
         }
 
-        public void ReadMinusLine(string line)
+        public void ReadMinusLine(ReadOnlySpan<char> line)
         {
             if (line.StartsWith("--- ", StringComparison.Ordinal))
             {
                 if (!hasExplicitPaths)
                 {
-                    OldPath = ParsePath(line[4..], "a/");
+                    OldPath = ParsePath(line[4..], "a/", OldPath);
                 }
 
                 return;
@@ -302,15 +373,15 @@ public static class UnifiedDiffParser
             ReadMetaLine(line);
         }
 
-        public void ReadPlusLine(string line)
+        public void ReadPlusLine(ReadOnlySpan<char> line)
         {
             if (!hasExplicitPaths)
             {
-                NewPath = ParsePath(line[4..], "b/");
+                NewPath = ParsePath(line[4..], "b/", NewPath);
             }
         }
 
-        public void ReadHunkHeader(string line)
+        public void ReadHunkHeader(ReadOnlySpan<char> line)
         {
             if (line.StartsWith("@@@", StringComparison.Ordinal))
             {
@@ -318,23 +389,48 @@ public static class UnifiedDiffParser
                 return;
             }
 
-            var closing = line.IndexOf("@@", 2, StringComparison.Ordinal);
-            if (closing < 0)
+            var closingOffset = line.Length > 2 ? line[2..].IndexOf("@@", StringComparison.Ordinal) : -1;
+            if (closingOffset < 0)
             {
-                issues?.Add(new DiffParseIssue($"Hunk header '{line}' has no closing marker; the hunk was dropped.", PathForIssues));
+                issues?.Add(new DiffParseIssue($"Hunk header '{line.ToString()}' has no closing marker; the hunk was dropped.", PathForIssues));
                 return;
             }
 
-            var tokens = line[2..closing].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length < 2
-                || !TryParseRange(tokens[0], out var oldStart, out var oldCount)
-                || !TryParseRange(tokens[1], out var newStart, out var newCount))
+            var headerRange = line.Slice(2, closingOffset);
+            if (!TryReadNextSpaceToken(ref headerRange, out var firstToken)
+                || !TryReadNextSpaceToken(ref headerRange, out var secondToken)
+                || !TryParseRange(firstToken, out var oldStart, out var oldCount)
+                || !TryParseRange(secondToken, out var newStart, out var newCount))
             {
-                issues?.Add(new DiffParseIssue($"Hunk header '{line}' has an invalid line range; the hunk was dropped.", PathForIssues));
+                issues?.Add(new DiffParseIssue($"Hunk header '{line.ToString()}' has an invalid line range; the hunk was dropped.", PathForIssues));
                 return;
             }
 
             Hunk = new HunkBuilder(oldStart, oldCount, newStart, newCount);
+        }
+
+        private static bool TryReadNextSpaceToken(ref ReadOnlySpan<char> remaining, out ReadOnlySpan<char> token)
+        {
+            remaining = remaining.TrimStart(' ');
+            if (remaining.IsEmpty)
+            {
+                token = default;
+                return false;
+            }
+
+            var space = remaining.IndexOf(' ');
+            if (space < 0)
+            {
+                token = remaining;
+                remaining = default;
+            }
+            else
+            {
+                token = remaining[..space];
+                remaining = remaining[(space + 1)..];
+            }
+
+            return true;
         }
 
         public void FinishHunk()
@@ -355,7 +451,7 @@ public static class UnifiedDiffParser
             }
         }
 
-        public bool TryReadHunkLine(string line)
+        public bool TryReadHunkLine(ReadOnlySpan<char> line)
         {
             if (Hunk is null)
             {
@@ -365,13 +461,13 @@ public static class UnifiedDiffParser
             switch (line[0])
             {
                 case ' ':
-                    Hunk.AddContext(line[1..]);
+                    Hunk.AddContext(line[1..].ToString());
                     return true;
                 case '+':
-                    Hunk.AddAdded(line[1..]);
+                    Hunk.AddAdded(line[1..].ToString());
                     return true;
                 case '-':
-                    Hunk.AddRemoved(line[1..]);
+                    Hunk.AddRemoved(line[1..].ToString());
                     return true;
                 case '\\':
                     Hunk.MarkNoNewLineAtEnd();
@@ -404,7 +500,7 @@ public static class UnifiedDiffParser
             var oldPath = status == FileDiffStatus.Added ? null : OldPath;
             var newPath = status == FileDiffStatus.Deleted ? null : NewPath;
 
-            return new FileDiff(oldPath, newPath, status, IsBinary, Hunks.ToArray())
+            return new FileDiff(oldPath, newPath, status, IsBinary, Hunks)
             {
                 OldMode = OldMode,
                 NewMode = NewMode,
@@ -419,10 +515,10 @@ public static class UnifiedDiffParser
         /// header is reported as ambiguous instead of guessing; the <c>---</c>/<c>+++</c>, rename and copy lines
         /// then supply the real paths.
         /// </summary>
-        private static (string? Old, string? New, bool Ambiguous) SplitHeaderPaths(string line)
+        private static (string? Old, string? New, bool Ambiguous) SplitHeaderPaths(ReadOnlySpan<char> line)
         {
-            var rest = line.Length > DiffHeader.Length ? line[DiffHeader.Length..] : string.Empty;
-            if (rest.Length == 0)
+            var rest = line.Length > DiffHeader.Length ? line[DiffHeader.Length..] : ReadOnlySpan<char>.Empty;
+            if (rest.IsEmpty)
             {
                 return (null, null, false);
             }
@@ -445,30 +541,42 @@ public static class UnifiedDiffParser
                 return (null, null, true);
             }
 
-            string? singleOld = null;
-            string? singleNew = null;
+            var singleOld = ReadOnlySpan<char>.Empty;
+            var singleNew = ReadOnlySpan<char>.Empty;
             var splits = 0;
-            var search = rest.IndexOf(NewSidePrefix, StringComparison.Ordinal);
-            while (search > 0)
+            var searchOffset = 0;
+            while (searchOffset < rest.Length)
             {
-                var candidateOld = rest["a/".Length..search];
-                var candidateNew = rest[(search + NewSidePrefix.Length)..];
-                if (candidateOld.Length == candidateNew.Length
-                    && string.Equals(candidateOld, candidateNew, StringComparison.Ordinal))
+                var rel = rest[searchOffset..].IndexOf(NewSidePrefix, StringComparison.Ordinal);
+                if (rel < 0)
                 {
-                    return (candidateOld, candidateNew, false);
+                    break;
                 }
 
-                splits++;
-                singleOld = candidateOld;
-                singleNew = candidateNew;
-                search = rest.IndexOf(NewSidePrefix, search + 1, StringComparison.Ordinal);
+                var search = searchOffset + rel;
+                if (search > 0)
+                {
+                    var candidateOld = rest["a/".Length..search];
+                    var candidateNew = rest[(search + NewSidePrefix.Length)..];
+                    if (candidateOld.Length == candidateNew.Length
+                        && candidateOld.SequenceEqual(candidateNew))
+                    {
+                        var shared = candidateOld.ToString();
+                        return (shared, shared, false);
+                    }
+
+                    splits++;
+                    singleOld = candidateOld;
+                    singleNew = candidateNew;
+                }
+
+                searchOffset = search + 1;
             }
 
-            return splits == 1 ? (singleOld, singleNew, false) : (null, null, true);
+            return splits == 1 ? (singleOld.ToString(), singleNew.ToString(), false) : (null, null, true);
         }
 
-        private static string ReadQuoted(string text, ref int consumed)
+        private static string ReadQuoted(ReadOnlySpan<char> text, ref int consumed)
         {
             var start = consumed;
             var inQuotes = false;
@@ -502,8 +610,11 @@ public static class UnifiedDiffParser
             }
 
             var raw = text[start..Math.Min(consumed, text.Length)];
-            return raw.StartsWith('"') ? GitQuoting.Unquote(raw) : raw;
+            return UnquoteSpan(raw);
         }
+
+        private static string UnquoteSpan(ReadOnlySpan<char> raw) =>
+            raw.Length >= 2 && raw[0] == '"' ? GitQuoting.Unquote(raw.ToString()) : raw.ToString();
 
         private static string StripPrefix(string path, string prefix) =>
             path.StartsWith(prefix, StringComparison.Ordinal) && path.Length > prefix.Length ? path[prefix.Length..] : path;
@@ -511,7 +622,8 @@ public static class UnifiedDiffParser
 
     private sealed class HunkBuilder(int oldStart, int oldCount, int newStart, int newCount)
     {
-        private readonly List<DiffLine> lines = [];
+        // Pre-size from the hunk header's declared line counts (clamped against malformed headers) to avoid list resizes.
+        private readonly List<DiffLine> lines = new(Math.Min(Math.Max(oldCount, newCount) + 4, 4096));
 
         public int OldStart { get; } = oldStart;
 
@@ -522,22 +634,27 @@ public static class UnifiedDiffParser
         public int NewCount { get; } = newCount;
 
         private int oldLine = oldStart;
-
         private int newLine = newStart;
+        private int oldLineCount;
+        private int newLineCount;
 
         public void AddContext(string text)
         {
             lines.Add(new DiffLine(DiffLineKind.Context, oldLine++, newLine++, text));
+            oldLineCount++;
+            newLineCount++;
         }
 
         public void AddAdded(string text)
         {
             lines.Add(new DiffLine(DiffLineKind.Added, 0, newLine++, text));
+            newLineCount++;
         }
 
         public void AddRemoved(string text)
         {
             lines.Add(new DiffLine(DiffLineKind.Removed, oldLine++, 0, text));
+            oldLineCount++;
         }
 
         public void MarkNoNewLineAtEnd()
@@ -548,27 +665,10 @@ public static class UnifiedDiffParser
             }
         }
 
-        public DiffHunk Build()
-        {
-            var oldLines = 0;
-            var newLines = 0;
-            foreach (var line in lines)
+        public DiffHunk Build() =>
+            new(OldStart, OldCount, NewStart, NewCount, lines)
             {
-                if (line.Kind is DiffLineKind.Context or DiffLineKind.Removed)
-                {
-                    oldLines++;
-                }
-
-                if (line.Kind is DiffLineKind.Context or DiffLineKind.Added)
-                {
-                    newLines++;
-                }
-            }
-
-            return new DiffHunk(OldStart, OldCount, NewStart, NewCount, lines.ToArray())
-            {
-                IsCorrupt = oldLines != OldCount || newLines != NewCount,
+                IsCorrupt = oldLineCount != OldCount || newLineCount != NewCount,
             };
-        }
     }
 }
