@@ -43,51 +43,69 @@ internal static class TerminalSearch
     {
         ArgumentNullException.ThrowIfNull(line);
         var cells = line.Cells;
-        var text = reusable ?? new StringBuilder(cells.Length);
-        text.Clear();
-        text.EnsureCapacity(cells.Length);
-
-        // Fast path: most terminal lines are pure single-width BMP without combining marks, so column == charIndex and width == 1
-        // with zero column-map int[] allocations.
-        var allSimple = true;
-        for (var column = 0; column < cells.Length; column++)
+        var length = cells.Length;
+        if (length == 0)
         {
-            var cell = cells[column];
-            if (cell.IsWideContinuation || line.GetCombining(column) is not null)
-            {
-                allSimple = false;
-                break;
-            }
-
-            var r = cell.Rune;
-            if (r == 0)
-            {
-                text.Append(' ');
-            }
-            else if (r < 0x80)
-            {
-                text.Append((char)r);
-            }
-            else if (r <= 0xFFFF && CellWidth.Of(r) == 1)
-            {
-                text.Append((char)r);
-            }
-            else
-            {
-                allSimple = false;
-                break;
-            }
+            return new TerminalSearchLine(string.Empty, startColumns: null, widths: null);
         }
 
-        if (allSimple)
+        // Fast path: most terminal lines are pure single-width BMP without combining marks, so column == charIndex and width == 1
+        // with zero StringBuilder and zero column-map int[] allocations.
+        char[]? rented = null;
+        var buffer = length <= 256
+            ? stackalloc char[length]
+            : (rented = System.Buffers.ArrayPool<char>.Shared.Rent(length)).AsSpan(0, length);
+        try
         {
-            return new TerminalSearchLine(text.ToString(), startColumns: null, widths: null);
+            var allSimple = true;
+            for (var column = 0; column < length; column++)
+            {
+                var cell = cells[column];
+                if (cell.IsWideContinuation || line.GetCombining(column) is not null)
+                {
+                    allSimple = false;
+                    break;
+                }
+
+                var r = cell.Rune;
+                if (r == 0)
+                {
+                    buffer[column] = ' ';
+                }
+                else if (r < 0x80)
+                {
+                    buffer[column] = (char)r;
+                }
+                else if (r <= 0xFFFF && CellWidth.Of(r) == 1)
+                {
+                    buffer[column] = (char)r;
+                }
+                else
+                {
+                    allSimple = false;
+                    break;
+                }
+            }
+
+            if (allSimple)
+            {
+                return new TerminalSearchLine(new string(buffer), startColumns: null, widths: null);
+            }
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                System.Buffers.ArrayPool<char>.Shared.Return(rented);
+            }
         }
 
         // Slow path for lines containing wide characters, non-BMP runes, or combining marks.
+        var text = reusable ?? new StringBuilder(length);
         text.Clear();
-        var startColumns = new int[cells.Length];
-        var widths = new int[cells.Length];
+        text.EnsureCapacity(length);
+        var startColumns = new int[length];
+        var widths = new int[length];
         var count = 0;
         Span<char> utf16 = stackalloc char[2];
 
@@ -105,7 +123,7 @@ internal static class TerminalSearch
             count++;
         }
 
-        for (var column = 0; column < cells.Length; column++)
+        for (var column = 0; column < length; column++)
         {
             var cell = cells[column];
             if (cell.IsWideContinuation)
@@ -160,49 +178,93 @@ internal static class TerminalSearch
     {
         ArgumentNullException.ThrowIfNull(lines);
         ArgumentNullException.ThrowIfNull(query);
-        if (query.Length == 0)
+        if (query.Length == 0 || lines.Count == 0)
         {
             return [];
         }
 
         var comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var querySpan = query.AsSpan();
         var matches = new List<TerminalSearchMatch>();
-        for (var line = 0; line < lines.Count; line++)
+
+        if (lines is TerminalSearchLine[] array)
         {
-            var snapshot = lines[line];
-            var text = snapshot.Text;
-
-            // A default line is a blank row: the caller skips blank rows on purpose, so there is nothing to scan.
-            if (text is not { Length: > 0 })
+            FindCore(array, querySpan, comparison, baseDropped, matches);
+        }
+        else if (lines is List<TerminalSearchLine> list)
+        {
+            FindCore(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list), querySpan, comparison, baseDropped, matches);
+        }
+        else
+        {
+            for (var line = 0; line < lines.Count; line++)
             {
-                continue;
-            }
-
-            var searchFrom = 0;
-            while (searchFrom <= text.Length - query.Length)
-            {
-                var found = text.IndexOf(query, searchFrom, comparison);
-                if (found < 0)
-                {
-                    break;
-                }
-
-                var last = found + query.Length - 1;
-                if (snapshot.StartColumns is { } startColumns && snapshot.Widths is { } widths)
-                {
-                    matches.Add(new TerminalSearchMatch(
-                        line + baseDropped,
-                        startColumns[found],
-                        startColumns[last] + Math.Max(0, widths[last] - 1)));
-                }
-                else
-                {
-                    matches.Add(new TerminalSearchMatch(line + baseDropped, found, last));
-                }
-                searchFrom = found + query.Length;
+                ScanLine(lines[line], line, querySpan, comparison, baseDropped, matches);
             }
         }
 
         return matches;
+    }
+
+    private static void FindCore(
+        ReadOnlySpan<TerminalSearchLine> lines,
+        ReadOnlySpan<char> query,
+        StringComparison comparison,
+        long baseDropped,
+        List<TerminalSearchMatch> matches)
+    {
+        for (var line = 0; line < lines.Length; line++)
+        {
+            ScanLine(lines[line], line, query, comparison, baseDropped, matches);
+        }
+    }
+
+    private static void ScanLine(
+        in TerminalSearchLine snapshot,
+        int line,
+        ReadOnlySpan<char> query,
+        StringComparison comparison,
+        long baseDropped,
+        List<TerminalSearchMatch> matches)
+    {
+        var text = snapshot.Text;
+
+        // A default line is a blank row: the caller skips blank rows on purpose, so there is nothing to scan.
+        if (text is not { Length: > 0 } || text.Length < query.Length)
+        {
+            return;
+        }
+
+        var span = text.AsSpan();
+        var searchFrom = 0;
+        var maxStart = span.Length - query.Length;
+        var startColumns = snapshot.StartColumns;
+        var widths = snapshot.Widths;
+        var lineBase = line + baseDropped;
+
+        while (searchFrom <= maxStart)
+        {
+            var relative = span[searchFrom..].IndexOf(query, comparison);
+            if (relative < 0)
+            {
+                break;
+            }
+
+            var found = searchFrom + relative;
+            var last = found + query.Length - 1;
+            if (startColumns is not null && widths is not null)
+            {
+                matches.Add(new TerminalSearchMatch(
+                    lineBase,
+                    startColumns[found],
+                    startColumns[last] + Math.Max(0, widths[last] - 1)));
+            }
+            else
+            {
+                matches.Add(new TerminalSearchMatch(lineBase, found, last));
+            }
+
+            searchFrom = found + query.Length;
+        }
     }
 }

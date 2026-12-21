@@ -72,8 +72,35 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
         }
     }
 
+    private static readonly string[] SmallAddedCache = BuildSmallSignedCache('+');
+    private static readonly string[] SmallRemovedCache = BuildSmallSignedCache('−');
+
+    private static string[] BuildSmallSignedCache(char sign)
+    {
+        var cache = new string[64];
+        for (var i = 0; i < cache.Length; i++)
+        {
+            cache[i] = sign + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return cache;
+    }
+
     private static string FormatSigned(char sign, int value)
     {
+        if ((uint)value < 64u)
+        {
+            if (sign == '+')
+            {
+                return SmallAddedCache[value];
+            }
+
+            if (sign == '−')
+            {
+                return SmallRemovedCache[value];
+            }
+        }
+
         Span<char> buffer = stackalloc char[16];
         buffer[0] = sign;
         value.TryFormat(buffer[1..], out var written, provider: System.Globalization.CultureInfo.InvariantCulture);
@@ -163,8 +190,8 @@ internal sealed class ChangedTreeNodeViewModel : ObservableObject, IFlatTreeNode
     {
         aggregateAdded = added;
         aggregateRemoved = removed;
-        aggregateAddedText = "+" + TextFormat.Number(added);
-        aggregateRemovedText = "−" + TextFormat.Number(removed);
+        aggregateAddedText = (uint)added < 1000u ? FormatSigned('+', added) : "+" + TextFormat.Number(added);
+        aggregateRemovedText = (uint)removed < 1000u ? FormatSigned('−', removed) : "−" + TextFormat.Number(removed);
     }
 
     /// <summary>The files of this row: itself for a file, every file below it for a folder.</summary>
@@ -715,16 +742,12 @@ internal sealed class ChangedFileTree
             present.Add(rawPath.Contains('\\') ? rawPath.Replace('\\', '/') : rawPath);
         }
 
-        var next = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var key in picked)
+        var removed = picked.RemoveWhere(key => !present.Contains(key));
+        RefreshPicked();
+        if (removed > 0)
         {
-            if (present.Contains(key))
-            {
-                next.Add(key);
-            }
+            PicksChanged?.Invoke();
         }
-
-        SetPicked(next);
     }
 
     private void SetPicked(IEnumerable<string> source)
@@ -889,7 +912,7 @@ internal sealed class ChangedFileTree
 
             if (addedAny)
             {
-                current.Files.Add(file);
+                current.AddFile(file);
             }
         }
 
@@ -902,7 +925,7 @@ internal sealed class ChangedFileTree
         {
             var totalAdded = 0;
             var totalRemoved = 0;
-            var folderCount = container.Folders.Count;
+            var folderCount = container.FolderCount;
             if (folderCount > 0)
             {
                 List<Trie> folders;
@@ -910,7 +933,7 @@ internal sealed class ChangedFileTree
                 {
                     folders = folderScratch;
                     folders.Clear();
-                    foreach (var folder in container.Folders.Values)
+                    foreach (var folder in container.Folders!.Values)
                     {
                         folders.Add(folder);
                     }
@@ -918,7 +941,7 @@ internal sealed class ChangedFileTree
                 else
                 {
                     folders = new List<Trie>(folderCount);
-                    foreach (var folder in container.Folders.Values)
+                    foreach (var folder in container.Folders!.Values)
                     {
                         folders.Add(folder);
                     }
@@ -935,9 +958,9 @@ internal sealed class ChangedFileTree
                     // Fold a chain: a folder with no files of its own and exactly one folder inside is joined to that folder.
                     var leaf = folder;
                     var name = folder.Name;
-                    while (leaf.Files.Count == 0 && leaf.Folders.Count == 1)
+                    while (leaf.FileCount == 0 && leaf.FolderCount == 1)
                     {
-                        foreach (var only in leaf.Folders.Values)
+                        foreach (var only in leaf.Folders!.Values)
                         {
                             leaf = only;
                             break;
@@ -956,17 +979,20 @@ internal sealed class ChangedFileTree
                 }
             }
 
-            if (container.Files.Count > 1)
+            if (container.Files is { Count: > 0 } containerFiles)
             {
-                container.Files.Sort(FileComparison);
-            }
+                if (containerFiles.Count > 1)
+                {
+                    containerFiles.Sort(FileComparison);
+                }
 
-            for (var i = 0; i < container.Files.Count; i++)
-            {
-                var file = container.Files[i];
-                Add(new ChangedTreeNodeViewModel(LastSegment(file.Path), file.Path, file, depth, parent, true, expansionChanged, open), parent);
-                totalAdded += file.Added;
-                totalRemoved += file.Removed;
+                for (var i = 0; i < containerFiles.Count; i++)
+                {
+                    var file = containerFiles[i];
+                    Add(new ChangedTreeNodeViewModel(LastSegment(file.Path), file.Path, file, depth, parent, true, expansionChanged, open), parent);
+                    totalAdded += file.Added;
+                    totalRemoved += file.Removed;
+                }
             }
 
             return (totalAdded, totalRemoved);
@@ -1003,18 +1029,25 @@ internal sealed class ChangedFileTree
 
         public string Path { get; } = path;
 
-        public Dictionary<string, Trie> Folders { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Trie>? Folders { get; private set; }
 
-        public List<FileDiffViewModel> Files { get; } = [];
+        public List<FileDiffViewModel>? Files { get; private set; }
+
+        public int FolderCount => Folders?.Count ?? 0;
+
+        public int FileCount => Files?.Count ?? 0;
+
+        public void AddFile(FileDiffViewModel file) => (Files ??= []).Add(file);
 
         public Trie Folder(ReadOnlySpan<char> childName)
         {
-            var lookup = Folders.GetAlternateLookup<ReadOnlySpan<char>>();
+            var folders = Folders ??= new Dictionary<string, Trie>(StringComparer.Ordinal);
+            var lookup = folders.GetAlternateLookup<ReadOnlySpan<char>>();
             if (!lookup.TryGetValue(childName, out var child))
             {
                 var nameStr = childName.ToString();
                 child = new Trie(nameStr, Path.Length == 0 ? nameStr : Path + "/" + nameStr);
-                Folders.Add(nameStr, child);
+                folders.Add(nameStr, child);
             }
 
             return child;

@@ -207,51 +207,129 @@ internal sealed record ScriptReport(
         return result;
     }
 
+    private readonly record struct LineSlice(int Start, int Length);
+
     public static ScriptReport Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (!text.Contains(HarnessMarkers.FactStart, StringComparison.Ordinal))
+        var span = text.AsSpan();
+        var firstFact = span.IndexOf(HarnessMarkers.FactStart, StringComparison.Ordinal);
+        if (firstFact < 0)
         {
             return new ScriptReport(text.TrimEnd(), [], 0, [], 0);
         }
 
-        var normalized = text.Contains("\r\n", StringComparison.Ordinal)
-            ? text.Replace("\r\n", "\n", StringComparison.Ordinal)
-            : text;
-        var lines = normalized.Split('\n');
-        var end = lines.Length;
-        while (end > 0 && lines[end - 1].Length == 0)
+        // Fact headers can only appear at or after the first FactStart marker; never scan or index lines above it.
+        var scanStart = firstFact == 0 ? 0 : span[..firstFact].LastIndexOf('\n') + 1;
+        var tail = span[scanStart..];
+
+        LineSlice[]? rented = null;
+        Span<LineSlice> stackLines = stackalloc LineSlice[64];
+        var lines = stackLines;
+        var lineCount = 0;
+        var pos = 0;
+        while (true)
         {
-            end--;
+            var nl = tail[pos..].IndexOf('\n');
+            int lineLen;
+            int nextPos;
+            if (nl < 0)
+            {
+                lineLen = tail.Length - pos;
+                nextPos = -1;
+            }
+            else
+            {
+                lineLen = nl;
+                if (lineLen > 0 && tail[pos + lineLen - 1] == '\r')
+                {
+                    lineLen--;
+                }
+
+                nextPos = pos + nl + 1;
+            }
+
+            if (lineCount == lines.Length)
+            {
+                var next = System.Buffers.ArrayPool<LineSlice>.Shared.Rent(lines.Length * 2);
+                lines[..lineCount].CopyTo(next);
+                if (rented is not null)
+                {
+                    System.Buffers.ArrayPool<LineSlice>.Shared.Return(rented);
+                }
+
+                rented = next;
+                lines = next;
+            }
+
+            lines[lineCount++] = new LineSlice(scanStart + pos, lineLen);
+            if (nextPos < 0)
+            {
+                break;
+            }
+
+            pos = nextPos;
         }
 
-        IReadOnlyList<string> changed = [];
-        var changedTotal = 0;
-        if (ChangedHeader(lines, 0, end) is { } changedAt
-            && Block(lines, changedAt.Index + 1, end, ChangedPath) is { } paths)
+        try
         {
-            changed = paths;
-            changedTotal = changedAt.Count;
-            end = Before(lines, changedAt.Index);
-        }
+            var activeLines = lines[..lineCount];
+            var end = lineCount;
+            while (end > 0 && activeLines[end - 1].Length == 0)
+            {
+                end--;
+            }
 
-        IReadOnlyList<ScriptCallRow> calls = [];
-        var callsTotal = 0;
-        if (CallsHeader(lines, 0, end) is { } callsAt
-            && Block(lines, callsAt.Index + 1, end, Call) is { } rows)
+            IReadOnlyList<string> changed = [];
+            var changedTotal = 0;
+            if (ChangedHeader(span, activeLines, 0, end) is { } changedAt
+                && ParseChangedBlock(span, activeLines, changedAt.Index + 1, end) is { } paths)
+            {
+                changed = paths;
+                changedTotal = changedAt.Count;
+                end = Before(activeLines, changedAt.Index);
+            }
+
+            IReadOnlyList<ScriptCallRow> calls = [];
+            var callsTotal = 0;
+            if (CallsHeader(span, activeLines, 0, end) is { } callsAt
+                && ParseCallsBlock(span, activeLines, callsAt.Index + 1, end) is { } rows)
+            {
+                calls = rows;
+                callsTotal = callsAt.Total;
+                end = Before(activeLines, callsAt.Index);
+            }
+
+            var bodyEnd = end == 0 ? scanStart : activeLines[end - 1].Start + activeLines[end - 1].Length;
+            var bodySpan = span[..bodyEnd].TrimEnd();
+            string body;
+            if (bodySpan.Length == 0)
+            {
+                body = string.Empty;
+            }
+            else if (bodySpan.IndexOf('\r') < 0)
+            {
+                body = bodySpan.Length == text.Length ? text : bodySpan.ToString();
+            }
+            else
+            {
+                body = bodySpan.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+            }
+
+            return new ScriptReport(body, calls, callsTotal, changed, changedTotal);
+        }
+        finally
         {
-            calls = rows;
-            callsTotal = callsAt.Total;
-            end = Before(lines, callsAt.Index);
+            if (rented is not null)
+            {
+                System.Buffers.ArrayPool<LineSlice>.Shared.Return(rented);
+            }
         }
-
-        var body = string.Join('\n', lines, 0, end).TrimEnd();
-        return new ScriptReport(body, calls, callsTotal, changed, changedTotal);
     }
 
     /// <summary>The index a block ends before: its own header, with the blank lines that separate it from the block above
     /// left out - a header is written with one blank line before it, and that line is not a row of the block above.</summary>
-    private static int Before(string[] lines, int headerIndex)
+    private static int Before(ReadOnlySpan<LineSlice> lines, int headerIndex)
     {
         var end = headerIndex;
         while (end > 0 && lines[end - 1].Length == 0)
@@ -267,17 +345,19 @@ internal sealed record ScriptReport(
     /// outcome that happened. The per-outcome counts are only checked for shape - every failure already has its own row in
     /// <see cref="Failed"/> - so the sum is not carried.
     /// </summary>
-    private static (int Index, int Total)? CallsHeader(string[] lines, int from, int to)
+    private static (int Index, int Total)? CallsHeader(ReadOnlySpan<char> source, ReadOnlySpan<LineSlice> lines, int from, int to)
     {
         const string TotalWord = " total";
         for (var index = to - 1; index >= from; index--)
         {
-            if (Fact(lines[index]) is not { } content || !content.StartsWith("calls ", StringComparison.Ordinal))
+            var slice = lines[index];
+            if (!TryFact(source.Slice(slice.Start, slice.Length), out var content)
+                || !content.StartsWith("calls ", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var rest = content.AsSpan("calls ".Length);
+            var rest = content["calls ".Length..];
             var (total, afterTotal) = LeadingCount(rest);
             if (total <= 0 || afterTotal == 0 || !rest[afterTotal..].StartsWith(TotalWord, StringComparison.Ordinal))
             {
@@ -295,15 +375,24 @@ internal sealed record ScriptReport(
                 else
                 {
                     // Every remaining part is `<count> <outcome>`; the outcome word itself says nothing the row does not.
-                    foreach (var part in counts[HarnessMarkers.FactSeparator.Length..].ToString()
-                                 .Split(HarnessMarkers.FactSeparator, StringSplitOptions.None))
+                    var remaining = counts[HarnessMarkers.FactSeparator.Length..];
+                    while (true)
                     {
+                        var sep = remaining.IndexOf(HarnessMarkers.FactSeparator, StringComparison.Ordinal);
+                        var part = sep < 0 ? remaining : remaining[..sep];
                         var (_, length) = LeadingCount(part);
                         if (length == 0 || length >= part.Length || part[length] != ' ')
                         {
                             readable = false;
                             break;
                         }
+
+                        if (sep < 0)
+                        {
+                            break;
+                        }
+
+                        remaining = remaining[(sep + HarnessMarkers.FactSeparator.Length)..];
                     }
                 }
             }
@@ -317,8 +406,8 @@ internal sealed record ScriptReport(
         return null;
     }
 
-    /// <summary>What a one-line fact marker holds, or null when the line is not one.</summary>
-    private static string? Fact(string line)
+    /// <summary>What a one-line fact marker holds, or false when the line is not one.</summary>
+    private static bool TryFact(ReadOnlySpan<char> line, out ReadOnlySpan<char> content)
     {
         var start = HarnessMarkers.FactStart.Length;
         var end = HarnessMarkers.FactEnd.Length;
@@ -326,10 +415,12 @@ internal sealed record ScriptReport(
             || !line.StartsWith(HarnessMarkers.FactStart, StringComparison.Ordinal)
             || !line.EndsWith(HarnessMarkers.FactEnd, StringComparison.Ordinal))
         {
-            return null;
+            content = default;
+            return false;
         }
 
-        return line[start..^end];
+        content = line[start..^end];
+        return true;
     }
 
     /// <summary>The count at the start of <paramref name="text"/> and how many characters it took; zero when there is none.</summary>
@@ -347,16 +438,18 @@ internal sealed record ScriptReport(
     }
 
     /// <summary>The changed-files header fact (<c>[--- changed 3 files ---]</c>).</summary>
-    private static (int Index, int Count)? ChangedHeader(string[] lines, int from, int to)
+    private static (int Index, int Count)? ChangedHeader(ReadOnlySpan<char> source, ReadOnlySpan<LineSlice> lines, int from, int to)
     {
         for (var index = to - 1; index >= from; index--)
         {
-            if (Fact(lines[index]) is not { } content || !content.StartsWith("changed ", StringComparison.Ordinal))
+            var slice = lines[index];
+            if (!TryFact(source.Slice(slice.Start, slice.Length), out var content)
+                || !content.StartsWith("changed ", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var rest = content.AsSpan("changed ".Length);
+            var rest = content["changed ".Length..];
             var (count, length) = LeadingCount(rest);
             if (count > 0 && length > 0
                 && (rest[length..].SequenceEqual(" file") || rest[length..].SequenceEqual(" files")))
@@ -369,25 +462,53 @@ internal sealed record ScriptReport(
     }
 
     /// <summary>One path of the changed-files block (<c>- path</c>).</summary>
-    private static string? ChangedPath(string line) =>
-        line.StartsWith("- ", StringComparison.Ordinal) && line.Length > 2 ? line[2..] : null;
+    private static string? ChangedPath(ReadOnlySpan<char> line) =>
+        line.StartsWith("- ", StringComparison.Ordinal) && line.Length > 2 ? line[2..].ToString() : null;
 
     /// <summary>
-    /// Every line in [from, to) parsed, the last one allowed to be the fact that says how many were left out
+    /// Every line in [from, to) parsed as a changed path, the last one allowed to be the fact that says how many were left out
     /// (<c>[--- 12 more not listed ---]</c>); null when any line does not fit.
     /// </summary>
-    private static List<T>? Block<T>(string[] lines, int from, int to, Func<string, T?> parse)
-        where T : class
+    private static List<string>? ParseChangedBlock(ReadOnlySpan<char> source, ReadOnlySpan<LineSlice> lines, int from, int to)
     {
-        var items = new List<T>(to - from);
+        var items = new List<string>(to - from);
         for (var index = from; index < to; index++)
         {
-            if (index == to - 1 && Fact(lines[index]) is { } tail && tail.EndsWith(" more not listed", StringComparison.Ordinal))
+            var slice = lines[index];
+            var line = source.Slice(slice.Start, slice.Length);
+            if (index == to - 1 && TryFact(line, out var tail) && tail.EndsWith(" more not listed", StringComparison.Ordinal))
             {
                 return items;
             }
 
-            if (parse(lines[index]) is not { } item)
+            if (ChangedPath(line) is not { } item)
+            {
+                return null;
+            }
+
+            items.Add(item);
+        }
+
+        return items.Count == 0 ? null : items;
+    }
+
+    /// <summary>
+    /// Every line in [from, to) parsed as a call row, the last one allowed to be the fact that says how many were left out
+    /// (<c>[--- 12 more not listed ---]</c>); null when any line does not fit.
+    /// </summary>
+    private static List<ScriptCallRow>? ParseCallsBlock(ReadOnlySpan<char> source, ReadOnlySpan<LineSlice> lines, int from, int to)
+    {
+        var items = new List<ScriptCallRow>(to - from);
+        for (var index = from; index < to; index++)
+        {
+            var slice = lines[index];
+            var line = source.Slice(slice.Start, slice.Length);
+            if (index == to - 1 && TryFact(line, out var tail) && tail.EndsWith(" more not listed", StringComparison.Ordinal))
+            {
+                return items;
+            }
+
+            if (Call(line) is not { } item)
             {
                 return null;
             }
@@ -400,33 +521,52 @@ internal sealed record ScriptReport(
 
     /// <summary>One ledger line: <c>#N name · outcome · subject — detail</c>. The reason a call did not succeed is what its
     /// own row shows, so a failed or denied call reads by its detail and a successful one by what it touched.</summary>
-    private static ScriptCallRow? Call(string line)
+    private static ScriptCallRow? Call(ReadOnlySpan<char> line)
     {
-        if (!line.StartsWith('#'))
+        if (line.Length == 0 || line[0] != '#')
         {
             return null;
         }
 
         var space = line.IndexOf(' ');
-        if (space <= 1 || !int.TryParse(line.AsSpan(1, space - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+        if (space <= 1 || !int.TryParse(line.Slice(1, space - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
             || number <= 0)
         {
             return null;
         }
 
-        var parts = line[(space + 1)..].Split(Separator, 3);
-        if (parts.Length < 2 || parts[0].Length == 0 || parts[1] is not ("ok" or "failed" or "denied" or "refused"))
+        var afterNumber = line[(space + 1)..];
+        var sep1 = afterNumber.IndexOf(Separator, StringComparison.Ordinal);
+        if (sep1 <= 0)
         {
             return null;
         }
 
-        var rest = parts.Length == 3 ? parts[2] : string.Empty;
+        var nameSpan = afterNumber[..sep1];
+        var afterName = afterNumber[(sep1 + Separator.Length)..];
+        var sep2 = afterName.IndexOf(Separator, StringComparison.Ordinal);
+        var outcomeSpan = sep2 < 0 ? afterName : afterName[..sep2];
+        var outcome = outcomeSpan switch
+        {
+            "ok" => "ok",
+            "failed" => "failed",
+            "denied" => "denied",
+            "refused" => "refused",
+            _ => null,
+        };
+        if (outcome is null)
+        {
+            return null;
+        }
+
+        var rest = sep2 < 0 ? ReadOnlySpan<char>.Empty : afterName[(sep2 + Separator.Length)..];
         var dash = rest.IndexOf(" — ", StringComparison.Ordinal);
-        var subject = dash < 0 ? rest : rest[..dash];
-        var detail = dash < 0 ? string.Empty : rest[(dash + 3)..];
+        var summarySpan = dash < 0
+            ? rest
+            : (ReferenceEquals(outcome, "ok") || dash + 3 == rest.Length ? rest[..dash] : rest[(dash + 3)..]);
         return new ScriptCallRow(
-            parts[0],
-            parts[1],
-            parts[1] == "ok" || detail.Length == 0 ? subject : detail);
+            nameSpan.ToString(),
+            outcome,
+            summarySpan.Length == 0 ? string.Empty : summarySpan.ToString());
     }
 }
