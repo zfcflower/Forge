@@ -486,7 +486,7 @@ public sealed class ScriptWorkerSupervisor : IAsyncDisposable
 
             var started = new Prewarm();
             inflightPrewarms.Add(started);
-            started.Task = RunPrewarmAsync(started);
+            started.Task = Task.Run(() => RunPrewarmAsync(started));
         }
     }
 
