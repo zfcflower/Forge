@@ -146,18 +146,10 @@ internal static class ScriptSecurityAnalyzer
         }
 
         var root = tree.GetRoot(ct);
-        foreach (var token in root.DescendantTokens())
-        {
-            ct.ThrowIfCancellationRequested();
-            if (token.IsKind(SyntaxKind.UnsafeKeyword))
-            {
-                Add(violations, token.GetLocation(), "unsafe code is not allowed");
-                break;
-            }
-        }
+        var reportedUnsafe = false;
 
-        // descendIntoTrivia reaches the structured #r/#load directives, which are trivia, not nodes.
-        foreach (var node in root.DescendantNodesAndSelf(descendIntoTrivia: true))
+        // Only descend into trivia when the tree actually contains directives (#r/#load are structured directive trivia).
+        foreach (var item in root.DescendantNodesAndTokensAndSelf(descendIntoTrivia: root.ContainsDirectives))
         {
             ct.ThrowIfCancellationRequested();
             if (violations.Count >= maxViolations)
@@ -165,7 +157,18 @@ internal static class ScriptSecurityAnalyzer
                 break;
             }
 
-            if (RejectBySyntax(node) is { } text)
+            if (item.IsToken)
+            {
+                if (!reportedUnsafe && item.IsKind(SyntaxKind.UnsafeKeyword))
+                {
+                    Add(violations, item.AsToken().GetLocation(), "unsafe code is not allowed");
+                    reportedUnsafe = true;
+                }
+
+                continue;
+            }
+
+            if (item.AsNode() is { } node && RejectBySyntax(node) is { } text)
             {
                 Add(violations, node.GetLocation(), text);
             }

@@ -267,6 +267,27 @@ internal static class ScriptSourceBuilder
         TrailingExpression(scriptRoot) is (not null, true);
 
     /// <summary>
+    /// True when a trailing statement expression should be compiled optimistically as <c>return (object?)(…);</c> on the
+    /// first pass. Excludes target-typed <c>new()</c> (whose target type would silently become <see cref="object"/>) and
+    /// bare <c>Log(…)</c> calls (which are always void).
+    /// </summary>
+    public static bool ShouldOptimisticallyReturnTrailingStatement(SyntaxNode scriptRoot)
+    {
+        var (expression, isStatementExpression) = TrailingExpression(scriptRoot);
+        if (!isStatementExpression || expression is null or ImplicitObjectCreationExpressionSyntax)
+        {
+            return false;
+        }
+
+        if (expression is InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "Log" } })
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// True when the trailing statement expression produces a value and must therefore be rewritten to
     /// <c>return (object?)(…)</c>. The type is read from the semantic model of the wrapper compiled with the expression
     /// still a statement, so no list of syntax types decides it and a void call stays a statement. A ref-like type stays

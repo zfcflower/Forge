@@ -216,10 +216,11 @@ public sealed class ScriptCodeCompiler
         // The user code is parsed on its own first so the ban list runs before any compilation: #r, #load, unsafe and
         // typeof are refused without the compiler ever being asked to resolve a directive.
         var scanTree = CSharpSyntaxTree.ParseText(
-            SourceText.From(code, Encoding.UTF8),
+            code,
             ScriptParseOptions,
             ScriptSourceBuilder.SourceFile,
-            ct);
+            encoding: null,
+            cancellationToken: ct);
         var banned = ScriptSecurityAnalyzer.ScanSyntax(scanTree, options.MaxDiagnosticCount, ct);
         if (banned.Count > 0)
         {
@@ -228,23 +229,26 @@ public sealed class ScriptCodeCompiler
 
         var assemblyName = "ForgeScript" + cacheKey[..16];
         var scriptRoot = scanTree.GetRoot(ct);
-        var source = ScriptSourceBuilder.Build(code, scriptRoot);
+        var optimisticReturn = ScriptSourceBuilder.ShouldOptimisticallyReturnTrailingStatement(scriptRoot);
+        var source = ScriptSourceBuilder.Build(code, scriptRoot, returnStatementExpression: optimisticReturn);
         var tree = ParseWrapper(source, ct);
         var compilation = BaseCompilation.Value.WithAssemblyName(assemblyName).AddSyntaxTrees(tree);
 
-        // A trailing statement expression is compiled once as a statement to bind it, and only a non-void type makes it
-        // the script's result; ReplaceSyntaxTree reuses the already-bound metadata references instead of rebuilding them.
-        if (ScriptSourceBuilder.HasTrailingStatementExpression(scriptRoot) &&
-            ScriptSourceBuilder.TrailingStatementReturnsValue(compilation.GetSemanticModel(tree), tree.GetRoot(ct)))
-        {
-            source = ScriptSourceBuilder.Build(code, scriptRoot, returnStatementExpression: true);
-            var rewrittenTree = ParseWrapper(source, ct);
-            compilation = compilation.ReplaceSyntaxTree(tree, rewrittenTree);
-            tree = rewrittenTree;
-        }
-
         using var image = new MemoryStream(capacity: 16 * 1024);
         var emit = compilation.Emit(image, options: EmitOptions, cancellationToken: ct);
+
+        // If an optimistic return wrapper failed (e.g. a void call, a ref-like type, or a compile error in the script),
+        // retry once with the trailing statement kept as a statement so void/ref-like scripts succeed and genuine errors
+        // report the exact script diagnostics without wrapper-cast noise.
+        if (!emit.Success && optimisticReturn)
+        {
+            source = ScriptSourceBuilder.Build(code, scriptRoot, returnStatementExpression: false);
+            var statementTree = ParseWrapper(source, ct);
+            compilation = compilation.ReplaceSyntaxTree(tree, statementTree);
+            tree = statementTree;
+            image.SetLength(0);
+            emit = compilation.Emit(image, options: EmitOptions, cancellationToken: ct);
+        }
 
         var errors = new List<ScriptDiagnostic>(4);
         var total = 0;
