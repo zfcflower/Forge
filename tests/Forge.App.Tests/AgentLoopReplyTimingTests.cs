@@ -281,11 +281,10 @@ public sealed class AgentLoopReplyTimingTests : IDisposable
             ChatMessage message,
             TokenUsage? usage,
             CancellationToken ct,
-            string? modelKey = null,
-            int injectedTokens = 0) =>
+            string? modelKey = null) =>
             shouldFail(message)
                 ? Task.FromException<long>(new IOException("disk full"))
-                : inner.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
+                : inner.AppendAsync(sessionId, message, usage, ct, modelKey);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             inner.ReadAsync(sessionId, fromSeq, toSeq, ct);

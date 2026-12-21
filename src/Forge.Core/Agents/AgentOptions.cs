@@ -90,6 +90,12 @@ public sealed record AgentOptions
     public Func<ModelSettings, ModelInputs?>? ModelInputs { get; init; }
 
     /// <summary>
+    /// The model's route accepts native mid-conversation system messages on Chat Completions (<c>systemUpdates</c> in the
+    /// catalog or per-model override), asked per model. Null means the route did not declare it and keeps wrapped text.
+    /// </summary>
+    public Func<ModelSettings, bool>? NativeSystemUpdates { get; init; }
+
+    /// <summary>
     /// Whether a model's route compacts natively (provider <c>compaction.type = native</c>) instead of writing a summary.
     /// Asked per model, so provider/model settings apply without rebuilding the host. Null means summary compaction.
     /// </summary>

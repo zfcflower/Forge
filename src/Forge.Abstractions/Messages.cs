@@ -131,6 +131,17 @@ public sealed record ChatMessage(MessageRole Role, IReadOnlyList<ContentBlock> C
     public static ChatMessage User(string text) => new(MessageRole.User, [new TextBlock(text)]);
     public static ChatMessage Assistant(string text) => new(MessageRole.Assistant, [new TextBlock(text)]);
 
+    /// <summary>
+    /// A chronological harness update: persisted in history and lowered by each provider to a native system/developer
+    /// message where the wire supports one, or wrapped <c>&lt;system-update&gt;</c> user text otherwise.
+    /// </summary>
+    public static ChatMessage SystemUpdate(string text, string? source = null, string? description = null) =>
+        new(MessageRole.System, [new TextBlock(text)])
+        {
+            Source = source,
+            Description = description,
+        };
+
     /// <summary>The message kind; <see cref="MessageKind.Standard"/> for ordinary messages and every stored legacy row.</summary>
     public MessageKind Kind { get; init; } = MessageKind.Standard;
 

@@ -80,7 +80,8 @@ public sealed class AnthropicCacheBreakpointTests : IDisposable
 
         await DrainAsync(provider, Request());
 
-        // The tail is the one message breakpoint; the system block carries the one that covers the tools and instructions.
+        // The turn's last message carries the one message breakpoint; the system prompt and the last tool each carry their own
+        // breakpoint, and all share the same lifetime.
         Assert.Equal(["the turn in flight"], BreakpointTexts(handler.Body));
         Assert.Contains("\"ttl\":\"1h\"", handler.Body, StringComparison.Ordinal);
     }

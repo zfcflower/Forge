@@ -57,6 +57,13 @@ public sealed record ChatRequest(
     public IReadOnlyList<ChatMessage>? NativeRetainedMessages { get; init; }
 
     /// <summary>
+    /// Whether the Chat Completions route accepts a chronological <c>system</c> role message mid-conversation. Set from the
+    /// resolved model metadata, false when the catalog or override says nothing, so unknown compatible endpoints keep the
+    /// wrapped user-text fallback.
+    /// </summary>
+    public bool NativeSystemUpdates { get; init; }
+
+    /// <summary>
     /// When true, the caller runs the retry policy for this request (compaction's own retry loop): the provider retry
     /// middleware makes one attempt and surfaces the failure, while still charging the provider budget as usual.
     /// </summary>

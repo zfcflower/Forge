@@ -303,7 +303,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         }
 
         var sentReasoning = false;
-        var messages = request.Messages;
+        var messages = LowerSystemUpdates(request.Messages, request.NativeSystemUpdates);
         for (var i = 0; i < messages.Count; i++)
         {
             var role = messages[i].Role;
@@ -334,6 +334,109 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         return sentReasoning;
     }
 
+    /// <summary>
+    /// Lowers chronological system updates: a native <c>system</c> message when the model's catalog entry declares
+    /// <c>systemUpdates</c>, otherwise wrapped <c>&lt;system-update&gt;</c> user text (the Chat Completions default, since
+    /// generic compatible endpoints need not accept a mid-conversation system role). Like OpenCode's lowering, an update
+    /// arriving while an assistant tool call still awaits its result is held until the tool results have been written.
+    /// Native update text is defused before it enters a privileged system message; wrapped text is XML-escaped.
+    /// </summary>
+    private static IReadOnlyList<ChatMessage> LowerSystemUpdates(IReadOnlyList<ChatMessage> messages, bool native)
+    {
+        var hasSystem = false;
+        for (var index = 0; index < messages.Count; index++)
+        {
+            if (messages[index].Role == MessageRole.System)
+            {
+                hasSystem = true;
+                break;
+            }
+        }
+
+        if (!hasSystem)
+        {
+            return messages;
+        }
+
+        var lowered = new List<ChatMessage>(messages.Count);
+        HashSet<string>? pendingToolCalls = null;
+        List<ChatMessage>? pendingUpdates = null;
+
+        static void FlushUpdates(List<ChatMessage> target, List<ChatMessage>? pending)
+        {
+            if (pending is not { Count: > 0 })
+            {
+                return;
+            }
+
+            target.AddRange(pending);
+            pending.Clear();
+        }
+
+        for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
+        {
+            var message = messages[messageIndex];
+            if (message.Role is not (MessageRole.Tool or MessageRole.System))
+            {
+                pendingToolCalls?.Clear();
+                FlushUpdates(lowered, pendingUpdates);
+            }
+
+            if (message.Role == MessageRole.System)
+            {
+                var text = ProviderJson.SystemUpdateText(ProviderFactory.OpenAiCompatibleKind, message);
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+
+                var update = native
+                    ? new ChatMessage(MessageRole.System, [new TextBlock(HarnessMarkers.Defuse(text))])
+                    : new ChatMessage(MessageRole.User, [new TextBlock(ProviderJson.WrappedSystemUpdate(text))]);
+                if (pendingToolCalls is { Count: > 0 })
+                {
+                    (pendingUpdates ??= []).Add(update);
+                }
+                else
+                {
+                    lowered.Add(update);
+                }
+
+                continue;
+            }
+
+            lowered.Add(message);
+            if (message.Role == MessageRole.Assistant)
+            {
+                for (var blockIndex = 0; blockIndex < message.Content.Count; blockIndex++)
+                {
+                    if (message.Content[blockIndex] is ToolCallBlock call)
+                    {
+                        (pendingToolCalls ??= new HashSet<string>(StringComparer.Ordinal)).Add(call.Id);
+                    }
+                }
+            }
+            else if (message.Role == MessageRole.Tool)
+            {
+                for (var blockIndex = 0; blockIndex < message.Content.Count; blockIndex++)
+                {
+                    if (message.Content[blockIndex] is ToolResultBlock result)
+                    {
+                        pendingToolCalls?.Remove(result.CallId);
+                    }
+                }
+
+                if (pendingToolCalls is not { Count: > 0 })
+                {
+                    FlushUpdates(lowered, pendingUpdates);
+                }
+            }
+        }
+
+        FlushUpdates(lowered, pendingUpdates);
+        return lowered;
+    }
+
     private static bool WriteMerged(
         Utf8JsonWriter writer, MessageRole role, IReadOnlyList<ChatMessage> messages, int start, int end,
         bool includeToolImages, bool signsToolCalls, bool writeReasoning)
@@ -342,14 +445,13 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         {
             WriteToolResults(writer, messages, start, end, includeToolImages);
 
-            var text = MergedText(messages, start, end);
             if (ProviderJson.HasMedia(messages, start, end))
             {
-                WriteUserWithImages(writer, text, messages, start, end);
+                WriteUserWithImages(writer, MergedText(messages, start, end), messages, start, end);
             }
-            else if (text is not null)
+            else
             {
-                WritePlain(writer, "user", text);
+                WriteMergedUserText(writer, messages, start, end);
             }
 
             return false;
@@ -399,6 +501,67 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
         writer.WriteEndObject();
         return sentReasoning;
+    }
+
+    /// <summary>
+    /// Writes a text-only user group as one JSON string property without concatenating its merged history runs into a
+    /// temporary string. Same-role messages are uncommon except after wrapped system updates join their neighbouring user
+    /// turn, and merging them by streaming segments keeps that hot path close to the unmerged cost.
+    /// </summary>
+    private static void WriteMergedUserText(Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, int start, int end)
+    {
+        var first = -1;
+        var last = -1;
+        string? only = null;
+        for (var i = start; i <= end; i++)
+        {
+            if (ProviderJson.Text(messages[i].Content) is not { Length: > 0 } text)
+            {
+                continue;
+            }
+
+            if (first < 0)
+            {
+                first = i;
+                only = text;
+            }
+
+            last = i;
+        }
+
+        if (first < 0)
+        {
+            return;
+        }
+
+        if (first == last)
+        {
+            WritePlain(writer, "user", only!);
+            return;
+        }
+
+        writer.WriteStartObject();
+        writer.WriteString("role"u8, "user"u8);
+        writer.WritePropertyName("content"u8);
+        var wrote = false;
+        for (var i = first; i <= last; i++)
+        {
+            var text = ProviderJson.Text(messages[i].Content);
+            if (string.IsNullOrEmpty(text))
+            {
+                continue;
+            }
+
+            if (wrote)
+            {
+                writer.WriteStringValueSegment("\n\n", isFinalSegment: false);
+            }
+
+            ProviderJson.WriteStringSegments(writer, text.AsSpan(), isFinal: i == last);
+            wrote = true;
+        }
+
+        writer.WriteEndObject();
     }
 
     private static string? MergedText(IReadOnlyList<ChatMessage> messages, int start, int end)

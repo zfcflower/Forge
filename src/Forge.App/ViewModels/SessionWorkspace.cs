@@ -707,7 +707,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public SessionInstrumentsViewModel Instruments { get; }
 
     /// <summary>
-    /// The trailing line one request carries: a line when another session is running in the same worktree. Only this
+    /// The dynamic context value for this view: a line when another session is running in the same worktree. Only this
     /// view's own root turn answers it: a model-spawned child shares the worktree through its parent, and repeating the line
     /// on every Reviewer/Scout request would only add noise to a read-only run.
     /// </summary>
@@ -2430,7 +2430,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var skill = Composer.HasAttachments ? null : Composer.MatchSkillInvocation(text);
         Draft = string.Empty;
         // The session mentions the user picked travel with the message (queue, interjection and redirect alike) and become the
-        // turn's delivery note: a mention taken here counts, one the user deleted from the text does not.
+        // turn's delivery obligation: a mention taken here counts, one the user deleted from the text does not.
         var mentions = Composer.TakeMentions(text);
         return new ComposerPrompt(skill is null ? Composer.ExpandCommand(text) : text, Composer.TakeAttachments(), Composer.TakeOrchestration())
         {
@@ -3082,14 +3082,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// turn exactly like the tab's stop button does.</para>
     /// </summary>
     public Task<MailboxResult> RunAutomationTurnAsync(string text, LocText origin, AgentDefinition? agent) =>
-        RunAutomationTurnCoreAsync(text, origin, agent, null, CancellationToken.None);
+        RunAutomationTurnCoreAsync(text, origin, agent, CancellationToken.None);
 
     /// <summary>The turn itself, with the outer stop a delivered turn brings (the interface member passes none).</summary>
     private async Task<MailboxResult> RunAutomationTurnCoreAsync(
         string text,
         LocText origin,
         AgentDefinition? agent,
-        string? turnNote,
         CancellationToken stop)
     {
         if (!IsAutomationIdle)
@@ -3118,7 +3117,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         try
         {
-            await RunTurnAsync(ComposerPrompt.FromText(text), turnNote, stop).ConfigureAwait(true);
+            await RunTurnAsync(ComposerPrompt.FromText(text), stop).ConfigureAwait(true);
         }
         finally
         {
@@ -3494,12 +3493,12 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    private async Task RunTurnAsync(ComposerPrompt prompt, string? turnNote = null, CancellationToken stop = default)
+    private async Task RunTurnAsync(ComposerPrompt prompt, CancellationToken stop = default)
     {
         await turnGate.WaitAsync(CancellationToken.None).ConfigureAwait(true);
         try
         {
-            await RunTurnCoreAsync(prompt, turnNote, stop).ConfigureAwait(true);
+            await RunTurnCoreAsync(prompt, stop).ConfigureAwait(true);
         }
         finally
         {
@@ -3507,7 +3506,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    private async Task RunTurnCoreAsync(ComposerPrompt prompt, string? turnNote = null, CancellationToken stop = default)
+    private async Task RunTurnCoreAsync(ComposerPrompt prompt, CancellationToken stop = default)
     {
         if (disposed)
         {
@@ -3713,10 +3712,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     token,
                     // A receipt never names the session: its first line is the other session's answer, not this one's task.
                     generateTitle: !automationTurn && !prompt.Receipt,
-                    // The mention directive, this turn only: the model delivers the user's words to the sessions they
-                    // pointed at and then stops, instead of answering for them. A delivered prompt carries the origin frame
-                    // OpenCode puts in front of a message another session sent.
-                    turnNote: turnNote ?? mentionDelivery?.Note,
                     // A receipt is a task, but the session that answers one must not deliver back. The flag travels with the
                     // message (queue included) instead of being read off its text: the receipt marker is shared with sub-agent
                     // reports, and a user message that starts with it is still the user's.

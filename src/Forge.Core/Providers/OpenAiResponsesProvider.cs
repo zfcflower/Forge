@@ -552,41 +552,17 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         }
     }
 
-    /// <summary>The system prompt, plus any system-role message the session appended after it.</summary>
-    private static string? Instructions(ChatRequest request)
-    {
-        string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
-        StringBuilder? builder = null;
-
-        foreach (var message in request.Messages)
-        {
-            if (message.Role != MessageRole.System || ProviderJson.Text(message.Content) is not { Length: > 0 } text)
-            {
-                continue;
-            }
-
-            if (first is null)
-            {
-                first = text;
-                continue;
-            }
-
-            if (builder is null)
-            {
-                builder = new StringBuilder(first.Length + text.Length + 2);
-                builder.Append(first);
-            }
-
-            builder.Append("\n\n");
-            builder.Append(text);
-        }
-
-        return builder is not null ? builder.ToString() : first;
-    }
+    /// <summary>
+    /// The stable system prompt as the top-level <c>instructions</c> field. Chronological system updates stay in
+    /// <c>input</c> as <c>developer</c> items so their position in the conversation is preserved.
+    /// </summary>
+    private static string? Instructions(ChatRequest request) =>
+        request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
 
     /// <summary>
-    /// One item per content block: text becomes an input message, a tool call a <c>function_call</c> item and a tool result
-    /// a <c>function_call_output</c> item keyed by the same call id. Nothing is merged, because the API reads items in order.
+    /// One item per content block: text becomes an input message, a chronological system update a <c>developer</c> message,
+    /// a tool call a <c>function_call</c> item and a tool result a <c>function_call_output</c> item keyed by the same call id.
+    /// Nothing is merged, because the API reads items in order.
     /// </summary>
     private static void WriteInput(Utf8JsonWriter writer, ChatRequest request, bool compactionTrigger)
     {
@@ -595,6 +571,12 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
         {
             if (message.Role == MessageRole.System)
             {
+                var update = ProviderJson.SystemUpdateText(ProviderFactory.OpenAiResponsesKind, message);
+                if (update.Length > 0)
+                {
+                    WriteTextItem(writer, "developer", HarnessMarkers.Defuse(update));
+                }
+
                 continue;
             }
 

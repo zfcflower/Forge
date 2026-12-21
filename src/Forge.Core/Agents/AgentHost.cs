@@ -190,17 +190,17 @@ public sealed record AgentHostOptions
     public AgentOptions Options { get; init; } = new();
 
     /// <summary>
-    /// Per-turn text sent as one extra trailing user message after the stable prefix and the persisted
-    /// history, such as the current time or workspace state; it is never written to history or to the store.
-    /// The argument is the agent id, because the text is per instance: a sub-agent has its own model, window
-    /// and budget, and must not be handed the root's numbers.
+    /// Per-turn text persisted as a chronological system update in history, such as the current time or workspace
+    /// state. It is appended once when the value changes (and a crossed-out update when it becomes empty), so every
+    /// request after it reads the same prefix. The argument is the agent id, because the text is per instance: a
+    /// sub-agent has its own model, window and budget, and must not be handed the root's numbers.
     /// </summary>
     public Func<string, string?>? DynamicContext { get; init; }
 
     /// <summary>
     /// Text that belongs in the stable cached prompt prefix but can change between requests (the active verification
     /// contract mode and phase). The loop checks it before each request and recomposes the instance prefix only when the
-    /// text changes, so an ordinary tool loop keeps one byte-identical prefix and no per-request tail carrier.
+    /// text changes, so an ordinary tool loop keeps one byte-identical prefix with no per-request tail message.
     /// </summary>
     public Func<AgentInstance, string?>? StableContext { get; init; }
 

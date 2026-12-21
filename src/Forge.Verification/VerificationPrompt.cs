@@ -5,7 +5,7 @@ namespace Forge.Verification;
 /// <summary>
 /// The short routing block for the active verification mode and contract phase. It lives in the stable prompt prefix of
 /// agents that can act on it (through <c>AgentHostOptions.StableContext</c>) so the ordinary tool loop keeps one cached
-/// prefix without a per-request tail; the loop recomposes it only when the mode or phase actually changes. Mutating
+/// prefix without a per-request message; the loop recomposes it only when the mode or phase actually changes. Mutating
 /// agents get the lock/receipt workflow; Reviewer gets the read-only coverage-check block for the same mode and phase.
 /// </summary>
 public static class VerificationPrompt

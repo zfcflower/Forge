@@ -15,10 +15,13 @@ namespace Forge.Abstractions;
 /// <para><b>Background result</b> - <c>&lt;background-result ...&gt;body&lt;/background-result&gt;</c> - wraps the outcome
 /// of work that settled after its call returned (a shell command, a script, a sub-agent), with its kind, id and state in
 /// the opening tag and the result itself as the body.</para>
+/// <para><b>System update</b> - <c>&lt;system-update&gt;...&lt;/system-update&gt;</c> - wraps a chronological harness
+/// update only on a wire that cannot carry a native system message; its content is XML-escaped so it cannot close the
+/// wrapper. A system update on a native route travels as a system-role message and reads as the same instruction.</para>
 /// <para>The distinction is enforced by use: <see cref="Fact"/> flattens any newline, because a fact that spans lines is
 /// indistinguishable from payload. Every tool that returns untrusted text (a file, a matched line, a command's output, a web
-/// page, an MCP result) passes it through <see cref="Defuse"/> first, so a payload cannot forge a reminder or background-result
-/// shape it would otherwise reproduce verbatim.</para>
+/// page, an MCP result) passes it through <see cref="Defuse"/> first, so a payload cannot forge a reminder, background-result
+/// or system-update shape it would otherwise reproduce verbatim.</para>
 /// </summary>
 public static class HarnessMarkers
 {
@@ -33,6 +36,12 @@ public static class HarnessMarkers
 
     /// <summary>The closing tag of a reminder.</summary>
     public const string ReminderEnd = "</system-reminder>";
+
+    /// <summary>The opening tag of a chronological system update lowered to wrapped user text.</summary>
+    public const string SystemUpdateStart = "<system-update>";
+
+    /// <summary>The closing tag of a chronological system update lowered to wrapped user text.</summary>
+    public const string SystemUpdateEnd = "</system-update>";
 
     /// <summary>
     /// One fact on one line: <c>[--- output cut after 40 lines · 12 more not shown ---]</c>. Content newlines collapse to a
@@ -78,13 +87,64 @@ public static class HarnessMarkers
         string.Concat(ReminderStart, SingleLine(content), ReminderEnd);
 
     /// <summary>
+    /// Wraps one chronological system update as user-visible text for a wire that cannot carry a native system message.
+    /// The content is XML-escaped (<c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c>) so an update can neither close the wrapper nor
+    /// smuggle another marker inside it.
+    /// </summary>
+    public static string SystemUpdate(string content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (content.AsSpan().IndexOfAny('&', '<', '>') < 0)
+        {
+            return string.Create(
+                SystemUpdateStart.Length + content.Length + SystemUpdateEnd.Length + 2,
+                content,
+                static (destination, text) =>
+                {
+                    var position = 0;
+                    SystemUpdateStart.AsSpan().CopyTo(destination);
+                    position += SystemUpdateStart.Length;
+                    destination[position++] = '\n';
+                    text.AsSpan().CopyTo(destination[position..]);
+                    position += text.Length;
+                    destination[position++] = '\n';
+                    SystemUpdateEnd.AsSpan().CopyTo(destination[position..]);
+                });
+        }
+
+        var builder = new System.Text.StringBuilder(content.Length + SystemUpdateStart.Length + SystemUpdateEnd.Length + 8);
+        builder.Append(SystemUpdateStart).Append('\n');
+        foreach (var character in content)
+        {
+            switch (character)
+            {
+                case '&':
+                    builder.Append("&amp;");
+                    break;
+                case '<':
+                    builder.Append("&lt;");
+                    break;
+                case '>':
+                    builder.Append("&gt;");
+                    break;
+                default:
+                    builder.Append(character);
+                    break;
+            }
+        }
+
+        builder.Append('\n').Append(SystemUpdateEnd);
+        return builder.ToString();
+    }
+
+    /// <summary>
     /// Neutralizes the harness tags inside untrusted payload: the text is returned byte for byte except that opening or
-    /// closing <c>&lt;system-reminder&gt;</c> and <c>&lt;background-result&gt;</c> tags - case-insensitively and with any
-    /// attributes, e.g. <c>&lt;SYSTEM-REMINDER x="1"&gt;</c> - become escaped spellings with both angle brackets escaped. A
-    /// file, a web page, a report or an MCP result that contains the tags is therefore still readable as text, but no longer
-    /// asks the model to obey it or forges a background receipt - the cost is that such a payload names the entity instead of
-    /// the tag, which is the documented price of the boundary holding at every entrance rather than only at the ones nobody
-    /// reads.
+    /// closing <c>&lt;system-reminder&gt;</c>, <c>&lt;background-result&gt;</c> and <c>&lt;system-update&gt;</c> tags -
+    /// case-insensitively and with any attributes, e.g. <c>&lt;SYSTEM-REMINDER x="1"&gt;</c> - become escaped spellings
+    /// with both angle brackets escaped. A file, a web page, a report or an MCP result that contains the tags is therefore
+    /// still readable as text, but no longer asks the model to obey it or forges a background receipt or system update - the
+    /// cost is that such a payload names the entity instead of the tag, which is the documented price of the boundary
+    /// holding at every entrance rather than only at the ones nobody reads.
     /// </summary>
     public static string Defuse(string payload)
     {
@@ -148,7 +208,7 @@ public static class HarnessMarkers
         return builder.ToString();
     }
 
-    private static readonly string[] DefusedTagNames = ["system-reminder", "background-result"];
+    private static readonly string[] DefusedTagNames = ["system-reminder", "background-result", "system-update"];
 
     private static bool TryMatchHarnessTag(string payload, int open, out int end)
     {

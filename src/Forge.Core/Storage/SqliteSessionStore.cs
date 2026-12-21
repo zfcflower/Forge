@@ -293,13 +293,12 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         ChatMessage message,
         TokenUsage? usage,
         CancellationToken ct,
-        string? modelKey = null,
-        int injectedTokens = 0)
+        string? modelKey = null)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentNullException.ThrowIfNull(message);
         return await EnqueueAsync(
-            new AppendOp(sessionId, message, usage, DateTimeOffset.UtcNow, modelKey, injectedTokens, ct),
+            new AppendOp(sessionId, message, usage, DateTimeOffset.UtcNow, modelKey, ct),
             ct).ConfigureAwait(false);
     }
 
@@ -1080,14 +1079,13 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         ChatMessage message,
         TokenUsage? usage,
         string? modelKey,
-        DateTimeOffset at,
-        int injectedTokens = 0)
+        DateTimeOffset at)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO messages (session_id, seq, role, content_json, usage_json, model_key, injected_tokens, at, message_id)
-            VALUES ($id, $seq, $role, $content, $usage, $model, $injected, $at, $messageId)
+            VALUES ($id, $seq, $role, $content, $usage, $model, 0, $at, $messageId)
             """;
         command.Parameters.AddWithValue("$id", sessionId);
         command.Parameters.AddWithValue("$seq", seq);
@@ -1096,7 +1094,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         command.Parameters.AddWithValue("$content", MessageJson.Serialize(message));
         command.Parameters.AddWithValue("$usage", (object?)MessageJson.SerializeUsage(usage) ?? DBNull.Value);
         command.Parameters.AddWithValue("$model", (object?)modelKey ?? DBNull.Value);
-        command.Parameters.AddWithValue("$injected", injectedTokens);
         command.Parameters.AddWithValue("$at", StorageDb.FormatTimestamp(at));
         await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
@@ -1216,7 +1213,6 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         TokenUsage? usage,
         DateTimeOffset at,
         string? modelKey,
-        int injectedTokens,
         CancellationToken ct) : WriteOp<long>(ct)
     {
         protected override async ValueTask<long> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, SeqAllocator sequences)
@@ -1230,8 +1226,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
                 message,
                 usage,
                 modelKey,
-                at,
-                injectedTokens).ConfigureAwait(false);
+                at).ConfigureAwait(false);
             // A message is activity: the idle-archive sweep must see a session whose turn just started as active, not wait for the reply.
             await using var touch = connection.CreateCommand();
             touch.Transaction = transaction;

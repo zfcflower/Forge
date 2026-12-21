@@ -137,38 +137,12 @@ public sealed class GoogleProvider : HttpChatProvider
     });
 
     /// <summary>
-    /// The system prompt and every <see cref="MessageRole.System"/> message in the history as one instruction block: this
-    /// protocol has a single slot for them, and a turn's system entry belongs where the prompt already is.
+    /// The stable system prompt: this protocol has a single top-level slot for it. Chronological system updates stay in
+    /// <c>contents</c> as wrapped user text after the turn they followed.
     /// </summary>
     private static void WriteSystemInstruction(Utf8JsonWriter writer, ChatRequest request)
     {
-        string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
-        StringBuilder? builder = null;
-        foreach (var message in request.Messages)
-        {
-            if (message.Role != MessageRole.System || ProviderJson.Text(message.Content) is not { Length: > 0 } text)
-            {
-                continue;
-            }
-
-            if (first is null)
-            {
-                first = text;
-                continue;
-            }
-
-            if (builder is null)
-            {
-                builder = new StringBuilder(first.Length + text.Length + 2);
-                builder.Append(first);
-            }
-
-            builder.Append("\n\n");
-            builder.Append(text);
-        }
-
-        var systemText = builder is not null ? builder.ToString() : first;
-        if (systemText is null)
+        if (request.SystemPrompt.Length == 0)
         {
             return;
         }
@@ -176,10 +150,62 @@ public sealed class GoogleProvider : HttpChatProvider
         writer.WriteStartObject("systemInstruction"u8);
         writer.WriteStartArray("parts"u8);
         writer.WriteStartObject();
-        ProviderJson.WriteLongString(writer, "text"u8, systemText);
+        ProviderJson.WriteLongString(writer, "text"u8, request.SystemPrompt);
         writer.WriteEndObject();
         writer.WriteEndArray();
         writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// Lowers chronological system updates to <c>&lt;system-update&gt;</c> user text. Gemini rejects a continuation whose
+    /// function-response turn carries extra parts, so an update that follows a tool turn starts its own user turn; one after
+    /// an ordinary user message joins that user content as another text block.
+    /// </summary>
+    private static IReadOnlyList<ChatMessage> LowerSystemUpdates(IReadOnlyList<ChatMessage> messages)
+    {
+        List<ChatMessage>? lowered = null;
+        for (var index = 0; index < messages.Count; index++)
+        {
+            var message = messages[index];
+            if (message.Role != MessageRole.System)
+            {
+                lowered?.Add(message);
+                continue;
+            }
+
+            var text = ProviderJson.SystemUpdateText(ProviderFactory.GoogleGeminiKind, message);
+            if (text.Length == 0)
+            {
+                lowered ??= [.. messages.Take(index)];
+                continue;
+            }
+
+            lowered ??= [.. messages.Take(index)];
+            var wrapped = new TextBlock(ProviderJson.WrappedSystemUpdate(text));
+            if (lowered.Count > 0 && lowered[^1].Role == MessageRole.User && !HasToolResults(lowered[^1].Content))
+            {
+                lowered[^1] = lowered[^1] with { Content = [.. lowered[^1].Content, wrapped] };
+            }
+            else
+            {
+                lowered.Add(new ChatMessage(MessageRole.User, [wrapped]));
+            }
+        }
+
+        return lowered ?? messages;
+    }
+
+    private static bool HasToolResults(IReadOnlyList<ContentBlock> blocks)
+    {
+        foreach (var block in blocks)
+        {
+            if (block is ToolResultBlock)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -188,16 +214,11 @@ public sealed class GoogleProvider : HttpChatProvider
     /// </summary>
     private static void WriteContents(Utf8JsonWriter writer, ChatRequest request)
     {
-        var messages = request.Messages;
+        var messages = LowerSystemUpdates(request.Messages);
         var names = ToolNames(messages);
         for (var i = 0; i < messages.Count; i++)
         {
             var role = messages[i].Role;
-            if (role == MessageRole.System)
-            {
-                continue;
-            }
-
             var end = i;
             while (end + 1 < messages.Count && messages[end + 1].Role == role)
             {

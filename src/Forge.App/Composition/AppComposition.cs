@@ -844,6 +844,8 @@ internal sealed class AppComposition : IAsyncDisposable
         // "may take images", the same rule the composer applies to a user attachment.
         runtimeServices.ModelInputs = model =>
             providers.Catalog.MetadataFor(model.Model, model.ProviderId).Capabilities?.Inputs;
+        runtimeServices.NativeSystemUpdates = model =>
+            providers.Catalog.MetadataFor(model.Model, model.ProviderId).Capabilities?.SystemUpdates == true;
         runtimeServices.NativeCompaction = model =>
             providers.Catalog.MetadataFor(model.Model, model.ProviderId).NativeCompaction == true;
         runtimeServices.CredentialId = model => providers.Catalog.CredentialFingerprint(model);

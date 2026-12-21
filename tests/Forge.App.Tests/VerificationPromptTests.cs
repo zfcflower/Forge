@@ -10,7 +10,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// Verification routing lives in the stable prompt of agents that can change or verify the workspace: mutating agents get
 /// the lock/receipt workflow, Reviewer gets the read-only coverage-check block, and a read-only agent without a review role
-/// (Scout) gets none. It never enters the per-request dynamic tail.
+/// (Scout) gets none. It never enters the per-request dynamic context.
 /// </summary>
 public sealed class VerificationPromptTests : IDisposable
 {

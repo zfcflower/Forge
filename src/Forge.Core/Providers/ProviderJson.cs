@@ -76,7 +76,7 @@ internal static class ProviderJson
         WriteStringSegments(writer, data.AsSpan(), isFinal: true);
     }
 
-    private static void WriteStringSegments(Utf8JsonWriter writer, ReadOnlySpan<char> value, bool isFinal)
+    internal static void WriteStringSegments(Utf8JsonWriter writer, ReadOnlySpan<char> value, bool isFinal)
     {
         if (value.IsEmpty)
         {
@@ -108,8 +108,9 @@ internal static class ProviderJson
     {
         string? first = null;
         System.Text.StringBuilder? builder = null;
-        foreach (var block in blocks)
+        for (var index = 0; index < blocks.Count; index++)
         {
+            var block = blocks[index];
             var text = block switch
             {
                 TextBlock t => t.Text,
@@ -141,16 +142,63 @@ internal static class ProviderJson
     }
 
     /// <summary>
+    /// The text of one chronological system update. The harness only ever stores text blocks in a system message; any
+    /// other block is a broken contract, not something a provider may silently drop.
+    /// </summary>
+    internal static string SystemUpdateText(string providerKind, ChatMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        string? first = null;
+        System.Text.StringBuilder? builder = null;
+        for (var index = 0; index < message.Content.Count; index++)
+        {
+            var block = message.Content[index];
+            if (block is not TextBlock text)
+            {
+                throw new ProviderException(
+                    $"{providerKind}: a system update only carries text, not '{block.GetType().Name}'.",
+                    retryable: false);
+            }
+
+            if (text.Text.Length == 0)
+            {
+                continue;
+            }
+
+            if (first is null)
+            {
+                first = text.Text;
+                continue;
+            }
+
+            if (builder is null)
+            {
+                builder = new System.Text.StringBuilder(first.Length + text.Text.Length + 1);
+                builder.Append(first);
+            }
+
+            builder.Append('\n');
+            builder.Append(text.Text);
+        }
+
+        return builder is not null ? builder.ToString() : first ?? string.Empty;
+    }
+
+    /// <summary>The user-text fallback for a chronological system update on a wire without a native system message.</summary>
+    internal static string WrappedSystemUpdate(string text) => HarnessMarkers.SystemUpdate(text);
+
+    /// <summary>
     /// Fails loudly when a request carries a provider-native compaction window to a wire format that cannot replay it.
     /// Extracting only the text blocks would silently omit the checkpoint and let the next request run without its context.
     /// </summary>
     internal static void RejectNativeCompaction(IReadOnlyList<ChatMessage> messages, string providerKind)
     {
-        foreach (var message in messages)
+        for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
         {
-            foreach (var block in message.Content)
+            var content = messages[messageIndex].Content;
+            for (var index = 0; index < content.Count; index++)
             {
-                if (block is NativeCompactionBlock window)
+                if (content[index] is NativeCompactionBlock window)
                 {
                     throw new ProviderException(
                         $"{providerKind}: cannot replay native compaction window format '{window.Format}'; use the model/provider that produced it or compact again.",
@@ -162,11 +210,12 @@ internal static class ProviderJson
 
     internal static bool HasNativeCompaction(IReadOnlyList<ChatMessage> messages)
     {
-        foreach (var message in messages)
+        for (var messageIndex = 0; messageIndex < messages.Count; messageIndex++)
         {
-            foreach (var block in message.Content)
+            var content = messages[messageIndex].Content;
+            for (var index = 0; index < content.Count; index++)
             {
-                if (block is NativeCompactionBlock)
+                if (content[index] is NativeCompactionBlock)
                 {
                     return true;
                 }
@@ -192,9 +241,9 @@ internal static class ProviderJson
 
     internal static bool HasMedia(IReadOnlyList<ContentBlock> blocks)
     {
-        foreach (var block in blocks)
+        for (var index = 0; index < blocks.Count; index++)
         {
-            if (block is ImageBlock or FileBlock)
+            if (blocks[index] is ImageBlock or FileBlock)
             {
                 return true;
             }

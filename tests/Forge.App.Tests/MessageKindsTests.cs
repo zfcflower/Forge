@@ -186,9 +186,8 @@ public sealed class MessageKindsTests : IDisposable
             ChatMessage message,
             TokenUsage? usage,
             CancellationToken token,
-            string? modelKey = null,
-            int injectedTokens = 0) =>
-            inner.AppendAsync(sessionId, message, usage, token, modelKey, injectedTokens);
+            string? modelKey = null) =>
+            inner.AppendAsync(sessionId, message, usage, token, modelKey);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(
             string sessionId,

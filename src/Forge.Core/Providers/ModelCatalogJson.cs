@@ -69,7 +69,8 @@ public static class ModelCatalogJson
             {
                 // An entry that knows nothing is not written at all: it would cost bytes and read back as nothing.
                 if (model.ContextWindow is null && model.MaxOutputTokens is null && model.Pricing is null
-                    && model.Inputs is null && model.Reasoning is null && model.ReasoningSteps is null && model.InputLimit is null)
+                    && model.Inputs is null && model.Reasoning is null && model.ReasoningSteps is null && model.InputLimit is null
+                    && model.SystemUpdates is null)
                 {
                     continue;
                 }
@@ -114,6 +115,11 @@ public static class ModelCatalogJson
                 if (model.Reasoning is { } reasons)
                 {
                     writer.WriteBoolean("reasoning"u8, reasons);
+                }
+
+                if (model.SystemUpdates is { } updates)
+                {
+                    writer.WriteBoolean("systemUpdates"u8, updates);
                 }
 
                 if (model.ReasoningSteps is { } steps)
@@ -371,7 +377,7 @@ public static class ModelCatalogJson
         {
             if (reader.ValueTextEquals("context"u8) || reader.ValueTextEquals("inputLimit"u8) || reader.ValueTextEquals("maxOutput"u8)
                 || reader.ValueTextEquals("cost"u8) || reader.ValueTextEquals("inputs"u8) || reader.ValueTextEquals("reasoning"u8)
-                || reader.ValueTextEquals("efforts"u8))
+                || reader.ValueTextEquals("efforts"u8) || reader.ValueTextEquals("systemUpdates"u8))
             {
                 recognised = true;
             }
@@ -436,6 +442,7 @@ public static class ModelCatalogJson
         ModelPricing? pricing = null;
         ModelInputs? inputs = null;
         bool? reasoning = null;
+        bool? systemUpdates = null;
         IReadOnlyList<ThinkingEffort>? steps = null;
         while (CatalogReader.NextProperty(ref reader))
         {
@@ -460,6 +467,7 @@ public static class ModelCatalogJson
                         _ => 0,
                     },
                     10 => span.SequenceEqual("inputLimit"u8) ? 2 : 0,
+                    13 => span.SequenceEqual("systemUpdates"u8) ? 8 : 0,
                     _ => 0,
                 };
             }
@@ -472,6 +480,7 @@ public static class ModelCatalogJson
                     : reader.ValueTextEquals("inputs"u8) ? 5
                     : reader.ValueTextEquals("reasoning"u8) ? 6
                     : reader.ValueTextEquals("efforts"u8) ? 7
+                    : reader.ValueTextEquals("systemUpdates"u8) ? 8
                     : 0;
             }
 
@@ -500,6 +509,9 @@ public static class ModelCatalogJson
                     var named = CatalogReader.Efforts(ref reader);
                     steps = named == 0 ? null : CatalogReader.Steps(named);
                     break;
+                case 8:
+                    systemUpdates = CatalogReader.Flag(ref reader);
+                    break;
                 default:
                     CatalogReader.SkipIfContainer(ref reader);
                     break;
@@ -507,9 +519,13 @@ public static class ModelCatalogJson
         }
 
         return context is null && inputLimit is null && maxOutput is null && pricing is null && inputs is null
-               && steps is null && reasoning is null
+               && steps is null && reasoning is null && systemUpdates is null
             ? null
-            : new ModelCatalogModel(context, maxOutput, pricing, inputs, steps, inputLimit) { Reasoning = reasoning };
+            : new ModelCatalogModel(context, maxOutput, pricing, inputs, steps, inputLimit)
+            {
+                Reasoning = reasoning,
+                SystemUpdates = systemUpdates,
+            };
     }
 
     /// <summary>The four prices in their written order; anything but an array of four reads as no price.</summary>

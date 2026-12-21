@@ -9,8 +9,8 @@ namespace Forge.App.Agents;
 /// that matters - and until now nothing told either of them: one session prepared for forty minutes on files the other had
 /// already committed away.
 /// <para>
-/// It is a process-wide fact because the sessions are: a warning is only useful before the next write, so every request's
-/// dynamic tail asks this table rather than a per-session copy. Titles are flattened and cut to one line; a session's own
+/// It is a process-wide fact because the sessions are: a warning is only useful before the next write, so the dynamic
+/// context asks this table rather than a per-session copy. Titles are flattened and cut to one line; a session's own
 /// entry never counts.
 /// </para>
 /// </summary>
@@ -35,7 +35,7 @@ internal static class WorktreeActivity
                 Active[worktreeKey] = sessions;
             }
 
-            sessions[sessionId] = OneLine(title);
+            sessions[sessionId] = HarnessMarkers.Defuse(OneLine(title));
         }
     }
 
@@ -59,8 +59,8 @@ internal static class WorktreeActivity
     }
 
     /// <summary>
-    /// The dynamic-tail line for one session, or null when it shares the worktree with nobody. Read once per model request,
-    /// so it reports the state at the moment the model is about to act.
+    /// The dynamic-context line for one session, or null when it shares the worktree with nobody. Read once per model request,
+    /// so a change is recorded as a system update at the moment the model is about to act.
     /// </summary>
     public static string? Notice(string worktreeKey, string sessionId)
     {

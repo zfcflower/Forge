@@ -9,10 +9,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A message that points at another session owes it a delivery, and the App's whole part of that is this: the instruction the
-/// model gets for the turn (the user's words per target, verbatim and without the <c>@name</c> token), the mark a successful
-/// <c>message_session</c> leaves on the bubble with the dispatch number the receipt repeats, and the targets still owed one
-/// when the turn ends. The mapping is asserted here so the shell only has to call it.
+/// A message that points at another session owes it a delivery, and the App's whole part of that is this: the mark a
+/// successful <c>message_session</c> leaves on the bubble with the dispatch number the receipt repeats, and the targets
+/// still owed one when the turn ends. The mention token stays in the user's message and the tool description carries the
+/// rule, so no extra per-turn context is added.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class MentionDeliveryTests
@@ -25,23 +25,7 @@ public sealed class MentionDeliveryTests
     private static UserMessageViewModel Row(string text) => new(text, DateTimeOffset.UnixEpoch);
 
     [Fact]
-    public void The_note_carries_the_words_without_the_token_and_names_the_target()
-    {
-        const string text = "@Agent session look at the build log and report back";
-        var delivery = MentionDelivery.Begin([Mention()], Row(text));
-
-        Assert.NotNull(delivery);
-        // The user's words are the message the model already has above the note, so the note does not copy them: it names the
-        // target and says the task is the sender's to write.
-        Assert.Contains($"\"{Target}\"", delivery.Note);
-        Assert.DoesNotContain("look at the build log", delivery.Note);
-        Assert.DoesNotContain(Token, delivery.Note);
-        Assert.Contains("write the task yourself", delivery.Note);
-        Assert.Equal([Target], delivery.Undelivered());
-    }
-
-    [Fact]
-    public void Nothing_pointed_at_means_no_note_and_no_obligation()
+    public void Nothing_pointed_at_means_no_obligation()
     {
         const string text = "look at the build log";
 

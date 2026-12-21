@@ -1,5 +1,9 @@
 namespace Forge.Abstractions;
 
+/// <summary>
+/// One stored message row. <paramref name="InjectedTokens"/> is the legacy request-time tail estimate captured in that row's
+/// measured prompt before system updates became durable history rows; 0 for every current write.
+/// </summary>
 public sealed record StoredMessage(
     long Seq,
     ChatMessage Message,
@@ -68,14 +72,12 @@ public interface ISessionStore
 
     /// <summary>Appends one message and returns its sequence number (monotonic per session, starting at 1).</summary>
     /// <param name="modelKey">The model that produced an assistant message, when it carries token usage; null otherwise.</param>
-    /// <param name="injectedTokens">The request-time tail's estimated tokens carried in that message's measured prompt; 0 otherwise.</param>
     Task<long> AppendAsync(
         string sessionId,
         ChatMessage message,
         TokenUsage? usage,
         CancellationToken ct,
-        string? modelKey = null,
-        int injectedTokens = 0);
+        string? modelKey = null);
     /// <summary>Reads messages with fromSeq &lt;= Seq &lt;= toSeq (toSeq null = to the end), in order.</summary>
     IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct);
     Task<long> LastSeqAsync(string sessionId, CancellationToken ct);

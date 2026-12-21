@@ -26,9 +26,9 @@ public enum ModelInputs
 }
 
 /// <summary>
-/// What one model can do beyond costing money: the content it takes as input and the reasoning steps it accepts. Both
-/// halves may be unknown (<c>null</c>), and half-unknown is the normal case — a catalog entry often lists modalities and no
-/// step map.
+/// What one model can do beyond costing money: the content it takes as input, the reasoning steps it accepts and whether
+/// its route carries chronological system updates natively. Every half may be unknown (<c>null</c>), because a catalog may
+/// list one capability without the others.
 /// </summary>
 /// <param name="Inputs">The accepted input kinds, or <c>null</c> when the source said nothing about them.</param>
 /// <param name="ReasoningSteps">
@@ -37,7 +37,7 @@ public enum ModelInputs
 /// </param>
 public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<ThinkingEffort>? ReasoningSteps)
 {
-    /// <summary>Nothing is known: neither the input kinds nor anything about reasoning.</summary>
+    /// <summary>Nothing is known: neither the input kinds nor anything about reasoning or system updates.</summary>
     public static ModelCapabilities Unknown { get; } = new(null, null);
 
     /// <summary>
@@ -46,8 +46,15 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
     /// </summary>
     public bool? Reasoning { get; init; }
 
+    /// <summary>
+    /// Whether this Chat Completions route accepts a chronological <c>system</c> role message mid-conversation, the way
+    /// OpenCode's catalog <c>capabilities.systemUpdates</c> declares it. <c>null</c> or <c>false</c> keeps the wrapped
+    /// user-text fallback; Anthropic, Responses and Gemini routes decide native placement by their own protocol.
+    /// </summary>
+    public bool? SystemUpdates { get; init; }
+
     /// <summary>At least one half carries a value.</summary>
-    public bool IsKnown => Inputs is not null || ReasoningSteps is not null || Reasoning is not null;
+    public bool IsKnown => Inputs is not null || ReasoningSteps is not null || Reasoning is not null || SystemUpdates is not null;
 
     /// <summary>
     /// Field-wise merge, in the same direction as <see cref="ModelMetadata.With"/>: every field <paramref name="other"/>
@@ -63,6 +70,7 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
         return new ModelCapabilities(other.Inputs ?? Inputs, other.ReasoningSteps ?? ReasoningSteps)
         {
             Reasoning = other.Reasoning ?? Reasoning,
+            SystemUpdates = other.SystemUpdates ?? SystemUpdates,
         };
     }
 
@@ -70,6 +78,7 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
         other is not null
         && Inputs == other.Inputs
         && Reasoning == other.Reasoning
+        && SystemUpdates == other.SystemUpdates
         && StepsEqual(ReasoningSteps, other.ReasoningSteps);
 
     public override int GetHashCode()
@@ -77,6 +86,7 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
         var hash = new HashCode();
         hash.Add(Inputs);
         hash.Add(Reasoning);
+        hash.Add(SystemUpdates);
         if (ReasoningSteps is not null)
         {
             hash.Add(ReasoningSteps.Count);

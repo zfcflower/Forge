@@ -2,8 +2,8 @@ namespace Forge.Abstractions;
 
 /// <summary>
 /// The three prompt layers, in fixed order: built-in system prompt, global agent, project agent.
-/// Null/empty layers are skipped. Per-request text never goes in a layer: it rides the request's own trailing message, so
-/// the prefix a provider caches stays byte-identical.
+/// Null/empty layers are skipped. Dynamic and per-request text never goes in a layer: it lives outside the cached prefix as
+/// a persisted chronological system update, so the prefix a provider caches stays byte-identical.
 /// </summary>
 public sealed record PromptLayers(string System, string? GlobalAgent, string? ProjectAgent);
 

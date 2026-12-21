@@ -387,6 +387,12 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public Func<ModelSettings, ModelInputs?>? ModelInputs { get; set; }
 
+    /// <summary>
+    /// Whether a model's Chat Completions route carries chronological system updates as native <c>system</c> role messages
+    /// (the catalog/override <c>systemUpdates</c> capability), read per model.
+    /// </summary>
+    public Func<ModelSettings, bool>? NativeSystemUpdates { get; set; }
+
     /// <summary>Whether a model's route compacts natively (<c>compaction.type = native</c>), read per model.</summary>
     public Func<ModelSettings, bool>? NativeCompaction { get; set; }
 
@@ -585,9 +591,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private readonly Dictionary<string, string> childSessions = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The trailing line each request carries, keyed by agent id: the view that answers for an instance installs its own
-    /// provider (the root tab for the root, an agent-session tab for its child), so a sub-agent never gets the root's suffix.
-    /// Null - the list is empty - appends nothing.
+    /// The dynamic context each model request resolves, keyed by agent id: the view that answers for an instance installs
+    /// its own provider (the root tab for the root, an agent-session tab for its child), so a sub-agent never gets the root's
+    /// text. Null - the list is empty - appends no system update.
     /// </summary>
     private readonly List<(object Owner, Func<string, string?> Text)> dynamicContexts = [];
 
@@ -703,9 +709,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// Installs the trailing line one view answers with, replacing its previous one: a view registers once when it starts showing
-    /// something and clears on dispose. The agent id arrives per request, so a provider answers only for the instances it knows
-    /// (the root's answer is not the child's, and a sub-agent's is neither).
+    /// Installs a dynamic context provider for one view, replacing its previous one: a view registers once when it starts
+    /// showing something and clears on dispose. The agent id arrives per request, so a provider answers only for the
+    /// instances it knows (the root's answer is not the child's, and a sub-agent's is neither).
     /// </summary>
     internal void SetDynamicContext(object owner, Func<string, string?> text)
     {
@@ -716,7 +722,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
-    /// <summary>Withdraws the line <paramref name="owner"/> installed; a disposed view must not answer a request.</summary>
+    /// <summary>Withdraws the dynamic context provider <paramref name="owner"/> installed; a disposed view must not answer a request.</summary>
     internal void ClearDynamicContext(object owner)
     {
         lock (gate)
@@ -725,7 +731,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
-    /// <summary>Text one request carries: only the lines the registered views add (the shared-worktree notice, or an agent-session tab's own line).</summary>
+    /// <summary>Dynamic context for one model request: only the text the registered views add (the shared-worktree notice, or an agent-session tab's own line), persisting as a chronological system update when it changes.</summary>
     internal string? DynamicContext(string agentId)
     {
         (object Owner, Func<string, string?> Text)[] snapshot;
@@ -750,7 +756,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// The stable verification contract appended to the prompt prefix of agents that can act on it: the main root,
     /// mutating agent kinds, and Reviewer (which gets the read-only coverage-check block for the same mode and phase). It
     /// changes only when the workspace contract mode, freeze setting or phase changes, so the ordinary tool loop keeps a
-    /// byte-identical cached prefix and no per-request tail or carrier message.
+    /// byte-identical cached prefix without per-request tail messages.
     /// </summary>
     internal string? StableContext(AgentInstance instance)
     {
@@ -1387,18 +1393,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// </summary>
     /// <param name="generateTitle">Whether this turn may trigger the background session title request. A user's message
     /// may; an automation or receipt turn may not - an automation's session carries its own name.</param>
-    /// <param name="turnNote">
-    /// One instruction for this turn only - the mention directive of a message that pointed at another session. It rides the
-    /// turn's requests as the last user message (out of the provider's cached prefix) and is never stored; the loop clears it
-    /// when the turn ends.
-    /// </param>
     public async Task RunTurnAsync(
         string userText,
         IReadOnlyList<ContentBlock> attachments,
         Action<AgentEvent> sink,
         CancellationToken ct,
         bool generateTitle = true,
-        string? turnNote = null,
         bool receiptTurn = false,
         string? syntheticSource = null,
         string? syntheticDescription = null,
@@ -1480,15 +1480,15 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         var (baselineUsage, baselineStream) = agent.ReadCounters();
-        agent.TurnNote = turnNote;
         agent.ReceiptTurn = receiptTurn;
         lock (gate)
         {
             turnBaseline = new RootCounters(baselineUsage, baselineStream, agent, agent.LastPersistedSeq);
         }
 
-        // Two root or user-driven sessions can share this worktree; register this turn so each request's dynamic tail can say
-        // so. A model-spawned child never passes here (AgentHost runs it), which is right: its edits are its parent's turn.
+        // Two root or user-driven sessions can share this worktree; register this turn so the next persisted dynamic context
+        // update can say so. A model-spawned child never passes here (AgentHost runs it), which is right: its edits are its
+        // parent's turn.
         var worktreeKey = OccupancyKey.Compute(Session.WorktreePath, Session.WorkspacePath);
         WorktreeActivity.Enter(worktreeKey, SessionId, Session.Title);
         try
@@ -3136,7 +3136,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 Agents = agentDefinitions,
                 SpawnModels = services.SpawnModels,
                 ModelFallback = services.ModelFallback,
-                // The shell's per-request line: never part of the cached prefix or the history.
+                // The shell's dynamic context: a chronological system update persisted in history when the worktree state changes.
                 DynamicContext = DynamicContext,
                 // Stable verification routing for agents that can change or verify the workspace; refreshed only when
                 // the contract state changes so the ordinary tool loop keeps its cached prefix.
@@ -3160,6 +3160,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     Budget = OutputBudget.Create(inlineOutputBytes),
                     SendToolImagesToModel = services.SendToolImages ?? (static () => true),
                     ModelInputs = services.ModelInputs,
+                    NativeSystemUpdates = services.NativeSystemUpdates,
                     NativeCompaction = services.NativeCompaction,
                     CredentialId = services.CredentialId,
                     WireCarriesMedia = services.WireCarriesMedia,

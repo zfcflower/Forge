@@ -848,9 +848,8 @@ public sealed class BackgroundJobsTests : IDisposable
             ChatMessage message,
             TokenUsage? usage,
             CancellationToken ct,
-            string? modelKey = null,
-            int injectedTokens = 0) =>
-            sessions.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
+            string? modelKey = null) =>
+            sessions.AppendAsync(sessionId, message, usage, ct, modelKey);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             sessions.ReadAsync(sessionId, fromSeq, toSeq, ct);

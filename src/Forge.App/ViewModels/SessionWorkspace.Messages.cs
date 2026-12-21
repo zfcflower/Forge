@@ -48,12 +48,14 @@ internal sealed partial class SessionWorkspaceViewModel
             return null;
         }
 
+        var delivered = fromSessionId is { Length: > 0 } from
+            ? string.Concat(SessionReplies.OriginNote(from), "\n\n", message)
+            : message;
         var previous = Transcript.Current;
         var result = await RunAutomationTurnCoreAsync(
-                message,
+                delivered,
                 AgentSessionStrings.AgentSessionDeliveryFromText(fromName),
                 agent: null,
-                fromSessionId is { Length: > 0 } ? SessionReplies.OriginNote(fromSessionId) : null,
                 stop)
             .ConfigureAwait(true);
         var card = Transcript.Current;

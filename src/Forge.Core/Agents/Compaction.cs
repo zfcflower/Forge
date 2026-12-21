@@ -29,12 +29,11 @@ internal sealed class SessionCompactionState
         TokenUsage? usage,
         DateTimeOffset at,
         string? modelKey,
-        int injectedTokens = 0,
         int? prefixTokens = null)
     {
         lock (gate)
         {
-            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey, InjectedTokens: injectedTokens, PrefixTokens: prefixTokens));
+            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey, PrefixTokens: prefixTokens));
         }
     }
 

@@ -176,48 +176,21 @@ public sealed class AnthropicProvider : HttpChatProvider
 
     private void WriteSystem(Utf8JsonWriter writer, ChatRequest request)
     {
-        string? first = request.SystemPrompt.Length > 0 ? request.SystemPrompt : null;
-        StringBuilder? builder = null;
-        foreach (var message in request.Messages)
-        {
-            if (message.Role != MessageRole.System || ProviderJson.Text(message.Content) is not { Length: > 0 } text)
-            {
-                continue;
-            }
-
-            if (first is null)
-            {
-                first = text;
-                continue;
-            }
-
-            if (builder is null)
-            {
-                builder = new StringBuilder(first.Length + text.Length + 2);
-                builder.Append(first);
-            }
-
-            builder.Append("\n\n");
-            builder.Append(text);
-        }
-
-        var systemText = builder is not null ? builder.ToString() : first;
-
-        // One block, one breakpoint: the system prefix is the same bytes for every provider and credential, and the single
-        // breakpoint at its end also caches the tools that follow it (forge-core-providers「缓存纪律」).
-        if (systemText is null)
+        // Only the request's stable prompt lives in the top-level system field. Chronological system updates stay in the
+        // conversation where they were written, so a per-turn update neither rewrites this cached prefix nor is lost.
+        if (request.SystemPrompt.Length == 0)
         {
             return;
         }
 
-        var cache = request.Cache?.CacheSystemAndTools == true;
         // One shape for every credential, one lifetime for every breakpoint of the request: an hour unless the caller asked for the
         // short one. Mixing them would mean the same prefix is written twice at two prices.
+        var cache = request.Cache?.CacheSystemAndTools == true;
         var ttl = CacheTtl(request);
         writer.WriteStartArray("system"u8);
         writer.WriteStartObject();
         writer.WriteString("type"u8, "text"u8);
-        ProviderJson.WriteLongString(writer, "text"u8, systemText);
+        ProviderJson.WriteLongString(writer, "text"u8, request.SystemPrompt);
         if (cache)
         {
             WriteCacheControl(writer, ttl);
@@ -228,23 +201,31 @@ public sealed class AnthropicProvider : HttpChatProvider
         writer.WriteEndArray();
     }
 
-    private static void WriteTools(Utf8JsonWriter writer, ChatRequest request)
+    private void WriteTools(Utf8JsonWriter writer, ChatRequest request)
     {
         if (request.Tools.Count == 0)
         {
             return;
         }
 
-        // No breakpoint on the tool array: a breakpoint is a prefix, so the one at the end of the system blocks already caches
-        // the tools. Dropping it costs nothing and keeps one cache shape instead of two.
+        // OpenCode's automatic cache policy marks the last tool definition as well as the system boundary: a tool change
+        // keeps the cached system prompt reusable and an unchanged tool list is read back at its own breakpoint.
+        var cache = request.Cache?.CacheSystemAndTools == true;
+        var ttl = CacheTtl(request);
         writer.WriteStartArray("tools");
-        foreach (var tool in request.Tools)
+        for (var index = 0; index < request.Tools.Count; index++)
         {
+            var tool = request.Tools[index];
             writer.WriteStartObject();
             writer.WriteString("name", tool.Name);
             writer.WriteString("description", tool.Description);
             writer.WritePropertyName("input_schema");
             ProviderJson.WriteRaw(writer, tool.InputSchemaJson);
+            if (cache && index == request.Tools.Count - 1)
+            {
+                WriteCacheControl(writer, ttl);
+            }
+
             writer.WriteEndObject();
         }
 
@@ -253,7 +234,7 @@ public sealed class AnthropicProvider : HttpChatProvider
 
     private void WriteMessages(Utf8JsonWriter writer, ChatRequest request)
     {
-        var messages = BuildMessages(request.Messages);
+        var messages = BuildMessages(request.Messages, request.Model);
         var cacheIndex = request.Cache?.CacheThroughMessageIndex ?? -1;
         // The policy's own lifetime wins; the hour is what lets the message breakpoint survive a pause between turns.
         var messageTtl = CacheTtl(request);
@@ -279,22 +260,46 @@ public sealed class AnthropicProvider : HttpChatProvider
         writer.WriteEndArray();
     }
 
-    private static List<WireMessage> BuildMessages(IReadOnlyList<ChatMessage> messages)
+    private static List<WireMessage> BuildMessages(IReadOnlyList<ChatMessage> messages, ModelSettings model)
     {
         var wire = new List<WireMessage>(messages.Count);
+        var nativeUpdates = SupportsNativeSystemUpdates(model);
+        List<(int Source, string Text)>? held = null;
+
         for (var index = 0; index < messages.Count; index++)
         {
             var message = messages[index];
             if (message.Role == MessageRole.System)
             {
+                var text = ProviderJson.SystemUpdateText(ProviderFactory.AnthropicKind, message);
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+
+                if (nativeUpdates)
+                {
+                    (held ??= []).Add((index, text));
+                }
+                else
+                {
+                    AppendUserBlock(wire, new WireBlock(new TextBlock(ProviderJson.WrappedSystemUpdate(text)), index));
+                }
+
                 continue;
             }
 
             var role = message.Role == MessageRole.Assistant && !HasToolResult(message.Content) ? "assistant" : "user";
+            if (role == "assistant")
+            {
+                ReleaseHeld(wire, ref held);
+            }
+
             var mergeIntoPrevious = wire.Count > 0 && wire[^1].Role == role;
             List<WireBlock>? blocks = mergeIntoPrevious ? wire[^1].Blocks : null;
-            foreach (var block in message.Content)
+            for (var blockIndex = 0; blockIndex < message.Content.Count; blockIndex++)
             {
+                var block = message.Content[blockIndex];
                 if (!IsSendable(block))
                 {
                     continue;
@@ -324,12 +329,160 @@ public sealed class AnthropicProvider : HttpChatProvider
             }
         }
 
+        ReleaseHeld(wire, ref held);
+
         foreach (var message in wire)
         {
             OrderToolResultsFirst(message.Blocks);
         }
 
         return wire;
+    }
+
+    private static void AppendUserBlock(List<WireMessage> wire, WireBlock block)
+    {
+        if (wire.Count > 0 && wire[^1].Role == "user")
+        {
+            wire[^1].Blocks.Add(block);
+        }
+        else
+        {
+            wire.Add(new WireMessage("user", [block]));
+        }
+    }
+
+    private static void ReleaseHeld(List<WireMessage> wire, ref List<(int Source, string Text)>? held)
+    {
+        if (held is not { Count: > 0 })
+        {
+            return;
+        }
+
+        // Native Anthropic system messages must follow a user turn (tool results count); held updates are released
+        // after the latest user turn, before the next assistant message or at the end of history.
+        var native = false;
+        for (var index = wire.Count - 1; index >= 0; index--)
+        {
+            if (wire[index].Role == "system")
+            {
+                continue;
+            }
+
+            native = wire[index].Role == "user";
+            break;
+        }
+
+        foreach (var (source, text) in held)
+        {
+            if (native)
+            {
+                wire.Add(new WireMessage(
+                    "system",
+                    [new WireBlock(new TextBlock(HarnessMarkers.Defuse(text)), source)]));
+            }
+            else
+            {
+                AppendUserBlock(wire, new WireBlock(new TextBlock(ProviderJson.WrappedSystemUpdate(text)), source));
+            }
+        }
+
+        held.Clear();
+    }
+
+    /// <summary>
+    /// Whether the model's Anthropic Messages route accepts chronological system messages: Opus 4.8 and every Claude 5
+    /// model do, later versions inherit support. Gateway namespaces and Vertex suffixes are accepted without treating a
+    /// snapshot date as a minor version. Parsing stays allocation-free because it runs for every request.
+    /// </summary>
+    internal static bool SupportsNativeSystemUpdates(ModelSettings model)
+    {
+        var id = model.Model.AsSpan();
+        var scanned = 0;
+        while (scanned < id.Length)
+        {
+            var relative = id[scanned..].IndexOf("claude-".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            if (relative < 0)
+            {
+                return false;
+            }
+
+            var at = scanned + relative;
+            scanned = at + 1;
+            if (at != 0 && id[at - 1] is not ('.' or '/'))
+            {
+                continue;
+            }
+
+            var position = at + "claude-".Length;
+            var familyStart = position;
+            while (position < id.Length && char.IsAsciiLetter(id[position]))
+            {
+                position++;
+            }
+
+            var familyLength = position - familyStart;
+            if (familyLength == 0 || position >= id.Length || id[position] != '-')
+            {
+                continue;
+            }
+
+            var familyIsOpus = familyLength == 4
+                               && id.Slice(familyStart, 4).Equals("opus".AsSpan(), StringComparison.OrdinalIgnoreCase);
+            position++;
+            var majorStart = position;
+            long major = 0;
+            var majorOverflow = false;
+            while (position < id.Length && char.IsAsciiDigit(id[position]))
+            {
+                var digit = id[position] - '0';
+                if (major > (int.MaxValue - digit) / 10)
+                {
+                    majorOverflow = true;
+                }
+                else if (!majorOverflow)
+                {
+                    major = major * 10 + digit;
+                }
+
+                position++;
+            }
+
+            if (position == majorStart || majorOverflow)
+            {
+                continue;
+            }
+
+            long minor = 0;
+            if (position < id.Length && id[position] is '.' or '-')
+            {
+                var minorStart = position + 1;
+                var minorEnd = minorStart;
+                while (minorEnd < id.Length && minorEnd - minorStart < 2 && char.IsAsciiDigit(id[minorEnd]))
+                {
+                    minorEnd++;
+                }
+
+                if (minorEnd > minorStart
+                    && (minorEnd == id.Length || id[minorEnd] is '-' or ':' or '@'))
+                {
+                    for (var digitIndex = minorStart; digitIndex < minorEnd; digitIndex++)
+                    {
+                        minor = minor * 10 + (id[digitIndex] - '0');
+                    }
+
+                    position = minorEnd;
+                }
+            }
+
+            if (position != id.Length && id[position] is not ('-' or ':' or '@'))
+            {
+                continue;
+            }
+
+            return familyIsOpus && major == 4 ? minor >= 8 : major >= 5;
+        }
+
+        return false;
     }
 
     /// <summary>Tool results must open the user turn that answers a tool_use assistant turn.</summary>

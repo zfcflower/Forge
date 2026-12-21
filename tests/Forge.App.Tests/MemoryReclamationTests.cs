@@ -281,9 +281,8 @@ public sealed class MemoryReclamationTests : IDisposable
             ChatMessage message,
             TokenUsage? usage,
             CancellationToken ct,
-            string? modelKey = null,
-            int injectedTokens = 0) =>
-            inner.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
+            string? modelKey = null) =>
+            inner.AppendAsync(sessionId, message, usage, ct, modelKey);
 
         public IAsyncEnumerable<StoredMessage> ReadAsync(string sessionId, long fromSeq, long? toSeq, CancellationToken ct) =>
             inner.ReadAsync(sessionId, fromSeq, toSeq, ct);

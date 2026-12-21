@@ -187,8 +187,8 @@ internal sealed record ComposerPrompt(string Text, IReadOnlyList<ContentBlock> A
     public bool IsEmpty => string.IsNullOrWhiteSpace(Text) && Attachments.Count == 0;
 
     /// <summary>
-    /// The session mentions the user picked in the <c>@</c> picker and that are still in <see cref="Text"/>. They are what
-    /// becomes this turn's delivery note (forge-core "会话间投递"), so they travel with the message through the queue, an
+    /// The session mentions the user picked in the <c>@</c> picker and that are still in <see cref="Text"/>. They are the
+    /// delivery obligation this turn tracks (forge-core "会话间投递"), so they travel with the message through the queue, an
     /// interjection and a redirect exactly like its attachments do.
     /// </summary>
     public IReadOnlyList<SessionMention> Mentions { get; init; } = [];
@@ -908,7 +908,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             if (item.SessionId is { Length: > 0 } sessionId)
             {
                 // Only a row picked here becomes a mention: the token it inserts is plain text, and the record is what the session
-                // turns into the turn's delivery note.
+                // tracks as the turn's delivery obligation.
                 pickedMentions.RemoveAll(mention => string.Equals(mention.SessionId, sessionId, StringComparison.Ordinal));
                 pickedMentions.Add(new SessionMention(sessionId, item.Title, "@" + item.Value));
                 OnPropertyChanged(nameof(PickedMentionCount));

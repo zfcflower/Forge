@@ -22,9 +22,8 @@ internal class ForwardingSessionStore(ISessionStore inner) : ISessionStore
         ChatMessage message,
         TokenUsage? usage,
         CancellationToken ct,
-        string? modelKey = null,
-        int injectedTokens = 0) =>
-        Inner.AppendAsync(sessionId, message, usage, ct, modelKey, injectedTokens);
+        string? modelKey = null) =>
+        Inner.AppendAsync(sessionId, message, usage, ct, modelKey);
 
     public virtual IAsyncEnumerable<StoredMessage> ReadAsync(
         string sessionId,

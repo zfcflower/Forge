@@ -97,8 +97,9 @@ internal static class SubAgentAffinity
     }
 
     /// <summary>
-    /// Strips harness-injected wrapper blocks (<c>&lt;forge-context&gt;</c> and <c>&lt;system-reminder&gt;</c>) before
-    /// extracting topic evidence so boilerplate like dynamic context or receipt metadata cannot create false reuse matches.
+    /// Strips harness-injected wrapper blocks (<c>&lt;forge-context&gt;</c>, <c>&lt;system-reminder&gt;</c> and
+    /// <c>&lt;system-update&gt;</c>) before extracting topic evidence so boilerplate like dynamic context or receipt
+    /// metadata cannot create false reuse matches.
     /// </summary>
     internal static void AddHistoryText(ReadOnlySpan<char> text, AffinityEvidence evidence)
     {
@@ -109,21 +110,29 @@ internal static class SubAgentAffinity
         {
             var contextAt = text.IndexOf(ContextOpen, StringComparison.Ordinal);
             var reminderAt = text.IndexOf(HarnessMarkers.ReminderStart, StringComparison.Ordinal);
+            var updateAt = text.IndexOf(HarnessMarkers.SystemUpdateStart, StringComparison.Ordinal);
 
             int openAt;
             string closeTag;
             int openLen;
-            if (contextAt >= 0 && (reminderAt < 0 || contextAt < reminderAt))
+            if (contextAt >= 0 && (reminderAt < 0 || contextAt < reminderAt)
+                               && (updateAt < 0 || contextAt < updateAt))
             {
                 openAt = contextAt;
                 openLen = ContextOpen.Length;
                 closeTag = ContextClose;
             }
-            else if (reminderAt >= 0)
+            else if (reminderAt >= 0 && (updateAt < 0 || reminderAt < updateAt))
             {
                 openAt = reminderAt;
                 openLen = HarnessMarkers.ReminderStart.Length;
                 closeTag = HarnessMarkers.ReminderEnd;
+            }
+            else if (updateAt >= 0)
+            {
+                openAt = updateAt;
+                openLen = HarnessMarkers.SystemUpdateStart.Length;
+                closeTag = HarnessMarkers.SystemUpdateEnd;
             }
             else
             {

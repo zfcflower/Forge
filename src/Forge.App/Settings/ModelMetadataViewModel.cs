@@ -502,6 +502,7 @@ internal sealed class ModelMetadataRowViewModel : ObservableObject
     private readonly string effectiveCacheRead;
     private readonly string effectiveCacheWrite;
     private readonly MetadataSources sources;
+    private readonly bool? systemUpdates;
     private InputError? contextWindowError;
     private InputError? maxOutputError;
     private InputError? inputError;
@@ -523,6 +524,7 @@ internal sealed class ModelMetadataRowViewModel : ObservableObject
         ShowCacheWrite = showCacheWrite;
         this.sources = sources;
         this.isShown = isShown;
+        systemUpdates = metadata.Capabilities?.SystemUpdates;
         capabilityValue = capabilities ?? metadata.Capabilities ?? ModelCapabilities.Unknown;
         var inputs = capabilityValue.Inputs ?? ModelInputs.None;
         HasTextInput = (inputs & ModelInputs.Text) != 0;
@@ -889,7 +891,8 @@ internal sealed class ModelMetadataRowViewModel : ObservableObject
     /// <summary>The row as stored metadata; <c>null</c> when every field is empty (nothing is known, nothing is written).</summary>
     public ModelMetadataSection? ToSection()
     {
-        if (contextWindow is null && maxOutput is null && input is null && output is null && cacheRead is null && cacheWrite is null)
+        if (contextWindow is null && maxOutput is null && input is null && output is null && cacheRead is null && cacheWrite is null
+            && systemUpdates is null)
         {
             return null;
         }
@@ -898,6 +901,7 @@ internal sealed class ModelMetadataRowViewModel : ObservableObject
         {
             ContextWindow = contextWindow is { } window ? (int)window : null,
             MaxOutputTokens = maxOutput is { } maxOutputTokens ? (int)maxOutputTokens : null,
+            SystemUpdates = systemUpdates,
             Input = input is { } inputPrice ? (double)inputPrice : null,
             Output = output is { } outputPrice ? (double)outputPrice : null,
             CacheRead = cacheRead is { } readPrice ? (double)readPrice : null,

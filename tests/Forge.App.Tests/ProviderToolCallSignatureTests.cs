@@ -163,11 +163,10 @@ public sealed class ProviderToolCallSignatureTests : IDisposable
                 ChatMessage.User("turn 2"),
                 new ChatMessage(MessageRole.Assistant, [new ThinkingBlock("current thought"), new ToolCallBlock("c1", "read", "{}")]),
                 new ChatMessage(MessageRole.Tool, [new ToolResultBlock("c1", "ok2")]),
-                ChatMessage.Assistant(Forge.Core.Agents.AgentLoop.ContextCarrier),
-                ChatMessage.User("<forge-context>\ndynamic\n</forge-context>"),
+                new ChatMessage(MessageRole.System, [new TextBlock("dynamic")]),
             ],
             new ModelSettings("m"),
-            new CacheHint(true, CacheThroughMessageIndex: 7));
+            new CacheHint(true, CacheThroughMessageIndex: 8));
 
         await Ask(handler, Provider(handler, OtherUrl), request);
 

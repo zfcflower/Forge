@@ -155,6 +155,7 @@ public static class ModelCatalogParser
         ModelPricing? pricing = null;
         ModelInputs? inputs = null;
         bool? reasoning = null;
+        bool? systemUpdates = null;
         IReadOnlyList<ThinkingEffort>? effortSteps = null;
         while (CatalogReader.NextProperty(ref reader))
         {
@@ -168,6 +169,7 @@ public static class ModelCatalogParser
                     5 => span.SequenceEqual("limit"u8) ? 1 : 0,
                     9 => span.SequenceEqual("reasoning"u8) ? 4 : 0,
                     10 => span.SequenceEqual("modalities"u8) ? 3 : 0,
+                    12 => span.SequenceEqual("capabilities"u8) ? 6 : 0,
                     17 => span.SequenceEqual("reasoning_options"u8) ? 5 : 0,
                     _ => 0,
                 };
@@ -179,6 +181,7 @@ public static class ModelCatalogParser
                     : reader.ValueTextEquals("modalities"u8) ? 3
                     : reader.ValueTextEquals("reasoning"u8) ? 4
                     : reader.ValueTextEquals("reasoning_options"u8) ? 5
+                    : reader.ValueTextEquals("capabilities"u8) ? 6
                     : 0;
             }
 
@@ -200,13 +203,17 @@ public static class ModelCatalogParser
                 case 5:
                     effortSteps = ReadEffortSteps(ref reader);
                     break;
+                case 6:
+                    systemUpdates = ReadSystemUpdates(ref reader);
+                    break;
                 default:
                     CatalogReader.SkipIfContainer(ref reader);
                     break;
             }
         }
 
-        if (context is null && maxOutput is null && input is null && pricing is null && inputs is null && reasoning is null)
+        if (context is null && maxOutput is null && input is null && pricing is null && inputs is null && reasoning is null
+            && systemUpdates is null)
         {
             return null;
         }
@@ -217,7 +224,38 @@ public static class ModelCatalogParser
             true => effortSteps,
             null => null,
         };
-        return new ModelCatalogModel(context, maxOutput, pricing, inputs, steps, input) { Reasoning = reasoning };
+        return new ModelCatalogModel(context, maxOutput, pricing, inputs, steps, input)
+        {
+            Reasoning = reasoning,
+            SystemUpdates = systemUpdates,
+        };
+    }
+
+    /// <summary>The <c>capabilities.systemUpdates</c> flag, or <c>null</c> when the object omits it.</summary>
+    private static bool? ReadSystemUpdates(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            CatalogReader.SkipIfContainer(ref reader);
+            return null;
+        }
+
+        bool? updates = null;
+        while (CatalogReader.NextProperty(ref reader))
+        {
+            var isUpdates = reader.ValueTextEquals("systemUpdates"u8);
+            CatalogReader.Value(ref reader);
+            if (isUpdates)
+            {
+                updates = CatalogReader.Flag(ref reader);
+            }
+            else
+            {
+                CatalogReader.SkipIfContainer(ref reader);
+            }
+        }
+
+        return updates;
     }
 
     private static (int? Context, int? Output, int? Input) ReadLimit(ref Utf8JsonReader reader)

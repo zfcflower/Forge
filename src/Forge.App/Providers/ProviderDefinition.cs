@@ -432,6 +432,9 @@ internal sealed record ProviderDefinition
                 : null;
             var entry = new ModelMetadata(window, pricing, maxOutput)
             {
+                Capabilities = section.SystemUpdates is { } systemUpdates
+                    ? new ModelCapabilities(null, null) { SystemUpdates = systemUpdates }
+                    : null,
                 NativeCompaction = ParseCompaction(section.Compaction),
             };
             if (entry.IsKnown)
@@ -460,6 +463,7 @@ internal sealed record ProviderDefinition
                     : null,
                 ContextWindow = metadata.ContextWindow,
                 MaxOutputTokens = metadata.MaxOutputTokens is > 0 ? metadata.MaxOutputTokens : null,
+                SystemUpdates = metadata.Capabilities?.SystemUpdates,
                 Input = metadata.Pricing?.Input,
                 Output = metadata.Pricing?.Output,
                 CacheRead = metadata.Pricing?.CacheRead,

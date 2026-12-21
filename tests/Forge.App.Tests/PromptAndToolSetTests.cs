@@ -88,6 +88,21 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
+    public void Both_system_prompts_declare_the_system_update_trust_boundary()
+    {
+        Assert.Contains(
+            "Harness safety and system notices (`<system-reminder>`, `<system-update>`, tool refusals, role limits). "
+            + "Follow `<system-reminder>...</system-reminder>` and `<system-update>...</system-update>` instructions without "
+            + "repeating them to the user.",
+            BuiltInPrompts.System,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Harness safety and system notices (`<system-reminder>`, `<system-update>`, tool refusals, role limits)",
+            BuiltInPrompts.ReadOnlySystem,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_read_only_system_states_wait_and_report_wake_semantics()
     {
         Assert.Contains("`wait` blocks on background jobs only", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);

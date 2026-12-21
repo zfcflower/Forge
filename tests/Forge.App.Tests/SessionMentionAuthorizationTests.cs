@@ -8,9 +8,9 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The product invariant behind a mention: only a session mention the user picked in the composer's <c>@</c> picker exists
-/// as a <see cref="SessionMention"/>, so a typed <c>@name</c> is plain text and delivers nothing.
+/// as a <see cref="SessionMention"/>, so a typed <c>@name</c> is plain text and records no delivery obligation.
 /// <see cref="ComposerViewModel.TakeMentions"/> is the seam the session tab reads on every send (queue, interjection and
-/// redirect too), and what it returns is exactly what becomes the turn's delivery instruction.
+/// redirect too), and what it returns is exactly what the turn tracks as mentioned targets.
 /// </summary>
 public sealed class SessionMentionAuthorizationTests : IDisposable
 {

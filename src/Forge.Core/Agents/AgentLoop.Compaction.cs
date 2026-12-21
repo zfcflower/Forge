@@ -446,17 +446,15 @@ public sealed partial class AgentLoop
         AgentInstance instance,
         ToolSelection tools,
         IReadOnlyList<CompactionEntry> entries) =>
-        EstimatePrompt(instance, tools, entries, instance.Definition.Model, includeTail: true);
+        EstimatePrompt(instance, tools, entries, instance.Definition.Model);
 
     private CompactionEstimate EstimatePrompt(
         AgentInstance instance,
         ToolSelection tools,
         IReadOnlyList<CompactionEntry> entries,
-        ModelSettings model,
-        bool includeTail = true)
+        ModelSettings model)
     {
         var anchorIndex = LastMeasuredAssistantIndex(entries, model);
-        var tailTokens = includeTail ? RequestTailTokens(instance) : 0;
         var stablePrefix = instance.Prompt.StablePrefix;
         long direct = 0;
         var needsShaping = false;
@@ -472,7 +470,7 @@ public sealed partial class AgentLoop
             {
                 return new CompactionEstimate(
                     MeasuredAnchorTokens(entries[anchorIndex], stablePrefix),
-                    (int)Math.Min(int.MaxValue, direct + tailTokens));
+                    (int)Math.Min(int.MaxValue, direct));
             }
 
             var shaped = ProviderRequestShaper.Shape(
@@ -482,7 +480,7 @@ public sealed partial class AgentLoop
                 SendsToolImages(model));
             // The anchor is the first projected message (an assistant message is not a compaction), and its measured usage
             // already covers it.
-            long estimated = tailTokens;
+            long estimated = 0;
             for (var index = 1; index < shaped.Count; index++)
             {
                 estimated += CompactionTokens.EstimateMessage(shaped[index]);
@@ -499,7 +497,6 @@ public sealed partial class AgentLoop
             direct += CompactionTokens.EstimateTool(definition);
         }
 
-        direct += tailTokens;
         var currentCredential = CredentialIdFor(model);
         foreach (var entry in entries)
         {
@@ -510,14 +507,15 @@ public sealed partial class AgentLoop
             ? new CompactionEstimate(0, (int)Math.Min(int.MaxValue, direct))
             : new CompactionEstimate(
                 0,
-                EstimateMessages(instance, tools, SessionProjection.ToMessages(entries, model, 0, currentCredential), model, includeTail));
+                EstimateMessages(instance, tools, SessionProjection.ToMessages(entries, model, 0, currentCredential), model));
     }
 
     /// <summary>
-    /// The anchor's prompt and reply size, less the estimate of the request-time tail its measured prompt carried: that tail
-    /// is replaced by the next request's own, which the estimated half adds back. A stable-prefix change since the anchor
-    /// request is applied as the estimated token difference, so the measured anchor follows the prompt its next request
-    /// actually carries.
+    /// The anchor's prompt and reply size, less the legacy injected-token estimate recorded in an older measured prompt: before
+    /// system updates became durable rows, a request-time tail lived outside history and only its estimated token count was
+    /// persisted in <c>injected_tokens</c>. New rows carry zero, while old sessions keep subtracting that estimate. A
+    /// stable-prefix change since the anchor request is applied as the estimated token difference, so the measured anchor
+    /// follows the prompt its next request actually carries.
     /// </summary>
     private static int MeasuredAnchorTokens(CompactionEntry anchor, string currentPrefix) =>
         Math.Max(0, CompactionTokens.MeasuredTokens(anchor.Usage!.Value) - anchor.InjectedTokens
@@ -661,7 +659,7 @@ public sealed partial class AgentLoop
             return null;
         }
 
-        return EstimatePrompt(instance, tools, entries, summaryModel, includeTail: false);
+        return EstimatePrompt(instance, tools, entries, summaryModel);
     }
 
     private static bool Due(
@@ -3155,19 +3153,13 @@ public sealed partial class AgentLoop
         AgentInstance instance,
         ToolSelection tools,
         IReadOnlyList<ChatMessage> messages,
-        ModelSettings model,
-        bool includeTail = true)
+        ModelSettings model)
     {
         var stablePrefix = instance.Prompt.StablePrefix;
         long total = CompactionTokens.Count(stablePrefix);
         foreach (var definition in tools.Current().Definitions)
         {
             total += CompactionTokens.EstimateTool(definition);
-        }
-
-        if (includeTail)
-        {
-            total += RequestTailTokens(instance);
         }
 
         var shaped = ProviderRequestShaper.AnyNeedShaping(messages)

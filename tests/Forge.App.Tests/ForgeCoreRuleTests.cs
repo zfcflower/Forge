@@ -107,14 +107,13 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// the dynamic text is one transient user message at the end of every request, behind the fixed carrier
-    /// message, and neither it nor the carrier is ever written to the history or the store.
+    /// Dynamic context is a chronological system update persisted with the rest of the history: both requests of the turn see
+    /// the same update row, and the history and the store keep it. The old carrier and markers are gone.
     /// </summary>
     [Fact]
-    public async Task The_dynamic_text_rides_only_as_a_trailing_transient_user_message()
+    public async Task The_dynamic_text_is_persisted_once_as_a_system_update()
     {
         const string Dynamic = "workspace: 3 files changed; time 12:00";
-        var marked = $"<forge-context>\n{Dynamic}\n</forge-context>";
         await using var store = new SqliteSessionStore(directory);
         var row = await store.CreateSessionAsync(directory, "Root", Ct);
 
@@ -133,37 +132,36 @@ public sealed class ForgeCoreRuleTests : IDisposable
         {
         }
 
-        // Two requests in one turn (the unregistered call, then the answer): each carries exactly one tail, and it is last.
+        // Two requests in one turn (the unregistered call, then the answer): the update is appended once after the input and
+        // stays in history, so both requests project the same system-role row.
         Assert.Equal(2, provider.Requests.Count);
         foreach (var request in provider.Requests)
         {
-            var tail = request.Messages[^1];
-            Assert.Equal(MessageRole.User, tail.Role);
-            Assert.Equal(marked, Assert.IsType<TextBlock>(Assert.Single(tail.Content)).Text);
-
-            var carrier = request.Messages[^2];
-            Assert.Equal(MessageRole.Assistant, carrier.Role);
-            Assert.Equal(AgentLoop.ContextCarrier, Assert.IsType<TextBlock>(Assert.Single(carrier.Content)).Text);
-
-            Assert.Single(request.Messages, message =>
-                message.Content.OfType<TextBlock>().Any(static block => block.Text.Contains("<forge-context>", StringComparison.Ordinal)));
+            var update = Assert.Single(request.Messages, static message => message.Role == MessageRole.System);
+            Assert.Equal(Dynamic, Assert.IsType<TextBlock>(Assert.Single(update.Content)).Text);
+            Assert.DoesNotContain(
+                request.Messages.SelectMany(static message => message.Content).OfType<TextBlock>(),
+                static block => block.Text.Contains("<forge-context>", StringComparison.Ordinal));
         }
 
-        // "Not written anywhere": the instance's history and the store have neither the text nor the markers.
+        // The persisted history and the store keep the same order: input, system update, assistant call, tool result, answer.
         Assert.Equal(
-            [MessageRole.User, MessageRole.Assistant, MessageRole.Tool, MessageRole.Assistant],
+            [MessageRole.User, MessageRole.System, MessageRole.Assistant, MessageRole.Tool, MessageRole.Assistant],
             root.History.Select(static message => message.Role));
-        Assert.DoesNotContain(
+        Assert.Contains(
             root.History.SelectMany(static message => message.Content).OfType<TextBlock>(),
-            block => block.Text.Contains(Dynamic, StringComparison.Ordinal) || block.Text.Contains("forge-context", StringComparison.Ordinal));
+            static block => block.Text == Dynamic);
 
         var stored = await StoredAsync(store, row.Id);
         Assert.Equal(
-            [MessageRole.User, MessageRole.Assistant, MessageRole.Tool, MessageRole.Assistant],
+            [MessageRole.User, MessageRole.System, MessageRole.Assistant, MessageRole.Tool, MessageRole.Assistant],
             stored.Select(static message => message.Message.Role));
+        Assert.Contains(
+            stored.SelectMany(static message => message.Message.Content).OfType<TextBlock>(),
+            static block => block.Text == Dynamic);
         Assert.DoesNotContain(
             stored.SelectMany(static message => message.Message.Content).OfType<TextBlock>(),
-            block => block.Text.Contains(Dynamic, StringComparison.Ordinal) || block.Text.Contains("forge-context", StringComparison.Ordinal));
+            static block => block.Text.Contains("forge-context", StringComparison.Ordinal));
     }
 
     /// <summary>

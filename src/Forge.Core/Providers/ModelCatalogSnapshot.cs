@@ -29,11 +29,17 @@ public sealed record ModelCatalogModel(
     /// </summary>
     public bool? Reasoning { get; init; }
 
+    /// <summary>
+    /// Whether the model's Chat Completions route accepts chronological system role messages mid-conversation (OpenCode's
+    /// <c>capabilities.systemUpdates</c>). <c>null</c> is unknown.
+    /// </summary>
+    public bool? SystemUpdates { get; init; }
+
     /// <summary>The capability half, or <c>null</c> when the source described none of it.</summary>
     public ModelCapabilities? Capabilities =>
-        Inputs is null && ReasoningSteps is null && Reasoning is null
+        Inputs is null && ReasoningSteps is null && Reasoning is null && SystemUpdates is null
             ? null
-            : new ModelCapabilities(Inputs, ReasoningSteps) { Reasoning = Reasoning };
+            : new ModelCapabilities(Inputs, ReasoningSteps) { Reasoning = Reasoning, SystemUpdates = SystemUpdates };
 
     /// <summary>
     /// The same facts as <see cref="ModelMetadata"/>, so the catalog layer can be merged into the resolution chain: the

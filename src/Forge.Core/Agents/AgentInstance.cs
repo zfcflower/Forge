@@ -55,18 +55,10 @@ public sealed class AgentInstance
     internal string? CacheTtlInUse => cacheTtlInUse;
 
     /// <summary>
-    /// One instruction for the turn about to run - the app's mention directive, say, naming the session the user pointed at.
-    /// It rides every request of that turn as the last message (a user message, so it stays out of the provider's cached
-    /// system prefix) and is never persisted: the stored conversation, the transcript and a replay know nothing of it. The loop
-    /// clears it when the turn ends, so an instance reused by the next turn (and one whose turn was cancelled) cannot inherit it.
-    /// </summary>
-    public string? TurnNote { get; set; }
-
-    /// <summary>
     /// True for the one turn a receipt opened. A receipt is a task like any other, but the session that answers it must not
     /// deliver again: A delivers, B answers, A's receipt turn delivers, and nobody is watching the loop. The tool stays part of
-    /// this turn's surface (dropping it would rewrite the cached tools block) and refuses the call instead. Turn-scoped like
-    /// <see cref="TurnNote"/>; the loop clears it when the turn ends.
+    /// this turn's surface (dropping it would rewrite the cached tools block) and refuses the call instead. Turn-scoped: the
+    /// loop clears it when the turn ends.
     /// </summary>
     public bool ReceiptTurn { get; set; }
 
@@ -585,7 +577,6 @@ public sealed class AgentInstance
         long seq,
         TokenUsage? usage = null,
         string? modelKey = null,
-        int injectedTokens = 0,
         int? prefixTokens = null)
     {
         // Guarded: a delivery can append to an idle instance while a spawn reads its history to judge reuse, and the two
@@ -593,7 +584,12 @@ public sealed class AgentInstance
         lock (historyGate)
         {
             history.Add(new AgentMessage(message, seq, modelKey));
-            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, injectedTokens, prefixTokens);
+            if (SystemUpdates.DynamicContextState(message) is { } state)
+            {
+                activeDynamicContext = state;
+            }
+
+            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, prefixTokens);
         }
     }
 
@@ -647,6 +643,7 @@ public sealed class AgentInstance
         lock (historyGate)
         {
             CompactionState = state;
+            ScanDynamicContext(state.Snapshot());
         }
     }
 
@@ -668,17 +665,51 @@ public sealed class AgentInstance
     internal bool CompactionsSettled { get; set; }
 
     /// <summary>
-    /// The dynamic context text resolved for the current request's tail, or the last request's until the next request
-    /// resolves its own. The request builder and the context estimator read the same value so the injected tail is not
-    /// resolved twice (the app's provider counts each resolve against its naming-nudge allowance).
+    /// The dynamic-context state represented by the active history: the text of the newest dynamic-context system update
+    /// still present after the latest compaction checkpoint, or empty when none is. Kept under the history lock with the
+    /// history it describes, so the next request appends only a real change and a checkpoint that dropped the update is
+    /// noticed.
     /// </summary>
-    internal string RequestDynamicText { get; set; } = string.Empty;
+    internal string ActiveDynamicContext
+    {
+        get
+        {
+            lock (historyGate)
+            {
+                return activeDynamicContext;
+            }
+        }
+    }
 
-    /// <summary>
-    /// The estimated tokens the last built request carried in its injected tail (the context carrier and turn note pairs).
-    /// The persisted assistant entry keeps it so the estimate can subtract the tail from that request's measured prompt.
-    /// </summary>
-    internal int LastRequestTailTokens { get; set; }
+    private string activeDynamicContext = string.Empty;
+
+    /// <summary>Recomputes <see cref="activeDynamicContext"/> from <paramref name="messages"/>, called under the history lock.</summary>
+    private void ScanDynamicContext(IReadOnlyList<AgentMessage> messages)
+    {
+        activeDynamicContext = string.Empty;
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            if (SystemUpdates.DynamicContextState(messages[index].Message) is { } state)
+            {
+                activeDynamicContext = state;
+                return;
+            }
+        }
+    }
+
+    /// <summary>Recomputes <see cref="activeDynamicContext"/> from the active compaction entries, called under the history lock.</summary>
+    private void ScanDynamicContext(IReadOnlyList<CompactionEntry> entries)
+    {
+        activeDynamicContext = string.Empty;
+        for (var index = entries.Count - 1; index >= 0; index--)
+        {
+            if (entries[index].Message is { } message && SystemUpdates.DynamicContextState(message) is { } state)
+            {
+                activeDynamicContext = state;
+                return;
+            }
+        }
+    }
 
     private const int TrimBufferThreshold = 16 * 1024;
 
@@ -776,6 +807,7 @@ public sealed class AgentInstance
         {
             history.Clear();
             history.AddRange(messages);
+            ScanDynamicContext(history);
             CompactionState = compaction;
             HistoryVersion++;
         }
@@ -805,6 +837,7 @@ public sealed class AgentInstance
             CompactionState = state;
             history.Clear();
             history.AddRange(SessionProjection.ToHistory(next, model, credentialId));
+            ScanDynamicContext(history);
             HistoryVersion++;
             return [.. next];
         }

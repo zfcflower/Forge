@@ -250,6 +250,10 @@ internal sealed class ModelMetadataSection
     [JsonPropertyName("maxOutputTokens")]
     public int? MaxOutputTokens { get; set; }
 
+    /// <summary>Whether the model's Chat Completions route accepts chronological system role messages natively.</summary>
+    [JsonPropertyName("systemUpdates")]
+    public bool? SystemUpdates { get; set; }
+
     [JsonPropertyName("input")]
     public double? Input { get; set; }
 

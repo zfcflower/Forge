@@ -6,10 +6,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// One instruction can arrive on every request of a turn - the mention directive does - so a model that already answered it
-/// may send the same call again on the next request. For a tool that starts work elsewhere that repeat is a second
-/// execution, not a retry: a single <c>@</c> mention must not deliver seven times. A tool that declares the repeat as one call
-/// is answered from the first result, and the second answer says nothing ran.
+/// One repeatable tool call can be asked again in a later request of the same turn. For a tool that starts work elsewhere
+/// that repeat is a second execution, not a retry: a single <c>@</c> mention must not deliver seven times. A tool that
+/// declares the repeat as one call is answered from the first result, and the second answer says nothing ran.
 /// </summary>
 public sealed class TurnRepeatableToolTests
 {
@@ -38,25 +37,12 @@ public sealed class TurnRepeatableToolTests
 
         public string Id => "scripted-same-call";
 
-        /// <summary>Every request the loop sent, so a test can read what the model was handed.</summary>
-        public List<ChatRequest> Requests { get; } = [];
-
-        /// <summary>The turn note one request carried, or empty: the provider's own view of the instruction.</summary>
-        public string NoteOf(int index) =>
-            string.Join(
-                Environment.NewLine,
-                Requests[index].Messages
-                    .SelectMany(static message => message.Content.OfType<Forge.Abstractions.TextBlock>())
-                    .Select(static block => block.Text)
-                    .Where(static text => text.Contains("<forge-instruction>", StringComparison.Ordinal)));
-
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
             ChatRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
             ct.ThrowIfCancellationRequested();
-            Requests.Add(request);
             var request_number = Interlocked.Increment(ref requests);
             yield return request_number switch
             {
@@ -140,38 +126,6 @@ public sealed class TurnRepeatableToolTests
         // `{"target":"Agent session"}` and `{ "target" : "Agent session" }` are one delivery: the loop keys the repeat on the
         // tool's own meaning key, so a model that re-emits the same intent reformatted cannot deliver the same message twice.
         Assert.Equal(1, tool.Calls);
-    }
-
-    [Fact]
-    public async Task The_turn_note_rides_every_request_of_its_turn_and_leaves_only_at_the_end()
-    {
-        var tool = new CountingTool();
-        var provider = new SameCallProvider();
-        var host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => provider,
-            Tools = [tool],
-            Layers = new PromptLayers("sys", null, null),
-        });
-        var root = host.CreateRoot("session-note-once", Directory.GetCurrentDirectory());
-        root.TurnNote = "deliver the user's words to the target";
-
-        await foreach (var _ in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
-        {
-        }
-
-        // The note names every target with the user's own words, so it has to keep riding the turn: one successful delivery is
-        // not the other targets done - clearing it here made a multi-target mention silently drop everything after the first.
-        // What stops the repeats is the same-argument dedupe below, not a disappearing instruction; the note sits after the
-        // cache breakpoint and is byte-identical across the turn, so keeping it costs its own tokens and no prefix.
-        Assert.Equal(1, tool.Calls);
-        for (var request = 0; request < provider.Requests.Count; request++)
-        {
-            Assert.Contains("deliver the user's words", provider.NoteOf(request), StringComparison.Ordinal);
-        }
-
-        // The loop still owns the note's lifetime: the end of the turn takes it, so the next turn cannot inherit it.
-        Assert.Null(root.TurnNote);
     }
 
     [Fact]

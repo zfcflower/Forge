@@ -2,13 +2,14 @@ using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The context estimate and the compaction trigger follow the request's own identity and its request-time tail, not the
-/// previous model's measured prompt or a prompt that never carried the injected tail.
+/// The context estimate and the compaction trigger follow the request's own identity and its persisted system updates, not
+/// the previous model's measured prompt or a prompt that never carried the update.
 /// </summary>
 public sealed class ContextEstimateAccuracyTests : IDisposable
 {
@@ -41,6 +42,81 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
                 usage,
                 StopReason.EndTurn);
         }
+    }
+
+    private sealed class PrecomputeProvider : IChatProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<ChatRequest> requests = [];
+
+        public IReadOnlyList<ChatRequest> Snapshot()
+        {
+            lock (gate)
+            {
+                return [.. requests];
+            }
+        }
+
+        public string Id => "scripted-precompute";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            ct.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                requests.Add(request);
+            }
+
+            var summary = request.Messages.Count > 0
+                          && request.Messages[^1].Content.OfType<TextBlock>()
+                              .Any(static block => block.Text.StartsWith("You MUST summarize the conversation above", StringComparison.Ordinal));
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock(summary ? "## Objective\n- cycle summary" : "answer")]),
+                summary ? new TokenUsage(20, 2) : TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    private static bool IsCompactionRequest(ChatRequest request) =>
+        request.Messages.Count > 0
+        && request.Messages[^1].Content.OfType<TextBlock>()
+            .Any(static block => block.Text.StartsWith("You MUST summarize the conversation above", StringComparison.Ordinal));
+
+    private static async Task<StoredMessage> ReadSingleAsync(ISessionStore store, string sessionId, long seq, CancellationToken ct)
+    {
+        await foreach (var stored in store.ReadAsync(sessionId, seq, seq, ct))
+        {
+            return stored;
+        }
+
+        throw new InvalidOperationException($"Stored message {sessionId}/{seq} was not found.");
+    }
+
+    private static async Task SeedAnchorAsync(SqliteSessionStore store, string sessionId, int injectedTokens, CancellationToken ct)
+    {
+        await store.AppendAsync(sessionId, ChatMessage.User("seed question"), null, ct);
+        var seq = await store.AppendAsync(
+            sessionId,
+            ChatMessage.Assistant("seed answer"),
+            new TokenUsage(90_000, 0),
+            ct,
+            "p\u001fm1");
+        if (injectedTokens == 0)
+        {
+            return;
+        }
+
+        await using var direct = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=false");
+        await direct.OpenAsync(ct);
+        await using var command = direct.CreateCommand();
+        command.CommandText = "UPDATE messages SET injected_tokens = $tokens WHERE session_id = $id AND seq = $seq";
+        command.Parameters.AddWithValue("$tokens", injectedTokens);
+        command.Parameters.AddWithValue("$id", sessionId);
+        command.Parameters.AddWithValue("$seq", seq);
+        Assert.Equal(1, await command.ExecuteNonQueryAsync(ct));
     }
 
     private static AgentHost CreateHost(
@@ -120,44 +196,143 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
     }
 
     [Fact]
-    public async Task Persisted_assistant_rows_keep_the_request_tail_estimate()
-    {
-        Directory.CreateDirectory(directory);
-        await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "tail persistence", TestContext.Current.CancellationToken);
-        var seq = await store.AppendAsync(
-            row.Id,
-            ChatMessage.Assistant("answer"),
-            new TokenUsage(100, 10, 90, 0, 0),
-            TestContext.Current.CancellationToken,
-            "provider\u001fmodel\u001f0\u001froot",
-            injectedTokens: 42);
-
-        await foreach (var stored in store.ReadAsync(row.Id, seq, seq, TestContext.Current.CancellationToken))
-        {
-            Assert.Equal("provider\u001fmodel\u001f0\u001froot", stored.ModelKey);
-            Assert.Equal(42, stored.InjectedTokens);
-            Assert.Equal(new TokenUsage(100, 10, 90, 0, 0), stored.Usage);
-        }
-    }
-
-    [Fact]
-    public async Task The_context_estimate_counts_the_request_time_injected_tail()
+    public async Task The_context_estimate_counts_the_persisted_dynamic_context_update()
     {
         var dynamicText = new string('x', 4_000);
         var events = await RunTurn(dynamicContext: _ => dynamicText);
         var baseline = await RunTurn(dynamicContext: null);
 
-        var withTail = events.OfType<AgentContextMeasured>().Last().ContextTokens;
-        var withoutTail = baseline.OfType<AgentContextMeasured>().Last().ContextTokens;
+        var withContext = events.OfType<AgentContextMeasured>().Last().ContextTokens;
+        var withoutContext = baseline.OfType<AgentContextMeasured>().Last().ContextTokens;
 
-        var expectedTail = CompactionTokens.EstimateMessage(
-                               new ChatMessage(MessageRole.Assistant, [new TextBlock(AgentLoop.ContextCarrier)]))
-                           + CompactionTokens.EstimateMessage(
-                               new ChatMessage(
-                                   MessageRole.User,
-                                   [new TextBlock("<forge-context>\n" + dynamicText + "\n</forge-context>")]));
-        Assert.Equal(expectedTail, withTail - withoutTail);
+        var expected = CompactionTokens.EstimateMessage(
+            new ChatMessage(MessageRole.System, [new TextBlock(dynamicText)]));
+        Assert.Equal(expected, withContext - withoutContext);
+    }
+
+    [Fact]
+    public async Task Storage_writes_zero_injected_tokens_and_reads_legacy_values()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "legacy injected", TestContext.Current.CancellationToken);
+        var seq = await store.AppendAsync(
+            row.Id,
+            ChatMessage.Assistant("seed answer"),
+            new TokenUsage(90_000, 0),
+            TestContext.Current.CancellationToken,
+            "p\u001fm1");
+
+        Assert.Equal(0, (await ReadSingleAsync(store, row.Id, seq, TestContext.Current.CancellationToken)).InjectedTokens);
+
+        await using (var direct = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=false"))
+        {
+            await direct.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = direct.CreateCommand();
+            command.CommandText = "UPDATE messages SET injected_tokens = 42 WHERE session_id = $id AND seq = $seq";
+            command.Parameters.AddWithValue("$id", row.Id);
+            command.Parameters.AddWithValue("$seq", seq);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+        }
+
+        Assert.Equal(42, (await ReadSingleAsync(store, row.Id, seq, TestContext.Current.CancellationToken)).InjectedTokens);
+        var entries = await SessionHistory.LoadEntriesAsync(
+            store,
+            row.Id,
+            new ModelSettings("m1", ProviderId: "p"),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(42, entries.Single(entry => entry.Seq == seq && entry.Message?.Role == MessageRole.Assistant).InjectedTokens);
+    }
+
+    [Fact]
+    public async Task Legacy_injected_tokens_are_subtracted_from_the_measured_anchor()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var legacy = await store.CreateSessionAsync(directory, "legacy anchor", TestContext.Current.CancellationToken);
+        var current = await store.CreateSessionAsync(directory, "current anchor", TestContext.Current.CancellationToken);
+        await SeedAnchorAsync(store, legacy.Id, 20_000, TestContext.Current.CancellationToken);
+        await SeedAnchorAsync(store, current.Id, 0, TestContext.Current.CancellationToken);
+
+        var legacyProvider = new ScriptedProvider(new TokenUsage(10, 2));
+        using (var legacyHost = CreateHost(store, legacyProvider, window: static _ => 100_000))
+        {
+            var legacyRoot = await legacyHost.ResumeRootAsync(
+                legacy.Id,
+                directory,
+                TestContext.Current.CancellationToken);
+            await Drain(legacyHost.RunAsync(legacyRoot, "next question", TestContext.Current.CancellationToken));
+        }
+
+        // 90k measured minus the legacy 20k tail estimate puts the anchor under the 84k ceiling.
+        Assert.Equal(1, legacyProvider.Calls);
+        Assert.Empty(await store.GetCompactionsAsync(legacy.Id, TestContext.Current.CancellationToken));
+
+        var currentProvider = new ScriptedProvider(new TokenUsage(10, 2));
+        using (var currentHost = CreateHost(store, currentProvider, window: static _ => 100_000))
+        {
+            var currentRoot = await currentHost.ResumeRootAsync(
+                current.Id,
+                directory,
+                TestContext.Current.CancellationToken);
+            await Drain(currentHost.RunAsync(currentRoot, "next question", TestContext.Current.CancellationToken));
+        }
+
+        Assert.Equal(2, currentProvider.Calls);
+        var record = Assert.Single(await store.GetCompactionsAsync(current.Id, TestContext.Current.CancellationToken));
+        Assert.Equal(CompactionStatus.Completed, record.Status);
+    }
+
+    [Fact]
+    public async Task Legacy_injected_tokens_are_subtracted_from_the_precompute_cycle_start()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "precompute cycle", TestContext.Current.CancellationToken);
+        await store.AppendAsync(row.Id, ChatMessage.User("seed question"), null, TestContext.Current.CancellationToken);
+        var seed = await store.AppendAsync(
+            row.Id,
+            ChatMessage.Assistant("seed answer"),
+            new TokenUsage(90_000, 0),
+            TestContext.Current.CancellationToken,
+            "p\u001fm1\u001f0");
+        await using (var direct = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=false"))
+        {
+            await direct.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = direct.CreateCommand();
+            command.CommandText = "UPDATE messages SET injected_tokens = 30000 WHERE session_id = $id AND seq = $seq";
+            command.Parameters.AddWithValue("$id", row.Id);
+            command.Parameters.AddWithValue("$seq", seed);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+        }
+
+        var provider = new PrecomputeProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            Options = new AgentOptions
+            {
+                DefaultModel = new ModelSettings("m1", ProviderId: "p"),
+                Compaction = new CompactionPolicy
+                {
+                    Auto = true,
+                    Background = true,
+                    KeepTokens = 15_000,
+                    ContextWindow = static _ => 100_000,
+                },
+            },
+        });
+        var root = await host.ResumeRootAsync(row.Id, directory, TestContext.Current.CancellationToken);
+
+        await Drain(host.RunAsync(root, new string('x', 64_000), TestContext.Current.CancellationToken));
+
+        var summary = host.BackgroundSummaryTask(row.Id);
+        Assert.NotNull(summary);
+        await summary!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Single(provider.Snapshot(), IsCompactionRequest);
     }
 
     private async Task<List<AgentEvent>> RunTurn(Func<string, string?>? dynamicContext)

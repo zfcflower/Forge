@@ -75,6 +75,74 @@ public sealed class ModelCatalogReadTests
         Assert.Equal(("https://catalog.example/api.json", "\"v1\"", fetched.FetchedAt, (DateTimeOffset?)checkedAt), (read!.SourceUrl, read.ETag, read.FetchedAt, read.CheckedAt));
     }
 
+    [Fact]
+    public async Task The_catalog_reads_and_round_trips_the_system_updates_capability()
+    {
+        const string payload = """
+            {
+              "acme": {
+                "models": {
+                  "chat-native": {
+                    "capabilities": { "systemUpdates": true, "tools": { "supported": true } },
+                    "limit": { "context": 100000 }
+                  },
+                  "chat-wrapped": {
+                    "capabilities": { "systemUpdates": false },
+                    "limit": { "context": 100000 }
+                  },
+                  "flag-only": {
+                    "capabilities": { "systemUpdates": true }
+                  }
+                }
+              }
+            }
+            """;
+        var snapshot = await FetchAsync(payload);
+
+        Assert.True(snapshot.Providers["acme"]["chat-native"].SystemUpdates);
+        Assert.False(snapshot.Providers["acme"]["chat-wrapped"].SystemUpdates);
+        Assert.True(snapshot.Providers["acme"]["flag-only"].SystemUpdates);
+        Assert.True(ModelCatalogJson.TryRead(ModelCatalogJson.Write(snapshot), out var read, out var error), error);
+        Assert.Equal(
+            (true, false, true),
+            (read!.Providers["acme"]["chat-native"].SystemUpdates,
+             read.Providers["acme"]["chat-wrapped"].SystemUpdates,
+             read.Providers["acme"]["flag-only"].SystemUpdates));
+
+        using var fixture = new ProviderCatalogFixture();
+        var catalog = fixture.Create(
+            "acme",
+            snapshot,
+            new FixtureProvider("acme", "Acme", ["chat-native", "chat-wrapped", "flag-only"]));
+        Assert.True(catalog.MetadataFor("chat-native", "acme").Capabilities?.SystemUpdates);
+        Assert.False(catalog.MetadataFor("chat-wrapped", "acme").Capabilities?.SystemUpdates);
+        Assert.True(catalog.MetadataFor("flag-only", "acme").Capabilities?.SystemUpdates);
+
+        var overrides = ProviderDefinition.FromMetadataDocument(new Dictionary<string, ModelMetadataSection>
+        {
+            ["chat-wrapped"] = new() { SystemUpdates = true },
+        });
+        Assert.True(overrides["chat-wrapped"].Capabilities?.SystemUpdates);
+        Assert.True(ProviderDefinition.ToMetadataDocument(overrides)["chat-wrapped"].SystemUpdates);
+
+        // The metadata editor stages the stored override and must carry a capability-only override through Save instead of
+        // treating the row as empty.
+        var stored = new ModelMetadata(null, null)
+        {
+            Capabilities = new ModelCapabilities(null, null) { SystemUpdates = true },
+        };
+        var row = new Forge.App.Settings.ModelMetadataRowViewModel(
+            "chat-wrapped",
+            stored,
+            stored,
+            new Forge.App.Settings.MetadataSources(
+                Forge.App.Settings.MetadataSource.None,
+                Forge.App.Settings.MetadataSource.None,
+                Forge.App.Settings.MetadataSource.None));
+        Assert.True(row.ToSection()?.SystemUpdates);
+        Assert.Null(row.ToSection()?.ContextWindow);
+    }
+
     [Theory]
     [InlineData("""{"version":2,"fetchedAt":"2026-12-02T08:00:00Z","providers":{}}""", "written by a different version")]
     [InlineData("""{"version":1,"providers":{}}""", "no readable fetchedAt")]

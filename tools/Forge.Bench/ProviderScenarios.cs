@@ -17,9 +17,95 @@ internal static class ProviderScenarios
     {
         yield return Request("provider.request.1MiB", messages: 160, charsPerMessage: 6_500);
         yield return Request("provider.request.small", messages: 4, charsPerMessage: 200);
+        yield return SystemUpdatesRequest("provider.request.anthropic.system-updates", anthropic: true);
+        yield return SystemUpdatesRequest("provider.request.openai-chat.system-updates", anthropic: false);
         yield return MultimodalRequest("provider.request.multimodal", base64Chars: 512 * 1024);
         yield return SseStream("provider.sse.stream", deltaEvents: 1_000, readChunkBytes: 128);
     }
+
+    /// <summary>
+    /// Request lowering with chronological system updates and tools on the two adapters that changed: eight updates among
+    /// 120 messages, with eight tool definitions and cache markers, against the same socket-reading handler as the other
+    /// request scenarios.
+    /// </summary>
+    private static BenchScenario SystemUpdatesRequest(string name, bool anthropic) =>
+        new(
+            name,
+            "provider",
+            Heavy: false,
+            PrepareAsync: _ =>
+            {
+                const int messageCount = 120;
+                const int updateCount = 8;
+                var text = new string('x', 1_000);
+                var history = new List<ChatMessage>(messageCount + updateCount);
+                for (var i = 0; i < messageCount; i++)
+                {
+                    if (i > 0 && i % (messageCount / updateCount) == 0)
+                    {
+                        history.Add(new ChatMessage(MessageRole.System, [new TextBlock($"workspace: session {i} is active")]));
+                    }
+
+                    history.Add(i % 2 == 0 ? ChatMessage.User(i + ": " + text) : ChatMessage.Assistant(i + ": " + text));
+                }
+
+                var tools = new ToolDefinition[8];
+                for (var i = 0; i < tools.Length; i++)
+                {
+                    tools[i] = new ToolDefinition(
+                        "tool_" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        "bench tool " + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        """{"type":"object","properties":{"path":{"type":"string"}}}""");
+                }
+
+                var request = new ChatRequest(
+                    "sys",
+                    tools,
+                    history,
+                    new ModelSettings(anthropic ? "claude-sonnet-5" : "deepseek-v4.1-flash"),
+                    new CacheHint(CacheSystemAndTools: true, CacheThroughMessageIndex: history.Count - 1, Ttl: "1h"));
+                HttpClient http;
+                IChatProvider provider;
+                Func<long> bodyLength;
+                if (anthropic)
+                {
+                    var handler = new DrainingHandler();
+                    http = new HttpClient(handler);
+                    provider = new AnthropicProvider(new ProviderConfig("bench-anth-sys", "anthropic", "https://bench.invalid", "k"), http);
+                    bodyLength = () => handler.LastLength;
+                }
+                else
+                {
+                    var handler = new OpenAiDrainingHandler();
+                    http = new HttpClient(handler);
+                    provider = new OpenAiCompatibleProvider(
+                        new ProviderConfig("bench-oai-sys", "openai-compatible", "https://bench.invalid/v1", "k"),
+                        http);
+                    bodyLength = () => handler.LastLength;
+                }
+
+                return Task.FromResult(new BenchCase
+                {
+                    Warmup = 10,
+                    Iterations = 50,
+                    ProcessWideAllocation = true,
+                    Note = $"120 messages + 8 system updates + 8 tools; {(anthropic ? "Anthropic BuildMessages" : "OpenAI Chat lower/WriteMessages")}",
+                    Run = async ct =>
+                    {
+                        await foreach (var _ in provider.StreamAsync(request, ct).ConfigureAwait(false))
+                        {
+                        }
+
+                        var length = bodyLength();
+                        return new OpResult(Items: 1, Signature: length, Observation: $"body {length / 1024} KiB");
+                    },
+                    Cleanup = () =>
+                    {
+                        http.Dispose();
+                        return ValueTask.CompletedTask;
+                    },
+                });
+            });
 
     private static BenchScenario Request(string name, int messages, int charsPerMessage) =>
         new(

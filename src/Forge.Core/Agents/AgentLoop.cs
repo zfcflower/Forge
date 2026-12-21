@@ -216,7 +216,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // steps in front of the run's own protected block as well (the slot, the cache state): a throw there would leave
             // a mark standing, and a session whose ReceiptTurn never clears silently loses the delivery tool for every later
             // turn.
-            instance.TurnNote = null;
             instance.ReceiptTurn = false;
             instance.ClearAnsweredSessions();
             if (root)
@@ -357,15 +356,20 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         for (var turn = 0; ; turn++)
         {
             ct.ThrowIfCancellationRequested();
+            var dynamicContext = string.Empty;
             // OpenCode's automatic compaction check runs before each model request; a provider-owned turn never compacts:
             // the agent owns its context. A manual compaction delivered as a steer runs before this step's model call,
             // ahead of the ordinary prompt sequence.
             if (!providerOwned)
             {
                 RefreshStableContext(instance);
-                _ = DynamicText(instance);
+                // Resolved once per model request; the same value is checked again after compaction in case the checkpoint
+                // dropped the update that carried it.
+                dynamicContext = services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
+                await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                 await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
                 await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
+                await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                 ReportContextEstimateIfChanged(instance, tools, sink);
             }
 
@@ -469,6 +473,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                         throw;
                     }
 
+                    if (!providerOwned)
+                    {
+                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
+                    }
+
                     continue;
                 }
                 catch (Exception exception) when (!providerOwned
@@ -533,6 +542,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     }
 
                     provider = replacement;
+                    if (!providerOwned)
+                    {
+                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
+                    }
+
                     continue;
                 }
 
@@ -923,8 +937,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     /// <summary>
-    /// The request of a provider-owned turn: no Forge system prompt, no Forge tool definitions, no context carrier or dynamic
-    /// tail, no cache breakpoint. The agent runs its own loop and has its own context; what crosses is the turn's user message.
+    /// The request of a provider-owned turn: no Forge system prompt, no Forge tool definitions and no cache breakpoint. The
+    /// agent runs its own loop and has its own context; what crosses is the turn's user message.
     /// </summary>
     private static ChatRequest BuildProviderOwnedRequest(AgentInstance instance)
     {
@@ -977,35 +991,17 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         IReadOnlyList<ToolDefinition> definitions,
         out PromptCacheProbe.Pending? probe)
     {
-        // The context carrier and the turn note are added on top of the projected history as two pairs, so the capacity
-        // covers every shape a request can take and no request grows the list behind its back.
         var model = instance.Definition.Model;
         var credentialId = CredentialIdFor(model);
-        var history = instance.CompactionState is { } state
+        var messages = instance.CompactionState is { } state
             ? SessionProjection.ToMessages(state.Snapshot(), model, 0, credentialId)
             : SessionProjection.ToMessages(instance.SnapshotHistory(), model);
-        var messages = new List<ChatMessage>(history.Count + 4);
-        messages.AddRange(history);
 
-        // The request's own last message, decided before the carrier and the dynamic text go on: the short-lived tail (and the
-        // carrier in front of it) stays outside the breakpoint. It is the last one, not the one before it - the newest message
-        // (usually the tool result just returned) is the biggest thing a request adds, and a breakpoint one short bills it at the
-        // full price now and again as a cache write in the next request.
+        // The request's own last message: the newest message (usually the tool result just returned, or the system update
+        // appended before this request) is the biggest thing a request adds, and a breakpoint one short bills it at the full
+        // price now and again as a cache write in the next request.
         var cacheThrough = messages.Count >= 1 ? messages.Count - 1 : (int?)null;
         var cacheTtl = ResolveCacheTtl(instance);
-        var dynamicText = instance.RequestDynamicText;
-        AppendRequestTail(messages, dynamicText, instance.TurnNote);
-        instance.LastRequestTailTokens = RequestTailTokens(dynamicText, instance.TurnNote);
-
-        // The turn's own instruction, last and as a USER message: Anthropic folds every system message into the system prompt,
-        // which is the one prefix a provider caches - a per-turn system note rewrote that prefix at both ends of a mention turn
-        // (added, then cleared) and cost a cache miss each time. A trailing user message sits after the breakpoint above on
-        // every provider, so the note costs nothing but its own tokens. The markers keep it from reading as the person's words.
-        // The carrier in front of it is what keeps the note out of the task message's own block: providers that merge consecutive
-        // same-role messages would otherwise fold the two into one, and anything that changes the note inside the turn would then
-        // rewrite that block. The note is also the whole delivery directive - it lists every target with the user's own words - so
-        // it has to survive the whole turn anyway, not just until the first successful delivery.
-
         var shaped = ProviderRequestShaper.Shape(
             messages,
             services.Options.ModelInputs?.Invoke(model),
@@ -1023,85 +1019,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             CacheRoutingKey = instance.CacheState.RoutingKey ?? instance.SessionId,
             SessionId = instance.SessionId,
             IncludeToolImages = SendsToolImages(model),
+            NativeSystemUpdates = services.Options.NativeSystemUpdates?.Invoke(model) == true,
         };
         probe = promptCacheProbe.ObserveIfEnabled(instance.SessionId, request);
         return request;
     }
-
-    /// <summary>
-    /// The one-line assistant message that stands between a request's own last message and its dynamic text. It exists for the
-    /// cache, not for the model: writers merge adjacent same-role messages into one wire message, so a tail appended straight
-    /// after the turn's opening question became one block with it — and the next request, where the tail sits after a tool
-    /// result instead, then left that early block changed, which invalidated everything from there on (measured on a gateway
-    /// that only credits whole matching blocks: the 21k system+tools was re-read for 0% of a prompt that had not changed).
-    /// The role switch gives the tail its own block, so the prefix stays stable and only the newest block is new. Fixed bytes:
-    /// a carrier whose text varied would be the same problem one message later.
-    /// </summary>
-    public const string ContextCarrier = "(harness context follows)";
-
-    /// <summary>
-    /// The markers around the one trailing message that carries a request's dynamic text. That message rides along
-    /// unrecorded — no part of it reaches the transcript — so whoever reads the wire (the model, an analysis cutting turns
-    /// out of a request log, a replay diff) has only the text itself to tell it from something the user typed. These two
-    /// lines are that signal, and they are a fixed contract with every such reader.
-    /// </summary>
-    private const string ContextOpen = "<forge-context>";
-    private const string ContextClose = "</forge-context>";
-
-    private static string MarkedContext(string text) => string.Concat(ContextOpen, "\n", text, "\n", ContextClose);
-
-    /// <summary>
-    /// The markers around the turn note: the harness is telling the model what to do with this turn, not the person. Same
-    /// contract as the context pair above - a fixed pair a reader of the wire can rely on - and, like the dynamic block, the
-    /// message that carries it rides outside the provider's cache breakpoint.
-    /// </summary>
-    private const string InstructionOpen = "<forge-instruction>";
-
-    private const string InstructionClose = "</forge-instruction>";
-
-    private static string MarkedInstruction(string text) => string.Concat(InstructionOpen, "\n", text, "\n", InstructionClose);
-
-    /// <summary>
-    /// Adds the request-time tail the model sees but history never stores: the dynamic context pair (when it has text)
-    /// and the turn note pair (when the turn carries one). <see cref="BuildRequest"/> and the context estimate both use
-    /// this so the estimated tail is the one actually sent.
-    /// </summary>
-    private static void AppendRequestTail(List<ChatMessage> messages, string dynamicText, string? turnNote)
-    {
-        if (dynamicText.Length > 0)
-        {
-            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
-            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedContext(dynamicText))]));
-        }
-
-        if (turnNote is { Length: > 0 })
-        {
-            messages.Add(new ChatMessage(MessageRole.Assistant, [new TextBlock(ContextCarrier)]));
-            messages.Add(new ChatMessage(MessageRole.User, [new TextBlock(MarkedInstruction(turnNote))]));
-        }
-    }
-
-    /// <summary>The token estimate of the request-time tail <see cref="AppendRequestTail"/> would add.</summary>
-    private static int RequestTailTokens(string dynamicText, string? turnNote)
-    {
-        if (dynamicText.Length == 0 && string.IsNullOrEmpty(turnNote))
-        {
-            return 0;
-        }
-
-        var tail = new List<ChatMessage>(4);
-        AppendRequestTail(tail, dynamicText, turnNote);
-        long total = 0;
-        foreach (var message in tail)
-        {
-            total += CompactionTokens.EstimateMessage(message);
-        }
-
-        return (int)Math.Min(int.MaxValue, total);
-    }
-
-    private static int RequestTailTokens(AgentInstance instance) =>
-        RequestTailTokens(instance.RequestDynamicText, instance.TurnNote);
 
     /// <summary>
     /// Whether this turn's tool results may carry their images to the model: the user's switch, and a model whose catalogue
@@ -1279,14 +1201,20 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     /// <summary>
-    /// The trailing text of one request: whatever the host adds for that agent id. Nothing here is stored or written to
-    /// history: the tail rides one request behind <see cref="ContextCarrier"/> and is gone.
+    /// Appends the dynamic context as a chronological system update when the active history does not already carry the same
+    /// value. Empty text withdraws a previously persisted update so a stale notice cannot stay in context; returning to a
+    /// non-empty value after the withdrawal appends the new text again.
     /// </summary>
-    private string DynamicText(AgentInstance instance)
+    private async Task PersistDynamicContextAsync(AgentInstance instance, string text, CancellationToken ct)
     {
-        var text = services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
-        instance.RequestDynamicText = text;
-        return text;
+        var active = instance.ActiveDynamicContext;
+        if (string.Equals(text, active, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var update = text.Length > 0 ? SystemUpdates.DynamicContext(text) : SystemUpdates.DynamicContextWithdrawn();
+        await PersistAsync(instance, update, null, ct).ConfigureAwait(false);
     }
 
     /// <summary>The slot-yield a tool may use while it waits on another command in the same workspace (see <see cref="ToolContext.YieldSlot"/>).</summary>
@@ -2671,16 +2599,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var modelKey = usage is not null && message.Role == MessageRole.Assistant
             ? AnchorKey(instance.Definition.Model, instance.Definition.Name)
             : null;
-        var injectedTokens = usage is not null && message.Role == MessageRole.Assistant
-            ? instance.LastRequestTailTokens
-            : 0;
         var prefixTokens = usage is not null && message.Role == MessageRole.Assistant
             ? CompactionTokens.Count(instance.Prompt.StablePrefix)
             : (int?)null;
         var seq = services.Store is null
             ? 0
-            : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey, injectedTokens).ConfigureAwait(false);
-        instance.Add(message, seq, usage, modelKey, injectedTokens, prefixTokens);
+            : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey).ConfigureAwait(false);
+        instance.Add(message, seq, usage, modelKey, prefixTokens);
         return seq;
     }
 
