@@ -44,24 +44,24 @@ public static class ModelCatalogJson
         ArgumentNullException.ThrowIfNull(snapshot);
         using var writer = new Utf8JsonWriter(destination);
         writer.WriteStartObject();
-        writer.WriteNumber("version", Version);
-        writer.WriteString("sourceUrl", snapshot.SourceUrl);
+        writer.WriteNumber("version"u8, Version);
+        writer.WriteString("sourceUrl"u8, snapshot.SourceUrl);
         if (string.IsNullOrEmpty(snapshot.ETag))
         {
-            writer.WriteNull("etag");
+            writer.WriteNull("etag"u8);
         }
         else
         {
-            writer.WriteString("etag", snapshot.ETag);
+            writer.WriteString("etag"u8, snapshot.ETag);
         }
 
-        writer.WriteString("fetchedAt", snapshot.FetchedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        writer.WriteString("fetchedAt"u8, snapshot.FetchedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
         if (snapshot.CheckedAt is { } checkedAt)
         {
-            writer.WriteString("checkedAt", checkedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            writer.WriteString("checkedAt"u8, checkedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
         }
 
-        writer.WriteStartObject("providers");
+        writer.WriteStartObject("providers"u8);
         foreach (var (providerId, models) in snapshot.Providers)
         {
             writer.WriteStartObject(providerId);
@@ -77,22 +77,22 @@ public static class ModelCatalogJson
                 writer.WriteStartObject(modelId);
                 if (model.ContextWindow is { } context)
                 {
-                    writer.WriteNumber("context", context);
+                    writer.WriteNumber("context"u8, context);
                 }
 
                 if (model.InputLimit is { } inputLimit)
                 {
-                    writer.WriteNumber("inputLimit", inputLimit);
+                    writer.WriteNumber("inputLimit"u8, inputLimit);
                 }
 
                 if (model.MaxOutputTokens is { } maxOutput)
                 {
-                    writer.WriteNumber("maxOutput", maxOutput);
+                    writer.WriteNumber("maxOutput"u8, maxOutput);
                 }
 
                 if (model.Pricing is { } pricing)
                 {
-                    writer.WriteStartArray("cost");
+                    writer.WriteStartArray("cost"u8);
                     writer.WriteNumberValue(pricing.Input);
                     writer.WriteNumberValue(pricing.Output);
                     writer.WriteNumberValue(pricing.CacheRead);
@@ -102,29 +102,26 @@ public static class ModelCatalogJson
 
                 if (model.Inputs is { } inputs)
                 {
-                    writer.WriteStartArray("inputs");
-                    foreach (var (flag, name) in InputNames)
-                    {
-                        if ((inputs & flag) != 0)
-                        {
-                            writer.WriteStringValue(name);
-                        }
-                    }
-
+                    writer.WriteStartArray("inputs"u8);
+                    if ((inputs & ModelInputs.Text) != 0) { writer.WriteStringValue("text"u8); }
+                    if ((inputs & ModelInputs.Image) != 0) { writer.WriteStringValue("image"u8); }
+                    if ((inputs & ModelInputs.Pdf) != 0) { writer.WriteStringValue("pdf"u8); }
+                    if ((inputs & ModelInputs.Audio) != 0) { writer.WriteStringValue("audio"u8); }
+                    if ((inputs & ModelInputs.Video) != 0) { writer.WriteStringValue("video"u8); }
                     writer.WriteEndArray();
                 }
 
                 if (model.Reasoning is { } reasons)
                 {
-                    writer.WriteBoolean("reasoning", reasons);
+                    writer.WriteBoolean("reasoning"u8, reasons);
                 }
 
                 if (model.ReasoningSteps is { } steps)
                 {
-                    writer.WriteStartArray("efforts");
-                    foreach (var step in steps)
+                    writer.WriteStartArray("efforts"u8);
+                    for (var i = 0; i < steps.Count; i++)
                     {
-                        writer.WriteStringValue(EffortName(step));
+                        writer.WriteStringValue(EffortNameUtf8(steps[i]));
                     }
 
                     writer.WriteEndArray();
@@ -170,12 +167,12 @@ public static class ModelCatalogJson
 
             while (CatalogReader.NextProperty(ref reader))
             {
-                var name = reader.ValueTextEquals("version") ? 1
-                    : reader.ValueTextEquals("fetchedAt") ? 2
-                    : reader.ValueTextEquals("checkedAt") ? 3
-                    : reader.ValueTextEquals("sourceUrl") ? 4
-                    : reader.ValueTextEquals("etag") ? 5
-                    : reader.ValueTextEquals("providers") ? 6
+                var name = reader.ValueTextEquals("version"u8) ? 1
+                    : reader.ValueTextEquals("fetchedAt"u8) ? 2
+                    : reader.ValueTextEquals("checkedAt"u8) ? 3
+                    : reader.ValueTextEquals("sourceUrl"u8) ? 4
+                    : reader.ValueTextEquals("etag"u8) ? 5
+                    : reader.ValueTextEquals("providers"u8) ? 6
                     : 0;
                 CatalogReader.Value(ref reader);
                 switch (name)
@@ -266,12 +263,12 @@ public static class ModelCatalogJson
 
             while (CatalogReader.NextProperty(ref reader))
             {
-                var name = reader.ValueTextEquals("version") ? 1
-                    : reader.ValueTextEquals("fetchedAt") ? 2
-                    : reader.ValueTextEquals("checkedAt") ? 3
-                    : reader.ValueTextEquals("sourceUrl") ? 4
-                    : reader.ValueTextEquals("etag") ? 5
-                    : reader.ValueTextEquals("providers") ? 6
+                var name = reader.ValueTextEquals("version"u8) ? 1
+                    : reader.ValueTextEquals("fetchedAt"u8) ? 2
+                    : reader.ValueTextEquals("checkedAt"u8) ? 3
+                    : reader.ValueTextEquals("sourceUrl"u8) ? 4
+                    : reader.ValueTextEquals("etag"u8) ? 5
+                    : reader.ValueTextEquals("providers"u8) ? 6
                     : 0;
                 CatalogReader.Value(ref reader);
                 switch (name)
@@ -372,9 +369,9 @@ public static class ModelCatalogJson
         var recognised = false;
         while (CatalogReader.NextProperty(ref reader))
         {
-            if (reader.ValueTextEquals("context") || reader.ValueTextEquals("inputLimit") || reader.ValueTextEquals("maxOutput")
-                || reader.ValueTextEquals("cost") || reader.ValueTextEquals("inputs") || reader.ValueTextEquals("reasoning")
-                || reader.ValueTextEquals("efforts"))
+            if (reader.ValueTextEquals("context"u8) || reader.ValueTextEquals("inputLimit"u8) || reader.ValueTextEquals("maxOutput"u8)
+                || reader.ValueTextEquals("cost"u8) || reader.ValueTextEquals("inputs"u8) || reader.ValueTextEquals("reasoning"u8)
+                || reader.ValueTextEquals("efforts"u8))
             {
                 recognised = true;
             }
@@ -394,7 +391,7 @@ public static class ModelCatalogJson
 
     private static Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>> ReadProviders(ref Utf8JsonReader reader)
     {
-        var map = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
+        var map = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(64, StringComparer.Ordinal);
         while (CatalogReader.NextProperty(ref reader))
         {
             var providerId = reader.GetString()!;
@@ -405,7 +402,7 @@ public static class ModelCatalogJson
                 continue;
             }
 
-            var models = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
+            var models = new Dictionary<string, ModelCatalogModel>(16, StringComparer.Ordinal);
             while (CatalogReader.NextProperty(ref reader))
             {
                 var modelId = reader.GetString()!;
@@ -442,14 +439,42 @@ public static class ModelCatalogJson
         IReadOnlyList<ThinkingEffort>? steps = null;
         while (CatalogReader.NextProperty(ref reader))
         {
-            var name = reader.ValueTextEquals("context") ? 1
-                : reader.ValueTextEquals("inputLimit") ? 2
-                : reader.ValueTextEquals("maxOutput") ? 3
-                : reader.ValueTextEquals("cost") ? 4
-                : reader.ValueTextEquals("inputs") ? 5
-                : reader.ValueTextEquals("reasoning") ? 6
-                : reader.ValueTextEquals("efforts") ? 7
-                : 0;
+            int name;
+            if (!reader.HasValueSequence && !reader.ValueIsEscaped)
+            {
+                var span = reader.ValueSpan;
+                name = span.Length switch
+                {
+                    4 => span.SequenceEqual("cost"u8) ? 4 : 0,
+                    6 => span.SequenceEqual("inputs"u8) ? 5 : 0,
+                    7 => span[0] switch
+                    {
+                        (byte)'c' => span.SequenceEqual("context"u8) ? 1 : 0,
+                        (byte)'e' => span.SequenceEqual("efforts"u8) ? 7 : 0,
+                        _ => 0,
+                    },
+                    9 => span[0] switch
+                    {
+                        (byte)'m' => span.SequenceEqual("maxOutput"u8) ? 3 : 0,
+                        (byte)'r' => span.SequenceEqual("reasoning"u8) ? 6 : 0,
+                        _ => 0,
+                    },
+                    10 => span.SequenceEqual("inputLimit"u8) ? 2 : 0,
+                    _ => 0,
+                };
+            }
+            else
+            {
+                name = reader.ValueTextEquals("context"u8) ? 1
+                    : reader.ValueTextEquals("inputLimit"u8) ? 2
+                    : reader.ValueTextEquals("maxOutput"u8) ? 3
+                    : reader.ValueTextEquals("cost"u8) ? 4
+                    : reader.ValueTextEquals("inputs"u8) ? 5
+                    : reader.ValueTextEquals("reasoning"u8) ? 6
+                    : reader.ValueTextEquals("efforts"u8) ? 7
+                    : 0;
+            }
+
             CatalogReader.Value(ref reader);
             switch (name)
             {
@@ -476,7 +501,7 @@ public static class ModelCatalogJson
                     steps = named == 0 ? null : CatalogReader.Steps(named);
                     break;
                 default:
-                    reader.Skip();
+                    CatalogReader.SkipIfContainer(ref reader);
                     break;
             }
         }
@@ -492,7 +517,7 @@ public static class ModelCatalogJson
     {
         if (reader.TokenType != JsonTokenType.StartArray)
         {
-            reader.Skip();
+            CatalogReader.SkipIfContainer(ref reader);
             return null;
         }
 
@@ -500,8 +525,17 @@ public static class ModelCatalogJson
         var count = 0;
         while (CatalogReader.NextItem(ref reader))
         {
-            var value = reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out var number) ? number : 0;
-            reader.Skip();
+            double value;
+            if (reader.TokenType == JsonTokenType.Number)
+            {
+                value = reader.TryGetDouble(out var number) ? number : 0;
+            }
+            else
+            {
+                value = 0;
+                CatalogReader.SkipIfContainer(ref reader);
+            }
+
             if (count < 4)
             {
                 values[count] = value;
@@ -513,23 +547,14 @@ public static class ModelCatalogJson
         return count == 4 ? new ModelPricing(values[0], values[1], values[2], values[3]) : null;
     }
 
-    private static readonly (ModelInputs Flag, string Name)[] InputNames =
-    [
-        (ModelInputs.Text, "text"),
-        (ModelInputs.Image, "image"),
-        (ModelInputs.Pdf, "pdf"),
-        (ModelInputs.Audio, "audio"),
-        (ModelInputs.Video, "video"),
-    ];
-
-    private static string EffortName(ThinkingEffort effort) => effort switch
+    private static ReadOnlySpan<byte> EffortNameUtf8(ThinkingEffort effort) => effort switch
     {
-        ThinkingEffort.Minimal => "minimal",
-        ThinkingEffort.Low => "low",
-        ThinkingEffort.Medium => "medium",
-        ThinkingEffort.High => "high",
-        ThinkingEffort.XHigh => "xhigh",
-        ThinkingEffort.Max => "max",
-        _ => "off",
+        ThinkingEffort.Minimal => "minimal"u8,
+        ThinkingEffort.Low => "low"u8,
+        ThinkingEffort.Medium => "medium"u8,
+        ThinkingEffort.High => "high"u8,
+        ThinkingEffort.XHigh => "xhigh"u8,
+        ThinkingEffort.Max => "max"u8,
+        _ => "off"u8,
     };
 }

@@ -64,33 +64,55 @@ internal static class CatalogReader
         return reader.TokenType != JsonTokenType.EndArray;
     }
 
+    /// <summary>Skips the current value only when it is a container; primitive tokens are already at their final token.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static void SkipIfContainer(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+        {
+            reader.Skip();
+        }
+    }
+
     /// <summary>A positive whole number, or <c>null</c> for anything else (the value is consumed either way).</summary>
     public static int? Positive(ref Utf8JsonReader reader)
     {
-        var number = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var value) && value > 0 ? value : (int?)null;
-        reader.Skip();
-        return number;
+        if (reader.TokenType == JsonTokenType.Number)
+        {
+            return reader.TryGetInt32(out var value) && value > 0 ? value : null;
+        }
+
+        SkipIfContainer(ref reader);
+        return null;
     }
 
     /// <summary>A number that is not negative, or <c>null</c> for anything else (the value is consumed either way).</summary>
     public static double? NonNegative(ref Utf8JsonReader reader)
     {
-        var number = reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out var value) && value >= 0 ? value : (double?)null;
-        reader.Skip();
-        return number;
+        if (reader.TokenType == JsonTokenType.Number)
+        {
+            return reader.TryGetDouble(out var value) && value >= 0 ? value : null;
+        }
+
+        SkipIfContainer(ref reader);
+        return null;
     }
 
     /// <summary><c>true</c>/<c>false</c>, or <c>null</c> for anything else (the value is consumed either way).</summary>
     public static bool? Flag(ref Utf8JsonReader reader)
     {
-        var flag = reader.TokenType switch
+        if (reader.TokenType == JsonTokenType.True)
         {
-            JsonTokenType.True => true,
-            JsonTokenType.False => false,
-            _ => (bool?)null,
-        };
-        reader.Skip();
-        return flag;
+            return true;
+        }
+
+        if (reader.TokenType == JsonTokenType.False)
+        {
+            return false;
+        }
+
+        SkipIfContainer(ref reader);
+        return null;
     }
 
     /// <summary>The input kinds an array of names lists; <c>null</c> when it names none this build knows, or is no array.</summary>
@@ -98,7 +120,7 @@ internal static class CatalogReader
     {
         if (reader.TokenType != JsonTokenType.StartArray)
         {
-            reader.Skip();
+            SkipIfContainer(ref reader);
             return null;
         }
 
@@ -107,16 +129,36 @@ internal static class CatalogReader
         {
             if (reader.TokenType == JsonTokenType.String)
             {
-                inputs |= reader.ValueTextEquals("text") ? ModelInputs.Text
-                    : reader.ValueTextEquals("image") ? ModelInputs.Image
-                    : reader.ValueTextEquals("pdf") ? ModelInputs.Pdf
-                    : reader.ValueTextEquals("audio") ? ModelInputs.Audio
-                    : reader.ValueTextEquals("video") ? ModelInputs.Video
-                    : ModelInputs.None;
+                if (!reader.HasValueSequence && !reader.ValueIsEscaped)
+                {
+                    var span = reader.ValueSpan;
+                    inputs |= span.Length switch
+                    {
+                        3 => span.SequenceEqual("pdf"u8) ? ModelInputs.Pdf : ModelInputs.None,
+                        4 => span.SequenceEqual("text"u8) ? ModelInputs.Text : ModelInputs.None,
+                        5 => span[0] switch
+                        {
+                            (byte)'i' => span.SequenceEqual("image"u8) ? ModelInputs.Image : ModelInputs.None,
+                            (byte)'a' => span.SequenceEqual("audio"u8) ? ModelInputs.Audio : ModelInputs.None,
+                            (byte)'v' => span.SequenceEqual("video"u8) ? ModelInputs.Video : ModelInputs.None,
+                            _ => ModelInputs.None,
+                        },
+                        _ => ModelInputs.None,
+                    };
+                }
+                else
+                {
+                    inputs |= reader.ValueTextEquals("text"u8) ? ModelInputs.Text
+                        : reader.ValueTextEquals("image"u8) ? ModelInputs.Image
+                        : reader.ValueTextEquals("pdf"u8) ? ModelInputs.Pdf
+                        : reader.ValueTextEquals("audio"u8) ? ModelInputs.Audio
+                        : reader.ValueTextEquals("video"u8) ? ModelInputs.Video
+                        : ModelInputs.None;
+                }
             }
             else
             {
-                reader.Skip();
+                SkipIfContainer(ref reader);
             }
         }
 
@@ -131,7 +173,7 @@ internal static class CatalogReader
     {
         if (reader.TokenType != JsonTokenType.StartArray)
         {
-            reader.Skip();
+            SkipIfContainer(ref reader);
             return 0;
         }
 
@@ -140,22 +182,48 @@ internal static class CatalogReader
         {
             if (reader.TokenType != JsonTokenType.String)
             {
-                reader.Skip();
+                SkipIfContainer(ref reader);
                 continue;
             }
 
-            ThinkingEffort? step = reader.ValueTextEquals("off") || reader.ValueTextEquals("none") ? ThinkingEffort.Off
-                : reader.ValueTextEquals("minimal") ? ThinkingEffort.Minimal
-                : reader.ValueTextEquals("low") ? ThinkingEffort.Low
-                : reader.ValueTextEquals("medium") ? ThinkingEffort.Medium
-                : reader.ValueTextEquals("high") ? ThinkingEffort.High
-                : reader.ValueTextEquals("xhigh") ? ThinkingEffort.XHigh
-                : reader.ValueTextEquals("max") ? ThinkingEffort.Max
-                : null;
-            if (step is { } known)
+            int bit;
+            if (!reader.HasValueSequence && !reader.ValueIsEscaped)
             {
-                steps |= 1 << (int)known;
+                var span = reader.ValueSpan;
+                bit = span.Length switch
+                {
+                    3 => span[0] switch
+                    {
+                        (byte)'o' => span.SequenceEqual("off"u8) ? 1 << (int)ThinkingEffort.Off : 0,
+                        (byte)'l' => span.SequenceEqual("low"u8) ? 1 << (int)ThinkingEffort.Low : 0,
+                        (byte)'m' => span.SequenceEqual("max"u8) ? 1 << (int)ThinkingEffort.Max : 0,
+                        _ => 0,
+                    },
+                    4 => span[0] switch
+                    {
+                        (byte)'n' => span.SequenceEqual("none"u8) ? 1 << (int)ThinkingEffort.Off : 0,
+                        (byte)'h' => span.SequenceEqual("high"u8) ? 1 << (int)ThinkingEffort.High : 0,
+                        _ => 0,
+                    },
+                    5 => span.SequenceEqual("xhigh"u8) ? 1 << (int)ThinkingEffort.XHigh : 0,
+                    6 => span.SequenceEqual("medium"u8) ? 1 << (int)ThinkingEffort.Medium : 0,
+                    7 => span.SequenceEqual("minimal"u8) ? 1 << (int)ThinkingEffort.Minimal : 0,
+                    _ => 0,
+                };
             }
+            else
+            {
+                bit = reader.ValueTextEquals("off"u8) || reader.ValueTextEquals("none"u8) ? 1 << (int)ThinkingEffort.Off
+                    : reader.ValueTextEquals("minimal"u8) ? 1 << (int)ThinkingEffort.Minimal
+                    : reader.ValueTextEquals("low"u8) ? 1 << (int)ThinkingEffort.Low
+                    : reader.ValueTextEquals("medium"u8) ? 1 << (int)ThinkingEffort.Medium
+                    : reader.ValueTextEquals("high"u8) ? 1 << (int)ThinkingEffort.High
+                    : reader.ValueTextEquals("xhigh"u8) ? 1 << (int)ThinkingEffort.XHigh
+                    : reader.ValueTextEquals("max"u8) ? 1 << (int)ThinkingEffort.Max
+                    : 0;
+            }
+
+            steps |= bit;
         }
 
         return steps;

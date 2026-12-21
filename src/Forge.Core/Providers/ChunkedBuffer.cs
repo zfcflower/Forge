@@ -13,7 +13,7 @@ namespace Forge.Core.Providers;
 /// sent after its response arrived can never be overwritten by another.
 /// <para>Not thread-safe: one buffer is written on one thread, then only read.</para>
 /// </summary>
-internal sealed class ChunkedBuffer : IBufferWriter<byte>
+internal sealed class ChunkedBuffer : IBufferWriter<byte>, IDisposable
 {
     /// <summary>Starts small so short chat requests do not allocate 80 KiB up front, growing up to <see cref="MaxChunkSize"/>.</summary>
     private const int InitialChunkSize = 4 * 1024;
@@ -21,10 +21,31 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
     /// <summary>Below the 85 000-byte large object threshold with room for the array header.</summary>
     private const int MaxChunkSize = 80 * 1024;
 
+    /// <summary>Exact power-of-two <see cref="ArrayPool{T}"/> bucket below the 85 000-byte LOH threshold for pooled buffers.</summary>
+    private const int MaxPooledChunkSize = 64 * 1024;
+
+    private readonly bool pooled;
     private readonly List<(byte[] Chunk, int Used)> full = [];
     private byte[] current = [];
     private int used;
     private int nextChunkSize = InitialChunkSize;
+    private bool disposed;
+
+    public ChunkedBuffer() : this(pooled: false)
+    {
+    }
+
+    private ChunkedBuffer(bool pooled)
+    {
+        this.pooled = pooled;
+    }
+
+    /// <summary>
+    /// Creates a pooled buffer whose chunks are rented from <see cref="ArrayPool{T}.Shared"/> and returned on
+    /// <see cref="Dispose"/>. Use only when the buffer's lifetime is strictly scoped (for example, download + synchronous
+    /// parse) and never escapes into an <see cref="HttpContent"/>.
+    /// </summary>
+    public static ChunkedBuffer CreatePooled() => new(pooled: true);
 
     /// <summary>The bytes written so far.</summary>
     public long Length { get; private set; }
@@ -75,6 +96,7 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
 
     public void Advance(int count)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, current.Length - used);
         used += count;
@@ -99,6 +121,7 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
     /// </summary>
     private void Reserve(int sizeHint)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         var needed = Math.Max(sizeHint, 1);
         if (current.Length - used >= needed)
         {
@@ -109,15 +132,22 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
         {
             full.Add((current, used));
         }
+        else if (pooled && current.Length > 0)
+        {
+            ArrayPool<byte>.Shared.Return(current);
+        }
 
+        var maxChunk = pooled ? MaxPooledChunkSize : MaxChunkSize;
         var size = needed > nextChunkSize
-            ? Math.Max(MaxChunkSize, needed)
+            ? Math.Max(maxChunk, needed)
             : nextChunkSize;
-        current = GC.AllocateUninitializedArray<byte>(size);
+        current = pooled
+            ? ArrayPool<byte>.Shared.Rent(size)
+            : GC.AllocateUninitializedArray<byte>(size);
         used = 0;
-        nextChunkSize = size >= MaxChunkSize
-            ? MaxChunkSize
-            : Math.Min(nextChunkSize * 4, MaxChunkSize);
+        nextChunkSize = size >= maxChunk
+            ? maxChunk
+            : Math.Min(nextChunkSize * 4, maxChunk);
     }
 
     /// <summary>
@@ -146,6 +176,7 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
     /// <summary>The bytes as one sequence over the chunks, for a reader that takes segmented input.</summary>
     public ReadOnlySequence<byte> AsSequence()
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (full.Count == 0)
         {
             return new ReadOnlySequence<byte>(current, 0, used);
@@ -194,7 +225,44 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>
     }
 
     /// <summary>The bytes as request content, with its length known so the request carries a <c>Content-Length</c>.</summary>
-    public HttpContent ToContent() => new Content(this);
+    public HttpContent ToContent()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (pooled)
+        {   
+            throw new InvalidOperationException("Pooled ChunkedBuffer cannot be wrapped in HttpContent.");
+        }
+
+        return new Content(this);
+    }
+
+    /// <summary>Returns any pooled chunks to <see cref="ArrayPool{T}.Shared"/>; a no-op for unpooled buffers.</summary>
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        if (pooled)
+        {
+            for (var i = 0; i < full.Count; i++)
+            {
+                ArrayPool<byte>.Shared.Return(full[i].Chunk);
+            }
+
+            if (current.Length > 0)
+            {
+                ArrayPool<byte>.Shared.Return(current);
+            }
+        }
+
+        full.Clear();
+        current = [];
+        used = 0;
+        Length = 0;
+    }
 
     /// <summary>Appends bytes, splitting across chunks at <see cref="MaxChunkSize"/> so no chunk reaches the large object heap.</summary>
     public void Write(ReadOnlySpan<byte> source)

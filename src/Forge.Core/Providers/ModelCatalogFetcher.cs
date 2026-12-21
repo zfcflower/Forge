@@ -128,7 +128,7 @@ public static class ModelCatalogFetcher
                 return ModelCatalogFetchResult.Failed("The catalog response is larger than " + maxBytes + " bytes.");
             }
 
-            var payload = new ChunkedBuffer();
+            using var payload = ChunkedBuffer.CreatePooled();
             bool complete;
             try
             {

@@ -56,7 +56,7 @@ public static class ModelCatalogParser
             return false;
         }
 
-        var providers = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(StringComparer.Ordinal);
+        var providers = new Dictionary<string, IReadOnlyDictionary<string, ModelCatalogModel>>(64, StringComparer.Ordinal);
         try
         {
             var reader = new Utf8JsonReader(payload, CatalogReader.Options);
@@ -82,7 +82,7 @@ public static class ModelCatalogParser
                 Dictionary<string, ModelCatalogModel>? entries = null;
                 while (CatalogReader.NextProperty(ref reader))
                 {
-                    var isModels = reader.ValueTextEquals("models");
+                    var isModels = reader.ValueTextEquals("models"u8);
                     CatalogReader.Value(ref reader);
                     if (isModels && reader.TokenType == JsonTokenType.StartObject)
                     {
@@ -120,7 +120,7 @@ public static class ModelCatalogParser
 
     private static Dictionary<string, ModelCatalogModel> ReadModels(ref Utf8JsonReader reader)
     {
-        var entries = new Dictionary<string, ModelCatalogModel>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, ModelCatalogModel>(16, StringComparer.Ordinal);
         while (CatalogReader.NextProperty(ref reader))
         {
             var modelId = reader.GetString()!;
@@ -158,12 +158,30 @@ public static class ModelCatalogParser
         IReadOnlyList<ThinkingEffort>? effortSteps = null;
         while (CatalogReader.NextProperty(ref reader))
         {
-            var name = reader.ValueTextEquals("limit") ? 1
-                : reader.ValueTextEquals("cost") ? 2
-                : reader.ValueTextEquals("modalities") ? 3
-                : reader.ValueTextEquals("reasoning") ? 4
-                : reader.ValueTextEquals("reasoning_options") ? 5
-                : 0;
+            int name;
+            if (!reader.HasValueSequence && !reader.ValueIsEscaped)
+            {
+                var span = reader.ValueSpan;
+                name = span.Length switch
+                {
+                    4 => span.SequenceEqual("cost"u8) ? 2 : 0,
+                    5 => span.SequenceEqual("limit"u8) ? 1 : 0,
+                    9 => span.SequenceEqual("reasoning"u8) ? 4 : 0,
+                    10 => span.SequenceEqual("modalities"u8) ? 3 : 0,
+                    17 => span.SequenceEqual("reasoning_options"u8) ? 5 : 0,
+                    _ => 0,
+                };
+            }
+            else
+            {
+                name = reader.ValueTextEquals("limit"u8) ? 1
+                    : reader.ValueTextEquals("cost"u8) ? 2
+                    : reader.ValueTextEquals("modalities"u8) ? 3
+                    : reader.ValueTextEquals("reasoning"u8) ? 4
+                    : reader.ValueTextEquals("reasoning_options"u8) ? 5
+                    : 0;
+            }
+
             CatalogReader.Value(ref reader);
             switch (name)
             {
@@ -183,7 +201,7 @@ public static class ModelCatalogParser
                     effortSteps = ReadEffortSteps(ref reader);
                     break;
                 default:
-                    reader.Skip();
+                    CatalogReader.SkipIfContainer(ref reader);
                     break;
             }
         }
@@ -215,9 +233,9 @@ public static class ModelCatalogParser
         int? input = null;
         while (CatalogReader.NextProperty(ref reader))
         {
-            var name = reader.ValueTextEquals("context") ? 1
-                : reader.ValueTextEquals("output") ? 2
-                : reader.ValueTextEquals("input") ? 3
+            var name = reader.ValueTextEquals("context"u8) ? 1
+                : reader.ValueTextEquals("output"u8) ? 2
+                : reader.ValueTextEquals("input"u8) ? 3
                 : 0;
             CatalogReader.Value(ref reader);
             switch (name)
@@ -259,10 +277,10 @@ public static class ModelCatalogParser
         double? cacheWrite = null;
         while (CatalogReader.NextProperty(ref reader))
         {
-            var name = reader.ValueTextEquals("input") ? 1
-                : reader.ValueTextEquals("output") ? 2
-                : reader.ValueTextEquals("cache_read") ? 3
-                : reader.ValueTextEquals("cache_write") ? 4
+            var name = reader.ValueTextEquals("input"u8) ? 1
+                : reader.ValueTextEquals("output"u8) ? 2
+                : reader.ValueTextEquals("cache_read"u8) ? 3
+                : reader.ValueTextEquals("cache_write"u8) ? 4
                 : 0;
             CatalogReader.Value(ref reader);
             switch (name)
@@ -300,7 +318,7 @@ public static class ModelCatalogParser
         ModelInputs? inputs = null;
         while (CatalogReader.NextProperty(ref reader))
         {
-            var isInput = reader.ValueTextEquals("input");
+            var isInput = reader.ValueTextEquals("input"u8);
             CatalogReader.Value(ref reader);
             if (isInput)
             {
@@ -337,12 +355,12 @@ public static class ModelCatalogParser
             var steps = 0;
             while (CatalogReader.NextProperty(ref reader))
             {
-                var isType = reader.ValueTextEquals("type");
-                var isValues = reader.ValueTextEquals("values");
+                var isType = reader.ValueTextEquals("type"u8);
+                var isValues = reader.ValueTextEquals("values"u8);
                 CatalogReader.Value(ref reader);
                 if (isType)
                 {
-                    isEffort = reader.TokenType == JsonTokenType.String && reader.ValueTextEquals("effort");
+                    isEffort = reader.TokenType == JsonTokenType.String && reader.ValueTextEquals("effort"u8);
                 }
                 else if (isValues)
                 {
