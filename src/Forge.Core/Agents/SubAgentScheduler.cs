@@ -131,10 +131,16 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private long backgroundEpochAll;
 
     /// <summary>
-    /// Bumped by every stop, bounded or whole-tree: a synthetic notice arriving after its child's last run started under an
-    /// older epoch is stored in that child's history instead of automatically waking it for another round.
+    /// Bumped by a whole-tree stop: a synthetic notice arriving after its child's last run started under an older epoch
+    /// is stored in that child's history instead of automatically waking it for another round.
     /// </summary>
-    private long wakeEpoch;
+    private long wakeEpochAll;
+
+    /// <summary>
+    /// Bumped by a stop scoped to one parent session, so only that session's children suppress their later automatic
+    /// synthetic wakes; guarded by <see cref="gate"/>.
+    /// </summary>
+    private readonly Dictionary<string, long> wakeEpochs = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, long> backgroundEpochs = new(StringComparer.Ordinal);
 
@@ -212,6 +218,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     internal Func<AgentInstance, ChatMessage, IAgentEventSink, CancellationToken, Task<AgentRunResult>> Runner { get; set; } =
         static (_, _, _, _) => Task.FromException<AgentRunResult>(new InvalidOperationException("No sub-agent runner is configured."));
+
+    /// <summary>
+    /// Runs one round whose input was already appended to the session store: the app's loop adds it to history without
+    /// storing it a second time. Null for a scheduler without the app loop (tests, benches), which uses <see cref="Runner"/>.
+    /// </summary>
+    internal Func<AgentInstance, ChatMessage, long, IAgentEventSink, CancellationToken, Task<AgentRunResult>>? PersistedRunner { get; set; }
 
     /// <summary>
     /// The session whose tree <paramref name="callerAgentId"/> spawns into: the root session, a user-driven session's own id
@@ -679,6 +691,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     counters[prefix] = Math.Max(current, counters.GetValueOrDefault(prefix));
                 }
 
+                // Taken instances carry generation numbers from the previous scheduler's coordinate system: adopt its
+                // wake epochs so a stop before the handover keeps suppressing and a stop that preceded a run does not
+                // silence that child forever under a fresh zero epoch.
+                wakeEpochAll = Math.Max(wakeEpochAll, previous.wakeEpochAll);
+                foreach (var (session, epoch) in previous.wakeEpochs)
+                {
+                    wakeEpochs[session] = Math.Max(wakeEpochs.GetValueOrDefault(session), epoch);
+                }
+
                 // Carry compact finished markers for ids already pruned earlier in the replaced scheduler.
                 foreach (var (id, owner) in previous.finished)
                 {
@@ -752,11 +773,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
 
         var instance = prepared.Instance!;
-        var (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, prepared.Watch, prepared.Reused, reports: false, ct)
+        var (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, context.SessionId, prepared.Watch, prepared.Reused, reports: false, ct)
             .ConfigureAwait(false);
         if (continuation is not null)
         {
-            ScheduleContinuation(instance, continuation, context.SessionId);
+            await ScheduleContinuation(instance, continuation, context.SessionId).ConfigureAwait(false);
         }
 
         return outcome;
@@ -942,14 +963,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string[] ids;
         lock (gate)
         {
-            wakeEpoch++;
             if (parentSessionId is null)
             {
                 backgroundEpochAll++;
+                wakeEpochAll++;
             }
             else
             {
                 backgroundEpochs[parentSessionId] = backgroundEpochs.GetValueOrDefault(parentSessionId) + 1;
+                wakeEpochs[parentSessionId] = wakeEpochs.GetValueOrDefault(parentSessionId) + 1;
             }
 
             ids = [.. backgroundRuns
@@ -1010,17 +1032,18 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string task,
         IAgentEventSink sink,
         string parentId,
+        string parentSessionId,
         Stopwatch watch,
         bool reused,
         bool reports,
         CancellationToken ct) =>
-        await DriveMessageToEndAsync(instance, ChatMessage.User(task), task, sink, parentId, watch, reused, reports, ct)
+        await DriveMessageToEndAsync(instance, ChatMessage.User(task), task, sink, parentId, parentSessionId, watch, reused, reports, ct)
             .ConfigureAwait(false);
 
     /// <summary>
     /// Drives one child run and reports whether a synthetic interjection that arrived after the run's last boundary must
-    /// become the input of a continuation round. The last leftover is returned unpersisted so the continuation's own loop
-    /// persists it once instead of a duplicate landing in history.
+    /// become the input of a continuation round. The last leftover is returned unpersisted to the caller, which stores it
+    /// once before any continuation wake round starts (or appends it quietly when no round runs).
     /// </summary>
     private async Task<(SubAgentOutcome Outcome, ChatMessage? Continuation)> DriveMessageToEndAsync(
         AgentInstance instance,
@@ -1028,17 +1051,19 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string task,
         IAgentEventSink sink,
         string parentId,
+        string parentSessionId,
         Stopwatch watch,
         bool reused,
         bool reports,
-        CancellationToken ct)
+        CancellationToken ct,
+        long? persistedInputSeq = null)
     {
         SubAgentOutcome? outcome = null;
         ChatMessage? continuation = null;
         ExceptionDispatchInfo? cancelled = null;
         try
         {
-            var driven = await DriveAsync(instance, message, task, sink, string.IsNullOrEmpty(parentId) ? null : parentId, watch, ct, captureCheckpoint: true).ConfigureAwait(false);
+            var driven = await DriveAsync(instance, message, task, sink, string.IsNullOrEmpty(parentId) ? null : parentId, parentSessionId, watch, ct, captureCheckpoint: true, persistedInputSeq: persistedInputSeq).ConfigureAwait(false);
             // A run that finished with no text of its own is a failure the receipt names: the run's own finished event already went
             // out as Completed (the drive itself was ordinary), so the error lives in the outcome the caller reads, not in a
             // re-classified event.
@@ -1134,7 +1159,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             var reported = false;
             try
             {
-                (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, watch, reused, reports: true, CancellationToken.None)
+                (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, context.SessionId, watch, reused, reports: true, CancellationToken.None)
                     .ConfigureAwait(false);
                 await ReportAsync(instance, outcome, parentId, context).ConfigureAwait(false);
                 reported = true;
@@ -1173,15 +1198,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 {
                     // Its own count goes whatever happened, by its own number: this run's report is over, and no other run can have
                     // taken this entry over.
-                    liveBackgroundRuns.Remove(run);
-                    // Only this run's own registration goes: the instance is reusable as soon as its run ended (the shaping and delivery
-                    // of the report happen after that), so a second run of the same child may already own the slot - deleting it here
-                    // would take that run out of every stop's reach.
-                    if (backgroundRuns.TryGetValue(instance.Id, out var current) && current.Sequence == run)
-                    {
-                        backgroundRuns.Remove(instance.Id);
-                        backgroundStopPending.Remove(instance.Id);
-                    }
+                    RemoveBackgroundRunLocked(instance, run);
                 }
 
                 // Only after this round's report: notices queued while reporting (and a leftover from this run's end) drive the
@@ -1189,6 +1206,39 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 await FinishReportingAsync(instance, continuation, context.SessionId).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>Whether no stop covering <paramref name="instance"/> landed since its last run started. Caller holds <see cref="gate"/>.</summary>
+    private bool IsWakeGenerationCurrentLocked(AgentInstance instance, string parentSessionId) =>
+        instance.BackgroundGeneration == wakeEpochAll
+        && instance.BackgroundSessionGeneration == wakeEpochs.GetValueOrDefault(parentSessionId);
+
+    private static string WakeParentSessionId(string? parentSessionId, AgentInstance instance) =>
+        string.IsNullOrEmpty(parentSessionId) ? instance.OwningSession : parentSessionId;
+
+    private void RemoveBackgroundRunLocked(AgentInstance instance, long run)
+    {
+        liveBackgroundRuns.Remove(run);
+        if (backgroundRuns.TryGetValue(instance.Id, out var current) && current.Sequence == run)
+        {
+            backgroundRuns.Remove(instance.Id);
+            backgroundStopPending.Remove(instance.Id);
+        }
+    }
+
+    private void StartWakeChild(AgentInstance instance, ChatMessage message, string parentSessionId, long run, long? inputSeq)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await CompleteWakeChildAsync(instance, message, parentSessionId, run, inputSeq).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                ForgeLog.Error("sub-agent", $"background wake task of '{instance.Id}' failed unexpectedly", exception);
+            }
+        }, CancellationToken.None);
     }
 
     /// <summary>
@@ -1252,7 +1302,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             if (candidate.Control is null && candidate.TryAcquire())
             {
                 acquired = true;
-                if (candidate.BackgroundGeneration == wakeEpoch)
+                if (IsWakeGenerationCurrentLocked(candidate, parentSessionId))
                 {
                     wake = true;
                     run = ++backgroundRunSequence;
@@ -1283,11 +1333,28 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return stored;
         }
 
-        _ = Task.Run(() => CompleteWakeChildAsync(target, message, parentSessionId, run), CancellationToken.None);
+        // Store the synthetic notice before the wake task is scheduled: a crash between scheduling and the loop's own
+        // persist cannot lose it, and the app loop adds this already-stored row to history instead of storing it twice.
+        try
+        {
+            var inputSeq = await PersistWakeInputAsync(target, message).ConfigureAwait(false);
+            StartWakeChild(target, message, parentSessionId, run, inputSeq);
+        }
+        catch
+        {
+            lock (gate)
+            {
+                RemoveBackgroundRunLocked(target, run);
+            }
+
+            target.Release();
+            throw;
+        }
+
         return true;
     }
 
-    private async Task CompleteWakeChildAsync(AgentInstance instance, ChatMessage message, string parentSessionId, long run)
+    private async Task CompleteWakeChildAsync(AgentInstance instance, ChatMessage message, string parentSessionId, long run, long? inputSeq)
     {
         var driven = false;
         ChatMessage? continuation = null;
@@ -1302,7 +1369,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             try
             {
                 driven = true;
-                (outcome, continuation) = await DriveMessageToEndAsync(instance, message, task, sink, parentId, watch, reused: false, reports: true, CancellationToken.None)
+                (outcome, continuation) = await DriveMessageToEndAsync(instance, message, task, sink, parentId, parentSessionId, watch, reused: false, reports: true, CancellationToken.None, inputSeq)
                     .ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -1328,12 +1395,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
             lock (gate)
             {
-                liveBackgroundRuns.Remove(run);
-                if (backgroundRuns.TryGetValue(instance.Id, out var current) && current.Sequence == run)
-                {
-                    backgroundRuns.Remove(instance.Id);
-                    backgroundStopPending.Remove(instance.Id);
-                }
+                RemoveBackgroundRunLocked(instance, run);
             }
 
             if (driven)
@@ -1394,7 +1456,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var run = 0L;
         lock (gate)
         {
-            if (!backgroundClosed && instance.BackgroundGeneration == wakeEpoch)
+            if (!backgroundClosed && IsWakeGenerationCurrentLocked(instance, parentSessionId))
             {
                 wake = true;
                 run = ++backgroundRunSequence;
@@ -1423,15 +1485,30 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return;
         }
 
-        for (var index = 0; index < messages.Count - 1; index++)
+        try
         {
-            if (!await QuietAppendAsync(instance, messages[index]).ConfigureAwait(false))
+            for (var index = 0; index < messages.Count - 1; index++)
             {
-                instance.Interject(messages[index]);
+                if (!await QuietAppendAsync(instance, messages[index]).ConfigureAwait(false))
+                {
+                    instance.Interject(messages[index]);
+                }
             }
-        }
 
-        _ = Task.Run(() => CompleteWakeChildAsync(instance, messages[^1], parentSessionId, run), CancellationToken.None);
+            var last = messages[^1];
+            var inputSeq = await PersistWakeInputAsync(instance, last).ConfigureAwait(false);
+            StartWakeChild(instance, last, parentSessionId, run, inputSeq);
+        }
+        catch
+        {
+            lock (gate)
+            {
+                RemoveBackgroundRunLocked(instance, run);
+            }
+
+            instance.Release();
+            throw;
+        }
     }
 
     private bool HasOutstandingChildWorkLocked(string sessionId)
@@ -1462,7 +1539,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>Schedules the next automatic round for a child that just finished one and still has a synthetic input.</summary>
-    private void ScheduleContinuation(AgentInstance instance, ChatMessage message, string parentSessionId)
+    private async Task ScheduleContinuation(AgentInstance instance, ChatMessage message, string parentSessionId)
     {
         if (string.IsNullOrEmpty(parentSessionId))
         {
@@ -1479,7 +1556,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var run = 0L;
         lock (gate)
         {
-            if (!backgroundClosed && instance.BackgroundGeneration == wakeEpoch)
+            if (!backgroundClosed && IsWakeGenerationCurrentLocked(instance, parentSessionId))
             {
                 wake = true;
                 run = ++backgroundRunSequence;
@@ -1494,7 +1571,21 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return;
         }
 
-        _ = Task.Run(() => CompleteWakeChildAsync(instance, message, parentSessionId, run), CancellationToken.None);
+        try
+        {
+            var inputSeq = await PersistWakeInputAsync(instance, message).ConfigureAwait(false);
+            StartWakeChild(instance, message, parentSessionId, run, inputSeq);
+        }
+        catch
+        {
+            lock (gate)
+            {
+                RemoveBackgroundRunLocked(instance, run);
+            }
+
+            instance.Release();
+            throw;
+        }
     }
 
     private async Task PersistQuietlyAndReleaseAsync(AgentInstance instance, ChatMessage message)
@@ -1514,6 +1605,32 @@ public sealed class SubAgentScheduler : ISubAgentControl
         finally
         {
             instance.Release();
+        }
+    }
+
+    /// <summary>
+    /// Appends one wake notice to the child's stored session and live history before a round starts, so a crash or a
+    /// stopped-before-start run cannot leave the store and the instance disagreeing. Answers null when the store refused
+    /// it, so the loop falls back to its normal persist; 0 means the scheduler has no store and the notice is memory-only.
+    /// </summary>
+    private async Task<long?> PersistWakeInputAsync(AgentInstance instance, ChatMessage message)
+    {
+        if (store is null)
+        {
+            instance.Add(message, 0);
+            return 0;
+        }
+
+        try
+        {
+            var seq = await store.AppendAsync(instance.SessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+            instance.Add(message, seq);
+            return seq;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("sub-agent", $"wake notice for '{instance.SessionId}' could not be stored: {exception.Message}");
+            return null;
         }
     }
 
@@ -1724,7 +1841,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>
     /// Takes the interjections a child run never reached a boundary for. All but the last are persisted into its stored and
-    /// in-memory history; the last is handed back for the continuation round so its own loop persists it once.
+    /// in-memory history; the last is handed back to the caller, which stores it once before any continuation wake round
+    /// starts (or appends it quietly when no round runs).
     /// </summary>
     private async Task<ChatMessage?> TakeFollowUpAsync(AgentInstance instance)
     {
@@ -2044,9 +2162,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string task,
         IAgentEventSink sink,
         string? parentId,
+        string parentSessionId,
         Stopwatch watch,
         CancellationToken ct,
-        bool captureCheckpoint = false)
+        bool captureCheckpoint = false,
+        long? persistedInputSeq = null)
     {
         SubAgentRun? run = null;
         var usageBefore = instance.Usage;
@@ -2057,9 +2177,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
         var checkpoint = captureCheckpoint ? SubAgentCheckpoint : null;
         try
         {
+            var wakeParent = WakeParentSessionId(parentSessionId, instance);
             lock (gate)
             {
-                instance.BackgroundGeneration = wakeEpoch;
+                instance.BackgroundGeneration = wakeEpochAll;
+                instance.BackgroundSessionGeneration = wakeEpochs.GetValueOrDefault(wakeParent);
             }
 
             instance.ResetText();
@@ -2090,7 +2212,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     .ConfigureAwait(false);
             }
 
-            var result = await Runner(instance, message, sink, run.Token).ConfigureAwait(false);
+            var result = persistedInputSeq is { } inputSeq && PersistedRunner is { } persistedRunner
+                ? await persistedRunner(instance, message, inputSeq, sink, run.Token).ConfigureAwait(false)
+                : await Runner(instance, message, sink, run.Token).ConfigureAwait(false);
             completed = true;
             return new SubAgentOutcome(instance.Id, result.Text, IsError: false);
         }

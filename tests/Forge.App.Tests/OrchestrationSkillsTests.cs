@@ -79,7 +79,8 @@ public sealed class OrchestrationSkillsTests : IDisposable
             Assert.Contains($"`skill {{\"name\": \"{workflow.Name}\"}}`", text, StringComparison.Ordinal);
         }
 
-        Assert.Contains("Skip for pure questions, read-only lookups", router.Description, StringComparison.Ordinal);
+        Assert.Contains("question, explanation, read-only lookup", text, StringComparison.Ordinal);
+        Assert.Contains("## No route", text, StringComparison.Ordinal);
     }
 
     [Fact]

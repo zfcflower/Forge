@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
@@ -439,6 +440,296 @@ public sealed class SubAgentBackgroundWakeTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_stop_scoped_to_another_session_does_not_suppress_an_idle_childs_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var scheduler = Scheduler(store, root.Id, clock, maxDepth: 2);
+        await scheduler.RestoreAsync(root.Id, ct);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.Runner = static (_, _, _, _) =>
+            Task.FromResult(new AgentRunResult("woke", TokenUsage.Empty, StopReason.EndTurn));
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        Assert.Equal(0, scheduler.StopBackgroundRuns("other-session"));
+        var receipt = ChatMessage.Synthetic(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nhi\n</background-result>",
+            description: "echo hi",
+            source: SyntheticSources.Shell);
+
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(child.Id, receipt));
+        var report = await reported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal("woke", report.Report);
+    }
+
+    [Fact]
+    public async Task A_stop_scoped_to_the_owning_session_suppresses_its_childs_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var scheduler = Scheduler(store, root.Id, clock, maxDepth: 2);
+        await scheduler.RestoreAsync(root.Id, ct);
+        var runs = 0;
+        scheduler.Runner = (_, _, _, _) =>
+        {
+            Interlocked.Increment(ref runs);
+            return Task.FromResult(new AgentRunResult("should not run", TokenUsage.Empty, StopReason.EndTurn));
+        };
+
+        Assert.Equal(0, scheduler.StopBackgroundRuns(root.Id));
+        var receipt = ChatMessage.Synthetic(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nlate\n</background-result>",
+            description: "late job",
+            source: SyntheticSources.Shell);
+
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(child.Id, receipt));
+        Assert.Equal(0, Volatile.Read(ref runs));
+        var stored = await StoredMessagesAsync(store, child.Id, ct);
+        Assert.Equal("late job", stored[^1].Description);
+    }
+
+    [Fact]
+    public async Task A_wake_notice_is_persisted_before_the_wake_round_starts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var scheduler = Scheduler(store, root.Id, clock, maxDepth: 2);
+        await scheduler.RestoreAsync(root.Id, ct);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? storedBeforeRun = null;
+        scheduler.Runner = async (_, _, _, _) =>
+        {
+            var rows = await StoredMessagesAsync(store, child.Id, ct);
+            storedBeforeRun = rows[^1].Description;
+            return new AgentRunResult("done", TokenUsage.Empty, StopReason.EndTurn);
+        };
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        var receipt = ChatMessage.Synthetic(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nhi\n</background-result>",
+            description: "echo hi",
+            source: SyntheticSources.Shell);
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(child.Id, receipt));
+        await reported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal("echo hi", storedBeforeRun);
+        var stored = await StoredMessagesAsync(store, child.Id, ct);
+        Assert.Single(stored, message => message.Description == "echo hi");
+        Assert.True(scheduler.TryGetInstance("Worker-1", out var instance));
+        Assert.Single(instance.History, message => message.Description == "echo hi");
+    }
+
+    [Fact]
+    public async Task A_stopped_childs_wake_suppression_survives_prompt_takeover()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var previous = Scheduler(store, root.Id, clock, maxDepth: 2);
+        await previous.RestoreAsync(root.Id, ct);
+        Assert.Equal(0, previous.StopBackgroundRuns(root.Id));
+
+        var scheduler = Scheduler(store, root.Id, clock, maxDepth: 2);
+        scheduler.TakeOverFrom(previous);
+        var runs = 0;
+        scheduler.Runner = (_, _, _, _) =>
+        {
+            Interlocked.Increment(ref runs);
+            return Task.FromResult(new AgentRunResult("should not run", TokenUsage.Empty, StopReason.EndTurn));
+        };
+        var receipt = ChatMessage.Synthetic(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nlate\n</background-result>",
+            description: "late job",
+            source: SyntheticSources.Shell);
+
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(child.Id, receipt));
+        Assert.Equal(0, Volatile.Read(ref runs));
+        var stored = await StoredMessagesAsync(store, child.Id, ct);
+        Assert.Equal("late job", stored[^1].Description);
+    }
+
+    [Fact]
+    public async Task A_scoped_stop_of_a_nested_childs_direct_parent_suppresses_its_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var parent = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var grandchild = await SeedChildAsync(store, parent.Id, "Worker-2", clock.GetUtcNow(), ct);
+        var scheduler = Scheduler(store, root.Id, clock, maxDepth: 3);
+        await scheduler.RestoreAsync(root.Id, ct);
+        var runs = 0;
+        scheduler.Runner = (_, _, _, _) =>
+        {
+            Interlocked.Increment(ref runs);
+            return Task.FromResult(new AgentRunResult("should not run", TokenUsage.Empty, StopReason.EndTurn));
+        };
+
+        Assert.Equal(0, scheduler.StopBackgroundRuns(parent.Id));
+        var receipt = ChatMessage.Synthetic(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nlate\n</background-result>",
+            description: "late job",
+            source: SyntheticSources.Shell);
+
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(grandchild.Id, receipt));
+        Assert.Equal(0, Volatile.Read(ref runs));
+        var stored = await StoredMessagesAsync(store, grandchild.Id, ct);
+        Assert.Equal("late job", stored[^1].Description);
+    }
+
+    [Fact]
+    public async Task A_wake_round_persists_a_queued_redirect_as_its_own_message()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var rootEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRoot = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new QueuedRedirectProvider(rootEntered, releaseRoot);
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+            Options = new AgentOptions { MaxParallelSubAgents = 1, SubAgentReuseClock = clock },
+        });
+        var rootAgent = host.CreateRoot(root.Id, directory);
+        await host.RestoreSubAgentsAsync(root.Id, ct);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.SubAgents.SessionEvents = value =>
+        {
+            if (value is AgentSubAgentStarted { ChildId: "Worker-1" })
+            {
+                started.TrySetResult();
+            }
+        };
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.SubAgents.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var rootTurn = Task.Run(async () =>
+        {
+            await foreach (var _ in host.RunAsync(rootAgent, "hold the slot", ct).ConfigureAwait(false))
+            {
+            }
+        }, ct);
+
+        try
+        {
+            await rootEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            var receipt = ChatMessage.Synthetic(
+                "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nhi\n</background-result>",
+                description: "echo hi",
+                source: SyntheticSources.Shell);
+            Assert.True(await host.SubAgents.TryDeliverSyntheticToChildAsync(child.Id, receipt));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(SubAgentControlResult.Accepted, host.SubAgentControl.Steer("Worker-1", "redirect after wait"));
+        }
+        finally
+        {
+            releaseRoot.TrySetResult();
+        }
+
+        await rootTurn.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var report = await reported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal("woke after redirect", report.Report);
+
+        var stored = await StoredMessagesAsync(store, child.Id, ct);
+        var noticeIndex = stored.FindIndex(static message => message.Description == "echo hi");
+        var redirectIndex = stored.FindIndex(static message => message.Role == MessageRole.User
+            && message.Content.OfType<TextBlock>().Any(static block => block.Text == "redirect after wait"));
+        Assert.True(noticeIndex >= 0, "the wake notice is missing from the stored history");
+        Assert.True(redirectIndex > noticeIndex, "the queued redirect is missing or precedes the wake notice");
+        Assert.Single(stored, static message => message.Description == "echo hi");
+        Assert.Single(stored, static message => message.Content.OfType<TextBlock>().Any(static block => block.Text == "redirect after wait"));
+        lock (provider.ChildRequests)
+        {
+            var request = Assert.Single(provider.ChildRequests);
+            var messages = request.Messages.ToList();
+            var noticeAt = messages.FindIndex(static message => message.Description == "echo hi");
+            var redirectAt = messages.FindIndex(static message => message.Role == MessageRole.User
+                && message.Content.OfType<TextBlock>().Any(static block => block.Text == "redirect after wait"));
+            Assert.True(noticeAt >= 0 && redirectAt > noticeAt, "the wake request must carry the notice before the queued redirect");
+        }
+    }
+
+    [Fact]
+    public async Task A_real_loop_wake_round_sees_the_persisted_notice_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var provider = new WakeProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+        });
+        host.CreateRoot(root.Id, directory);
+        await host.RestoreSubAgentsAsync(root.Id, ct);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.SubAgents.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        var receipt = ChatMessage.Synthetic(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\">\nhi\n</background-result>",
+            description: "echo hi",
+            source: SyntheticSources.Shell);
+        Assert.True(await host.SubAgents.TryDeliverSyntheticToChildAsync(child.Id, receipt));
+
+        var report = await reported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal("woke", report.Report);
+        var stored = await StoredMessagesAsync(store, child.Id, ct);
+        var persisted = Assert.Single(stored, static message => message.Description == "echo hi");
+        Assert.Equal(MessageKind.Synthetic, persisted.Kind);
+        Assert.Equal(SyntheticSources.Shell, persisted.Source);
+        lock (provider.Requests)
+        {
+            var request = Assert.Single(provider.Requests);
+            Assert.Single(request.Messages, static message => message.Description == "echo hi");
+        }
+    }
+
     private static SubAgentScheduler Scheduler(SqliteSessionStore store, string rootId, TimeProvider clock, int maxDepth) =>
         new(
             new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
@@ -485,5 +776,65 @@ public sealed class SubAgentBackgroundWakeTests : IDisposable
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class WakeProvider : IChatProvider
+    {
+        public List<ChatRequest> Requests { get; } = [];
+
+        public string Id => "wake";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            lock (Requests)
+            {
+                Requests.Add(request);
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("woke")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
+
+    private sealed class QueuedRedirectProvider(TaskCompletionSource rootEntered, TaskCompletionSource releaseRoot) : IChatProvider
+    {
+        public List<ChatRequest> ChildRequests { get; } = [];
+
+        public string Id => "queued-redirect";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (request.Messages.Any(static message => message.Role == MessageRole.User
+                && message.Content.OfType<TextBlock>().Any(static block => block.Text == "hold the slot")))
+            {
+                rootEntered.TrySetResult();
+                await releaseRoot.Task.WaitAsync(ct);
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("root done")]),
+                    TokenUsage.Empty,
+                    StopReason.EndTurn);
+                yield break;
+            }
+
+            lock (ChildRequests)
+            {
+                ChildRequests.Add(request);
+            }
+
+            var redirected = request.Messages.Any(static message => message.Role == MessageRole.User
+                && message.Content.OfType<TextBlock>().Any(static block => block.Text == "redirect after wait"));
+            await Task.CompletedTask;
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock(redirected ? "woke after redirect" : "woke without redirect")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
     }
 }

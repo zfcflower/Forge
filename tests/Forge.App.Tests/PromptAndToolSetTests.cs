@@ -78,15 +78,21 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
-    public void The_reviewer_prompt_names_the_verification_modes_and_layer_projects()
+    public void The_reviewer_prompt_defers_to_the_injected_verification_contract()
     {
-        Assert.Contains("Hybrid mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.Contains("Formal+E2E mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.Contains("UnitTests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.Contains("FormalTests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.Contains("E2ETests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.Contains("tests/Forge.Verification.UnitTests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.Contains("tests/Forge.Verification.E2ETests", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.Contains("<verification-contract>", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hybrid mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Formal+E2E mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("FORGE repository", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("tests/Forge.Verification", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_read_only_system_states_wait_and_report_wake_semantics()
+    {
+        Assert.Contains("`wait` blocks on background jobs only", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
+        Assert.Contains("a sub-agent or review report arrives on its own", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
+        Assert.DoesNotContain("call `wait` only when idle", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -95,9 +101,9 @@ public sealed class PromptAndToolSetTests
     [InlineData("Reviewer")]
     public void A_read_only_kind_routes_caller_questions_to_find_references(string name)
     {
-        // All three hold find_references, yet their prompts used to send caller scans into a run_code script, where the five
-        // code tools are not callable at all - the model followed the prompt and grepped instead. A prompt naming the tool is
-        // what keeps the routing intact; dropping it silently makes the tool unreachable in practice.
+        // All three hold find_references, yet their prompts used to send caller scans through grep instead of naming the
+        // semantic tool. A prompt naming the tool is what keeps the routing intact; dropping it silently makes the tool
+        // go unused in practice.
         var kind = Assert.Single(BuiltInAgents.All, kind => kind.Name == name);
 
         Assert.Contains("find_references", kind.Prompt, StringComparison.Ordinal);
@@ -293,9 +299,7 @@ public sealed class PromptAndToolSetTests
     public void Scout_prompt_never_names_absent_spec_tools_and_todo_never_invites_bypassing_plan_approval()
     {
         var scout = Assert.Single(BuiltInAgents.All, kind => kind.Name == "Scout");
-        Assert.DoesNotContain("spec_get", scout.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("spec_graph", scout.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("spec_validate", scout.Prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("spec_", scout.Prompt, StringComparison.Ordinal);
 
         var dir = TempDirectories.Create("forge-todo-desc-");
         try

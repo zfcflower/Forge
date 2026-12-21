@@ -426,6 +426,7 @@ public sealed class AgentHost : IDisposable
             options.CompletionGate,
             options.StableContext));
         scheduler.Runner = loop.RunAsync;
+        scheduler.PersistedRunner = loop.RunPersistedAsync;
         scheduler.HasOutstandingBackgroundWork = backgroundJobs.HasOutstanding;
         loop.HasOutstandingBackground = sessionId =>
             scheduler.HasOutstandingBackground(sessionId) || backgroundJobs.HasOutstanding(sessionId);
@@ -1088,7 +1089,7 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>
     /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root when <c>spawn_agent</c> is in its selected
-    /// tools. Model-spawned sub-agents never receive it: they do not wake on idle receipts and do not own commits.
+    /// tools. Model-spawned sub-agents never receive it: they cannot delegate and do not own commits.
     /// </summary>
     private string? RoleWithDelegation(AgentDefinition kind, int depth)
     {

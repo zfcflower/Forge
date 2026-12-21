@@ -152,10 +152,30 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         set => Volatile.Write(ref compactionPolicy, value);
     }
 
-    public async Task<AgentRunResult> RunAsync(
+    public Task<AgentRunResult> RunAsync(
         AgentInstance instance,
         ChatMessage input,
         IAgentEventSink sink,
+        CancellationToken ct) =>
+        RunAsync(instance, input, sink, persistedInputSeq: null, ct);
+
+    /// <summary>
+    /// Runs one round whose input row was already appended to the session store and the instance history by the scheduler,
+    /// so the loop emits its persisted event without storing or adding it a second time.
+    /// </summary>
+    internal Task<AgentRunResult> RunPersistedAsync(
+        AgentInstance instance,
+        ChatMessage input,
+        long persistedInputSeq,
+        IAgentEventSink sink,
+        CancellationToken ct) =>
+        RunAsync(instance, input, sink, persistedInputSeq, ct);
+
+    private async Task<AgentRunResult> RunAsync(
+        AgentInstance instance,
+        ChatMessage input,
+        IAgentEventSink sink,
+        long? persistedInputSeq,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -174,7 +194,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
             try
             {
-                return await RunCoreAsync(instance, input, sink, ct).ConfigureAwait(false);
+                return await RunCoreAsync(instance, input, sink, persistedInputSeq, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -209,6 +229,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         AgentInstance instance,
         ChatMessage input,
         IAgentEventSink sink,
+        long? persistedInputSeq,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -221,9 +242,17 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var turnStartedAt = DateTimeOffset.UtcNow;
         var elapsedStartedAt = services.Options.CacheTtlClock.GetUtcNow();
         var control = instance.Control;
+        string? queuedInstructions = null;
         if (control is not null && control.Admit() is { Length: > 0 } queued)
         {
-            input = WithInstructions(input, queued);
+            if (persistedInputSeq is not null)
+            {
+                queuedInstructions = queued;
+            }
+            else
+            {
+                input = WithInstructions(input, queued);
+            }
         }
 
         var tools = new ToolSelection(
@@ -278,7 +307,20 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             await TryResumeIdleCompactionAsync(instance, tools, sink, ct).ConfigureAwait(false);
         }
 
-        var inputSeq = await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
+        long inputSeq;
+        if (persistedInputSeq is { } storedSeq)
+        {
+            inputSeq = storedSeq;
+            if (queuedInstructions is not null)
+            {
+                await PersistAsync(instance, ChatMessage.User(queuedInstructions), null, ct).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            inputSeq = await PersistAsync(instance, input, null, ct).ConfigureAwait(false);
+        }
+
         if (inputSeq > 0)
         {
             sink.Emit(new AgentUserMessagePersisted(instance.Id, inputSeq));

@@ -147,10 +147,16 @@ public sealed class AgentInstance
     public string OwningSession { get; init; } = string.Empty;
 
     /// <summary>
-    /// The scheduler's wake epoch when this instance's last run started. A stop bumping that epoch after a run started
+    /// The scheduler's all-tree wake epoch when this instance's last run started. A whole-tree stop bumping that epoch
     /// makes a later automatic synthetic wake queue its notice in history instead of driving another round.
     /// </summary>
     internal long BackgroundGeneration { get; set; }
+
+    /// <summary>
+    /// The direct parent session's wake epoch when this instance's last run started. A stop scoped to that parent
+    /// session suppresses later automatic synthetic wakes for its children without silencing every other session's children.
+    /// </summary>
+    internal long BackgroundSessionGeneration { get; set; }
 
     public string WorkingDirectory { get; }
 
