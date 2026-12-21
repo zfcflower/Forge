@@ -1,4 +1,8 @@
+using System.Buffers;
+using System.Collections.Frozen;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -20,101 +24,660 @@ internal static class SpecTokenizer
 {
     public const int MinTokenLength = 2;
 
-    private const string Word = @"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*";
-    private const string CamelBoundary = @"(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})";
-
-    private static readonly Regex Chunk = new($"{Word}(?:[_-]{Word})*", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Separator = new("[_-]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Camel = new(@"[\p{Ll}\p{N}]\p{Lu}|\p{Lu}\p{Lu}\p{Ll}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex CamelSplit = new(CamelBoundary, RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex NonWord = new(@"[^\p{L}\p{M}\p{N}]+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex AsciiWord = new("^[a-z]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    private static readonly HashSet<string> Stopwords = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> Stopwords = new HashSet<string>(StringComparer.Ordinal)
     {
         "a", "an", "and", "any", "are", "as", "at", "be", "been", "being", "both", "but", "by", "can", "could", "did",
         "do", "does", "each", "for", "from", "had", "has", "have", "he", "her", "his", "how", "if", "in", "into", "is",
         "it", "its", "me", "my", "no", "nor", "not", "of", "on", "onto", "or", "our", "she", "so", "such", "than", "that",
         "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "too", "us", "very", "was", "we",
         "were", "what", "when", "where", "which", "while", "who", "whom", "why", "will", "with", "would", "you", "your",
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> StopwordsLookup =
+        Stopwords.GetAlternateLookup<ReadOnlySpan<char>>();
 
     public static IReadOnlyList<SpecToken> Tokenize(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
         var tokens = new List<SpecToken>();
-        foreach (Match match in Chunk.Matches(text))
-        {
-            var chunk = match.Value;
-            var at = match.Index;
-            var pieces = new List<(string Text, int Start)>();
-            var offset = at;
-            foreach (var part in Separator.Split(chunk))
-            {
-                if (Camel.IsMatch(part))
-                {
-                    var inner = offset;
-                    foreach (var piece in CamelSplit.Split(part))
-                    {
-                        pieces.Add((piece, inner));
-                        inner += piece.Length;
-                    }
-                }
-                else
-                {
-                    pieces.Add((part, offset));
-                }
-
-                offset += part.Length + 1;
-            }
-
-            if (pieces.Count > 1)
-            {
-                Push(string.Concat(pieces.Select(static piece => Fold(piece.Text))), at, at + chunk.Length, joined: true);
-            }
-
-            foreach (var piece in pieces)
-            {
-                Push(Fold(piece.Text), piece.Start, piece.Start + piece.Text.Length, joined: false);
-            }
-        }
-
+        TokenizeInto(text, tokens);
         return tokens;
+    }
 
-        void Push(string surface, int start, int end, bool joined)
+    /// <summary>
+    /// Appends tokens of <paramref name="text"/> into <paramref name="destination"/> so callers can reuse one list across
+    /// lines without per-line list churn.
+    /// </summary>
+    public static void TokenizeInto(string text, List<SpecToken> destination)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(destination);
+        ScanChunks(text.AsSpan(), static (ReadOnlySpan<char> termSpan, ReadOnlySpan<char> surfaceSpan, int start, int end, bool joined, List<SpecToken> target) =>
         {
-            if (surface.Length < MinTokenLength || Stopwords.Contains(surface))
+            var surface = surfaceSpan.ToString();
+            var term = termSpan.SequenceEqual(surfaceSpan) ? surface : termSpan.ToString();
+            target.Add(new SpecToken(term, surface, start, end, joined));
+        }, destination);
+    }
+
+    /// <summary>
+    /// Scans <paramref name="text"/> and counts term IDs directly via <paramref name="vocabulary"/> alternate span lookup,
+    /// avoiding per-token string and <see cref="SpecToken"/> allocations on the indexing hot path.
+    /// </summary>
+    public static int CountTerms(
+        ReadOnlySpan<char> text,
+        Dictionary<string, int> vocabulary,
+        List<string> terms,
+        Dictionary<int, int> counts)
+    {
+        var state = new CountState(vocabulary, terms, counts);
+        ScanChunks(text, static (ReadOnlySpan<char> termSpan, ReadOnlySpan<char> _, int _, int _, bool _, CountState s) =>
+        {
+            var id = s.IdOf(termSpan);
+            ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(s.Counts, id, out _);
+            slot++;
+            s.Total++;
+        }, state);
+        return state.Total;
+    }
+
+    /// <summary>
+    /// Scans <paramref name="text"/> and collects matched terms and offsets against <paramref name="matchTerms"/>
+    /// using alternate span lookup, avoiding per-token string and <see cref="SpecToken"/> allocations during snippet selection.
+    /// </summary>
+    public static void CollectMatchingSpans(
+        ReadOnlySpan<char> text,
+        HashSet<string> matchTerms,
+        HashSet<string> distinctMatched,
+        List<(int Start, int End)> ranges)
+    {
+        var state = new MatchState(matchTerms, distinctMatched, ranges);
+        ScanChunks(text, static (ReadOnlySpan<char> termSpan, ReadOnlySpan<char> _, int start, int end, bool _, MatchState s) =>
+        {
+            if (s.Lookup.TryGetValue(termSpan, out var matched))
             {
-                return;
+                s.DistinctMatched.Add(matched);
+                s.Ranges.Add((start, end));
+            }
+        }, state);
+    }
+
+    private sealed class MatchState(HashSet<string> matchTerms, HashSet<string> distinctMatched, List<(int Start, int End)> ranges)
+    {
+        public HashSet<string>.AlternateLookup<ReadOnlySpan<char>> Lookup { get; } = matchTerms.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        public HashSet<string> DistinctMatched { get; } = distinctMatched;
+
+        public List<(int Start, int End)> Ranges { get; } = ranges;
+    }
+
+    private sealed class CountState(Dictionary<string, int> vocabulary, List<string> terms, Dictionary<int, int> counts)
+    {
+        private readonly Dictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> lookup =
+            vocabulary.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        public Dictionary<int, int> Counts { get; } = counts;
+
+        public int Total { get; set; }
+
+        public int IdOf(ReadOnlySpan<char> term)
+        {
+            if (lookup.TryGetValue(term, out var id))
+            {
+                return id;
             }
 
-            tokens.Add(new SpecToken(Stem(surface), surface, start, end, joined));
+            var materialized = term.ToString();
+            id = terms.Count;
+            terms.Add(materialized);
+            vocabulary[materialized] = id;
+            return id;
         }
     }
 
-    /// <summary>The text lowercased, diacritics stripped and every non-word run collapsed to one space, trimmed.</summary>
-    public static string Flatten(string text) => NonWord.Replace(Fold(text), " ").Trim();
+    private delegate void TokenSink<TState>(ReadOnlySpan<char> term, ReadOnlySpan<char> surface, int start, int end, bool joined, TState state);
 
-    public static string Fold(string text)
+    /// <summary>
+    /// Single-pass scanner equivalent to <c>[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[_-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*</c>,
+    /// splitting compounds on <c>_</c>, <c>-</c> and camelCase boundaries using stack buffers for common identifier sizes.
+    /// </summary>
+    private static void ScanChunks<TState>(ReadOnlySpan<char> text, TokenSink<TState> sink, TState state)
     {
-        var lower = text.ToLowerInvariant();
-        var ascii = true;
-        foreach (var ch in lower)
+        // Stack scratch for compound pieces (covers >99% of identifiers without heap allocation).
+        Span<(int Start, int Length)> stackPieces = stackalloc (int, int)[16];
+        List<(int Start, int Length)>? overflowPieces = null;
+        Span<char> foldBuf = stackalloc char[128];
+        Span<char> stemBuf = stackalloc char[128];
+        Span<char> joinedBuf = stackalloc char[128];
+
+        var len = text.Length;
+        var pos = 0;
+        while (pos < len)
         {
-            if (ch >= '\u0080')
+            if (!IsWordStart(text[pos]))
+            {
+                pos++;
+                continue;
+            }
+
+            var chunkStart = pos;
+            var pieceCount = 0;
+            overflowPieces?.Clear();
+
+            while (true)
+            {
+                var partStart = pos;
+                pos++;
+                while (pos < len && IsWordContinue(text[pos]))
+                {
+                    pos++;
+                }
+
+                var partEnd = pos;
+                SplitCamel(text, partStart, partEnd, stackPieces, ref overflowPieces, ref pieceCount);
+
+                // Continue the compound chunk only when '_' or '-' is immediately followed by another word start.
+                if (pos + 1 < len && (text[pos] == '_' || text[pos] == '-') && IsWordStart(text[pos + 1]))
+                {
+                    pos++;
+                    continue;
+                }
+
+                break;
+            }
+
+            var chunkEnd = pos;
+
+            if (pieceCount == 1)
+            {
+                var (pStart, pLen) = stackPieces[0];
+                EmitToken(text.Slice(pStart, pLen), pStart, pStart + pLen, joined: false, foldBuf, stemBuf, sink, state);
+                continue;
+            }
+
+            // Emit the joined compound token first, folding each piece into a single contiguous buffer.
+            var totalChars = 0;
+            for (var i = 0; i < pieceCount; i++)
+            {
+                var piece = overflowPieces is null ? stackPieces[i] : overflowPieces[i];
+                totalChars += piece.Length;
+            }
+
+            char[]? rentedJoined = null;
+            // Non-ASCII decomposition rarely changes length; give modest headroom and grow if needed.
+            var joinedTarget = totalChars <= joinedBuf.Length
+                ? joinedBuf
+                : (rentedJoined = ArrayPool<char>.Shared.Rent(totalChars * 2));
+            try
+            {
+                var joinedLen = 0;
+                for (var i = 0; i < pieceCount; i++)
+                {
+                    var piece = overflowPieces is null ? stackPieces[i] : overflowPieces[i];
+                    var folded = FoldToSpan(text.Slice(piece.Start, piece.Length), foldBuf, out var rentedFold);
+                    try
+                    {
+                        if (joinedLen + folded.Length > joinedTarget.Length)
+                        {
+                            var grown = ArrayPool<char>.Shared.Rent(Math.Max(joinedTarget.Length * 2, joinedLen + folded.Length));
+                            joinedTarget[..joinedLen].CopyTo(grown);
+                            if (rentedJoined is not null)
+                            {
+                                ArrayPool<char>.Shared.Return(rentedJoined);
+                            }
+
+                            rentedJoined = grown;
+                            joinedTarget = grown;
+                        }
+
+                        folded.CopyTo(joinedTarget.Slice(joinedLen));
+                        joinedLen += folded.Length;
+                    }
+                    finally
+                    {
+                        if (rentedFold is not null)
+                        {
+                            ArrayPool<char>.Shared.Return(rentedFold);
+                        }
+                    }
+                }
+
+                EmitFolded(joinedTarget[..joinedLen], chunkStart, chunkEnd, joined: true, stemBuf, sink, state);
+            }
+            finally
+            {
+                if (rentedJoined is not null)
+                {
+                    ArrayPool<char>.Shared.Return(rentedJoined);
+                }
+            }
+
+            for (var i = 0; i < pieceCount; i++)
+            {
+                var piece = overflowPieces is null ? stackPieces[i] : overflowPieces[i];
+                EmitToken(text.Slice(piece.Start, piece.Length), piece.Start, piece.Start + piece.Length, joined: false, foldBuf, stemBuf, sink, state);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EmitToken<TState>(
+        ReadOnlySpan<char> raw,
+        int start,
+        int end,
+        bool joined,
+        Span<char> foldBuf,
+        Span<char> stemBuf,
+        TokenSink<TState> sink,
+        TState state)
+    {
+        var folded = FoldToSpan(raw, foldBuf, out var rentedFold);
+        try
+        {
+            EmitFolded(folded, start, end, joined, stemBuf, sink, state);
+        }
+        finally
+        {
+            if (rentedFold is not null)
+            {
+                ArrayPool<char>.Shared.Return(rentedFold);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void EmitFolded<TState>(
+        ReadOnlySpan<char> surface,
+        int start,
+        int end,
+        bool joined,
+        Span<char> stemBuf,
+        TokenSink<TState> sink,
+        TState state)
+    {
+        if (surface.Length < MinTokenLength || StopwordsLookup.Contains(surface))
+        {
+            return;
+        }
+
+        var term = StemToSpan(surface, stemBuf, out var rentedStem);
+        try
+        {
+            sink(term, surface, start, end, joined, state);
+        }
+        finally
+        {
+            if (rentedStem is not null)
+            {
+                ArrayPool<char>.Shared.Return(rentedStem);
+            }
+        }
+    }
+
+    private static void SplitCamel(
+        ReadOnlySpan<char> text,
+        int partStart,
+        int partEnd,
+        Span<(int Start, int Length)> stackPieces,
+        ref List<(int Start, int Length)>? overflowPieces,
+        ref int pieceCount)
+    {
+        var segStart = partStart;
+        for (var i = partStart + 1; i < partEnd; i++)
+        {
+            var prev = text[i - 1];
+            var curr = text[i];
+            var boundary = (IsLowerOrNum(prev) && IsUpper(curr))
+                || (IsUpper(prev) && IsUpper(curr) && i + 1 < partEnd && IsLower(text[i + 1]));
+            if (boundary)
+            {
+                AddPiece((segStart, i - segStart), stackPieces, ref overflowPieces, ref pieceCount);
+                segStart = i;
+            }
+        }
+
+        AddPiece((segStart, partEnd - segStart), stackPieces, ref overflowPieces, ref pieceCount);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddPiece(
+        (int Start, int Length) piece,
+        Span<(int Start, int Length)> stackPieces,
+        ref List<(int Start, int Length)>? overflowPieces,
+        ref int pieceCount)
+    {
+        if (overflowPieces is null)
+        {
+            if (pieceCount < stackPieces.Length)
+            {
+                stackPieces[pieceCount++] = piece;
+                return;
+            }
+
+            overflowPieces = new List<(int, int)>(stackPieces.Length * 2);
+            for (var i = 0; i < pieceCount; i++)
+            {
+                overflowPieces.Add(stackPieces[i]);
+            }
+        }
+
+        overflowPieces.Add(piece);
+        pieceCount++;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsWordStart(char ch)
+    {
+        if (ch < 128)
+        {
+            return (uint)(ch - 'a') <= 25 || (uint)(ch - 'A') <= 25 || (uint)(ch - '0') <= 9;
+        }
+
+        return CharUnicodeInfo.GetUnicodeCategory(ch) is
+            UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or UnicodeCategory.TitlecaseLetter
+            or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
+            or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsWordContinue(char ch)
+    {
+        if (ch < 128)
+        {
+            return (uint)(ch - 'a') <= 25 || (uint)(ch - 'A') <= 25 || (uint)(ch - '0') <= 9;
+        }
+
+        return CharUnicodeInfo.GetUnicodeCategory(ch) is
+            UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or UnicodeCategory.TitlecaseLetter
+            or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
+            or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber
+            or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsUpper(char ch) =>
+        ch < 128 ? (uint)(ch - 'A') <= 25 : CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.UppercaseLetter;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsLower(char ch) =>
+        ch < 128 ? (uint)(ch - 'a') <= 25 : CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.LowercaseLetter;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsLowerOrNum(char ch)
+    {
+        if (ch < 128)
+        {
+            return (uint)(ch - 'a') <= 25 || (uint)(ch - '0') <= 9;
+        }
+
+        return CharUnicodeInfo.GetUnicodeCategory(ch) is
+            UnicodeCategory.LowercaseLetter or UnicodeCategory.DecimalDigitNumber
+            or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber;
+    }
+
+    /// <summary>The text lowercased, diacritics stripped and every non-word run collapsed to one space, trimmed.</summary>
+    public static string Flatten(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return FlattenCore(text.AsSpan(), leadingSpace: false);
+    }
+
+    /// <summary>
+    /// Flattens <paramref name="text"/> with a single leading space (for exact phrase substring checks), avoiding
+    /// intermediate fold/regex/concat allocations.
+    /// </summary>
+    public static string FlattenWithLeadingSpace(ReadOnlySpan<char> text) => FlattenCore(text, leadingSpace: true);
+
+    /// <summary>
+    /// Checks whether <paramref name="text"/> flattened with a leading space contains <paramref name="leadingSpacePhrase"/>
+    /// using a stack/pooled buffer on the ASCII fast path to avoid heap allocations per snippet line.
+    /// </summary>
+    public static bool ContainsFlattenedPhrase(ReadOnlySpan<char> text, ReadOnlySpan<char> leadingSpacePhrase)
+    {
+        var ascii = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] >= '')
             {
                 ascii = false;
                 break;
             }
         }
 
-        if (ascii)
+        if (!ascii)
         {
-            return lower;
+            return FlattenCore(text, leadingSpace: true).Contains(leadingSpacePhrase, StringComparison.Ordinal);
         }
 
+        Span<char> stackBuf = stackalloc char[256];
+        char[]? rented = null;
+        var target = text.Length + 1 <= stackBuf.Length
+            ? stackBuf
+            : (rented = ArrayPool<char>.Shared.Rent(text.Length + 1));
+        try
+        {
+            var len = 0;
+            target[len++] = ' ';
+            var needSpace = false;
+            var hasWord = false;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var ch = text[i];
+                if ((uint)(ch - 'A') <= 25)
+                {
+                    ch = (char)(ch + 32);
+                }
+
+                if ((uint)(ch - 'a') <= 25 || (uint)(ch - '0') <= 9)
+                {
+                    if (needSpace && hasWord)
+                    {
+                        target[len++] = ' ';
+                        needSpace = false;
+                    }
+
+                    target[len++] = ch;
+                    hasWord = true;
+                }
+                else if (hasWord)
+                {
+                    needSpace = true;
+                }
+            }
+
+            return target[..len].Contains(leadingSpacePhrase, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Flattens a section's heading trail and body lines into a single leading-space-prefixed phrase string without
+    /// materializing intermediate joined heading/body strings.
+    /// </summary>
+    public static string FlattenSectionWithLeadingSpace(string[] trail, string[] bodyLines)
+    {
+        var estimated = 1;
+        for (var i = 0; i < trail.Length; i++)
+        {
+            estimated += trail[i].Length + 1;
+        }
+
+        for (var i = 0; i < bodyLines.Length; i++)
+        {
+            estimated += bodyLines[i].Length + 1;
+        }
+
+        var sb = new StringBuilder(estimated);
+        sb.Append(' ');
+        var needSpace = false;
+        var hasWord = false;
+        for (var i = 0; i < trail.Length; i++)
+        {
+            AppendFlattened(trail[i].AsSpan(), sb, ref needSpace, ref hasWord);
+            if (hasWord)
+            {
+                needSpace = true;
+            }
+        }
+
+        for (var i = 0; i < bodyLines.Length; i++)
+        {
+            AppendFlattened(bodyLines[i].AsSpan(), sb, ref needSpace, ref hasWord);
+            if (hasWord)
+            {
+                needSpace = true;
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string FlattenCore(ReadOnlySpan<char> text, bool leadingSpace)
+    {
+        var sb = new StringBuilder(text.Length + (leadingSpace ? 1 : 0));
+        if (leadingSpace)
+        {
+            sb.Append(' ');
+        }
+
+        var needSpace = false;
+        var hasWord = false;
+        AppendFlattened(text, sb, ref needSpace, ref hasWord);
+        return sb.ToString();
+    }
+
+    private static void AppendFlattened(ReadOnlySpan<char> text, StringBuilder sb, ref bool needSpace, ref bool hasWord)
+    {
+        // Fast path: pure ASCII text needs no Unicode normalization or combining-mark stripping.
+        var ascii = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] >= '\u0080')
+            {
+                ascii = false;
+                break;
+            }
+        }
+
+        ReadOnlySpan<char> source = ascii ? text : Fold(text.ToString()).AsSpan();
+        for (var i = 0; i < source.Length; i++)
+        {
+            var ch = source[i];
+            if (ascii && (uint)(ch - 'A') <= 25)
+            {
+                ch = (char)(ch + 32);
+            }
+
+            if (IsWordContinue(ch))
+            {
+                if (needSpace && hasWord)
+                {
+                    sb.Append(' ');
+                    needSpace = false;
+                }
+
+                sb.Append(ch);
+                hasWord = true;
+            }
+            else if (hasWord)
+            {
+                needSpace = true;
+            }
+        }
+    }
+
+    public static string Fold(string text)
+    {
+        var hasUpper = false;
+        var ascii = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch >= '\u0080')
+            {
+                ascii = false;
+                break;
+            }
+
+            if ((uint)(ch - 'A') <= 25)
+            {
+                hasUpper = true;
+            }
+        }
+
+        if (ascii)
+        {
+            if (!hasUpper)
+            {
+                return text;
+            }
+
+            return string.Create(text.Length, text, static (dst, src) =>
+            {
+                for (var i = 0; i < src.Length; i++)
+                {
+                    var ch = src[i];
+                    dst[i] = (uint)(ch - 'A') <= 25 ? (char)(ch + 32) : ch;
+                }
+            });
+        }
+
+        return FoldNonAscii(text);
+    }
+
+    private static ReadOnlySpan<char> FoldToSpan(ReadOnlySpan<char> text, Span<char> scratch, out char[]? rented)
+    {
+        rented = null;
+        var hasUpper = false;
+        var ascii = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch >= '\u0080')
+            {
+                ascii = false;
+                break;
+            }
+
+            if ((uint)(ch - 'A') <= 25)
+            {
+                hasUpper = true;
+            }
+        }
+
+        if (ascii)
+        {
+            if (!hasUpper)
+            {
+                return text;
+            }
+
+            var target = text.Length <= scratch.Length ? scratch : (rented = ArrayPool<char>.Shared.Rent(text.Length));
+            for (var i = 0; i < text.Length; i++)
+            {
+                var ch = text[i];
+                target[i] = (uint)(ch - 'A') <= 25 ? (char)(ch + 32) : ch;
+            }
+
+            return target[..text.Length];
+        }
+
+        var folded = FoldNonAscii(text.ToString());
+        return folded.AsSpan();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string FoldNonAscii(string text)
+    {
+        var lower = text.ToLowerInvariant();
         var decomposed = lower.Normalize(NormalizationForm.FormD);
-        var stripped = new System.Text.StringBuilder(decomposed.Length);
+        var stripped = new StringBuilder(decomposed.Length);
         foreach (var ch in decomposed)
         {
             if (ch is < '\u0300' or > '\u036f')
@@ -130,87 +693,142 @@ internal static class SpecTokenizer
     public static string Stem(string word)
     {
         ArgumentNullException.ThrowIfNull(word);
-        if (word.Length < 3 || !AsciiWord.IsMatch(word))
+        if (!IsAsciiLowerWord(word.AsSpan()))
         {
             return word;
         }
 
-        var w = word;
-        if (w.EndsWith("sses", StringComparison.Ordinal) || w.EndsWith("ies", StringComparison.Ordinal))
+        Span<char> scratch = stackalloc char[128];
+        var stemmed = StemToSpan(word.AsSpan(), scratch, out var rented);
+        try
         {
-            w = w[..^2];
+            return stemmed.SequenceEqual(word.AsSpan()) ? word : stemmed.ToString();
         }
-        else if (w.EndsWith('s') && !w.EndsWith("ss", StringComparison.Ordinal)
-                 && !w.EndsWith("us", StringComparison.Ordinal) && !w.EndsWith("is", StringComparison.Ordinal))
+        finally
         {
-            w = w[..^1];
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsAsciiLowerWord(ReadOnlySpan<char> word)
+    {
+        if (word.Length < 3)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < word.Length; i++)
+        {
+            if ((uint)(word[i] - 'a') > 25)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Runs the Porter-style stemmer in-place on <paramref name="scratch"/> (or a rented buffer for words longer than
+    /// <c>scratch.Length - 1</c>), eliminating all intermediate substring allocations.
+    /// </summary>
+    private static ReadOnlySpan<char> StemToSpan(ReadOnlySpan<char> word, Span<char> scratch, out char[]? rented)
+    {
+        rented = null;
+        if (!IsAsciiLowerWord(word))
+        {
+            return word;
+        }
+
+        // At most +1 char may be appended ('e'), so reserve word.Length + 1.
+        var buf = word.Length + 1 <= scratch.Length
+            ? scratch
+            : (rented = ArrayPool<char>.Shared.Rent(word.Length + 1));
+        word.CopyTo(buf);
+        var len = word.Length;
+
+        if (EndsWith(buf, len, "sses") || EndsWith(buf, len, "ies"))
+        {
+            len -= 2;
+        }
+        else if (buf[len - 1] == 's' && !EndsWith(buf, len, "ss") && !EndsWith(buf, len, "us") && !EndsWith(buf, len, "is"))
+        {
+            len -= 1;
         }
 
         var suffixed = false;
-        if (w.EndsWith("eed", StringComparison.Ordinal))
+        if (EndsWith(buf, len, "eed"))
         {
-            if (Measure(w[..^3]) > 0)
+            if (Measure(buf[..(len - 3)]) > 0)
             {
-                w = w[..^1];
+                len -= 1;
             }
         }
-        else if (w.EndsWith("ed", StringComparison.Ordinal) && HasVowel(w[..^2]))
+        else if (EndsWith(buf, len, "ed") && HasVowel(buf[..(len - 2)]))
         {
-            w = w[..^2];
+            len -= 2;
             suffixed = true;
         }
-        else if (w.EndsWith("ing", StringComparison.Ordinal) && HasVowel(w[..^3]))
+        else if (EndsWith(buf, len, "ing") && HasVowel(buf[..(len - 3)]))
         {
-            w = w[..^3];
+            len -= 3;
             suffixed = true;
         }
 
         if (suffixed)
         {
-            if (w.EndsWith("at", StringComparison.Ordinal) || w.EndsWith("bl", StringComparison.Ordinal)
-                || w.EndsWith("iz", StringComparison.Ordinal))
+            if (EndsWith(buf, len, "at") || EndsWith(buf, len, "bl") || EndsWith(buf, len, "iz"))
             {
-                w += "e";
+                buf[len++] = 'e';
             }
-            else if (EndsDoubleConsonant(w) && !(w.EndsWith('l') || w.EndsWith('s') || w.EndsWith('z')))
+            else if (EndsDoubleConsonant(buf[..len]) && buf[len - 1] is not ('l' or 's' or 'z'))
             {
-                w = w[..^1];
+                len -= 1;
             }
-            else if (Measure(w) == 1 && EndsCvc(w))
+            else if (Measure(buf[..len]) == 1 && EndsCvc(buf[..len]))
             {
-                w += "e";
-            }
-        }
-
-        if (w.Length > 2 && w.EndsWith('y') && !"aeiouy".Contains(w[^2]))
-        {
-            w = string.Concat(w.AsSpan(0, w.Length - 1), "i");
-        }
-
-        if (w.Length >= 6 && w.EndsWith("li", StringComparison.Ordinal) && "cdeghkmnrt".Contains(w[^3]))
-        {
-            w = w[..^2];
-        }
-
-        if (w.EndsWith('e'))
-        {
-            var b = w[..^1];
-            var m = Measure(b);
-            if (m > 1 || (m == 1 && !EndsCvc(b)))
-            {
-                w = b;
+                buf[len++] = 'e';
             }
         }
 
-        if (w.EndsWith("ll", StringComparison.Ordinal) && Measure(w) > 1)
+        if (len > 2 && buf[len - 1] == 'y' && buf[len - 2] is not ('a' or 'e' or 'i' or 'o' or 'u' or 'y'))
         {
-            w = w[..^1];
+            buf[len - 1] = 'i';
         }
 
-        return w;
+        if (len >= 6 && EndsWith(buf, len, "li") && buf[len - 3] is 'c' or 'd' or 'e' or 'g' or 'h' or 'k' or 'm' or 'n' or 'r' or 't')
+        {
+            len -= 2;
+        }
+
+        if (len > 0 && buf[len - 1] == 'e')
+        {
+            var baseSpan = buf[..(len - 1)];
+            var m = Measure(baseSpan);
+            if (m > 1 || (m == 1 && !EndsCvc(baseSpan)))
+            {
+                len -= 1;
+            }
+        }
+
+        if (EndsWith(buf, len, "ll") && Measure(buf[..len]) > 1)
+        {
+            len -= 1;
+        }
+
+        return buf[..len];
     }
 
-    private static bool IsConsonant(string word, int at)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool EndsWith(ReadOnlySpan<char> buf, int len, ReadOnlySpan<char> suffix) =>
+        len >= suffix.Length && buf.Slice(len - suffix.Length, suffix.Length).SequenceEqual(suffix);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsConsonant(ReadOnlySpan<char> word, int at)
     {
         var ch = word[at];
         if (ch is 'a' or 'e' or 'i' or 'o' or 'u')
@@ -221,7 +839,7 @@ internal static class SpecTokenizer
         return ch != 'y' || (at != 0 && IsConsonant(word, at - 1));
     }
 
-    private static int Measure(string stem)
+    private static int Measure(ReadOnlySpan<char> stem)
     {
         var count = 0;
         var at = 0;
@@ -253,7 +871,7 @@ internal static class SpecTokenizer
         return count;
     }
 
-    private static bool HasVowel(string stem)
+    private static bool HasVowel(ReadOnlySpan<char> stem)
     {
         for (var at = 0; at < stem.Length; at++)
         {
@@ -266,13 +884,13 @@ internal static class SpecTokenizer
         return false;
     }
 
-    private static bool EndsDoubleConsonant(string word)
+    private static bool EndsDoubleConsonant(ReadOnlySpan<char> word)
     {
         var last = word.Length - 1;
         return last > 0 && word[last] == word[last - 1] && IsConsonant(word, last);
     }
 
-    private static bool EndsCvc(string word)
+    private static bool EndsCvc(ReadOnlySpan<char> word)
     {
         var last = word.Length - 1;
         if (last < 2)
@@ -302,20 +920,31 @@ internal static class SpecTextSections
     public static IReadOnlyList<SpecTextSection> Split(string body, int bodyStartLine)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var lines = TextLines.Split(body).ToArray();
+        return Split([.. TextLines.Split(body)], bodyStartLine);
+    }
+
+    public static IReadOnlyList<SpecTextSection> Split(string[] lines, int bodyStartLine)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
         var headings = new List<(int Level, string Title, int Line)>();
         foreach (var (index, text) in SpecSections.ProseLines(lines))
         {
-            var trimmed = text.TrimStart();
-            var level = trimmed.Length - trimmed.TrimStart('#').Length;
+            var trimmed = text.AsSpan().TrimStart();
+            var level = 0;
+            while (level < trimmed.Length && trimmed[level] == '#')
+            {
+                level++;
+            }
+
             if (level >= 2 && level <= 6 && trimmed.Length > level && trimmed[level] == ' ')
             {
-                headings.Add((level, trimmed[level..].Trim().TrimEnd('#').TrimEnd(), index));
+                var titleSpan = trimmed[level..].Trim().TrimEnd('#').TrimEnd();
+                headings.Add((level, titleSpan.ToString(), index));
             }
         }
 
-        var sections = new List<SpecTextSection>();
-        var trail = new List<(int Level, string Title)>();
+        var sections = new List<SpecTextSection>(headings.Count + 1);
+        var trail = new List<(int Level, string Title)>(6);
         Push([], -1, 0, headings.Count > 0 ? headings[0].Line : lines.Length, bodyStartLine);
         for (var at = 0; at < headings.Count; at++)
         {
@@ -327,7 +956,13 @@ internal static class SpecTextSections
             }
 
             trail.Add((heading.Level, heading.Title));
-            Push([.. trail.Select(static entry => entry.Title)], heading.Line, heading.Line + 1, end, bodyStartLine);
+            var trailTitles = new string[trail.Count];
+            for (var t = 0; t < trail.Count; t++)
+            {
+                trailTitles[t] = trail[t].Title;
+            }
+
+            Push(trailTitles, heading.Line, heading.Line + 1, end, bodyStartLine);
         }
 
         return sections;
@@ -346,12 +981,12 @@ internal static class SpecTextSections
                 return;
             }
 
-            var body = lines[bodyFrom..end];
-            if (preamble && body.All(static line => line.Trim().Length == 0))
+            if (preamble && IsAllWhiteSpace(lines, bodyFrom, end))
             {
                 return;
             }
 
+            var body = lines[bodyFrom..end];
             sections.Add(new SpecTextSection(
                 trailTitles,
                 bodyStartLine + (preamble ? 0 : headingLine),
@@ -359,6 +994,19 @@ internal static class SpecTextSections
                 body,
                 bodyStartLine + bodyFrom));
         }
+    }
+
+    private static bool IsAllWhiteSpace(string[] lines, int from, int end)
+    {
+        for (var i = from; i < end; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(lines[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 
@@ -372,7 +1020,7 @@ internal sealed record SpecSearchSource(string Path, string Id, string Title, st
 /// does not know expands to the known terms it prefixes. Several phrasings of one question are ranked separately and
 /// fused by reciprocal rank, so synonyms widen recall without one phrasing's scale drowning the other.
 /// </summary>
-internal sealed class SpecSearchIndex
+internal sealed partial class SpecSearchIndex
 {
     private const int MaxCount = 65535;
     private const double K1 = 1.2;
@@ -390,14 +1038,27 @@ internal sealed class SpecSearchIndex
     private const int SnippetWordSlack = 16;
 
     private static readonly (string Typed, string Suffix)[] PartialSuffixTails = [("i", "ng"), ("in", "g")];
-    private static readonly Regex FenceLine = new(@"^ {0,3}(`{3,}|~{3,})", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex ListMarker = new(@"^\s*(?:[-*+]|\d+[.)])\s+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex QuoteMarker = new(@"^\s*>\s?", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex InlineLink = new(@"!?\[([^\]]*)\]\([^)]*\)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex WikiLink = new(@"\[\[([^\]]+)\]\]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Backticks = new("`+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Emphasis = new(@"\*\*|__", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    [GeneratedRegex(@"^\s*(?:[-*+]|\d+[.)])\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex ListMarkerRegex();
+
+    [GeneratedRegex(@"^\s*>\s?", RegexOptions.CultureInvariant)]
+    private static partial Regex QuoteMarkerRegex();
+
+    [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]*\)", RegexOptions.CultureInvariant)]
+    private static partial Regex InlineLinkRegex();
+
+    [GeneratedRegex(@"\[\[([^\]]+)\]\]", RegexOptions.CultureInvariant)]
+    private static partial Regex WikiLinkRegex();
+
+    [GeneratedRegex("`+", RegexOptions.CultureInvariant)]
+    private static partial Regex BackticksRegex();
+
+    [GeneratedRegex(@"\*\*|__", RegexOptions.CultureInvariant)]
+    private static partial Regex EmphasisRegex();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex SpacesRegex();
 
     private readonly Dictionary<string, int> vocabulary = new(StringComparer.Ordinal);
     private readonly List<string> terms = [];
@@ -411,13 +1072,15 @@ internal sealed class SpecSearchIndex
 
     private SpecSearchIndex(IReadOnlyList<SpecSearchSource> sources)
     {
-        var indexed = new List<IndexedFile>(sources.Count);
-        foreach (var source in sources)
+        var scratchCounts = new Dictionary<int, int>(64);
+        var indexed = new IndexedFile[sources.Count];
+        for (var i = 0; i < sources.Count; i++)
         {
-            indexed.Add(IndexFile(source));
+            indexed[i] = IndexFile(sources[i], scratchCounts);
         }
 
-        files = [.. indexed.OrderBy(static file => file.Path, StringComparer.Ordinal)];
+        Array.Sort(indexed, static (a, b) => string.CompareOrdinal(a.Path, b.Path));
+        files = indexed;
         df = new int[terms.Count];
         double title = 0, heading = 0, body = 0;
         foreach (var file in files)
@@ -451,7 +1114,27 @@ internal sealed class SpecSearchIndex
             }
         }
 
-        sorted = [.. Enumerable.Range(0, df.Length).Where(index => df[index] > 0).OrderBy(index => terms[index], StringComparer.Ordinal)];
+        var nonZeroCount = 0;
+        for (var i = 0; i < df.Length; i++)
+        {
+            if (df[i] > 0)
+            {
+                nonZeroCount++;
+            }
+        }
+
+        sorted = new int[nonZeroCount];
+        var sIdx = 0;
+        for (var i = 0; i < df.Length; i++)
+        {
+            if (df[i] > 0)
+            {
+                sorted[sIdx++] = i;
+            }
+        }
+
+        var termList = terms;
+        Array.Sort(sorted, (a, b) => string.CompareOrdinal(termList[a], termList[b]));
         averageTitle = Mean(title);
         averageHeading = Mean(heading);
         averageBody = Mean(body);
@@ -466,40 +1149,89 @@ internal sealed class SpecSearchIndex
     public SpecSearchResult Search(SpecSearchQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var texts = query.Texts.Select(static text => text.Trim())
-            .Where(static text => text.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        var parsed = texts.Select(ParseQuery).ToArray();
-        var fused = new Dictionary<IndexedSection, Fused>();
-        foreach (var phrasing in parsed)
+        var texts = new List<string>(query.Texts.Count);
+        var seenTexts = query.Texts.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        for (var i = 0; i < query.Texts.Count; i++)
         {
+            var trimmed = query.Texts[i].Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (seenTexts is null || seenTexts.Add(trimmed))
+            {
+                texts.Add(trimmed);
+            }
+        }
+
+        if (texts.Count == 0)
+        {
+            return new SpecSearchResult([], 0);
+        }
+
+        var snippetScratch = new SnippetScratch();
+        if (texts.Count == 1)
+        {
+            var phrasing = ParseQuery(texts[0]);
+            var ranked = Rank(phrasing, query.Filter);
+            var singleHitCount = Math.Min(query.Limit, ranked.Count);
+            var singleHits = new SpecSearchHit[singleHitCount];
+            for (var i = 0; i < singleHitCount; i++)
+            {
+                singleHits[i] = HitOf(ranked[i], phrasing, snippetScratch);
+            }
+
+            return new SpecSearchResult(singleHits, ranked.Count);
+        }
+
+        var parsed = new SpecQuery[texts.Count];
+        for (var i = 0; i < texts.Count; i++)
+        {
+            parsed[i] = ParseQuery(texts[i]);
+        }
+
+        var fused = new Dictionary<IndexedSection, Fused>(Math.Min(sectionCount, 256));
+        for (var p = 0; p < parsed.Length; p++)
+        {
+            var phrasing = parsed[p];
             var ranked = Rank(phrasing, query.Filter);
             for (var position = 0; position < ranked.Count; position++)
             {
                 var scored = ranked[position];
-                var share = parsed.Length == 1 ? scored.Score : 1.0 / (RrfK + position + 1);
-                if (!fused.TryGetValue(scored.Section, out var known))
+                var share = 1.0 / (RrfK + position + 1);
+                ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(fused, scored.Section, out var exists);
+                if (!exists)
                 {
-                    fused[scored.Section] = new Fused(scored, phrasing, share, position);
+                    slot = new Fused(scored, phrasing, share, position);
                     continue;
                 }
 
-                known.Score += share;
-                if (position < known.Position)
+                slot.Score += share;
+                if (position < slot.Position)
                 {
-                    known.Position = position;
-                    known.Scored = scored;
-                    known.Query = phrasing;
+                    slot.Position = position;
+                    slot.Scored = scored;
+                    slot.Query = phrasing;
                 }
             }
         }
 
-        var ordered = fused.Values
-            .OrderByDescending(static entry => entry.Score)
-            .ThenBy(static entry => entry.Scored, ScoredComparer.Instance)
-            .ToArray();
-        var hits = ordered.Take(query.Limit).Select(static entry => HitOf(entry.Scored, entry.Query)).ToArray();
+        var ordered = new Fused[fused.Count];
+        fused.Values.CopyTo(ordered, 0);
+        Array.Sort(ordered, static (a, b) =>
+        {
+            var byScore = b.Score.CompareTo(a.Score);
+            return byScore != 0 ? byScore : ScoredComparer.Instance.Compare(a.Scored, b.Scored);
+        });
+
+        var hitCount = Math.Min(query.Limit, ordered.Length);
+        var hits = new SpecSearchHit[hitCount];
+        for (var i = 0; i < hitCount; i++)
+        {
+            hits[i] = HitOf(ordered[i].Scored, ordered[i].Query, snippetScratch);
+        }
+
         return new SpecSearchResult(hits, ordered.Length);
     }
 
@@ -573,17 +1305,18 @@ internal sealed class SpecSearchIndex
 
     private double Mean(double total) => sectionCount > 0 && total > 0 ? total / sectionCount : 1;
 
-    private IndexedFile IndexFile(SpecSearchSource source)
+    private IndexedFile IndexFile(SpecSearchSource source, Dictionary<int, int> scratchCounts)
     {
         var title = source.Title;
-        var (titleTerms, titleLength) = Field($"{title} {source.Id}");
-        var sections = new List<IndexedSection>();
-        foreach (var section in SpecTextSections.Split(source.Body, source.BodyStartLine))
+        var (titleTerms, _) = FieldPair(title.AsSpan(), source.Id.AsSpan(), scratchCounts);
+        var bodyLines = TextLines.Split(source.Body).ToArray();
+        var rawSections = SpecTextSections.Split(bodyLines, source.BodyStartLine);
+        var sections = new List<IndexedSection>(rawSections.Count);
+        for (var i = 0; i < rawSections.Count; i++)
         {
-            var heading = string.Join(' ', section.Trail);
-            var body = string.Join('\n', section.BodyLines);
-            var (headingTerms, headingLength) = Field(heading);
-            var (bodyTerms, bodyLength) = Field(body);
+            var section = rawSections[i];
+            var (headingTerms, headingLength) = FieldLines(section.Trail, scratchCounts);
+            var (bodyTerms, bodyLength) = FieldLines(section.BodyLines, scratchCounts);
             if (headingLength + bodyLength == 0)
             {
                 continue;
@@ -593,7 +1326,7 @@ internal sealed class SpecSearchIndex
                 section,
                 headingTerms,
                 bodyTerms,
-                $" {SpecTokenizer.Flatten($"{heading} {body}")}"));
+                SpecTokenizer.FlattenSectionWithLeadingSpace(section.Trail, section.BodyLines)));
         }
 
         return new IndexedFile(
@@ -603,22 +1336,45 @@ internal sealed class SpecSearchIndex
             source.Type,
             source.Frontmatter,
             source.BodyStartLine,
-            [.. TextLines.Split(source.Body)],
+            bodyLines,
             titleTerms,
-            sections);
+            [.. sections]);
     }
 
-    private (SpecPostings Postings, int Length) Field(string text)
+    private (SpecPostings Postings, int Length) FieldPair(ReadOnlySpan<char> first, ReadOnlySpan<char> second, Dictionary<int, int> scratchCounts)
     {
-        var counts = new Dictionary<int, int>();
-        var tokens = SpecTokenizer.Tokenize(text);
-        foreach (var token in tokens)
+        scratchCounts.Clear();
+        var total = SpecTokenizer.CountTerms(first, vocabulary, terms, scratchCounts);
+        total += SpecTokenizer.CountTerms(second, vocabulary, terms, scratchCounts);
+        return BuildPostings(scratchCounts, total);
+    }
+
+    private (SpecPostings Postings, int Length) FieldLines(string[] lines, Dictionary<int, int> scratchCounts)
+    {
+        scratchCounts.Clear();
+        var total = 0;
+        for (var i = 0; i < lines.Length; i++)
         {
-            var id = IdOf(token.Term);
-            counts[id] = counts.GetValueOrDefault(id) + 1;
+            total += SpecTokenizer.CountTerms(lines[i].AsSpan(), vocabulary, terms, scratchCounts);
         }
 
-        var ids = counts.Keys.ToArray();
+        return BuildPostings(scratchCounts, total);
+    }
+
+    private static (SpecPostings Postings, int Length) BuildPostings(Dictionary<int, int> counts, int totalLength)
+    {
+        if (counts.Count == 0)
+        {
+            return (SpecPostings.Empty, 0);
+        }
+
+        var ids = new int[counts.Count];
+        var at = 0;
+        foreach (var key in counts.Keys)
+        {
+            ids[at++] = key;
+        }
+
         Array.Sort(ids);
         var values = new int[ids.Length];
         for (var index = 0; index < ids.Length; index++)
@@ -626,20 +1382,7 @@ internal sealed class SpecSearchIndex
             values[index] = Math.Min(MaxCount, counts[ids[index]]);
         }
 
-        return (new SpecPostings(ids, values, tokens.Count), tokens.Count);
-    }
-
-    private int IdOf(string term)
-    {
-        if (vocabulary.TryGetValue(term, out var id))
-        {
-            return id;
-        }
-
-        id = terms.Count;
-        terms.Add(term);
-        vocabulary[term] = id;
-        return id;
+        return (new SpecPostings(ids, values, totalLength), totalLength);
     }
 
     private int? Known(string term) =>
@@ -648,7 +1391,7 @@ internal sealed class SpecSearchIndex
     private double Idf(int documentFrequency) =>
         Math.Log(1 + ((sectionCount - documentFrequency + 0.5) / (documentFrequency + 0.5)));
 
-    private List<SpecTermOption> Expand(string surface)
+    private SpecTermOption[] Expand(string surface)
     {
         var found = new HashSet<int>();
         var low = 0;
@@ -705,54 +1448,93 @@ internal sealed class SpecSearchIndex
             }
 
             var known = Known(token.Term);
-            var options = known is { } id
+            SpecTermOption[] options = known is { } id
                 ? [new SpecTermOption(id, Idf(df[id]), 1)]
                 : token.Surface.Length >= PrefixMinLength ? Expand(token.Surface) : [];
-            var weight = options.Count > 0 ? options.Max(static option => option.Idf) : 0;
+            double weight = 0;
+            for (var i = 0; i < options.Length; i++)
+            {
+                if (options[i].Idf > weight)
+                {
+                    weight = options[i].Idf;
+                }
+            }
+
             parsed.Add(new SpecQueryTerm(token.Joined, weight != 0 ? weight : Idf(0), options));
         }
 
-        var words = parsed.Where(static term => !term.Joined).ToArray();
+        var wordCount = 0;
+        double wordWeight = 0;
+        var matchTerms = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < parsed.Count; i++)
+        {
+            var term = parsed[i];
+            if (!term.Joined)
+            {
+                wordCount++;
+                wordWeight += term.Weight;
+            }
+
+            for (var o = 0; o < term.Options.Length; o++)
+            {
+                matchTerms.Add(terms[term.Options[o].Term]);
+            }
+        }
+
         var phrase = SpecTokenizer.Flatten(text);
-        var matchTerms = new HashSet<string>(
-            parsed.SelectMany(static term => term.Options.Select(option => option.Term)).Select(term => terms[term]),
-            StringComparer.Ordinal);
         return new SpecQuery(
-            parsed,
-            words.Length,
-            words.Sum(static term => term.Weight),
+            [.. parsed],
+            wordCount,
+            wordWeight,
             phrase.Length >= PrefixMinLength ? " " + phrase : null,
             matchTerms);
     }
 
     private List<ScoredSection> Rank(SpecQuery query, SpecSearchFilter? filter)
     {
-        var scored = new List<ScoredSection>();
-        if (query.Terms.All(static term => term.Options.Count == 0))
+        var queryTerms = query.Terms;
+        var hasAnyOption = false;
+        for (var i = 0; i < queryTerms.Length; i++)
         {
-            return scored;
+            if (queryTerms[i].Options.Length > 0)
+            {
+                hasAnyOption = true;
+                break;
+            }
         }
 
-        foreach (var file in files)
+        if (!hasAnyOption)
         {
+            return [];
+        }
+
+        var scored = new List<ScoredSection>(Math.Min(sectionCount, 256));
+        for (var f = 0; f < files.Length; f++)
+        {
+            var file = files[f];
             if (!Matches(file, filter))
             {
                 continue;
             }
 
             var titleNorm = LengthNorm(file.TitleTerms.Length, averageTitle);
-            foreach (var section in file.Sections)
+            var fileSections = file.Sections;
+            for (var s = 0; s < fileSections.Length; s++)
             {
+                var section = fileSections[s];
                 var headingNorm = LengthNorm(section.Heading.Length, averageHeading);
                 var bodyNorm = LengthNorm(section.Body.Length, averageBody);
                 double score = 0;
                 double covered = 0;
                 var matched = 0;
-                foreach (var term in query.Terms)
+                for (var t = 0; t < queryTerms.Length; t++)
                 {
+                    var term = queryTerms[t];
+                    var options = term.Options;
                     double best = 0;
-                    foreach (var option in term.Options)
+                    for (var o = 0; o < options.Length; o++)
                     {
+                        var option = options[o];
                         var tf = (TitleWeight * file.TitleTerms.CountOf(option.Term) / titleNorm)
                                  + (HeadingWeight * section.Heading.CountOf(option.Term) / headingNorm)
                                  + (BodyWeight * section.Body.CountOf(option.Term) / bodyNorm);
@@ -792,11 +1574,11 @@ internal sealed class SpecSearchIndex
 
     private static double LengthNorm(int length, double average) => 1 - B + (B * length / average);
 
-    private static SpecSearchHit HitOf(ScoredSection scored, SpecQuery query)
+    private static SpecSearchHit HitOf(ScoredSection scored, SpecQuery query, SnippetScratch scratch)
     {
         var section = scored.Section.Text;
         var heading = string.Join(" \u203A ", section.Trail);
-        var snippet = SnippetOf(scored.Section, query);
+        var snippet = SnippetOf(scored.Section, query, scratch);
         return new SpecSearchHit(
             scored.File.Path,
             scored.File.Id,
@@ -811,15 +1593,24 @@ internal sealed class SpecSearchIndex
             query.Words);
     }
 
-    private static SpecSnippet SnippetOf(IndexedSection section, SpecQuery query)
+    private static SpecSnippet SnippetOf(IndexedSection section, SpecQuery query, SnippetScratch scratch)
     {
         var text = section.Text;
-        Candidate? best = null;
+        var hasBest = false;
+        string bestText = string.Empty;
+        var bestLine = 0;
+        var bestDistinct = 0;
+        var bestPhrase = false;
+        var bestRanges = scratch.BestRanges;
+        bestRanges.Clear();
         (string Text, int Line)? fallback = null;
+        var distinctTerms = scratch.DistinctTerms;
+        var rawRanges = scratch.RawRanges;
+        var mergedScratch = scratch.MergedScratch;
         for (var offset = 0; offset < text.BodyLines.Length; offset++)
         {
             var raw = text.BodyLines[offset];
-            if (FenceLine.IsMatch(raw))
+            if (IsFenceLine(raw))
             {
                 continue;
             }
@@ -832,28 +1623,48 @@ internal sealed class SpecSearchIndex
 
             var lineNumber = text.BodyStartLine + offset;
             fallback ??= (line, lineNumber);
-            var matches = SpecTokenizer.Tokenize(line).Where(token => query.MatchTerms.Contains(token.Term)).ToArray();
-            if (matches.Length == 0)
+
+            // Zero-allocation span scan against MatchTerms; skips string materialization for every word on the line.
+            distinctTerms.Clear();
+            rawRanges.Clear();
+            SpecTokenizer.CollectMatchingSpans(line.AsSpan(), query.MatchTerms, distinctTerms, rawRanges);
+            if (rawRanges.Count == 0)
             {
                 continue;
             }
 
-            var candidate = new Candidate(
-                line,
-                lineNumber,
-                RangesIn(line, query.MatchTerms),
-                matches.Select(static token => token.Term).Distinct(StringComparer.Ordinal).Count(),
-                query.Phrase is not null && $" {SpecTokenizer.Flatten(line)}".Contains(query.Phrase, StringComparison.Ordinal));
-            if (best is null || Better(candidate, best))
+            var distinctCount = distinctTerms.Count;
+            if (hasBest && distinctCount < bestDistinct)
             {
-                best = candidate;
+                continue;
+            }
+
+            var hasPhrase = query.Phrase is not null && SpecTokenizer.ContainsFlattenedPhrase(line.AsSpan(), query.Phrase.AsSpan());
+            if (hasBest && distinctCount == bestDistinct && hasPhrase != bestPhrase && !hasPhrase)
+            {
+                continue;
+            }
+
+            MergeRangesInto(rawRanges, mergedScratch);
+            if (!hasBest || Better(distinctCount, hasPhrase, mergedScratch.Count, bestDistinct, bestPhrase, bestRanges.Count))
+            {
+                hasBest = true;
+                bestText = line;
+                bestLine = lineNumber;
+                bestDistinct = distinctCount;
+                bestPhrase = hasPhrase;
+                bestRanges.Clear();
+                for (var r = 0; r < mergedScratch.Count; r++)
+                {
+                    bestRanges.Add(mergedScratch[r]);
+                }
             }
         }
 
-        if (best is not null)
+        if (hasBest)
         {
-            var shown = Cut(best.Text, best.Ranges);
-            return new SpecSnippet(shown.Text, best.Line);
+            var shown = Cut(bestText, CollectionsMarshal.AsSpan(bestRanges));
+            return new SpecSnippet(shown.Text, bestLine);
         }
 
         return fallback is { } plain
@@ -861,38 +1672,89 @@ internal sealed class SpecSearchIndex
             : new SpecSnippet(string.Empty, text.Line);
     }
 
-    private static bool Better(Candidate candidate, Candidate best)
+    private static bool Better(int distinct, bool phrase, int rangeCount, int bestDistinct, bool bestPhrase, int bestRangeCount)
     {
-        if (candidate.Distinct != best.Distinct)
+        if (distinct != bestDistinct)
         {
-            return candidate.Distinct > best.Distinct;
+            return distinct > bestDistinct;
         }
 
-        return candidate.Phrase != best.Phrase ? candidate.Phrase : candidate.Ranges.Length > best.Ranges.Length;
+        return phrase != bestPhrase ? phrase : rangeCount > bestRangeCount;
     }
 
-    private static string DisplayLine(string line) =>
-        CleanInline(ListMarker.Replace(QuoteMarker.Replace(line, string.Empty), string.Empty));
-
-    private static string CleanInline(string text) => Spaces.Replace(
-        Emphasis.Replace(
-            Backticks.Replace(
-                InlineLink.Replace(WikiLink.Replace(text, "$1"), "$1"),
-                string.Empty),
-            string.Empty),
-        " ").Trim();
-
-    private static (int Start, int End)[] RangesIn(string text, HashSet<string> matchTerms)
+    private static bool IsFenceLine(string raw)
     {
-        var ranges = SpecTokenizer.Tokenize(text)
-            .Where(token => matchTerms.Contains(token.Term))
-            .Select(static token => (Start: token.Start, End: token.End))
-            .OrderBy(static range => range.Start)
-            .ThenByDescending(static range => range.End)
-            .ToArray();
-        var merged = new List<(int Start, int End)>();
-        foreach (var range in ranges)
+        var spaces = 0;
+        while (spaces < raw.Length && spaces < 3 && raw[spaces] == ' ')
         {
+            spaces++;
+        }
+
+        if (spaces + 2 >= raw.Length)
+        {
+            return false;
+        }
+
+        var ch = raw[spaces];
+        return (ch == '`' || ch == '~') && raw[spaces + 1] == ch && raw[spaces + 2] == ch;
+    }
+
+    private static string DisplayLine(string line)
+    {
+        if (line.Contains('>'))
+        {
+            line = QuoteMarkerRegex().Replace(line, string.Empty);
+        }
+
+        if (line.Length > 0)
+        {
+            var firstNonSpace = line.AsSpan().TrimStart();
+            if (firstNonSpace.Length > 0 && (firstNonSpace[0] is '-' or '*' or '+' || char.IsAsciiDigit(firstNonSpace[0])))
+            {
+                line = ListMarkerRegex().Replace(line, string.Empty);
+            }
+        }
+
+        return CleanInline(line);
+    }
+
+    private static string CleanInline(string text)
+    {
+        if (text.Contains("[[", StringComparison.Ordinal))
+        {
+            text = WikiLinkRegex().Replace(text, "$1");
+        }
+
+        if (text.Contains("](", StringComparison.Ordinal))
+        {
+            text = InlineLinkRegex().Replace(text, "$1");
+        }
+
+        if (text.Contains('`'))
+        {
+            text = BackticksRegex().Replace(text, string.Empty);
+        }
+
+        if (text.Contains("**", StringComparison.Ordinal) || text.Contains("__", StringComparison.Ordinal))
+        {
+            text = EmphasisRegex().Replace(text, string.Empty);
+        }
+
+        return SpacesRegex().Replace(text, " ").Trim();
+    }
+
+    private static void MergeRangesInto(List<(int Start, int End)> ranges, List<(int Start, int End)> merged)
+    {
+        ranges.Sort(static (a, b) =>
+        {
+            var byStart = a.Start.CompareTo(b.Start);
+            return byStart != 0 ? byStart : b.End.CompareTo(a.End);
+        });
+
+        merged.Clear();
+        for (var i = 0; i < ranges.Count; i++)
+        {
+            var range = ranges[i];
             if (merged.Count > 0 && range.Start <= merged[^1].End)
             {
                 merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, range.End));
@@ -902,19 +1764,17 @@ internal sealed class SpecSearchIndex
                 merged.Add(range);
             }
         }
-
-        return [.. merged];
     }
 
     /// <summary>
     /// The line trimmed to the snippet window: a match near the middle when there is one, the whole line when it fits,
     /// ellipses where text was cut.
     /// </summary>
-    private static (string Text, (int Start, int End)[] Ranges) Cut(string text, (int Start, int End)[] ranges)
+    private static (string Text, (int Start, int End)[] Ranges) Cut(string text, ReadOnlySpan<(int Start, int End)> ranges)
     {
         if (text.Length <= SnippetChars)
         {
-            return (text, ranges);
+            return (text, []);
         }
 
         var first = ranges.Length > 0 ? ranges[0].Start : 0;
@@ -940,63 +1800,52 @@ internal sealed class SpecSearchIndex
 
         var prefix = start > 0 ? "\u2026" : string.Empty;
         var body = text[start..end].TrimEnd();
-        var shifted = ranges
-            .Where(range => range.End > start && range.Start < start + body.Length)
-            .Select(range => (
-                Start: Math.Max(range.Start, start) - start + prefix.Length,
-                End: Math.Min(range.End, start + body.Length) - start + prefix.Length))
-            .ToArray();
         var suffix = end < text.Length ? "\u2026" : string.Empty;
-        return ($"{prefix}{body}{suffix}", shifted);
+        return ($"{prefix}{body}{suffix}", []);
     }
 
-    private sealed record SpecSnippet(string Text, int Line);
-
-    private sealed record Candidate(string Text, int Line, (int Start, int End)[] Ranges, int Distinct, bool Phrase);
-
-    private sealed class Fused(ScoredSection scored, SpecQuery query, double score, int position)
+    private sealed class SnippetScratch
     {
-        public ScoredSection Scored { get; set; } = scored;
+        public HashSet<string> DistinctTerms { get; } = new(StringComparer.Ordinal);
 
-        public SpecQuery Query { get; set; } = query;
+        public List<(int Start, int End)> RawRanges { get; } = new(16);
 
-        public double Score { get; set; } = score;
+        public List<(int Start, int End)> MergedScratch { get; } = new(16);
 
-        public int Position { get; set; } = position;
+        public List<(int Start, int End)> BestRanges { get; } = new(16);
     }
 
-    private sealed class ScoredSection(IndexedFile file, IndexedSection section, double score, int matched)
+    private sealed record IndexedFile(
+        string Path,
+        string Id,
+        string Title,
+        string Type,
+        SpecFrontmatter Frontmatter,
+        int BodyStartLine,
+        string[] BodyLines,
+        SpecPostings TitleTerms,
+        IndexedSection[] Sections);
+
+    private sealed record IndexedSection(SpecTextSection Text, SpecPostings Heading, SpecPostings Body, string Flat);
+
+    private readonly record struct SpecSnippet(string Text, int Line);
+
+    private struct Fused(ScoredSection scored, SpecQuery query, double score, int position)
     {
-        public IndexedFile File { get; } = file;
-
-        public IndexedSection Section { get; } = section;
-
-        public double Score { get; } = score;
-
-        public int Matched { get; } = matched;
+        public ScoredSection Scored = scored;
+        public SpecQuery Query = query;
+        public double Score = score;
+        public int Position = position;
     }
+
+    private readonly record struct ScoredSection(IndexedFile File, IndexedSection Section, double Score, int Matched);
 
     private sealed class ScoredComparer : IComparer<ScoredSection>
     {
         public static readonly ScoredComparer Instance = new();
 
-        public int Compare(ScoredSection? x, ScoredSection? y)
+        public int Compare(ScoredSection x, ScoredSection y)
         {
-            if (ReferenceEquals(x, y))
-            {
-                return 0;
-            }
-
-            if (x is null)
-            {
-                return 1;
-            }
-
-            if (y is null)
-            {
-                return -1;
-            }
-
             var byScore = y.Score.CompareTo(x.Score);
             if (byScore != 0)
             {
@@ -1010,6 +1859,8 @@ internal sealed class SpecSearchIndex
 
     private sealed class SpecPostings(int[] ids, int[] counts, int length)
     {
+        public static readonly SpecPostings Empty = new([], [], 0);
+
         public int[] Ids { get; } = ids;
 
         public int[] Counts { get; } = counts;
@@ -1043,50 +1894,9 @@ internal sealed class SpecSearchIndex
         }
     }
 
-    private sealed record SpecTermOption(int Term, double Idf, double Weight);
+    private readonly record struct SpecTermOption(int Term, double Idf, double Weight);
 
-    private sealed record SpecQueryTerm(bool Joined, double Weight, IReadOnlyList<SpecTermOption> Options);
+    private readonly record struct SpecQueryTerm(bool Joined, double Weight, SpecTermOption[] Options);
 
-    private sealed record SpecQuery(IReadOnlyList<SpecQueryTerm> Terms, int Words, double Weight, string? Phrase, HashSet<string> MatchTerms);
-
-    private sealed class IndexedSection(SpecTextSection text, SpecPostings heading, SpecPostings body, string flat)
-    {
-        public SpecTextSection Text { get; } = text;
-
-        public SpecPostings Heading { get; } = heading;
-
-        public SpecPostings Body { get; } = body;
-
-        public string Flat { get; } = flat;
-    }
-
-    private sealed class IndexedFile(
-        string path,
-        string id,
-        string title,
-        string type,
-        SpecFrontmatter frontmatter,
-        int bodyStartLine,
-        string[] bodyLines,
-        SpecPostings titleTerms,
-        IReadOnlyList<IndexedSection> sections)
-    {
-        public string Path { get; } = path;
-
-        public string Id { get; } = id;
-
-        public string Title { get; } = title;
-
-        public string Type { get; } = type;
-
-        public SpecFrontmatter Frontmatter { get; } = frontmatter;
-
-        public int BodyStartLine { get; } = bodyStartLine;
-
-        public string[] BodyLines { get; } = bodyLines;
-
-        public SpecPostings TitleTerms { get; } = titleTerms;
-
-        public IReadOnlyList<IndexedSection> Sections { get; } = sections;
-    }
+    private sealed record SpecQuery(SpecQueryTerm[] Terms, int Words, double Weight, string? Phrase, HashSet<string> MatchTerms);
 }

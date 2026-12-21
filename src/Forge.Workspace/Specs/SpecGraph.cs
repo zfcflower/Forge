@@ -196,22 +196,51 @@ public sealed class SpecGraph
     /// </summary>
     private SpecSearchIndex Index(Snapshot current)
     {
-        var keys = current.Active.Select(static entry => new SearchKey(entry.RelativePath, entry.ContentHash)).ToArray();
-        if (Volatile.Read(ref searchIndex) is { } cached && cached.Keys.AsSpan().SequenceEqual(keys))
+        var active = current.Active;
+        if (Volatile.Read(ref searchIndex) is { } cached && KeysMatch(cached.Keys, active))
         {
             return cached.Index;
         }
 
-        var built = SpecSearchIndex.Build([.. current.Active.Select(static entry => new SpecSearchSource(
-            entry.RelativePath,
-            entry.Id,
-            entry.Frontmatter.Title ?? entry.Id,
-            entry.Frontmatter.Type!,
-            entry.Frontmatter,
-            entry.Body,
-            entry.BodyStartLine))]);
+        var keys = new SearchKey[active.Count];
+        var sources = new SpecSearchSource[active.Count];
+        for (var i = 0; i < active.Count; i++)
+        {
+            var entry = active[i];
+            keys[i] = new SearchKey(entry.RelativePath, entry.ContentHash);
+            sources[i] = new SpecSearchSource(
+                entry.RelativePath,
+                entry.Id,
+                entry.Frontmatter.Title ?? entry.Id,
+                entry.Frontmatter.Type!,
+                entry.Frontmatter,
+                entry.Body,
+                entry.BodyStartLine);
+        }
+
+        var built = SpecSearchIndex.Build(sources);
         Volatile.Write(ref searchIndex, new SearchIndexCache(keys, built));
         return built;
+    }
+
+    private static bool KeysMatch(SearchKey[] keys, IReadOnlyList<SpecEntry> active)
+    {
+        if (keys.Length != active.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            var entry = active[i];
+            if (!string.Equals(keys[i].RelativePath, entry.RelativePath, StringComparison.Ordinal)
+                || !string.Equals(keys[i].ContentHash, entry.ContentHash, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private readonly record struct SearchKey(string RelativePath, string ContentHash);
