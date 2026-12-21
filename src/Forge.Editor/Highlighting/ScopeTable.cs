@@ -12,8 +12,9 @@ public sealed class ScopeTable
     private readonly Lock _lock = new();
     private readonly Dictionary<string[], int> _ids = new(ScopeComparer.Instance);
     private string[][] _stacks = [];
+    private int _count;
 
-    public int Count => Volatile.Read(ref _stacks).Length;
+    public int Count => Volatile.Read(ref _count);
 
     internal int Intern(AttributedScopeStack scopes)
     {
@@ -26,12 +27,23 @@ public sealed class ScopeTable
             }
 
             var current = _stacks;
-            id = current.Length;
-            var updated = new string[current.Length + 1][];
-            Array.Copy(current, updated, current.Length);
-            updated[id] = names;
+            id = _count;
+            if (id == current.Length)
+            {
+                // Grow geometrically (O(N) amortized) instead of copying on every new scope id (O(N^2)).
+                var grown = new string[current.Length == 0 ? 16 : current.Length * 2][];
+                Array.Copy(current, grown, current.Length);
+                grown[id] = names;
+                Volatile.Write(ref _stacks, grown);
+            }
+            else
+            {
+                current[id] = names;
+            }
+
             _ids.Add(names, id);
-            Volatile.Write(ref _stacks, updated);
+            // Publish _count after _stacks[id] so lock-free readers observe a valid slot once count includes id.
+            Volatile.Write(ref _count, id + 1);
             return id;
         }
     }
@@ -39,8 +51,14 @@ public sealed class ScopeTable
     // The scope names of an id, root first.
     public ReadOnlySpan<string> GetScopes(int id)
     {
+        var count = Volatile.Read(ref _count);
+        if ((uint)id >= (uint)count)
+        {
+            return [];
+        }
+
         var stacks = Volatile.Read(ref _stacks);
-        return (uint)id < (uint)stacks.Length ? stacks[id] : [];
+        return stacks[id];
     }
 
     private sealed class ScopeComparer : IEqualityComparer<string[]>

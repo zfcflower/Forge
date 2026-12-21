@@ -586,10 +586,12 @@ internal sealed class Tokenizer
         _ => true,
     };
 
+    // Group 0 is already captured by FindNextMatch on the span path, so CollectCaptures (and
+    // materialising the line string) is only needed when a rule defines capture group 1 or higher.
     [MethodImpl(Jit.FullOpts)]
     private static bool HasAnyCapture(CaptureRule?[] captures)
     {
-        for (var i = 0; i < captures.Length; i++)
+        for (var i = 1; i < captures.Length; i++)
         {
             if (captures[i] is not null)
             {

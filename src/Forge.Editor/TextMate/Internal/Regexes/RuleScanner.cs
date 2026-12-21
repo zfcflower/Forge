@@ -20,7 +20,10 @@ internal sealed class RuleScanner
     private readonly int[] _nextMatchLength;
     private readonly int[] _noMatchFrom;
     private readonly int[] _searches;
-    private readonly bool _startSensitive;
+    // Per-pattern \G sensitivity: a single \G pattern in a rule must not disable line-level match
+    // caching for the other patterns in the same scanner.
+    private readonly bool[] _patternStartSensitive;
+    private readonly bool _allStartSensitive;
     private string? _firstError;
 
     private OnigCapture[] _captures = new OnigCapture[8];
@@ -43,16 +46,23 @@ internal sealed class RuleScanner
         _nextMatchLength = new int[patterns.Length];
         _noMatchFrom = new int[patterns.Length];
         _searches = new int[patterns.Length];
+        _patternStartSensitive = new bool[patterns.Length];
         Array.Fill(_nextMatch, NotScanned);
-        foreach (var pattern in patterns)
+        var allStartSensitive = patterns.Length > 0;
+        for (var i = 0; i < patterns.Length; i++)
         {
+            var pattern = patterns[i];
             if (pattern.Error is { } error)
             {
                 _firstError ??= error;
             }
 
-            _startSensitive |= pattern.StartSensitive;
+            var startSensitive = pattern.StartSensitive;
+            _patternStartSensitive[i] = startSensitive;
+            allStartSensitive &= startSensitive;
         }
+
+        _allStartSensitive = allStartSensitive;
     }
 
     // The reason the first pattern of this scanner does not run, when it does not.
@@ -71,7 +81,7 @@ internal sealed class RuleScanner
             _cacheLine = lineId;
             _cacheLength = length;
             _cacheStart = start;
-            if (!_startSensitive)
+            if (!_allStartSensitive)
             {
                 Array.Fill(_nextMatch, NotScanned);
             }
@@ -84,7 +94,9 @@ internal sealed class RuleScanner
         var bestPattern = -1;
         for (var i = 0; i < _patterns.Length; i++)
         {
-            var index = _startSensitive ? Scan(i, text, length, start, out var matchLength) : Lookup(i, text, length, start, out matchLength);
+            var index = _patternStartSensitive[i]
+                ? Scan(i, text, length, start, out var matchLength)
+                : Lookup(i, text, length, start, out matchLength);
             if (index >= 0 && index < bestIndex)
             {
                 bestIndex = index;
@@ -129,14 +141,18 @@ internal sealed class RuleScanner
         // A region shorter than the text (a capture being retokenized) is searched as its own text, so that $ and
         // \z see its end; the common case searches the line itself.
         var searched = length == text.Length ? text : GetRegion(text, length);
-        var regex = _patterns[_lastPattern].Pattern;
+        // Use Current so capture extraction benefits from compiled Regex promotion instead of always running interpreted.
+        var regex = _patterns[_lastPattern].Current;
+        // Without \G, starting at the already-known match index skips rescanning [searchStart..bestIndex) while
+        // still letting lookbehinds inspect earlier characters in the full line string.
+        var matchStart = _patternStartSensitive[_lastPattern] ? searchStart : _captures[0].Index;
 
         Match match;
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                match = regex.Match(searched, searchStart);
+                match = regex.Match(searched, matchStart);
                 break;
             }
             catch (RegexMatchTimeoutException exception)

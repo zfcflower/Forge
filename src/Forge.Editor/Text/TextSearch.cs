@@ -31,6 +31,7 @@ public static class TextSearch
     private const int RegexCacheLimit = 64;
 
     private static readonly ConcurrentDictionary<(string Pattern, SearchOptions Options), Regex> RegexCache = new();
+    private static readonly ConcurrentQueue<(string Pattern, SearchOptions Options)> RegexCacheOrder = new();
 
     public static IEnumerable<SearchMatch> FindAll(TextSnapshot snapshot, string pattern, SearchOptions options = SearchOptions.None) =>
         FindAll(snapshot, pattern, options, 0);
@@ -233,12 +234,16 @@ public static class TextSearch
         }
 
         var regex = new Regex(pattern, regexOptions, TimeSpan.FromSeconds(2));
-        if (RegexCache.Count >= RegexCacheLimit)
+        if (RegexCache.TryAdd(key, regex))
         {
-            RegexCache.Clear();
+            RegexCacheOrder.Enqueue(key);
+            // Evict oldest entries incrementally instead of clearing the entire cache at the limit.
+            while (RegexCache.Count > RegexCacheLimit && RegexCacheOrder.TryDequeue(out var oldest))
+            {
+                RegexCache.TryRemove(oldest, out _);
+            }
         }
 
-        RegexCache[key] = regex;
-        return regex;
+        return RegexCache.TryGetValue(key, out var stored) ? stored : regex;
     }
 }
