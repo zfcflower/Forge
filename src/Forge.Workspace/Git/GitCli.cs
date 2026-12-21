@@ -268,7 +268,18 @@ public sealed partial class GitCli
     }
 
     /// <summary>Absolute path of the working tree root, or null when the directory is not inside a repository.</summary>
-    public async Task<string?> GetRepositoryRootAsync(string workingDirectory, CancellationToken ct = default)
+    public Task<string?> GetRepositoryRootAsync(string workingDirectory, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (TryResolveRepositoryRootFast(workingDirectory, out var fastRoot))
+        {
+            return Task.FromResult(fastRoot);
+        }
+
+        return GetRepositoryRootViaGitAsync(workingDirectory, ct);
+    }
+
+    private async Task<string?> GetRepositoryRootViaGitAsync(string workingDirectory, CancellationToken ct)
     {
         var result = await RunAsync(workingDirectory, Args("rev-parse", "--show-toplevel"), ct).ConfigureAwait(false);
         if (!result.Success)
@@ -278,6 +289,114 @@ public sealed partial class GitCli
 
         var path = result.StandardOutput.Trim();
         return path.Length == 0 ? null : WorkspacePaths.Normalize(path);
+    }
+
+    private static bool TryResolveRepositoryRootFast(string workingDirectory, out string? root)
+    {
+        root = null;
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_DIR")) ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_WORK_TREE")) ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_CEILING_DIRECTORIES")) ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_DISCOVERY_ACROSS_FILESYSTEM")))
+        {
+            return false;
+        }
+
+        string full;
+        try
+        {
+            full = WorkspacePaths.Normalize(workingDirectory);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        if (!Directory.Exists(full) || ContainsGitDirectorySegment(full))
+        {
+            return false;
+        }
+
+        var current = full;
+        while (!string.IsNullOrEmpty(current))
+        {
+            var dotGit = Path.Combine(current, ".git");
+            if (Directory.Exists(dotGit))
+            {
+                if (File.Exists(Path.Combine(dotGit, "HEAD")))
+                {
+                    root = WorkspacePaths.Normalize(current);
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (File.Exists(dotGit))
+            {
+                if (IsGitDirPointerFile(dotGit))
+                {
+                    root = WorkspacePaths.Normalize(current);
+                    return true;
+                }
+
+                return false;
+            }
+
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            current = parent;
+        }
+
+        return true;
+    }
+
+    private static bool ContainsGitDirectorySegment(string path)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var span = path.AsSpan();
+        while (!span.IsEmpty)
+        {
+            var sep = span.IndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var segment = sep < 0 ? span : span[..sep];
+            if (segment.Equals(".git", comparison))
+            {
+                return true;
+            }
+
+            if (sep < 0)
+            {
+                break;
+            }
+
+            span = span[(sep + 1)..];
+        }
+
+        return false;
+    }
+
+    private static bool IsGitDirPointerFile(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> prefix = stackalloc byte[7];
+            var read = stream.Read(prefix);
+            return read == 7 && prefix.SequenceEqual("gitdir:"u8);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     public Task<IReadOnlyList<GitStatusEntry>> GetStatusAsync(string workingDirectory, CancellationToken ct = default) =>
