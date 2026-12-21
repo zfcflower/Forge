@@ -12,9 +12,9 @@ namespace Forge.IO;
 /// rules of the directories below. The VCS directory stays skipped — it is not an ignore rule but the repository's own
 /// bookkeeping — and so does a symbolic link, which is the walker's decision rather than this type's.</para>
 /// </summary>
-public sealed class SearchFilter : IPathFilter
+public sealed class SearchFilter : IScopedPathFilter
 {
-    private readonly GitIgnore rules;
+    private readonly GitIgnore? rules;
     private readonly HashSet<string> names;
     private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> lookup;
     private readonly string startRelative;
@@ -38,7 +38,7 @@ public sealed class SearchFilter : IPathFilter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         ArgumentNullException.ThrowIfNull(ignoredDirectories);
-        this.rules = rules ?? new GitIgnore(root);
+        this.rules = includeIgnored ? null : rules ?? new GitIgnore(root);
         names = new HashSet<string>(ignoredDirectories, StringComparer.OrdinalIgnoreCase);
         lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
         this.startRelative = startRelative;
@@ -89,7 +89,7 @@ public sealed class SearchFilter : IPathFilter
             return filter;
         }
 
-        var bypassBlanket = filter.rules.IgnoresAllUnder(startRelative) ? startRelative : null;
+        var bypassBlanket = filter.rules!.IgnoresAllUnder(startRelative) ? startRelative : null;
         return new SearchFilter(root, ignoredDirectories, startRelative, bypassBlanket, filter.rules);
     }
 
@@ -137,6 +137,32 @@ public sealed class SearchFilter : IPathFilter
     /// The VCS directory is skipped unconditionally, whatever the preference or the ignore files say: it is the
     /// repository's own bookkeeping, never part of the project.
     /// </remarks>
+    object? IScopedPathFilter.PrepareDirectory(string relativeDirectory) =>
+        includeIgnored || rules is null ? null : rules.PrepareDirectoryNode(relativeDirectory);
+
+    bool IScopedPathFilter.IsIgnored(object? directoryState, string relativeDirectory, ReadOnlySpan<char> entryName, bool isDirectory)
+    {
+        if (isDirectory && IsVcs(entryName))
+        {
+            return true;
+        }
+
+        if (includeIgnored)
+        {
+            return false;
+        }
+
+        if (isDirectory
+            && !EqualsRelative(relativeDirectory, entryName, startRelative)
+            && IsBuildOutput(entryName))
+        {
+            return true;
+        }
+
+        return directoryState is GitIgnore.RuleNode node
+            && rules!.IsIgnoredWithNode(node, relativeDirectory, entryName, isDirectory, bypassBlanketTarget);
+    }
+
     public bool IsIgnored(string relativePath, bool isDirectory)
     {
         if (isDirectory && IsVcs(Name(relativePath)))
@@ -156,7 +182,7 @@ public sealed class SearchFilter : IPathFilter
             return true;
         }
 
-        return rules.IsIgnored(relativePath, isDirectory, bypassBlanketTarget);
+        return rules!.IsIgnored(relativePath, isDirectory, bypassBlanketTarget);
     }
 
     /// <summary>
@@ -168,7 +194,25 @@ public sealed class SearchFilter : IPathFilter
         HasVcsAncestor(relativePath)
         || (!includeIgnored
             && (HasBuildOutputAncestor(relativePath, isDirectory)
-                || rules.IsIgnoredWithAncestors(relativePath, isDirectory, startRelative, bypassBlanketTarget)));
+                || rules!.IsIgnoredWithAncestors(relativePath, isDirectory, startRelative, bypassBlanketTarget)));
+
+    private static bool EqualsRelative(string relativeDirectory, ReadOnlySpan<char> entryName, string target)
+    {
+        if (target.Length == 0)
+        {
+            return false;
+        }
+
+        if (relativeDirectory.Length == 0)
+        {
+            return entryName.Equals(target.AsSpan(), WorkspacePath.Comparison);
+        }
+
+        return target.Length == relativeDirectory.Length + 1 + entryName.Length
+            && target[relativeDirectory.Length] == '/'
+            && target.AsSpan(0, relativeDirectory.Length).Equals(relativeDirectory.AsSpan(), WorkspacePath.Comparison)
+            && target.AsSpan(relativeDirectory.Length + 1).Equals(entryName, WorkspacePath.Comparison);
+    }
 
     /// <summary>The name of one directory path, without the separators around it.</summary>
     private static ReadOnlySpan<char> Name(ReadOnlySpan<char> relativePath)

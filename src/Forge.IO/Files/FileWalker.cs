@@ -19,11 +19,23 @@ public interface IPathFilter
 }
 
 /// <summary>
+/// Optional internal fast path for <see cref="IPathFilter"/> implementations that cache rule state per directory.
+/// Preparing the directory once avoids per-entry lock acquisition, dictionary hashing, and parent-path slicing inside
+/// <see cref="FileWalker"/>.
+/// </summary>
+internal interface IScopedPathFilter : IPathFilter
+{
+    object? PrepareDirectory(string relativeDirectory);
+
+    bool IsIgnored(object? directoryState, string relativeDirectory, ReadOnlySpan<char> entryName, bool isDirectory);
+}
+
+/// <summary>
 /// Depth-first file system traversal below a starting directory. Lazy (only one directory level is classified at a time),
 /// skips the version control directory, and never walks through a link: a linked directory is yielded as an entry but not
 /// entered, so walking a workspace cannot enumerate files outside it. Within a level the directories come first and the
 /// files after them, which keeps <c>ls</c> readable without sorting.
-/// <para>Entry type and the link bit come from the directory enumeration itself (<see cref="FileSystemEnumerable{T}"/> over
+/// <para>Entry type and the link bit come from the directory enumeration itself (<see cref="FileSystemEnumerator{T}"/> over
 /// <see cref="FileSystemEntry"/>), so classifying a level costs no extra stat per entry.</para>
 /// </summary>
 public static class FileWalker
@@ -65,6 +77,7 @@ public static class FileWalker
         }
 
         var start = WorkspacePath.RelativeTo(root, startDirectory);
+        var scopedFilter = filter as IScopedPathFilter;
         var pending = new Stack<(string Directory, string Relative, int Depth)>();
         pending.Push((startDirectory, start, 0));
 
@@ -79,7 +92,7 @@ public static class FileWalker
             }
 
             level.Clear();
-            Classify(directory, relative, depth + 1, filter, level);
+            Classify(directory, relative, depth + 1, filter, scopedFilter, level);
 
             for (var index = 0; index < level.Directories.Count; index++)
             {
@@ -106,62 +119,98 @@ public static class FileWalker
     /// Classifies one directory level: its entries in enumeration order, its sub-directories to descend into, and the
     /// filter applied once per entry. A linked directory is reported but never queued.
     /// </summary>
-    private static void Classify(string directory, string relative, int childDepth, IPathFilter? filter, Level level)
+    private static void Classify(
+        string directory,
+        string relative,
+        int childDepth,
+        IPathFilter? filter,
+        IScopedPathFilter? scopedFilter,
+        Level level)
     {
-        FileSystemEnumerable<Entry> entries;
+        var directoryState = scopedFilter is not null ? scopedFilter.PrepareDirectory(relative) : null;
         try
         {
-            entries = new FileSystemEnumerable<Entry>(
+            // Subclassing FileSystemEnumerator directly lets us inspect FileName as a ReadOnlySpan<char>, filter before
+            // allocating RelativePath/FullPath, and avoid per-entry Entry.Name string allocations on nested files.
+            using var scanner = new DirectoryClassifier(
                 directory,
-                static (ref FileSystemEntry source) => new Entry(
-                    source.ToFullPath(),
-                    source.FileName.ToString(),
-                    source.IsDirectory,
-                    (source.Attributes & FileAttributes.ReparsePoint) != 0),
-                WalkOptions);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            // An unreadable directory is skipped, not fatal: a walk of a big tree must not die on one permission error.
-            return;
-        }
-
-        try
-        {
-            foreach (var entry in entries)
+                relative,
+                childDepth,
+                filter,
+                scopedFilter,
+                directoryState,
+                level);
+            while (scanner.MoveNext())
             {
-                if (entry.Name.Length == 0 || string.Equals(entry.Name, VcsDirectory, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var childRelative = relative.Length == 0 ? entry.Name : relative + "/" + entry.Name;
-                if (filter is not null && filter.IsIgnored(childRelative, entry.IsDirectory))
-                {
-                    continue;
-                }
-
-                var walked = new WalkEntry(entry.FullPath, childRelative, entry.IsDirectory, entry.IsLink);
-                if (!entry.IsDirectory)
-                {
-                    level.Files.Add(walked);
-                    continue;
-                }
-
-                level.Directories.Add(walked);
-                if (!entry.IsLink)
-                {
-                    level.Pending.Add((entry.FullPath, childRelative, childDepth));
-                }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            // One unreadable directory is skipped, not fatal; the walk's result simply omits what it could not read.
+            // An unreadable directory is skipped, not fatal: a walk of a big tree must not die on one permission error.
         }
     }
 
-    private readonly record struct Entry(string FullPath, string Name, bool IsDirectory, bool IsLink);
+    private sealed class DirectoryClassifier(
+        string directory,
+        string relative,
+        int childDepth,
+        IPathFilter? filter,
+        IScopedPathFilter? scopedFilter,
+        object? directoryState,
+        Level level) : FileSystemEnumerator<bool>(directory, WalkOptions)
+    {
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry entry)
+        {
+            var name = entry.FileName;
+            if (name.IsEmpty || name.Equals(VcsDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var isDirectory = entry.IsDirectory;
+            string childRelative;
+            if (scopedFilter is not null)
+            {
+                if (scopedFilter.IsIgnored(directoryState, relative, name, isDirectory))
+                {
+                    return false;
+                }
+
+                childRelative = relative.Length == 0 ? name.ToString() : string.Concat(relative, "/", name);
+            }
+            else if (filter is not null)
+            {
+                childRelative = relative.Length == 0 ? name.ToString() : string.Concat(relative, "/", name);
+                if (filter.IsIgnored(childRelative, isDirectory))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                childRelative = relative.Length == 0 ? name.ToString() : string.Concat(relative, "/", name);
+            }
+
+            var fullPath = entry.ToFullPath();
+            var isLink = (entry.Attributes & FileAttributes.ReparsePoint) != 0;
+            var walked = new WalkEntry(fullPath, childRelative, isDirectory, isLink);
+            if (!isDirectory)
+            {
+                level.Files.Add(walked);
+                return false;
+            }
+
+            level.Directories.Add(walked);
+            if (!isLink)
+            {
+                level.Pending.Add((fullPath, childRelative, childDepth));
+            }
+
+            return false;
+        }
+
+        protected override bool TransformEntry(ref FileSystemEntry entry) => false;
+    }
 
     /// <summary>The buffers one directory level is classified into; reused across levels to keep a walk allocation light.</summary>
     private sealed class Level

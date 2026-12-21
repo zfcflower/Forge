@@ -12,16 +12,16 @@ namespace Forge.IO;
 /// <para>The type is an <see cref="IPathFilter"/> for <see cref="FileWalker"/> and is safe to call from several
 /// threads: the per-directory rule stacks are cached behind a lock, so a walk reads each <c>.gitignore</c> once.</para>
 /// </summary>
-public sealed class GitIgnore : IPathFilter
+public sealed class GitIgnore : IScopedPathFilter
 {
     private const string RulesFileName = ".gitignore";
     private static readonly SearchValues<char> WildcardChars = SearchValues.Create("*?[\\");
 
     private readonly string root;
     private readonly Lock gate = new();
-    private readonly Dictionary<string, RuleNode> nodes;
-    private readonly Dictionary<string, RuleNode>.AlternateLookup<ReadOnlySpan<char>> lookup;
-    private readonly RuleNode rootNode;
+    private readonly Dictionary<string, RuleNode?> nodes;
+    private readonly Dictionary<string, RuleNode?>.AlternateLookup<ReadOnlySpan<char>> lookup;
+    private readonly RuleNode? rootNode;
 
     /// <summary>Loads (lazily) the ignore rules that apply below <paramref name="root"/>.</summary>
     public GitIgnore(string root)
@@ -29,17 +29,14 @@ public sealed class GitIgnore : IPathFilter
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
 
         this.root = WorkspacePath.Normalize(root);
-        nodes = new Dictionary<string, RuleNode>(WorkspacePath.Comparer);
+        nodes = new Dictionary<string, RuleNode?>(WorkspacePath.Comparer);
         lookup = nodes.GetAlternateLookup<ReadOnlySpan<char>>();
 
-        var exclude = new RuleNode(
-            parent: null,
-            ReadRules(Path.Combine(this.root, FileWalker.VcsDirectory, "info", "exclude")),
-            baseOffset: 0);
-        rootNode = new RuleNode(
-            exclude,
-            ReadRules(Path.Combine(this.root, RulesFileName)),
-            baseOffset: 0);
+        // Compress empty rule files out of the parent chain so directories with no active rules resolve directly to null.
+        var excludeRules = ReadRules(Path.Combine(this.root, FileWalker.VcsDirectory, "info", "exclude"));
+        var exclude = excludeRules.Length == 0 ? null : new RuleNode(parent: null, excludeRules, baseOffset: 0);
+        var rootRules = ReadRules(Path.Combine(this.root, RulesFileName));
+        rootNode = rootRules.Length == 0 ? exclude : new RuleNode(exclude, rootRules, baseOffset: 0);
         nodes[string.Empty] = rootNode;
     }
 
@@ -49,6 +46,51 @@ public sealed class GitIgnore : IPathFilter
     /// <inheritdoc />
     public bool IsIgnored(string relativePath, bool isDirectory) =>
         IsIgnored(relativePath, isDirectory, bypassBlanketTarget: null);
+
+    object? IScopedPathFilter.PrepareDirectory(string relativeDirectory) => Node(relativeDirectory.AsSpan());
+
+    bool IScopedPathFilter.IsIgnored(object? directoryState, string relativeDirectory, ReadOnlySpan<char> entryName, bool isDirectory) =>
+        directoryState is RuleNode node && IsIgnoredWithNode(node, relativeDirectory, entryName, isDirectory, bypassBlanketTarget: null);
+
+    internal RuleNode? PrepareDirectoryNode(string relativeDirectory) => Node(relativeDirectory.AsSpan());
+
+    internal bool IsIgnoredWithNode(
+        RuleNode? node,
+        string relativeDirectory,
+        ReadOnlySpan<char> entryName,
+        bool isDirectory,
+        string? bypassBlanketTarget)
+    {
+        if (node is null || entryName.IsEmpty)
+        {
+            return false;
+        }
+
+        if (relativeDirectory.Length == 0)
+        {
+            return EvaluateNode(node, entryName, isDirectory, bypassBlanketTarget);
+        }
+
+        var totalLength = relativeDirectory.Length + 1 + entryName.Length;
+        char[]? rented = null;
+        Span<char> buffer = totalLength <= 256
+            ? stackalloc char[256]
+            : (rented = ArrayPool<char>.Shared.Rent(totalLength));
+        try
+        {
+            relativeDirectory.AsSpan().CopyTo(buffer);
+            buffer[relativeDirectory.Length] = '/';
+            entryName.CopyTo(buffer[(relativeDirectory.Length + 1)..]);
+            return EvaluateNode(node, buffer[..totalLength], isDirectory, bypassBlanketTarget);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+    }
 
     internal bool IsIgnored(string relativePath, bool isDirectory, string? bypassBlanketTarget)
     {
@@ -60,7 +102,15 @@ public sealed class GitIgnore : IPathFilter
         var separator = relativePath.LastIndexOf('/');
         var directory = separator < 0 ? default : relativePath.AsSpan(0, separator);
         var node = Node(directory);
-        var path = relativePath.AsSpan();
+        return node is not null && EvaluateNode(node, relativePath.AsSpan(), isDirectory, bypassBlanketTarget);
+    }
+
+    private static bool EvaluateNode(
+        RuleNode node,
+        ReadOnlySpan<char> path,
+        bool isDirectory,
+        string? bypassBlanketTarget)
+    {
         var target = string.IsNullOrEmpty(bypassBlanketTarget) ? default : bypassBlanketTarget.AsSpan();
         for (var current = node; current is not null; current = current.Parent)
         {
@@ -263,7 +313,7 @@ public sealed class GitIgnore : IPathFilter
             && subPath[prefix.Length] == '/'
             && subPath.StartsWith(prefix, WorkspacePath.Comparison));
 
-    private RuleNode Node(ReadOnlySpan<char> relativeDirectory)
+    private RuleNode? Node(ReadOnlySpan<char> relativeDirectory)
     {
         lock (gate)
         {
@@ -277,7 +327,8 @@ public sealed class GitIgnore : IPathFilter
             var parent = separator < 0 ? rootNode : Node(relative.AsSpan(0, separator));
             var baseOffset = relative.Length == 0 ? 0 : relative.Length + 1;
             var directory = relative.Length == 0 ? root : Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
-            var node = new RuleNode(parent, ReadRules(Path.Combine(directory, RulesFileName)), baseOffset);
+            var rules = ReadRules(Path.Combine(directory, RulesFileName));
+            var node = rules.Length == 0 ? parent : new RuleNode(parent, rules, baseOffset);
             nodes[relative] = node;
             return node;
         }
@@ -391,7 +442,7 @@ public sealed class GitIgnore : IPathFilter
         return line[..end];
     }
 
-    private sealed class Rule(GlobMatcher matcher, string pattern, bool negated, bool directoryOnly)
+    internal sealed class Rule(GlobMatcher matcher, string pattern, bool negated, bool directoryOnly)
     {
         public GlobMatcher Matcher { get; } = matcher;
 
@@ -402,7 +453,7 @@ public sealed class GitIgnore : IPathFilter
         public bool DirectoryOnly { get; } = directoryOnly;
     }
 
-    private sealed class RuleNode(RuleNode? parent, Rule[] rules, int baseOffset)
+    internal sealed class RuleNode(RuleNode? parent, Rule[] rules, int baseOffset)
     {
         public RuleNode? Parent { get; } = parent;
 

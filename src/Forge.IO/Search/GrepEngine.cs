@@ -140,6 +140,7 @@ public static class GrepEngine
         private readonly GlobSet? glob;
         private readonly bool singleFile;
         private readonly byte[]? literalBytes;
+        private readonly bool useByteScan;
         private readonly List<GrepLine> lines = [];
         private readonly List<string> timeouts = [];
         private readonly Lock gate = new();
@@ -164,19 +165,21 @@ public static class GrepEngine
             glob = string.IsNullOrEmpty(request.Glob) ? null : GlobSet.Compile(request.Glob, dotNames: true);
             singleFile = File.Exists(request.StartPath);
 
-            // A case-sensitive literal with no context is searched on the UTF-8 bytes themselves: one vectorized pass over the
-            // whole buffer, and only a line that matched is decoded. A needle that holds a line break can never match inside
-            // one line, so it keeps the line-by-line path (which then finds nothing, as before).
-            if (!request.Regex && request.CaseSensitive && request.ContextLines == 0
+            // A case-sensitive literal with no line break is searched directly on UTF-8 bytes (when ContextLines == 0), or
+            // used as a fast byte-level prefilter before UTF-8 decoding when ContextLines > 0.
+            if (!request.Regex && request.CaseSensitive
                 && request.Pattern.AsSpan().IndexOfAny((char)10, (char)13) < 0)
             {
                 literalBytes = Encoding.UTF8.GetBytes(request.Pattern);
+                useByteScan = request.ContextLines == 0;
             }
         }
 
         public async Task<GrepResult> RunAsync(CancellationToken ct)
         {
-            var channel = Channel.CreateBounded<WalkEntry>(new BoundedChannelOptions(concurrency * 2)
+            // 64 entries per worker (~12 KiB max for 8 workers) stays strictly bounded while avoiding lock-step
+            // producer/consumer channel suspensions on large directory trees.
+            var channel = Channel.CreateBounded<WalkEntry>(new BoundedChannelOptions(concurrency * 64)
             {
                 SingleWriter = true,
                 SingleReader = false,
@@ -205,54 +208,48 @@ public static class GrepEngine
             return Build();
         }
 
-        private IEnumerable<WalkEntry> Enumerate()
-        {
-            if (singleFile)
-            {
-                var relative = WorkspacePath.RelativeTo(request.Root, request.StartPath);
-                if (glob is null || glob.IsPathMatch(relative))
-                {
-                    yield return new WalkEntry(request.StartPath, relative, IsDirectory: false);
-                }
-
-                yield break;
-            }
-
-            var filter = SearchFilter.ForSearch(
-                request.Root,
-                request.StartPath,
-                request.IgnoredDirectories,
-                request.IncludeIgnored);
-            foreach (var entry in FileWalker.Walk(request.Root, request.StartPath, int.MaxValue, filter, external))
-            {
-                if (entry.IsDirectory)
-                {
-                    continue;
-                }
-
-                // A link is not followed: ripgrep does not follow links either, and following one could read content
-                // from outside the workspace through a file the repository happens to contain.
-                if (entry.IsLink)
-                {
-                    continue;
-                }
-
-                if (glob is not null && !glob.IsPathMatch(entry.RelativePath))
-                {
-                    continue;
-                }
-
-                yield return entry;
-            }
-        }
-
         private async Task ProduceAsync(ChannelWriter<WalkEntry> writer, CancellationToken token)
         {
             try
             {
-                foreach (var entry in Enumerate())
+                if (singleFile)
                 {
-                    await writer.WriteAsync(entry, token).ConfigureAwait(false);
+                    var relative = WorkspacePath.RelativeTo(request.Root, request.StartPath);
+                    if (glob is null || glob.IsPathMatch(relative))
+                    {
+                        var single = new WalkEntry(request.StartPath, relative, IsDirectory: false);
+                        if (!writer.TryWrite(single))
+                        {
+                            await writer.WriteAsync(single, token).ConfigureAwait(false);
+                        }
+                    }
+                }
+                else
+                {
+                    var filter = SearchFilter.ForSearch(
+                        request.Root,
+                        request.StartPath,
+                        request.IgnoredDirectories,
+                        request.IncludeIgnored);
+                    foreach (var entry in FileWalker.Walk(request.Root, request.StartPath, int.MaxValue, filter, external))
+                    {
+                        // A link is not followed: ripgrep does not follow links either, and following one could read content
+                        // from outside the workspace through a file the repository happens to contain.
+                        if (entry.IsDirectory || entry.IsLink)
+                        {
+                            continue;
+                        }
+
+                        if (glob is not null && !glob.IsPathMatch(entry.RelativePath))
+                        {
+                            continue;
+                        }
+
+                        if (!writer.TryWrite(entry))
+                        {
+                            await writer.WriteAsync(entry, token).ConfigureAwait(false);
+                        }
+                    }
                 }
             }
             catch (OperationCanceledException) when (!external.IsCancellationRequested)
@@ -271,6 +268,12 @@ public static class GrepEngine
 
         private async Task ConsumeAsync(ChannelReader<WalkEntry> reader, CancellationToken token)
         {
+            // Rent one reusable 64 KiB read buffer per worker task to avoid per-file ArrayPool rent/return churn and
+            // per-file GetLength syscalls on typical source files.
+            const int WorkerBufferCap = 64 * 1024;
+            var probeSize = request.MaxFileBytes >= WorkerBufferCap ? WorkerBufferCap : request.MaxFileBytes + 1;
+            var workerBuffer = ArrayPool<byte>.Shared.Rent(probeSize);
+            int localScanned = 0, localTooLarge = 0, localBinary = 0;
             try
             {
                 while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
@@ -278,18 +281,42 @@ public static class GrepEngine
                     while (reader.TryRead(out var entry))
                     {
                         token.ThrowIfCancellationRequested();
-                        Scan(entry);
+                        Scan(entry, workerBuffer, probeSize, ref localScanned, ref localTooLarge, ref localBinary);
                     }
                 }
             }
             catch (OperationCanceledException) when (!external.IsCancellationRequested)
             {
             }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(workerBuffer);
+                if (localScanned != 0)
+                {
+                    Interlocked.Add(ref scanned, localScanned);
+                }
+
+                if (localTooLarge != 0)
+                {
+                    Interlocked.Add(ref tooLarge, localTooLarge);
+                }
+
+                if (localBinary != 0)
+                {
+                    Interlocked.Add(ref binary, localBinary);
+                }
+            }
         }
 
-        private void Scan(WalkEntry entry)
+        private void Scan(
+            WalkEntry entry,
+            byte[] workerBuffer,
+            int probeSize,
+            ref int localScanned,
+            ref int localTooLarge,
+            ref int localBinary)
         {
-            byte[]? buffer = null;
+            byte[]? largeBuffer = null;
             try
             {
                 // A synchronous read on the reader's own thread: the files are small and mostly in the page cache, where an
@@ -301,38 +328,63 @@ public static class GrepEngine
                     FileShare.ReadWrite | FileShare.Delete,
                     FileOptions.SequentialScan);
 
-                var length = RandomAccess.GetLength(handle);
-                if (length == 0)
+                var read = RandomAccess.Read(handle, workerBuffer.AsSpan(0, probeSize), 0);
+                if (read == 0)
                 {
-                    Interlocked.Increment(ref scanned);
+                    localScanned++;
                     return;
                 }
 
-                if (length > request.MaxFileBytes)
+                ReadOnlySpan<byte> bytes;
+                if (read < probeSize)
                 {
-                    Interlocked.Increment(ref tooLarge);
+                    // Entire file fit in one synchronous read without a separate GetLength syscall.
+                    localScanned++;
+                    bytes = workerBuffer.AsSpan(0, read);
+                }
+                else if (probeSize > request.MaxFileBytes)
+                {
+                    localTooLarge++;
                     return;
                 }
-
-                Interlocked.Increment(ref scanned);
-                buffer = ArrayPool<byte>.Shared.Rent((int)length);
-                var read = 0;
-                while (read < (int)length)
+                else
                 {
-                    var got = RandomAccess.Read(handle, buffer.AsSpan(read, (int)length - read), read);
-                    if (got == 0)
+                    var length = RandomAccess.GetLength(handle);
+                    if (length > request.MaxFileBytes)
                     {
-                        break;
+                        localTooLarge++;
+                        return;
                     }
 
-                    read += got;
+                    localScanned++;
+                    if (length <= read)
+                    {
+                        bytes = workerBuffer.AsSpan(0, read);
+                    }
+                    else
+                    {
+                        var targetLength = (int)length;
+                        largeBuffer = ArrayPool<byte>.Shared.Rent(targetLength);
+                        workerBuffer.AsSpan(0, read).CopyTo(largeBuffer);
+                        while (read < targetLength)
+                        {
+                            var got = RandomAccess.Read(handle, largeBuffer.AsSpan(read, targetLength - read), read);
+                            if (got == 0)
+                            {
+                                break;
+                            }
+
+                            read += got;
+                        }
+
+                        bytes = largeBuffer.AsSpan(0, read);
+                    }
                 }
 
-                var bytes = buffer.AsSpan(0, read);
                 var probe = bytes[..Math.Min(read, BinarySniffBytes)];
                 if (probe.IndexOf((byte)0) >= 0)
                 {
-                    Interlocked.Increment(ref binary);
+                    localBinary++;
                     return;
                 }
 
@@ -342,20 +394,20 @@ public static class GrepEngine
                 var beyond = probe.Length < bytes.Length ? bytes[probe.Length..].IndexOf((byte)0) : -1;
                 if (beyond >= 0)
                 {
-                    Interlocked.Increment(ref binary);
+                    localBinary++;
                     bytes = bytes[..(probe.Length + beyond)];
                 }
 
                 var scan = new FileScan();
                 try
                 {
-                    if (literalBytes is not null)
+                    if (useByteScan)
                     {
-                        ScanBytes(entry.RelativePath, bytes, scan);
+                        ScanBytes(entry.RelativePath, bytes, ref scan);
                     }
-                    else
+                    else if (literalBytes is null || bytes.IndexOf(literalBytes) >= 0)
                     {
-                        ScanText(entry.RelativePath, Encoding.UTF8.GetString(bytes), scan);
+                        ScanText(entry.RelativePath, Encoding.UTF8.GetString(bytes), ref scan);
                     }
                 }
                 catch (RegexMatchTimeoutException)
@@ -389,15 +441,15 @@ public static class GrepEngine
             }
             finally
             {
-                if (buffer is not null)
+                if (largeBuffer is not null)
                 {
-                    ArrayPool<byte>.Shared.Return(buffer);
+                    ArrayPool<byte>.Shared.Return(largeBuffer);
                 }
             }
         }
 
         /// <summary>The byte-level literal search; same results as <see cref="ScanText"/> for a literal without context.</summary>
-        private void ScanBytes(string path, ReadOnlySpan<byte> bytes, FileScan scan)
+        private void ScanBytes(string path, ReadOnlySpan<byte> bytes, ref FileScan scan)
         {
             var needle = literalBytes!;
             int position = 0, counted = 0, lineNumber = 1;
@@ -428,7 +480,7 @@ public static class GrepEngine
             }
         }
 
-        private void ScanText(string path, string text, FileScan scan)
+        private void ScanText(string path, string text, ref FileScan scan)
         {
             var context = request.ContextLines;
             Span<ContextSlot> slots = context is > 0 and <= 8
@@ -531,12 +583,12 @@ public static class GrepEngine
         };
     }
 
-    private sealed class FileScan
+    private struct FileScan
     {
-        public List<GrepLine>? Lines { get; set; }
+        public List<GrepLine>? Lines;
 
         /// <summary>Result slots this file took, refunded when a regular expression times out.</summary>
-        public int Reserved { get; set; }
+        public int Reserved;
     }
 
     private readonly struct ContextSlot(int line, int start, int length)
