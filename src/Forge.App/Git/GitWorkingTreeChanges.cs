@@ -11,6 +11,9 @@ namespace Forge.App.Git;
 /// </summary>
 internal sealed class GitWorkingTreeChanges(GitCli git) : IWorkingTreeChanges
 {
+    private static readonly IReadOnlyDictionary<string, FileVersion> EmptySnapshot =
+        new Dictionary<string, FileVersion>(0, StringComparer.Ordinal);
+
     public async Task<IReadOnlyDictionary<string, FileVersion>?> SnapshotAsync(string workingDirectory, CancellationToken ct)
     {
         string? repository;
@@ -30,18 +33,44 @@ internal sealed class GitWorkingTreeChanges(GitCli git) : IWorkingTreeChanges
             return null;
         }
 
+        if (entries.Count == 0)
+        {
+            return EmptySnapshot;
+        }
+
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var sameRoot = string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory)),
+            Path.TrimEndingDirectorySeparator(repository),
+            pathComparison);
         var files = new Dictionary<string, FileVersion>(entries.Count, StringComparer.Ordinal);
         foreach (var entry in entries)
         {
-            var full = Path.GetFullPath(Path.Combine(repository, entry.Path));
-            var relative = Path.GetRelativePath(workingDirectory, full);
-            if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            string full;
+            string key;
+            if (sameRoot)
             {
-                continue;
+                full = Path.Combine(repository, entry.Path);
+                key = entry.Path.Contains('\\', StringComparison.Ordinal)
+                    ? entry.Path.Replace('\\', '/')
+                    : entry.Path;
+            }
+            else
+            {
+                full = Path.GetFullPath(Path.Combine(repository, entry.Path));
+                var relative = Path.GetRelativePath(workingDirectory, full);
+                if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+                {
+                    continue;
+                }
+
+                key = relative.Contains('\\', StringComparison.Ordinal)
+                    ? relative.Replace('\\', '/')
+                    : relative;
             }
 
             var info = new FileInfo(full);
-            files[relative.Replace('\\', '/')] = info.Exists
+            files[key] = info.Exists
                 ? new FileVersion(info.Length, info.LastWriteTimeUtc.Ticks)
                 : new FileVersion(-1, 0);
         }
