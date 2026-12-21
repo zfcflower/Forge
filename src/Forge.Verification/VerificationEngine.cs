@@ -259,7 +259,7 @@ public sealed class VerificationEngine
         {
             var diagnostic = new VerificationDiagnostic(
                 "already-locked",
-                "The workspace contract is already locked. Use request_contract_change and obtain user approval before editing contract files.");
+                "The workspace contract is already locked. Use contract_change and obtain user approval before editing contract files.");
             var current = await AuditAsync(root, policy, ct).ConfigureAwait(false);
             return new ContractOperationResult(
                 false,
@@ -268,7 +268,7 @@ public sealed class VerificationEngine
                     Passed = false,
                     Stage = VerificationStage.StaticAudit,
                     Diagnostics = [diagnostic],
-                    NextStep = "Call request_contract_change with a reason, then re-lock after editing the contract.",
+                    NextStep = "Call contract_change with a reason, then re-lock after editing the contract.",
                 });
         }
 
@@ -376,7 +376,7 @@ public sealed class VerificationEngine
 
     /// <summary>
     /// Verifies the workspace against its locked baseline and marks the contract tampered on any drift. A tampered
-    /// contract blocks writes and completion until request_contract_change is approved.
+    /// contract blocks writes and completion until contract_change is approved.
     /// </summary>
     public ContractIntegrityResult VerifyIntegrity(string workspaceRoot, VerificationPolicy policy)
     {

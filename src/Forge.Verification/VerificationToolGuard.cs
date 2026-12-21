@@ -19,7 +19,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
     private static readonly HashSet<string> HarnessTools = new(StringComparer.Ordinal)
     {
         VerificationToolNames.VerifySpecs,
-        VerificationToolNames.RequestContractChange,
+        VerificationToolNames.ContractChange,
         "spawn_agent", "subagent", "todo", "ask_user", "skill", "message_session",
         "wait", "cancel", "models",
     };
@@ -44,7 +44,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         var tool = request.ToolName;
 
         if (string.Equals(tool, VerificationToolNames.VerifySpecs, StringComparison.Ordinal)
-            || string.Equals(tool, VerificationToolNames.RequestContractChange, StringComparison.Ordinal))
+            || string.Equals(tool, VerificationToolNames.ContractChange, StringComparison.Ordinal))
         {
             return ToolGuardDecision.Allowed;
         }
@@ -75,7 +75,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         if (state.Phase == ContractPhase.Tampered)
         {
             return ToolGuardDecision.Deny(
-                "The verification contract baseline drifted and is marked tampered. Call request_contract_change (user approval required) before making more changes."
+                "The verification contract baseline drifted and is marked tampered. Call contract_change (user approval required) before making more changes."
                 + (state.Reason is { Length: > 0 } reason ? " Reason: " + reason : string.Empty));
         }
 
@@ -89,7 +89,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         if (string.Equals(tool, "spec_edit", StringComparison.Ordinal))
         {
             return state.Phase == ContractPhase.Locked
-                ? ToolGuardDecision.Deny("Specs are frozen while the contract is locked. Call request_contract_change and obtain user approval first.")
+                ? ToolGuardDecision.Deny("Specs are frozen while the contract is locked. Call contract_change and obtain user approval first.")
                 : ToolGuardDecision.Allowed;
         }
 
@@ -119,7 +119,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
                     if (IsFrozen(target, root, policy, state))
                     {
                         return ToolGuardDecision.Deny(
-                            $"'{target.Relative}' is part of the frozen verification contract and cannot be edited while locked. Call request_contract_change and obtain user approval first.");
+                            $"'{target.Relative}' is part of the frozen verification contract and cannot be edited while locked. Call contract_change and obtain user approval first.");
                     }
                 }
 
@@ -173,7 +173,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
             {
                 var paths = string.Join(", ", integrity.DriftedPaths.Take(8));
                 return ValueTask.FromResult(ToolGuardDecision.Deny(
-                    $"Contract baseline drifted after the call ({paths}). The contract is marked tampered; call {VerificationToolNames.RequestContractChange} and obtain user approval before continuing."));
+                    $"Contract baseline drifted after the call ({paths}). The contract is marked tampered; call {VerificationToolNames.ContractChange} and obtain user approval before continuing."));
             }
         }
 

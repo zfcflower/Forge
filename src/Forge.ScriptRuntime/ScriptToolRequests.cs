@@ -281,7 +281,7 @@ internal static class BuiltInToolSlots
     internal const int GitSync = 28;
     internal const int Models = 29;
     internal const int VerifySpecs = 30;
-    internal const int RequestContractChange = 31;
+    internal const int ContractChange = 31;
     internal const int ReviewComments = 32;
     internal const int ReviewCommentResolve = 33;
 
@@ -318,7 +318,7 @@ internal static class BuiltInToolSlots
         "git_sync" => GitSync,
         "models" => Models,
         "verify_specs" => VerifySpecs,
-        "request_contract_change" => RequestContractChange,
+        "contract_change" => ContractChange,
         "review_comments" => ReviewComments,
         "review_comment_resolve" => ReviewCommentResolve,
         _ => -1,
@@ -1469,18 +1469,18 @@ public readonly record struct VerifySpecsRequest(
     }
 }
 
-public readonly record struct RequestContractChangeRequest(string reason, IReadOnlyList<string>? rules = null)
+public readonly record struct ContractChangeRequest(string reason, IReadOnlyList<string>? rules = null)
     : IScriptToolRequest
 {
-    public static string ToolName => "request_contract_change";
-    public static int BuiltInSlot => BuiltInToolSlots.RequestContractChange;
+    public static string ToolName => "contract_change";
+    public static int BuiltInSlot => BuiltInToolSlots.ContractChange;
     public string? Subject => null;
 
     public string? Validate()
     {
         if (string.IsNullOrWhiteSpace(reason))
         {
-            return "request_contract_change requires a non-empty 'reason'.";
+            return "contract_change requires a non-empty 'reason'.";
         }
 
         if (rules is null)
@@ -1494,7 +1494,7 @@ public readonly record struct RequestContractChangeRequest(string reason, IReadO
         {
             if (string.IsNullOrWhiteSpace(rules[i]))
             {
-                return "request_contract_change: 'rules' must contain non-empty strings.";
+                return "contract_change: 'rules' must contain non-empty strings.";
             }
         }
 

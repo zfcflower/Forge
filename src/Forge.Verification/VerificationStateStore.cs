@@ -86,7 +86,7 @@ public sealed class VerificationStateStore
 
     private static ContractState UnreadableState(string path, string detail, Exception? exception = null)
     {
-        var reason = $"contract state file '{path}' could not be read ({detail}); the workspace stays tampered until request_contract_change is approved.";
+        var reason = $"contract state file '{path}' could not be read ({detail}); the workspace stays tampered until contract_change is approved.";
         ForgeLog.Error("verification", reason, exception);
         return ContractState.Unlocked with { Phase = ContractPhase.Tampered, Reason = reason };
     }

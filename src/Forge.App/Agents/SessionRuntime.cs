@@ -504,7 +504,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     private ITool? verifySpecsTool;
 
-    private ITool? requestContractChangeTool;
+    private ITool? contractChangeTool;
 
     /// <summary>
     /// The skills of the host being built (discovered - disabled - gated), kept for the index, the decorating of agent kinds and
@@ -3579,7 +3579,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         if (services.Verification is { } verification && services.VerificationPolicy is { } verificationPolicy)
         {
             fixedTools.Add(verifySpecsTool ??= new VerifySpecsTool(verification, verificationPolicy, ApproveVerificationAsync));
-            fixedTools.Add(requestContractChangeTool ??= new RequestContractChangeTool(verification, ApproveVerificationAsync));
+            fixedTools.Add(contractChangeTool ??= new ContractChangeTool(verification, ApproveVerificationAsync));
         }
         if (services.PluginTools is not null && services.Approvals?.Extensions is { } extensions)
         {
@@ -3738,7 +3738,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
         reserved.Add(VerificationToolNames.VerifySpecs);
-        reserved.Add(VerificationToolNames.RequestContractChange);
+        reserved.Add(VerificationToolNames.ContractChange);
         if (services.RepoMap is { } repoMap)
         {
             reserved.Add(repoMap.Definition.Name);

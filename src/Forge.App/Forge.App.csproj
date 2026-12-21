@@ -48,7 +48,7 @@
     <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="11.*" />
     <PackageReference Include="Mermaider" Version="0.20.2" />
-    <PackageReference Include="Svg.Skia" Version="5.2.5" />
+    <PackageReference Include="Svg.Skia" Version="6.0.0" />
     <!-- The native Skia the managed one expects. Svg.Skia pulls SkiaSharp 4.151.1 while Avalonia.Skia only asks for
          SkiaSharp.NativeAssets.Linux 3.119.4: the managed package unifies upwards and the native one does not, so the Linux
          build shipped libSkiaSharp 119 against managed 4.151 and every Skia call threw (Mermaid, SVG, image thumbnails).

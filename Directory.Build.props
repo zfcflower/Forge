@@ -28,6 +28,11 @@
          lets one locked graph hold on all three OSes. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The SDK (11.0.101) still ships csc 5.12 while the Roslyn libraries are on 5.13; a generator built against
+         5.13 fails CS9057 on the older host. Build every project with the matching 5.13 toolset compiler. -->
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="5.13.0" PrivateAssets="all" />
+  </ItemGroup>
   <!-- FORGE_RUN=1 output isolation for src/* projects lives in src/Directory.Build.props: it must cover every project the
        running JIT host loads, not just Forge.App. -->
 </Project>

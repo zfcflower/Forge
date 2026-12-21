@@ -143,7 +143,7 @@ internal static class ToolCatalog
         if (services.Verification is not null)
         {
             Add(VerificationToolNames.VerifySpecs, ToolOrigin.BuiltIn, ToolGroups.Retrieval, canDisable: false);
-            Add(VerificationToolNames.RequestContractChange, ToolOrigin.BuiltIn, ToolGroups.Retrieval, canDisable: false);
+            Add(VerificationToolNames.ContractChange, ToolOrigin.BuiltIn, ToolGroups.Retrieval, canDisable: false);
         }
 
         Add(SkillTool.Name, ToolOrigin.BuiltIn, ToolGroups.Session, canDisable: !Required.Contains(SkillTool.Name));

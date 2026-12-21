@@ -167,7 +167,7 @@ public sealed class VerificationGuardTests : IDisposable
         }
 
         var verifyTool = new VerifySpecsTool(engine, _ => policy, Approve);
-        var changeTool = new RequestContractChangeTool(engine, Approve);
+        var changeTool = new ContractChangeTool(engine, Approve);
 
         var contract = await verifyTool.InvokeAsync(
             new ToolCall("1", VerificationToolNames.VerifySpecs, """{"action":"contract"}"""),
@@ -202,7 +202,7 @@ public sealed class VerificationGuardTests : IDisposable
 
         approved = false;
         var deniedChange = await changeTool.InvokeAsync(
-            new ToolCall("4", VerificationToolNames.RequestContractChange, """{"reason":"fix a mistaken rule","rules":["demo-1"]}"""),
+            new ToolCall("4", VerificationToolNames.ContractChange, """{"reason":"fix a mistaken rule","rules":["demo-1"]}"""),
             new ToolContext("session", workspace),
             TestContext.Current.CancellationToken);
         Assert.True(deniedChange.IsError);
@@ -211,7 +211,7 @@ public sealed class VerificationGuardTests : IDisposable
 
         approved = true;
         var changed = await changeTool.InvokeAsync(
-            new ToolCall("5", VerificationToolNames.RequestContractChange, """{"reason":"fix a mistaken rule"}"""),
+            new ToolCall("5", VerificationToolNames.ContractChange, """{"reason":"fix a mistaken rule"}"""),
             new ToolContext("session", workspace),
             TestContext.Current.CancellationToken);
         Assert.False(changed.IsError, changed.Content);
@@ -219,7 +219,7 @@ public sealed class VerificationGuardTests : IDisposable
 
         var approvalsBefore = approvals.Count;
         var alreadyUnlocked = await changeTool.InvokeAsync(
-            new ToolCall("6", VerificationToolNames.RequestContractChange, """{"reason":"again"}"""),
+            new ToolCall("6", VerificationToolNames.ContractChange, """{"reason":"again"}"""),
             new ToolContext("session", workspace),
             TestContext.Current.CancellationToken);
         Assert.True(alreadyUnlocked.IsError);
@@ -306,7 +306,7 @@ public sealed class VerificationGuardTests : IDisposable
     }
 
     [Fact]
-    public async Task Marker_only_workspace_can_be_cleared_through_user_approved_request_contract_change()
+    public async Task Marker_only_workspace_can_be_cleared_through_user_approved_contract_change()
     {
         var workspace = Path.Combine(root, "marker-workspace");
         VerificationTestSupport.Write(
@@ -330,9 +330,9 @@ public sealed class VerificationGuardTests : IDisposable
             return ValueTask.FromResult(allow);
         }
 
-        var tool = new RequestContractChangeTool(engine, Approve);
+        var tool = new ContractChangeTool(engine, Approve);
         var denied = await tool.InvokeAsync(
-            new ToolCall("1", VerificationToolNames.RequestContractChange, """{"reason":"remove deleted verification workspace"}"""),
+            new ToolCall("1", VerificationToolNames.ContractChange, """{"reason":"remove deleted verification workspace"}"""),
             new ToolContext("session", workspace),
             TestContext.Current.CancellationToken);
         Assert.True(denied.IsError);
@@ -341,7 +341,7 @@ public sealed class VerificationGuardTests : IDisposable
 
         allow = true;
         var cleared = await tool.InvokeAsync(
-            new ToolCall("2", VerificationToolNames.RequestContractChange, """{"reason":"remove deleted verification workspace"}"""),
+            new ToolCall("2", VerificationToolNames.ContractChange, """{"reason":"remove deleted verification workspace"}"""),
             new ToolContext("session", workspace),
             TestContext.Current.CancellationToken);
         Assert.False(cleared.IsError, cleared.Content);

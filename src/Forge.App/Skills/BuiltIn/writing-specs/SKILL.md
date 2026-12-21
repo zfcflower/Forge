@@ -64,7 +64,7 @@ When `verify_specs` is available (active verification workspace), the Spec rules
 
 1. Edit Specs, shared invariants and bound layer tests while the contract is unlocked; run `verify_specs {"action":"contract"}` to audit Spec structure, static anti-cheat and rule coverage.
 2. Lock the contract with `verify_specs {"action":"lock"}`; it asks the user for approval, freezes contract files, then allows product-code edits. Product edits before the lock are blocked.
-3. To change a frozen Spec, invariant or bound test while locked, call `request_contract_change` with a non-empty reason (and the intended rule ids); wait for user approval, edit, and re-lock. Never edit frozen files through shell/tool workarounds — drift marks the contract tampered and blocks further writes.
+3. To change a frozen Spec, invariant or bound test while locked, call `contract_change` with a non-empty reason (and the intended rule ids); wait for user approval, edit, and re-lock. Never edit frozen files through shell/tool workarounds — drift marks the contract tampered and blocks further writes.
 4. After changing product code, run `verify_specs {"action":"verify"}` (optionally with `rules`/`seed` for a targeted inner loop). A full passing run issues a receipt tied to the workspace fingerprint and policy; the turn completion gate requires that receipt.
 5. In `FormalE2E` mode never create or modify unit tests or Mock packages; legacy unit-test projects stay frozen and exempt. `[manual]` items are reported in the tool's manual checklist for the user.
 
@@ -127,7 +127,7 @@ When `run_code` is active, the non-direct spec tools (`spec_graph`, `spec_search
 - `spec_edit` — `create` (frontmatter plus a heading-only stub for its type; fails when the file exists or the id is in use), `update` (frontmatter only: `set`, `remove`, `addList`, `removeList`; changing `id` rewrites every `<old-id>-<n>` citation and link in the workspace's non-ignored text files), `delete` (removes the file and reports rule ids still cited elsewhere). Prose goes through `write`/`edit`.
 - `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, rule id shape/uniqueness, and `missing-rule-tag`/`invalid-rule-tag` over the active specs.
 - `verify_specs` — the verification gate (`action`: `verify` default, `contract` audit only, `lock` with user approval; optional `rules`/`seed` for a targeted run); returns compact JSON with mode, stage, coverage, gaps, diagnostics, manual checklist and layer runs.
-- `request_contract_change` — asks the user to unlock a locked/tampered contract (`reason` required, optional `rules`); never self-approves.
+- `contract_change` — asks the user to unlock a locked/tampered contract (`reason` required, optional `rules`); never self-approves.
 
 ## Before finishing
 

@@ -1,7 +1,7 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell patch verify_specs request_contract_change
+allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo shell patch verify_specs contract_change
 description: >-
   Use to ship finished work as a PR or tend an existing PR (cutting/updating branch, addressing review findings/CI
   failures, keeping description accurate). Not for non-PR work or merging.
@@ -25,7 +25,7 @@ here; Forge deliberately wraps none of it.
   publish: no debug output, no commented-out code, no scratch or temporary files, no unrelated edits, no secrets. Commit
   the cleanup - and a new commit moves HEAD, so read `git_diff` again afterwards.
 - The tests were run after the last change and the result is known. A red test is a bug in the change, not a note for the
-  description. In a verification workspace a full `verify_specs` run must pass for the final workspace fingerprint and policy; cite its result (and any `[manual]` checklist items) in `## Testing`, and ensure no locked contract file drifted or is marked tampered. Contract changes need user-approved `request_contract_change` and re-locking; never bypass the guard through shell or sub-agents.
+  description. In a verification workspace a full `verify_specs` run must pass for the final workspace fingerprint and policy; cite its result (and any `[manual]` checklist items) in `## Testing`, and ensure no locked contract file drifted or is marked tampered. Contract changes need user-approved `contract_change` and re-locking; never bypass the guard through shell or sub-agents.
 - `todo {"operation": "list"}` shows every grouped step of the plan as done. Loose items the user queued are not steps.
 - The base is current: `git_sync` brings the branch up to date with its base.
 

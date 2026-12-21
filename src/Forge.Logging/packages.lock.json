@@ -11,6 +11,12 @@
           "Microsoft.Extensions.DependencyInjection": "11.0.1"
         }
       },
+      "Microsoft.Net.Compilers.Toolset": {
+        "type": "Direct",
+        "requested": "[5.13.0, )",
+        "resolved": "5.13.0",
+        "contentHash": "q7r12H8cRtvFbZR8gGlaqNN8wjPs3ZR+wiDtWMZPECO90cbrR/FYl9WNF5LPdwg/DgqI1LlXbU6rP0sssj4evg=="
+      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
         "requested": "[11.0.1, )",

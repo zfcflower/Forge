@@ -58,7 +58,7 @@ Update after each round. Exactly five sections:
 - `## Unconfirmed assumptions`: assumption, how to settle it, owner.
 - `## Out of scope`: explicit exclusions.
 
-**Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request). In a verification workspace, audit with `verify_specs {"action":"contract"}` and lock with `verify_specs {"action":"lock"}` (user approval) before any product edit; use `request_contract_change` with a reason for later Spec/invariant/bound-test changes.
+**Gate**: Do not edit source files or create `todo` plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request). In a verification workspace, audit with `verify_specs {"action":"contract"}` and lock with `verify_specs {"action":"lock"}` (user approval) before any product edit; use `contract_change` with a reason for later Spec/invariant/bound-test changes.
 
 In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — with a verification tag on every rule and a `[SpecRule]` binding in the required layer; then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound. Run `spec_validate` and a full `verify_specs` before closing.
 
@@ -66,7 +66,7 @@ In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable s
 
 1. **Reproduce first**: failing command, test, or trace. If unreproducible, state what is missing and ask — never fix a guess.
 2. **Find root cause**: trace callers (`find_references` / `grep`) and recent changes (`git_log`/`git_diff`); record root cause in `## Product`.
-3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification). In a verification workspace bind the rule with `[SpecRule]` in the allowed layer and verify with `verify_specs` after a user-approved lock; never weaken the spec or frozen tests without `request_contract_change`.
+3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification). In a verification workspace bind the rule with `[SpecRule]` in the allowed layer and verify with `verify_specs` after a user-approved lock; never weaken the spec or frozen tests without `contract_change`.
 4. Ask only about genuinely unclear expected behavior or impact.
 
 ## Scaling

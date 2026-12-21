@@ -122,7 +122,7 @@ public sealed class UndeclaredArgumentTests : IDisposable
     {
         var engine = new VerificationEngine(Path.Combine(root, "verification-state"));
         var verify = new VerifySpecsTool(engine, static _ => VerificationPolicy.Default, Approve);
-        var change = new RequestContractChangeTool(engine, Approve);
+        var change = new ContractChangeTool(engine, Approve);
 
         var verified = await CallAsync(verify, """{"bogus":1}""");
         var requested = await CallAsync(change, """{"reason":"x","bogus":1}""");
@@ -130,7 +130,7 @@ public sealed class UndeclaredArgumentTests : IDisposable
         Assert.True(verified.IsError, verified.Content);
         Assert.Equal("verify_specs: Unknown property 'bogus'; allowed properties: action, rules, seed.", verified.Content);
         Assert.True(requested.IsError, requested.Content);
-        Assert.Equal("request_contract_change: Unknown property 'bogus'; allowed properties: reason, rules.", requested.Content);
+        Assert.Equal("contract_change: Unknown property 'bogus'; allowed properties: reason, rules.", requested.Content);
     }
 
     private static ValueTask<bool> Approve(string toolName, string argumentsJson, CancellationToken ct) =>

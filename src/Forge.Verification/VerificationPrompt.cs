@@ -56,7 +56,7 @@ public static class VerificationPrompt
         var state = phase switch
         {
             ContractPhase.Locked => "locked",
-            ContractPhase.Tampered => "tampered (request_contract_change and wait for user approval before editing)",
+            ContractPhase.Tampered => "tampered (contract_change and wait for user approval before editing)",
             _ => "unlocked (contract edits only; lock before product edits)",
         };
 
@@ -66,7 +66,7 @@ public static class VerificationPrompt
             "Phase: ", state, ". Spec rule syntax: - `spec-id-n` [tag] assertion. ",
             "Run verify_specs action=contract to audit, then action=lock (user approval required) before changing product code. ",
             freezeSpecsAndInvariants
-                ? "While locked, Spec/layer/invariant files are frozen: use request_contract_change and wait for approval to change the contract. "
+                ? "While locked, Spec/layer/invariant files are frozen: use contract_change and wait for approval to change the contract. "
                 : "While locked, bound layer tests and verification config are frozen; this policy leaves Spec/invariant edits unfrozen. ",
             "A turn with file changes may finish only after a passing verify_specs receipt for the current workspace fingerprint.\n",
             "</verification-contract>");

@@ -187,7 +187,7 @@ internal sealed class VerifySpecsTool : ITool
 }
 
 /// <summary>The user-approval channel that unlocks a frozen/tampered contract before Spec or test edits.</summary>
-internal sealed class RequestContractChangeTool : ITool
+internal sealed class ContractChangeTool : ITool
 {
     private readonly VerificationEngine engine;
     private readonly VerificationApprovalPath approve;
@@ -195,7 +195,7 @@ internal sealed class RequestContractChangeTool : ITool
     /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
     private readonly ToolArguments declared;
 
-    public RequestContractChangeTool(VerificationEngine engine, VerificationApprovalPath approve)
+    public ContractChangeTool(VerificationEngine engine, VerificationApprovalPath approve)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(approve);
@@ -205,7 +205,7 @@ internal sealed class RequestContractChangeTool : ITool
     }
 
     public ToolDefinition Definition { get; } = new(
-        VerificationToolNames.RequestContractChange,
+        VerificationToolNames.ContractChange,
         "Ask the user to unlock a locked or tampered verification contract so Specs, shared invariants or bound tests can be corrected. "
         + "Requires a non-empty `reason` and optionally the intended `rules`. Never self-approves: after user approval, edit contract files and re-lock with verify_specs action=lock.",
         """
@@ -225,7 +225,7 @@ internal sealed class RequestContractChangeTool : ITool
         }
         catch (JsonException exception)
         {
-            return new ToolResult($"request_contract_change arguments are not valid JSON: {exception.Message}", IsError: true);
+            return new ToolResult($"contract_change arguments are not valid JSON: {exception.Message}", IsError: true);
         }
 
         using (document)
@@ -233,7 +233,7 @@ internal sealed class RequestContractChangeTool : ITool
             var root = document.RootElement;
             if (declared.UnknownProperty(root) is { } unknown)
             {
-                return new ToolResult($"request_contract_change: {unknown}", IsError: true);
+                return new ToolResult($"contract_change: {unknown}", IsError: true);
             }
 
             if (root.ValueKind != JsonValueKind.Object
@@ -241,7 +241,7 @@ internal sealed class RequestContractChangeTool : ITool
                 || reasonElement.ValueKind != JsonValueKind.String
                 || string.IsNullOrWhiteSpace(reasonElement.GetString()))
             {
-                return new ToolResult("request_contract_change requires a non-empty 'reason'.", IsError: true);
+                return new ToolResult("contract_change requires a non-empty 'reason'.", IsError: true);
             }
 
             var reason = reasonElement.GetString()!.Trim();
@@ -260,7 +260,7 @@ internal sealed class RequestContractChangeTool : ITool
             }
 
             var summary = BuildApprovalArguments(root, reason, clearingMarker ? "remove_contract_state" : "unlock_contract");
-            if (!await approve(VerificationToolNames.RequestContractChange, summary, ct).ConfigureAwait(false))
+            if (!await approve(VerificationToolNames.ContractChange, summary, ct).ConfigureAwait(false))
             {
                 return new ToolResult(
                     clearingMarker

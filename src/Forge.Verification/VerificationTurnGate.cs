@@ -61,7 +61,7 @@ public sealed class VerificationTurnGate(VerificationEngine engine, Func<string,
             {
                 var paths = string.Join(", ", integrity.DriftedPaths.Take(8));
                 return TurnCompletionDecision.Deny(
-                    $"The locked verification contract baseline drifted ({paths}). The contract is marked tampered; call request_contract_change and wait for user approval before finishing.");
+                    $"The locked verification contract baseline drifted ({paths}). The contract is marked tampered; call contract_change and wait for user approval before finishing.");
             }
 
             state = engine.StateFor(workspace);
@@ -70,7 +70,7 @@ public sealed class VerificationTurnGate(VerificationEngine engine, Func<string,
         if (state.Phase == ContractPhase.Tampered)
         {
             return TurnCompletionDecision.Deny(
-                "The locked verification contract drifted and is marked tampered. Call request_contract_change and wait for user approval before finishing.");
+                "The locked verification contract drifted and is marked tampered. Call contract_change and wait for user approval before finishing.");
         }
 
         var current = currentFingerprint ?? WorkspaceFiles.Fingerprint(workspace);

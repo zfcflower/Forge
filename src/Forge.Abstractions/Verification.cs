@@ -141,7 +141,7 @@ public sealed record VerificationPolicy(
 public static class VerificationToolNames
 {
     public const string VerifySpecs = "verify_specs";
-    public const string RequestContractChange = "request_contract_change";
+    public const string ContractChange = "contract_change";
 }
 
 /// <summary>One tool call as the verification guard sees it, before or after execution.</summary>

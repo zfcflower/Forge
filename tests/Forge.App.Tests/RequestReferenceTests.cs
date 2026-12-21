@@ -25,6 +25,14 @@ public sealed class RequestReferenceTests
         Assert.Equal(compiled, listed);
     }
 
+    [Fact]
+    public void The_request_table_says_patch_and_edit_write_are_model_alternative()
+    {
+        var skill = BuiltInSkills.All.Single(static entry => entry.Name == "codemode");
+
+        Assert.Contains("`patch` and `edit`/`write` are model-alternative", skill.Text, StringComparison.Ordinal);
+    }
+
     /// <summary>The rows of the <c>## Built-in request reference</c> table, in the order the skill lists them.</summary>
     private static List<string> TableRows(string text)
     {

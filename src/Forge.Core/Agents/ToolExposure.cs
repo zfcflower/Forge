@@ -22,7 +22,7 @@ public static class ToolExposure
             // Forge-specific direct contracts.
             "extension", "git_diff", "git_commit", "mcp_tool_search",
             // Verification contract tools are direct-only and mode-independent.
-            VerificationToolNames.VerifySpecs, VerificationToolNames.RequestContractChange,
+            VerificationToolNames.VerifySpecs, VerificationToolNames.ContractChange,
             // The direct tools of a Code Mode request, matching OpenCode's built-ins.
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
         ]);

@@ -45,7 +45,7 @@ public static class PromptProfiles
         "todo",
         "spec_edit",
         VerificationToolNames.VerifySpecs,
-        VerificationToolNames.RequestContractChange,
+        VerificationToolNames.ContractChange,
     ];
 
     /// <summary>

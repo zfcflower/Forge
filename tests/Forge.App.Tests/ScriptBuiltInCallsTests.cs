@@ -301,7 +301,7 @@ public sealed class ScriptBuiltInCallsTests
             using var reviews = new ReviewStore(Path.Combine(state, "reviews"));
             var models = new ModelsTool(static () => throw new InvalidOperationException("models is not called here"), null);
             var verifySpecs = new VerifySpecsTool(verification, static _ => VerificationPolicy.Default, ApproveVerification);
-            var contractChange = new RequestContractChangeTool(verification, ApproveVerification);
+            var contractChange = new ContractChangeTool(verification, ApproveVerification);
 
             IReadOnlyList<ITool> allBuiltIns =
             [
@@ -438,7 +438,7 @@ public sealed class ScriptBuiltInCallsTests
             var r4 = await Tools.CallAsync(new GitSyncRequest("pull"));
             var r5 = await Tools.CallAsync(new ModelsRequest(provider: "deepseek"));
             var r6 = await Tools.CallAsync(new VerifySpecsRequest(action: "contract", rules: ["verification-1", "verification-2"]));
-            var r7 = await Tools.CallAsync(new RequestContractChangeRequest("rule wording", rules: ["verification-3"]));
+            var r7 = await Tools.CallAsync(new ContractChangeRequest("rule wording", rules: ["verification-3"]));
             var r8 = await Tools.CallAsync(new ReviewCommentsRequest(all: true));
             var r9 = await Tools.CallAsync(new ReviewCommentResolveRequest(283, "push_back", note: "not a defect"));
             return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r7.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}";
@@ -446,7 +446,7 @@ public sealed class ScriptBuiltInCallsTests
             host,
             [
                 Declared("git_branch"), Declared("git_sync"), Declared("models"), Declared("verify_specs"),
-                Declared("request_contract_change"), Declared("review_comments"), Declared("review_comment_resolve"),
+                Declared("contract_change"), Declared("review_comments"), Declared("review_comment_resolve"),
             ]);
 
         Assert.False(result.IsError, result.Content);
@@ -460,7 +460,7 @@ public sealed class ScriptBuiltInCallsTests
                 ("git_sync", """{"operation":"pull"}"""),
                 ("models", """{"provider":"deepseek"}"""),
                 ("verify_specs", """{"action":"contract","rules":["verification-1","verification-2"]}"""),
-                ("request_contract_change", """{"reason":"rule wording","rules":["verification-3"]}"""),
+                ("contract_change", """{"reason":"rule wording","rules":["verification-3"]}"""),
                 ("review_comments", """{"all":true}"""),
                 ("review_comment_resolve", """{"commentId":283,"verdict":"push_back","note":"not a defect"}"""),
             ],
@@ -479,17 +479,17 @@ public sealed class ScriptBuiltInCallsTests
             var d = await Tools.CallAsync(new GitSyncRequest("bogus"));
             var e = await Tools.CallAsync(new VerifySpecsRequest(action: "bogus"));
             var f = await Tools.CallAsync(new VerifySpecsRequest(rules: ["ok", " "]));
-            var g = await Tools.CallAsync(new RequestContractChangeRequest("   "));
+            var g = await Tools.CallAsync(new ContractChangeRequest("   "));
             var h = await Tools.CallAsync(new ReviewCommentResolveRequest(0, "apply"));
             var i = await Tools.CallAsync(new ReviewCommentResolveRequest(7, "bogus"));
             var j = await Tools.CallAsync(new ReviewCommentResolveRequest(7, "push_back"));
-            var k = await Tools.CallAsync(new RequestContractChangeRequest("why", ["ok", " "]));
+            var k = await Tools.CallAsync(new ContractChangeRequest("why", ["ok", " "]));
             return string.Join("\n", new[] { a, b, c, d, e, f, g, h, i, j, k }.Select(r => r.IsSuccess + "|" + r.Error));
             """,
             host,
             [
                 Declared("git_branch"), Declared("git_sync"), Declared("verify_specs"),
-                Declared("request_contract_change"), Declared("review_comment_resolve"),
+                Declared("contract_change"), Declared("review_comment_resolve"),
             ]);
 
         Assert.False(result.IsError, result.Content);
@@ -504,11 +504,11 @@ public sealed class ScriptBuiltInCallsTests
                 "False|Unknown operation 'bogus'; use pull, push, rebase, merge, continue or abort.",
                 "False|verify_specs: 'action' must be verify, contract or lock.",
                 "False|verify_specs: 'rules' must contain non-empty strings.",
-                "False|request_contract_change requires a non-empty 'reason'.",
+                "False|contract_change requires a non-empty 'reason'.",
                 "False|'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).",
                 "False|Unknown verdict 'bogus'; use apply, push_back or clarify.",
                 "False|push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
-                "False|request_contract_change: 'rules' must contain non-empty strings."),
+                "False|contract_change: 'rules' must contain non-empty strings."),
             result.Content);
     }
 

@@ -95,7 +95,7 @@ Console.WriteLine(json.Length);
 ```csharp
 #:property PublishAot=false
 #:property TreatWarningsAsErrors=false
-#:package Microsoft.CodeAnalysis.CSharp@5.12.0
+#:package Microsoft.CodeAnalysis.CSharp@5.13.0
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 

@@ -69,7 +69,7 @@ internal static class ToolFamilies
         ["spec_validate"] = StepFamily.Retrieval,
         ["spec_edit"] = StepFamily.Retrieval,
         [VerificationToolNames.VerifySpecs] = StepFamily.Retrieval,
-        [VerificationToolNames.RequestContractChange] = StepFamily.Retrieval,
+        [VerificationToolNames.ContractChange] = StepFamily.Retrieval,
 
         ["web_fetch"] = StepFamily.Web,
         ["web_search"] = StepFamily.Web,
