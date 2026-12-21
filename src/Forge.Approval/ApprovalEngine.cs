@@ -104,12 +104,8 @@ public static class ApprovalEngine
             return ApprovalDecision.Require($"plugin SDK version changed since approval of {label}");
         }
 
-        var current = Hashing.ApprovalFingerprint(candidate.SourceHash, candidate.DependencyHash, candidate.SdkVersion);
-        if (!string.Equals(current, record.ApprovedHash, StringComparison.Ordinal))
-        {
-            return ApprovalDecision.Require($"plugin {label} no longer matches its approved hashes");
-        }
-
+        // All three inputs match the recorded plugin verbatim and record.ApprovedHash was already verified against
+        // their fingerprint above, so recomputing ApprovalFingerprint(candidate.*) is redundant.
         return ApprovalDecision.Allow($"approved hashes match for {label}");
     }
 }

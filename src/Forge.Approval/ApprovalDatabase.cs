@@ -111,9 +111,22 @@ internal static class ApprovalDatabase
         return command.ExecuteScalar();
     }
 
+    public static SqliteCommand CreateDataVersionCommand(SqliteConnection connection)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA data_version";
+        return command;
+    }
+
     public static long DataVersion(SqliteConnection connection)
     {
         var value = Scalar(connection, "PRAGMA data_version", null);
+        return value is long ticks ? ticks : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+    }
+
+    public static long DataVersion(SqliteCommand command)
+    {
+        var value = command.ExecuteScalar();
         return value is long ticks ? ticks : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
@@ -127,13 +140,16 @@ internal static class ApprovalDatabase
     public static Dictionary<(string PluginId, string Version), PluginRecord> ReadAll(
         SqliteConnection connection,
         SqliteTransaction? transaction,
-        string databasePath)
+        string databasePath,
+        int capacityHint = 0)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = SelectAllSql;
         using var reader = command.ExecuteReader();
-        var records = new Dictionary<(string PluginId, string Version), PluginRecord>();
+        var records = capacityHint > 0
+            ? new Dictionary<(string PluginId, string Version), PluginRecord>(capacityHint)
+            : new Dictionary<(string PluginId, string Version), PluginRecord>();
         while (reader.Read())
         {
             var record = ToRecord(reader, databasePath);
@@ -166,8 +182,8 @@ internal static class ApprovalDatabase
         command.CommandText = UpsertSql;
         command.Parameters.AddWithValue("$pluginId", record.PluginId);
         command.Parameters.AddWithValue("$version", record.Version);
-        command.Parameters.AddWithValue("$status", record.Status.ToString());
-        command.Parameters.AddWithValue("$origin", record.Origin.ToString());
+        command.Parameters.AddWithValue("$status", FormatStatus(record.Status));
+        command.Parameters.AddWithValue("$origin", FormatOrigin(record.Origin));
         command.Parameters.AddWithValue("$sourceHash", record.SourceHash);
         command.Parameters.AddWithValue("$dependencyHash", record.DependencyHash);
         command.Parameters.AddWithValue("$sdkVersion", record.SdkVersion);
@@ -189,8 +205,11 @@ internal static class ApprovalDatabase
         string version,
         string databasePath)
     {
+        // Validate exact round-trip 'O' formatting on the stack without allocating a comparison string per row.
+        Span<char> roundTrip = stackalloc char[33];
         if (!DateTimeOffset.TryParseExact(value, TimestampFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ||
-            !string.Equals(FormatTimestamp(parsed), value, StringComparison.Ordinal))
+            !parsed.TryFormat(roundTrip, out var written, "O", CultureInfo.InvariantCulture) ||
+            !roundTrip[..written].SequenceEqual(value))
         {
             throw Malformed(
                 databasePath,
@@ -298,5 +317,22 @@ internal static class ApprovalDatabase
             version,
             $"'{value}' is not one of Draft, Approved, Disabled, Uninstalled",
             null),
+    };
+
+    private static string FormatStatus(PluginStatus status) => status switch
+    {
+        PluginStatus.Draft => nameof(PluginStatus.Draft),
+        PluginStatus.Approved => nameof(PluginStatus.Approved),
+        PluginStatus.Disabled => nameof(PluginStatus.Disabled),
+        PluginStatus.Uninstalled => nameof(PluginStatus.Uninstalled),
+        _ => status.ToString(),
+    };
+
+    private static string FormatOrigin(PluginOrigin origin) => origin switch
+    {
+        PluginOrigin.Installed => nameof(PluginOrigin.Installed),
+        PluginOrigin.Bundled => nameof(PluginOrigin.Bundled),
+        PluginOrigin.BuiltIn => nameof(PluginOrigin.BuiltIn),
+        _ => origin.ToString(),
     };
 }

@@ -29,6 +29,7 @@ public sealed class ApprovalStore : IDisposable
 
     private readonly Lock gate = new();
     private readonly SqliteConnection connection;
+    private readonly SqliteCommand dataVersionCommand;
     private readonly string databasePath;
     private readonly string legacyPath;
 
@@ -67,6 +68,7 @@ public sealed class ApprovalStore : IDisposable
             var loaded = ReadSnapshot(opened, null);
 
             connection = opened;
+            dataVersionCommand = ApprovalDatabase.CreateDataVersionCommand(opened);
             records = loaded;
             dataVersion = version;
             JournalMode = journalMode;
@@ -397,8 +399,8 @@ public sealed class ApprovalStore : IDisposable
         lock (gate)
         {
             ThrowIfDisposed();
-            var version = ApprovalDatabase.DataVersion(connection);
-            var loaded = ReadSnapshot(connection, null);
+            var version = ApprovalDatabase.DataVersion(dataVersionCommand);
+            var loaded = ReadSnapshot(connection, null, records.Count);
             records = loaded;
             dataVersion = version;
         }
@@ -423,6 +425,7 @@ public sealed class ApprovalStore : IDisposable
             {
             }
 
+            dataVersionCommand.Dispose();
             connection.Dispose();
             SqliteConnection.ClearAllPools();
         }
@@ -469,21 +472,22 @@ public sealed class ApprovalStore : IDisposable
     /// </summary>
     private void Refresh()
     {
-        var version = ApprovalDatabase.DataVersion(connection);
+        var version = ApprovalDatabase.DataVersion(dataVersionCommand);
         if (version == dataVersion)
         {
             return;
         }
 
-        records = ReadSnapshot(connection, null);
+        records = ReadSnapshot(connection, null, records.Count);
         dataVersion = version;
     }
 
     private Dictionary<(string PluginId, string Version), PluginRecord> ReadSnapshot(
         SqliteConnection source,
-        SqliteTransaction? transaction)
+        SqliteTransaction? transaction,
+        int capacityHint = 0)
     {
-        var loaded = ApprovalDatabase.ReadAll(source, transaction, databasePath);
+        var loaded = ApprovalDatabase.ReadAll(source, transaction, databasePath, capacityHint);
         return loaded;
     }
 
