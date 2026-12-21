@@ -5,6 +5,7 @@
   <ItemGroup>
     <!-- The peer's queue depth, drop counter and pending count are the MCP memory guards' observables. -->
     <InternalsVisibleTo Include="Forge.App.Tests" />
+    <InternalsVisibleTo Include="Forge.Bench" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />

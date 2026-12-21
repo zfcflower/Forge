@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text;
 
@@ -305,34 +306,44 @@ public sealed class StdioTransport : IMcpTransport
     private async Task ReadStdoutAsync(Run current)
     {
         var stream = current.Process.StandardOutput.BaseStream;
-        var buffer = new byte[16 * 1024];
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
         var line = new TailLineBuffer(stdoutLineBytes);
         var token = current.Token;
         try
         {
             while (true)
             {
-                var read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+                var read = await stream.ReadAsync(buffer.AsMemory(0, 16 * 1024), token).ConfigureAwait(false);
                 if (read <= 0)
                 {
                     break;
                 }
 
                 var start = 0;
-                for (var i = 0; i < read; i++)
+                while (start < read)
                 {
-                    if (buffer[i] != (byte)'\n')
+                    var rel = buffer.AsSpan(start, read - start).IndexOf((byte)'\n');
+                    if (rel < 0)
                     {
-                        continue;
+                        break;
                     }
 
-                    line.Append(buffer.AsSpan(start, i - start));
-                    start = i + 1;
-                    if (line.Length > 0)
+                    if (line.Length == 0)
                     {
+                        // Fast path: complete line sits contiguously in the read buffer, avoiding TailLineBuffer copy.
+                        if (rel > 0)
+                        {
+                            Deliver(buffer.AsMemory(start, rel));
+                        }
+                    }
+                    else
+                    {
+                        line.Append(buffer.AsSpan(start, rel));
                         Deliver(line.Memory);
                         line.Clear();
                     }
+
+                    start += rel + 1;
                 }
 
                 if (start < read)
@@ -355,6 +366,7 @@ public sealed class StdioTransport : IMcpTransport
         }
         finally
         {
+            ArrayPool<byte>.Shared.Return(buffer);
             // Report a broken stdout only when the child is really still alive: a child that exited closes its pipes
             // before the parent can observe the exit, and then <see cref="MonitorExitAsync"/> owns the (more useful)
             // "exited with code N" notice.

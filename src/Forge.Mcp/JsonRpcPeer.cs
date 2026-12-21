@@ -81,9 +81,9 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         ThrowIfClosed(method);
 
         var id = Interlocked.Increment(ref nextId);
-        using var deadline = new CancellationTokenSource(requestTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token, lifetime.Token);
-        var token = linked.Token;
+        using var deadline = requestTimeout == Timeout.InfiniteTimeSpan ? null : new CancellationTokenSource(requestTimeout);
+        using var linked = CreateLinkedToken(deadline, lifetime.Token, ct);
+        var token = linked?.Token ?? lifetime.Token;
         var request = new Pending(method);
         pending[id] = request;
         var sent = false;
@@ -121,7 +121,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
                     $"The MCP connection closed before '{method}' completed.", null);
             }
 
-            if (deadline.IsCancellationRequested)
+            if (deadline?.IsCancellationRequested == true)
             {
                 if (sent)
                 {
@@ -199,9 +199,9 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
             return;
         }
 
-        var hasId = root.TryGetProperty("id", out var idElement) &&
+        var hasId = root.TryGetProperty("id"u8, out var idElement) &&
                     idElement.ValueKind is JsonValueKind.Number or JsonValueKind.String;
-        var hasMethod = root.TryGetProperty("method", out var methodElement) &&
+        var hasMethod = root.TryGetProperty("method"u8, out var methodElement) &&
                         methodElement.ValueKind == JsonValueKind.String;
 
         if (!hasId)
@@ -242,15 +242,15 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
 
         transport.RequestSettled(id);
-        if (document.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+        if (document.RootElement.TryGetProperty("error"u8, out var error) && error.ValueKind == JsonValueKind.Object)
         {
-            var code = error.TryGetProperty("code", out var codeElement) && codeElement.TryGetInt32(out var parsed)
+            var code = error.TryGetProperty("code"u8, out var codeElement) && codeElement.TryGetInt32(out var parsed)
                 ? parsed
                 : McpErrorCodes.InternalError;
-            var message = error.TryGetProperty("message", out var messageElement) && messageElement.ValueKind == JsonValueKind.String
+            var message = error.TryGetProperty("message"u8, out var messageElement) && messageElement.ValueKind == JsonValueKind.String
                 ? messageElement.GetString()!
                 : "unknown error";
-            var data = error.TryGetProperty("data", out var dataElement) ? dataElement.GetRawText() : null;
+            var data = error.TryGetProperty("data"u8, out var dataElement) ? dataElement.GetRawText() : null;
             document.Dispose();
             entry.Fail(new McpProtocolException(entry.Method, code, message, data));
             return;
@@ -271,7 +271,7 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
                 return;
             }
 
-            var parameters = document.RootElement.TryGetProperty("params", out var value) ? value : default;
+            var parameters = document.RootElement.TryGetProperty("params"u8, out var value) ? value : default;
             handler(method, parameters);
         }
         catch (Exception)
@@ -307,9 +307,9 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         try
         {
             var root = document.RootElement;
-            var method = root.GetProperty("method").GetString() ?? string.Empty;
-            var idElement = root.GetProperty("id");
-            var parameters = root.TryGetProperty("params", out var value) ? value : default;
+            var method = root.GetProperty("method"u8).GetString() ?? string.Empty;
+            var idElement = root.GetProperty("id"u8);
+            var parameters = root.TryGetProperty("params"u8, out var value) ? value : default;
 
             string? result;
             try
@@ -413,6 +413,18 @@ internal sealed class JsonRpcPeer : IAsyncDisposable
         }
 
         lifetime.Cancel();
+    }
+
+    private static CancellationTokenSource? CreateLinkedToken(CancellationTokenSource? deadline, CancellationToken lifetimeToken, CancellationToken ct)
+    {
+        if (deadline is null)
+        {
+            return ct.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct, lifetimeToken) : null;
+        }
+
+        return ct.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token, lifetimeToken)
+            : CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, lifetimeToken);
     }
 
     /// <summary>Ids correlate by JSON type and exact value: a client request id is a JSON integer and nothing else.</summary>

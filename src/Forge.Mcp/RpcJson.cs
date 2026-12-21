@@ -10,6 +10,8 @@ internal static class RpcJson
 {
     internal const string Version = "2.0";
 
+    private const int MaxRetainedBufferBytes = 64 * 1024;
+
     private static readonly JsonWriterOptions WriterOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -17,41 +19,94 @@ internal static class RpcJson
         SkipValidation = false,
     };
 
-    public static byte[] Request(long id, string method, Action<Utf8JsonWriter>? writeParams) => Build(writer =>
-    {
-        writer.WriteString("jsonrpc", Version);
-        writer.WriteNumber("id", id);
-        writer.WriteString("method", method);
-        WriteParams(writer, writeParams);
-    });
+    [ThreadStatic]
+    private static ArrayBufferWriter<byte>? threadBuffer;
 
-    public static byte[] Notification(string method, Action<Utf8JsonWriter>? writeParams) => Build(writer =>
-    {
-        writer.WriteString("jsonrpc", Version);
-        writer.WriteString("method", method);
-        WriteParams(writer, writeParams);
-    });
+    [ThreadStatic]
+    private static Utf8JsonWriter? threadWriter;
 
-    public static byte[] Result(JsonElement id, string resultJson) => Build(writer =>
+    public static byte[] Request(long id, string method, Action<Utf8JsonWriter>? writeParams)
     {
-        writer.WriteString("jsonrpc", Version);
-        writer.WritePropertyName("id");
-        id.WriteTo(writer);
-        writer.WritePropertyName("result");
-        JsonText.WriteCompact(writer, resultJson);
-    });
+        var (buffer, writer) = RentWriter();
+        try
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc"u8, "2.0"u8);
+            writer.WriteNumber("id"u8, id);
+            writer.WriteString("method"u8, method);
+            WriteParams(writer, writeParams);
+            writer.WriteEndObject();
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            ReleaseWriter(buffer);
+        }
+    }
 
-    public static byte[] Error(JsonElement id, int code, string message) => Build(writer =>
+    public static byte[] Notification(string method, Action<Utf8JsonWriter>? writeParams)
     {
-        writer.WriteString("jsonrpc", Version);
-        writer.WritePropertyName("id");
-        id.WriteTo(writer);
-        writer.WritePropertyName("error");
-        writer.WriteStartObject();
-        writer.WriteNumber("code", code);
-        writer.WriteString("message", message);
-        writer.WriteEndObject();
-    });
+        var (buffer, writer) = RentWriter();
+        try
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc"u8, "2.0"u8);
+            writer.WriteString("method"u8, method);
+            WriteParams(writer, writeParams);
+            writer.WriteEndObject();
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            ReleaseWriter(buffer);
+        }
+    }
+
+    public static byte[] Result(JsonElement id, string resultJson)
+    {
+        var (buffer, writer) = RentWriter();
+        try
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc"u8, "2.0"u8);
+            writer.WritePropertyName("id"u8);
+            id.WriteTo(writer);
+            writer.WritePropertyName("result"u8);
+            JsonText.WriteCompact(writer, resultJson);
+            writer.WriteEndObject();
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            ReleaseWriter(buffer);
+        }
+    }
+
+    public static byte[] Error(JsonElement id, int code, string message)
+    {
+        var (buffer, writer) = RentWriter();
+        try
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc"u8, "2.0"u8);
+            writer.WritePropertyName("id"u8);
+            id.WriteTo(writer);
+            writer.WriteStartObject("error"u8);
+            writer.WriteNumber("code"u8, code);
+            writer.WriteString("message"u8, message);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            ReleaseWriter(buffer);
+        }
+    }
 
     private static void WriteParams(Utf8JsonWriter writer, Action<Utf8JsonWriter>? writeParams)
     {
@@ -60,23 +115,46 @@ internal static class RpcJson
             return;
         }
 
-        writer.WritePropertyName("params");
-        writer.WriteStartObject();
+        writer.WriteStartObject("params"u8);
         writeParams(writer);
         writer.WriteEndObject();
     }
 
-    private static byte[] Build(Action<Utf8JsonWriter> body)
+    // Reuses a per-thread ArrayBufferWriter + Utf8JsonWriter to eliminate per-frame buffer, writer, and closure
+    // allocations; oversized buffers (> 64 KiB) are dropped on release so a single large payload never pins memory.
+    internal static (ArrayBufferWriter<byte> Buffer, Utf8JsonWriter Writer) RentWriter()
     {
-        var buffer = new ArrayBufferWriter<byte>(256);
-        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        var buffer = threadBuffer;
+        if (buffer is null)
         {
-            writer.WriteStartObject();
-            body(writer);
-            writer.WriteEndObject();
+            buffer = new ArrayBufferWriter<byte>(512);
+            threadBuffer = buffer;
+        }
+        else
+        {
+            buffer.ResetWrittenCount();
         }
 
-        return buffer.WrittenSpan.ToArray();
+        var writer = threadWriter;
+        if (writer is null)
+        {
+            writer = new Utf8JsonWriter(buffer, WriterOptions);
+            threadWriter = writer;
+        }
+        else
+        {
+            writer.Reset(buffer);
+        }
+
+        return (buffer, writer);
+    }
+
+    internal static void ReleaseWriter(ArrayBufferWriter<byte> buffer)
+    {
+        if (buffer.Capacity > MaxRetainedBufferBytes)
+        {
+            threadBuffer = null;
+        }
     }
 }
 
@@ -129,12 +207,16 @@ internal static class JsonText
 
     public static byte[] ToUtf8(JsonElement element)
     {
-        var buffer = new ArrayBufferWriter<byte>(128);
-        using (var writer = new Utf8JsonWriter(buffer))
+        var (buffer, writer) = RpcJson.RentWriter();
+        try
         {
             element.WriteTo(writer);
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
         }
-
-        return buffer.WrittenSpan.ToArray();
+        finally
+        {
+            RpcJson.ReleaseWriter(buffer);
+        }
     }
 }
