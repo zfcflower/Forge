@@ -246,39 +246,13 @@ internal sealed class CompactionSettingsStore
         var auto = ReadBool(section?["auto"]) ?? CompactionSettings.Default.Auto;
         var background = ReadBool(section?["background"]) ?? CompactionSettings.Default.Background;
 
-        if (section is not null)
-        {
-            if (section.ContainsKey("tail_turns"))
-            {
-                ForgeLog.Warn("compaction", "compaction.tail_turns is no longer supported and was ignored");
-            }
-
-            if (section.ContainsKey("prune"))
-            {
-                ForgeLog.Warn("compaction", "compaction.prune is no longer supported and was ignored");
-            }
-        }
-
         var nativeKeep = section?["keep"] is JsonObject keep && keep["tokens"] is { } tokensNode
             ? ReadInt(tokensNode)
             : null;
-        if (nativeKeep is < 0)
-        {
-            nativeKeep = null;
-        }
-
-        var legacyKeep = section?["preserve_recent_tokens"] is { } legacyTokens
-            ? ReadInt(legacyTokens)
-            : null;
-        if (legacyKeep is < 0)
-        {
-            legacyKeep = null;
-        }
-
-        var keepTokens = nativeKeep ?? legacyKeep ?? CompactionSettings.DefaultKeepTokens;
-        var nativeBuffer = ParseBuffer(section?["buffer"]);
-        var legacyBuffer = ParseBuffer(section?["reserved"]);
-        var buffer = nativeBuffer ?? legacyBuffer;
+        var keepTokens = nativeKeep is { } keepValue && keepValue >= 0
+            ? keepValue
+            : CompactionSettings.DefaultKeepTokens;
+        var buffer = ParseBuffer(section?["buffer"]);
 
         var idleCompaction = ReadBool(section?["idle_compaction"]) ?? CompactionSettings.Default.IdleCompaction;
         var compactionJobs = ReadBool(section?["compaction_jobs"]) ?? CompactionSettings.Default.CompactionJobs;

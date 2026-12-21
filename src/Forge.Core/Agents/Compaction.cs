@@ -160,14 +160,12 @@ public static class CompactionPrompts
     public const string Nudge =
         "The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template.";
 
-    public const string LegacyHeading = "## Additional Context";
-
     private static string SharedLead(bool jobs) =>
         "Summarize only what the user and the assistant said and did. Leave out instructions and setup the assistant was given rather than told by the user: repository conventions, instruction files such as AGENTS.md, and environment details like "
         + (jobs ? "this session's ID" : "the session ID")
         + ". The next agent receives current versions of all of these separately.";
 
-    public static string Build(bool update, bool legacy = false, bool jobs = false)
+    public static string Build(bool update, bool jobs = false)
     {
         var shared = new List<string>
         {
@@ -190,11 +188,6 @@ public static class CompactionPrompts
         {
             "Update the existing checkpoint in the conversation above into one consolidated summary.",
         };
-        if (legacy)
-        {
-            parts.Add("The existing checkpoint was written with an earlier format that recorded far more detail than this one asks for. Rewrite it at the level of detail described below rather than carrying its detail forward. Keep its requirements, decisions, and open questions; they came from earlier conversation with the user.");
-        }
-
         parts.Add("Newer history always takes precedence over the existing checkpoint. Preserve previous information unless newer history clearly contradicts, supersedes, resolves, or makes it stale. If something is no longer relevant to continuing the work, you may remove it.");
         parts.Add("Incorporate newer requirements, decisions, progress, and context. Reconcile Work State and Next Move: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved or pending work.");
         parts.Add(jobs

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
@@ -82,7 +81,7 @@ public class CompactionBudgetTests
     }
 
     [Fact]
-    public void Settings_round_trip_the_opencode_shape_and_ignore_retired_percentage_knobs()
+    public void Settings_round_trip_the_opencode_shape()
     {
         var directory = TempDirectories.Create("forge-compaction-settings-");
         try
@@ -93,11 +92,6 @@ public class CompactionBudgetTests
                 """
                 {
                   "compaction": {
-                    "enabled": true,
-                    "triggerPercent": 85,
-                    "targetPercent": 50,
-                    "keepRecentTokens": 20000,
-                    "emergencyPercent": 95,
                     "auto": false,
                     "background": false,
                     "idle_compaction": true,
@@ -173,30 +167,6 @@ public class CompactionBudgetTests
         }
     }
 
-    [Fact]
-    public void Legacy_compaction_keys_alias_to_their_new_fields_with_native_values_winning()
-    {
-        static Forge.App.Agents.CompactionSettings Parse(string json) =>
-            Forge.App.Agents.CompactionSettingsStore.Parse((JsonObject)JsonNode.Parse(json)!);
-
-        var legacy = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234}}""");
-        Assert.Equal(20_000, legacy.KeepTokens);
-        Assert.Equal(new CompactionBuffer { Tokens = 1234 }, legacy.Buffer);
-
-        var nativeWins = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234,"keep":{"tokens":100},"buffer":"20%"}}""");
-        Assert.Equal(100, nativeWins.KeepTokens);
-        Assert.Equal(new CompactionBuffer { Percent = 20 }, nativeWins.Buffer);
-
-        // Malformed native values fall back to the valid legacy value, as OpenCode's decoder does.
-        var fallback = Parse("""{"compaction":{"preserve_recent_tokens":20000,"reserved":1234,"keep":{"tokens":-1},"buffer":"0.5%"}}""");
-        Assert.Equal(20_000, fallback.KeepTokens);
-        Assert.Equal(new CompactionBuffer { Tokens = 1234 }, fallback.Buffer);
-
-        // tail_turns and prune are unsupported and omitted, not mapped onto another setting.
-        var retired = Parse("""{"compaction":{"tail_turns":3,"prune":true,"buffer":"20%"}}""");
-        Assert.Equal(Forge.App.Agents.CompactionSettings.DefaultKeepTokens, retired.KeepTokens);
-        Assert.Equal(new CompactionBuffer { Percent = 20 }, retired.Buffer);
-    }
     [Fact]
     public void Malformed_settings_fall_back_and_reload_after_the_file_recovers()
     {

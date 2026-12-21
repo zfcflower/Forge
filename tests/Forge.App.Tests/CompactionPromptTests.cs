@@ -30,23 +30,19 @@ public class CompactionPromptTests
     }
 
     [Fact]
-    public void The_prompt_prohibits_task_execution_and_the_update_only_rewrites_legacy_checkpoints()
+    public void The_prompt_prohibits_task_execution_and_requires_the_structured_update()
     {
         foreach (var update in new[] { false, true })
         {
             Assert.Contains("Do not continue the task or call tools", CompactionPrompts.Build(update), StringComparison.Ordinal);
+            Assert.DoesNotContain("earlier format", CompactionPrompts.Build(update), StringComparison.Ordinal);
         }
-
-        const string rewrite = "The existing checkpoint was written with an earlier format";
-        Assert.Contains(rewrite, CompactionPrompts.Build(true, legacy: true), StringComparison.Ordinal);
-        Assert.DoesNotContain(rewrite, CompactionPrompts.Build(true), StringComparison.Ordinal);
-        Assert.DoesNotContain(rewrite, CompactionPrompts.Build(false, legacy: true), StringComparison.Ordinal);
     }
 
     [Fact]
     public void The_jobs_flag_mentions_subagents_and_background_work_only_when_enabled()
     {
-        var withJobs = CompactionPrompts.Build(true, legacy: false, jobs: true);
+        var withJobs = CompactionPrompts.Build(true, jobs: true);
         Assert.Contains("<subagents>", withJobs, StringComparison.Ordinal);
         Assert.Contains("<background-work>", withJobs, StringComparison.Ordinal);
         Assert.Contains("this session's ID", withJobs, StringComparison.Ordinal);

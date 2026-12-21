@@ -2412,7 +2412,6 @@ public sealed partial class AgentLoop
         var keepSeq = background && !idle ? null : split.KeepSeq;
         var prompt = CompactionPrompts.Build(
             previous is not null,
-            previous?.Compaction?.Summary.Contains(CompactionPrompts.LegacyHeading, StringComparison.Ordinal) == true,
             policy.CompactionJobs);
         var window = policy.InputWindow(summaryModel);
         var contextWindow = policy.ContextLimitFor(summaryModel);
