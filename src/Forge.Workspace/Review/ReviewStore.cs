@@ -1132,11 +1132,11 @@ public sealed partial class ReviewStore : IDisposable
     }
 
     /// <summary>
-    /// The findings that block finishing a step: its open <see cref="ReviewSeverity.Major"/> and
+    /// The findings that hold a step's review approval back: its open <see cref="ReviewSeverity.Major"/> and
     /// <see cref="ReviewSeverity.Blocking"/> comments, worst first and then by file and line. Only this session's rows of
-    /// this step are read, so another session's findings never gate this one; the judgement itself is
-    /// <see cref="ReviewComment.IsBlocking"/>, the same one the tools read. A review-level comment gates like any other — the
-    /// gate asks whether the step may complete, not whether a line is good — so it appears here with an empty
+    /// this step are read, so another session's findings never affect this one; the judgement itself is
+    /// <see cref="ReviewComment.IsBlocking"/>, the same one the tools read. A review-level comment counts like any other — the
+    /// review flow asks whether the approval may settle, not whether a line is good — so it appears here with an empty
     /// <see cref="BlockingReviewFinding.FilePath"/> and lines 0.
     /// </summary>
     public async Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct = default)

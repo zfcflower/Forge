@@ -51,7 +51,8 @@ public sealed class VerificationPromptTests : IDisposable
         var rootUsage = runtime.DescribeUsage(AgentUsageScope.Root(null));
         var contract = VerificationPrompt.Routing(policy, ContractPhase.Unlocked);
         var rootRole = Assert.Single(rootUsage.Prompts, static row => row.Kind == PromptUsageKind.Role);
-        Assert.Equal(contract.Length, rootRole.Size.Chars);
+        // The root's role carries the always-on todo rule followed by the stable verification contract.
+        Assert.Equal(contract.Length + 2 + OrchestrationPrompt.TodoRule.Length, rootRole.Size.Chars);
 
         var scoutUsage = runtime.DescribeUsage(new AgentUsageScope(BuiltInAgents.Scout, 1));
         var scoutSystem = Assert.Single(scoutUsage.Prompts, static row => row.Kind == PromptUsageKind.System);
@@ -59,6 +60,24 @@ public sealed class VerificationPromptTests : IDisposable
         Assert.Equal(UsageSize.Of(readOnlySystem).Chars, scoutSystem.Size.Chars);
         var scoutRole = Assert.Single(scoutUsage.Prompts, static row => row.Kind == PromptUsageKind.Role);
         Assert.Equal(UsageSize.Of(BuiltInAgents.Scout.Prompt).Chars, scoutRole.Size.Chars);
+    }
+
+    [Fact]
+    public void Role_prompt_for_usage_puts_the_todo_rule_before_the_stable_suffix_with_mcp_instructions()
+    {
+        var contract = VerificationPrompt.Routing(VerificationPolicy.Default, ContractPhase.Unlocked);
+        var mcpInstructions = "## MCP Server Instructions\nThe docs server answers about the wiki.";
+        var stableSuffix = contract + "\n\n" + mcpInstructions;
+
+        Assert.Equal(
+            "my role\n\n" + OrchestrationPrompt.TodoRule + "\n\n" + stableSuffix,
+            SessionRuntime.RolePromptForUsage("my role", stableSuffix, withTodoRule: true));
+        Assert.Equal(
+            OrchestrationPrompt.TodoRule + "\n\n" + stableSuffix,
+            SessionRuntime.RolePromptForUsage(null, stableSuffix, withTodoRule: true));
+        Assert.Equal(
+            "my role\n\n" + stableSuffix,
+            SessionRuntime.RolePromptForUsage("my role", stableSuffix, withTodoRule: false));
     }
 
     private sealed class EndTurnProvider : IChatProvider

@@ -1959,6 +1959,28 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
+    /// <summary>
+    /// The role prompt text the resource-usage row reports: the agent's own prompt, then the always-on TODO rule when the
+    /// root holds the todo tools (<c>WithOrchestration</c>), then the stable suffix - verification contract and MCP server
+    /// instructions (<c>AgentInstance.SetStableSuffix</c>). Assembled in that order so the row describes exactly the text
+    /// the agent runs.
+    /// </summary>
+    internal static string RolePromptForUsage(string? ownPrompt, string? stableContext, bool withTodoRule)
+    {
+        var prompt = ownPrompt ?? string.Empty;
+        if (withTodoRule)
+        {
+            prompt = prompt.Length == 0 ? OrchestrationPrompt.TodoRule : prompt + "\n\n" + OrchestrationPrompt.TodoRule;
+        }
+
+        if (stableContext is { Length: > 0 })
+        {
+            prompt = prompt.Length == 0 ? stableContext : prompt + "\n\n" + stableContext;
+        }
+
+        return prompt;
+    }
+
     private static bool SameDefinition(AgentDefinition? left, AgentDefinition? right) =>
         left is null || right is null
             ? left is null && right is null
@@ -3498,12 +3520,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         var (groups, servers) = ResourceUsageBuilder.Tools(ToolCatalog.Describe(services), selected.Tools, selected.Scripted, toolCalls);
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
         var own = kindIndex.Text.Length == 0 ? definition : original;
-        var rolePrompt = own?.Prompt ?? string.Empty;
-        var contract = StableContext(WorkingDirectory, definition, profile);
-        if (contract is { Length: > 0 })
-        {
-            rolePrompt = rolePrompt.Length == 0 ? contract : rolePrompt + "\n\n" + contract;
-        }
+        // The role row is the agent's own prompt, then the always-on TODO rule (root holding the todo tools), then the
+        // stable suffix (verification contract and MCP server instructions) - the order WithOrchestration and
+        // AgentInstance.SetStableSuffix append them to the running prompt.
+        var rolePrompt = RolePromptForUsage(
+            own?.Prompt,
+            StableContext(WorkingDirectory, definition, profile),
+            scope.Depth == 0 && OrchestrationPrompt.CanUseTodos(definition));
 
         var role = rolePrompt.Length > 0
             ? new PromptUsageRow(

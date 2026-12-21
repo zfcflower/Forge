@@ -3231,7 +3231,7 @@ Try again once it is idle.</value>
     <value>Make blocking</value>
   </data>
   <data name="review.panel.block.tip" feature="inspector" xml:space="preserve">
-    <value>Raise this comment to blocking: the step cannot be done until it is closed</value>
+    <value>Raise this comment to blocking: the step's review cannot settle until it is closed</value>
   </data>
   <data name="review.panel.downgrade" feature="inspector" xml:space="preserve">
     <value>Downgrade</value>

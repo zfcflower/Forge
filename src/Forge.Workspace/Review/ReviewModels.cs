@@ -139,12 +139,11 @@ public sealed record ReviewComment(
     /// </summary>
     public bool IsRegion => Region is not null;
 
-    /// <summary>Blocking means an open comment whose severity is <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/>: its step cannot complete.</summary>
     /// <summary>
-    /// Open, sent, and heavy enough to hold a step back. The sent part is what keeps a draft from gating anything: a draft was
-    /// never given to the agent (the review tools tell it to leave drafts alone), the user may still rewrite or delete it, and
-    /// nothing on the agent's side could resolve it - so a draft that blocked would be a step locked by a row only the person
-    /// who wrote it can unlock, which is not a review, it is a trap.
+    /// Open, sent, and heavy enough to hold a step's review approval back. The sent part is what keeps a draft from gating
+    /// anything: a draft was never given to the agent (the review tools tell it to leave drafts alone), the user may still
+    /// rewrite or delete it, and nothing on the agent's side could resolve it - so a draft that blocked would be a step
+    /// locked by a row only the person who wrote it can unlock, which is not a review, it is a trap.
     /// </summary>
     public bool IsBlocking =>
         IsOpen && Status == ReviewCommentStatus.Sent && Severity is ReviewSeverity.Major or ReviewSeverity.Blocking;

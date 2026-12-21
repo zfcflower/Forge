@@ -2,8 +2,8 @@ namespace Forge.Core.Tools;
 
 /// <summary>
 /// How serious one reviewer finding is. The numbers are the stored form of the <c>severity</c> column in <c>reviews.db</c>
-/// (the same object the review panel shows, with <c>author=reviewer</c>): blocking findings hold a step back, note findings
-/// are remarks. Never renumber, only append.
+/// (the same object the review panel shows, with <c>author=reviewer</c>): blocking findings keep a step's review approval
+/// from settling, note findings are remarks. Never renumber, only append.
 /// </summary>
 public enum ReviewFindingSeverity
 {
@@ -16,7 +16,7 @@ public enum ReviewFindingSeverity
     /// <summary>A real defect worth fixing before the work ships.</summary>
     Major = 2,
 
-    /// <summary>A defect that must not be merged; the step cannot be marked done while one is open.</summary>
+    /// <summary>A defect that must not be merged; the step's review approval cannot settle while one is open.</summary>
     Blocking = 3,
 }
 

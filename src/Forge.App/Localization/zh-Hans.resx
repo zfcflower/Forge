@@ -3255,7 +3255,7 @@
     <value>标为阻塞</value>
   </data>
   <data name="review.panel.block.tip" feature="inspector" xml:space="preserve">
-    <value>把这条意见升为阻塞：未解决前，该步骤不能标记完成</value>
+    <value>把这条意见升为阻塞：未解决前，该步骤的评审无法定论</value>
   </data>
   <data name="review.panel.downgrade" feature="inspector" xml:space="preserve">
     <value>降级</value>

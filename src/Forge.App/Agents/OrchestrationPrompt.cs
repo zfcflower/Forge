@@ -161,10 +161,12 @@ internal static class OrchestrationPrompt
         || !permissions.IsDenied(ToolPermissions.PermissionAction(SkillTool.Name));
 
     /// <summary>
-    /// Whether <paramref name="definition"/> holds the todo tools at all: an agent kind whose permission policy leaves
-    /// <c>todo_list</c> out is told nothing about the shared plan, so it is never pointed at a tool it cannot call.
+    /// Whether <paramref name="definition"/> holds the todo tools the TODO rule names: an agent kind whose permission
+    /// policy leaves <c>skill</c> or <c>todo_list</c> out cannot act on the rule (it points at the todos skill and the
+    /// shared plan), so it is never given it.
     /// </summary>
     public static bool CanUseTodos(AgentDefinition? definition) =>
-        definition?.Permissions is not { } permissions
-        || !permissions.IsDenied(ToolPermissions.PermissionAction(TodoListTool.Name));
+        CanLoadSkills(definition)
+        && (definition?.Permissions is not { } permissions
+            || !permissions.IsDenied(ToolPermissions.PermissionAction(TodoListTool.Name)));
 }
