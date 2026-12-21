@@ -533,8 +533,15 @@ internal static class SessionRecentText
 
     private static string UserText(ChatMessage message)
     {
+        // Fast path: single plain text block (common case) avoids StringBuilder + List + string.Join double-copy.
+        if (message.Content.Count == 1 && message.Content[0] is TextBlock single && !TextAttachment.IsAttachment(single))
+        {
+            return string.Concat("[User]: ", single.Text);
+        }
+
         var lines = new List<string>(4);
-        var text = new StringBuilder();
+        string? firstText = null;
+        StringBuilder? text = null;
         foreach (var block in message.Content)
         {
             if (block is not TextBlock value || TextAttachment.IsAttachment(block))
@@ -542,15 +549,23 @@ internal static class SessionRecentText
                 continue;
             }
 
-            if (text.Length > 0)
+            if (firstText is null)
             {
-                text.Append("\n\n");
+                firstText = value.Text;
+                continue;
             }
 
+            if (text is null)
+            {
+                text = new StringBuilder(firstText.Length + value.Text.Length + 2);
+                text.Append(firstText);
+            }
+
+            text.Append("\n\n");
             text.Append(value.Text);
         }
 
-        lines.Add(string.Concat("[User]: ", text));
+        lines.Add(string.Concat("[User]: ", text is not null ? text.ToString() : firstText ?? string.Empty));
         foreach (var block in message.Content)
         {
             switch (block)
@@ -567,12 +582,23 @@ internal static class SessionRecentText
             }
         }
 
-        return string.Join("\n", lines);
+        return lines.Count == 1 ? lines[0] : string.Join("\n", lines);
     }
 
     private static string AssistantText(ChatMessage message)
     {
-        var lines = new List<string>(4);
+        if (message.Content.Count == 1)
+        {
+            return message.Content[0] switch
+            {
+                TextBlock text => string.Concat("[Assistant]: ", text.Text),
+                ToolCallBlock call => string.Concat("[Assistant tool call]: ", call.Name, "(", call.ArgumentsJson, ")"),
+                ToolResultBlock result => ToolResultLine(result),
+                _ => string.Empty,
+            };
+        }
+
+        var lines = new List<string>(message.Content.Count);
         foreach (var block in message.Content)
         {
             switch (block)
@@ -591,11 +617,21 @@ internal static class SessionRecentText
             }
         }
 
-        return string.Join("\n", lines);
+        return lines.Count switch
+        {
+            0 => string.Empty,
+            1 => lines[0],
+            _ => string.Join("\n", lines),
+        };
     }
 
     private static string ToolText(ChatMessage message)
     {
+        if (message.Content.Count == 1)
+        {
+            return message.Content[0] is ToolResultBlock single ? ToolResultLine(single) : string.Empty;
+        }
+
         var lines = new List<string>(message.Content.Count);
         foreach (var block in message.Content)
         {
@@ -605,7 +641,12 @@ internal static class SessionRecentText
             }
         }
 
-        return string.Join("\n", lines);
+        return lines.Count switch
+        {
+            0 => string.Empty,
+            1 => lines[0],
+            _ => string.Join("\n", lines),
+        };
     }
 
     private static string ToolResultLine(ToolResultBlock result)
@@ -631,6 +672,23 @@ internal static class SessionRecentText
     public static string SerializeToolContent(ToolResultBlock result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        if (result.Blocks.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        // Fast path: single-block tool result (common case) avoids copying large outputs through a StringBuilder.
+        if (result.Blocks.Count == 1)
+        {
+            return result.Blocks[0] switch
+            {
+                TextBlock text => text.Text,
+                ImageBlock image => AttachmentLabel(image.MediaType, image.Name, inlineFallback: false),
+                FileBlock file => AttachmentLabel(file.MediaType, file.Name, inlineFallback: false),
+                _ => string.Empty,
+            };
+        }
+
         var builder = new StringBuilder();
         var first = true;
         foreach (var block in result.Blocks)
@@ -912,7 +970,7 @@ internal static class CompactionTokens
     {
         TextBlock text => Count(text.Text),
         ThinkingBlock thinking => Count(thinking.Text),
-        ToolCallBlock call => Count(string.Concat(call.Name, call.ArgumentsJson)),
+        ToolCallBlock call => CountLength((long)call.Name.Length + call.ArgumentsJson.Length),
         ToolResultBlock result => EstimateToolResult(result),
         ImageBlock image => EstimateMedia(image.MediaType, image.Data.Length),
         FileBlock file => EstimateFile(file),
@@ -1089,23 +1147,22 @@ internal static class CompactionTokens
 
     public static int EstimateMedia(string mime, int base64Length)
     {
-        var type = mime.ToLowerInvariant();
-        if (type.StartsWith("image/", StringComparison.Ordinal))
+        if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
             return ImageTokens;
         }
 
-        if (type == "application/pdf")
+        if (mime.Equals("application/pdf", StringComparison.OrdinalIgnoreCase))
         {
             return PdfTokens;
         }
 
-        if (type.StartsWith("video/", StringComparison.Ordinal))
+        if (mime.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
         {
             return Math.Max(ImageTokens, (int)Math.Ceiling(base64Length / (double)VideoBase64PerToken));
         }
 
-        if (type.StartsWith("audio/", StringComparison.Ordinal))
+        if (mime.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
         {
             return (int)Math.Ceiling(base64Length / (double)AudioBase64PerToken);
         }
@@ -1114,7 +1171,7 @@ internal static class CompactionTokens
     }
 
     public static int EstimateTool(ToolDefinition tool) =>
-        Count(string.Concat(tool.Name, tool.Description, tool.InputSchemaJson));
+        CountLength((long)tool.Name.Length + tool.Description.Length + tool.InputSchemaJson.Length);
 
     public static int EstimateRequest(
         string? system,
@@ -1169,67 +1226,90 @@ internal static class CompactionTokens
             return string.Empty;
         }
 
-        var lines = new List<string>(message.Content.Count);
-        foreach (var block in message.Content)
+        var count = message.Content.Count;
+        if (count == 0)
         {
-            switch (block)
+            return string.Empty;
+        }
+
+        // Fast path: single-block messages avoid allocating an intermediate List<string> and running string.Join.
+        if (count == 1)
+        {
+            return FlattenBlock(message.Content[0], message.Role, level) ?? string.Empty;
+        }
+
+        var lines = new List<string>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (FlattenBlock(message.Content[i], message.Role, level) is { } rendered)
             {
-                case TextBlock text:
-                    if (text.Text.Length == 0)
-                    {
-                        break;
-                    }
-
-                    var value = level >= Transcript.UserOnly ? Clip(text.Text) : text.Text;
-                    lines.Add(string.Concat(message.Role == MessageRole.User ? "[User]: " : "[Assistant]: ", value));
-                    break;
-                case ImageBlock image when level < Transcript.UserOnly:
-                    lines.Add(string.Concat("[", image.MediaType, " omitted]"));
-                    break;
-                case FileBlock file when level < Transcript.UserOnly:
-                    lines.Add(string.Concat("[", file.MediaType, " omitted]"));
-                    break;
-                case ThinkingBlock:
-                    break;
-                case ToolCallBlock call when level < Transcript.UserOnly:
-                    var input = call.ArgumentsJson;
-                    if (level >= Transcript.OutputsRemoved)
-                    {
-                        input = Clip(input);
-                    }
-
-                    lines.Add(string.Concat("[Assistant tool call]: ", call.Name, "(", input, ")"));
-                    break;
-                case ToolResultBlock result when level < Transcript.UserOnly:
-                    var label = result.IsError ? "Tool error" : "Tool result";
-                    if (level >= Transcript.OutputsRemoved)
-                    {
-                        lines.Add(string.Concat("[", label, " omitted]"));
-                        break;
-                    }
-
-                    var output = SessionRecentText.SerializeToolContent(result);
-                    if (level >= Transcript.OutputsClipped)
-                    {
-                        output = Clip(output);
-                    }
-
-                    lines.Add(string.Concat("[", label, "]: ", output));
-                    break;
+                lines.Add(rendered);
             }
         }
 
-        return string.Join("\n", lines);
+        return lines.Count switch
+        {
+            0 => string.Empty,
+            1 => lines[0],
+            _ => string.Join("\n", lines),
+        };
     }
 
-    public static string Clip(string value)
+    private static string? FlattenBlock(ContentBlock block, MessageRole role, int level)
+    {
+        switch (block)
+        {
+            case TextBlock text:
+                if (text.Text.Length == 0)
+                {
+                    return null;
+                }
+
+                var prefix = role == MessageRole.User ? "[User]: " : "[Assistant]: ";
+                return level >= Transcript.UserOnly ? ConcatClipped(prefix, text.Text) : string.Concat(prefix, text.Text);
+            case ImageBlock image when level < Transcript.UserOnly:
+                return string.Concat("[", image.MediaType, " omitted]");
+            case FileBlock file when level < Transcript.UserOnly:
+                return string.Concat("[", file.MediaType, " omitted]");
+            case ThinkingBlock:
+                return null;
+            case ToolCallBlock call when level < Transcript.UserOnly:
+                var input = level >= Transcript.OutputsRemoved ? Clip(call.ArgumentsJson) : call.ArgumentsJson;
+                return string.Concat("[Assistant tool call]: ", call.Name, "(", input, ")");
+            case ToolResultBlock result when level < Transcript.UserOnly:
+                var label = result.IsError ? "Tool error" : "Tool result";
+                if (level >= Transcript.OutputsRemoved)
+                {
+                    return string.Concat("[", label, " omitted]");
+                }
+
+                var output = SessionRecentText.SerializeToolContent(result);
+                var toolPrefix = result.IsError ? "[Tool error]: " : "[Tool result]: ";
+                return level >= Transcript.OutputsClipped ? ConcatClipped(toolPrefix, output) : string.Concat(toolPrefix, output);
+            default:
+                return null;
+        }
+    }
+
+    public static string Clip(string value) => ConcatClipped(string.Empty, value);
+
+    private static string ConcatClipped(string prefix, string value)
     {
         if (value.Length <= Transcript.ClipChars)
         {
-            return value;
+            return prefix.Length == 0 ? value : string.Concat(prefix, value);
         }
 
-        // Count runes first without materializing them: one large paste must not allocate one rune object per character.
+        var span = value.AsSpan();
+        var half = Transcript.ClipChars / 2;
+
+        // Fast path: when the string contains no UTF-16 surrogates (SIMD-scanned), UTF-16 length equals rune count
+        // and we can slice head/tail directly in a single string allocation without StringBuilder or rune iteration.
+        if (!span.ContainsAnyInRange('\uD800', '\uDFFF'))
+        {
+            return FormatClipped(prefix, value, headLength: half, tailStartIndex: value.Length - half, omittedRunes: value.Length - Transcript.ClipChars);
+        }
+
         var runeCount = 0;
         foreach (var _ in value.EnumerateRunes())
         {
@@ -1238,31 +1318,61 @@ internal static class CompactionTokens
 
         if (runeCount <= Transcript.ClipChars)
         {
-            return value;
+            return prefix.Length == 0 ? value : string.Concat(prefix, value);
         }
 
-        var half = Transcript.ClipChars / 2;
         var omitted = runeCount - Transcript.ClipChars;
-        var tailStart = runeCount - half;
-        var builder = new StringBuilder(Transcript.ClipChars + 48);
+        var tailStartOrdinal = runeCount - half;
+        var headEndIndex = 0;
+        var tailStartIndex = value.Length;
         var index = 0;
         var ordinal = 0;
         foreach (var rune in value.EnumerateRunes())
         {
             if (ordinal == half)
             {
-                builder.Append("\n[… ").Append(omitted).Append(" characters omitted …]\n");
+                headEndIndex = index;
             }
 
-            if (ordinal < half || ordinal >= tailStart)
+            if (ordinal == tailStartOrdinal)
             {
-                builder.Append(value.AsSpan(index, rune.Utf16SequenceLength));
+                tailStartIndex = index;
+                break;
             }
 
             index += rune.Utf16SequenceLength;
             ordinal++;
         }
 
-        return builder.ToString();
+        return FormatClipped(prefix, value, headEndIndex, tailStartIndex, omitted);
+    }
+
+    private static string FormatClipped(string prefix, string value, int headLength, int tailStartIndex, int omittedRunes)
+    {
+        const string MiddlePrefix = "\n[… ";
+        const string MiddleSuffix = " characters omitted …]\n";
+        Span<char> digits = stackalloc char[16];
+        omittedRunes.TryFormat(digits, out var digitCount, provider: System.Globalization.CultureInfo.InvariantCulture);
+        var tailLength = value.Length - tailStartIndex;
+        var totalLength = prefix.Length + headLength + MiddlePrefix.Length + digitCount + MiddleSuffix.Length + tailLength;
+        return string.Create(totalLength, (prefix, value, headLength, tailStartIndex, tailLength, omittedRunes), static (dst, state) =>
+        {
+            var pos = 0;
+            if (state.prefix.Length > 0)
+            {
+                state.prefix.AsSpan().CopyTo(dst);
+                pos += state.prefix.Length;
+            }
+
+            state.value.AsSpan(0, state.headLength).CopyTo(dst[pos..]);
+            pos += state.headLength;
+            MiddlePrefix.AsSpan().CopyTo(dst[pos..]);
+            pos += MiddlePrefix.Length;
+            state.omittedRunes.TryFormat(dst[pos..], out var written, provider: System.Globalization.CultureInfo.InvariantCulture);
+            pos += written;
+            MiddleSuffix.AsSpan().CopyTo(dst[pos..]);
+            pos += MiddleSuffix.Length;
+            state.value.AsSpan(state.tailStartIndex, state.tailLength).CopyTo(dst[pos..]);
+        });
     }
 }

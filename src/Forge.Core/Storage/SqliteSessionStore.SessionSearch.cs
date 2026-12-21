@@ -95,8 +95,8 @@ public sealed partial class SqliteSessionStore
             }
         }
 
-        var grouped = new Dictionary<string, List<RawHit>>(StringComparer.Ordinal);
-        var order = new List<string>();
+        var grouped = new Dictionary<string, List<RawHit>>(limit, StringComparer.Ordinal);
+        var order = new List<string>(limit);
         foreach (var hit in hits)
         {
             if (!grouped.TryGetValue(hit.SessionId, out var matches))
@@ -106,19 +106,19 @@ public sealed partial class SqliteSessionStore
                     continue;
                 }
 
-                matches = [];
+                matches = new List<RawHit>(3);
                 grouped[hit.SessionId] = matches;
                 order.Add(hit.SessionId);
             }
 
-            if (matches.Count < 3 && !matches.Exists(existing => string.Equals(existing.SourceId, hit.SourceId, StringComparison.Ordinal)))
+            if (matches.Count < 3 && !ContainsSourceId(matches, hit.SourceId))
             {
                 matches.Add(hit);
             }
         }
 
         var terms = SnippetTerms(text);
-        var results = new List<SessionSearchHitSession>();
+        var results = new List<SessionSearchHitSession>(order.Count);
         foreach (var sessionId in order)
         {
             var session = await ReadSessionByIdAsync(connection, sessionId, ct).ConfigureAwait(false);
@@ -150,6 +150,19 @@ public sealed partial class SqliteSessionStore
         }
 
         return new SessionSearchResult(Results: results, Next: hasMore ? offset + limit : null);
+    }
+
+    private static bool ContainsSourceId(List<RawHit> matches, string sourceId)
+    {
+        for (var i = 0; i < matches.Count; i++)
+        {
+            if (string.Equals(matches[i].SourceId, sourceId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static async Task<(List<RawHit> Hits, bool HasMore)> RunMatchAsync(
