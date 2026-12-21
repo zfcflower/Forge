@@ -220,6 +220,15 @@ public static class Program
             return FatalError;
         }
 
+        if (session is ScriptWorkerSession scriptSession)
+        {
+            scriptSession.StartIdleWarmUp();
+        }
+        else if (session is CompileWorkerSession compileSession)
+        {
+            compileSession.StartIdleWarmUp();
+        }
+
         var cause = await channel.Completion.ConfigureAwait(false);
         if (cause is not null)
         {

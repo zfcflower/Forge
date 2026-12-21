@@ -116,6 +116,8 @@ internal sealed class CompileWorkerSession : IWorkerSession
         }
     }
 
+    internal void StartIdleWarmUp() => _ = scriptCompiler.WarmUpAsync();
+
     public void Dispose()
     {
     }

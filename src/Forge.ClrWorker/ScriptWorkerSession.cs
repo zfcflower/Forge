@@ -31,6 +31,100 @@ internal sealed class ScriptWorkerSession : IWorkerSession
     {
     }
 
+    /// <summary>
+    /// Pre-JITs the script worker's JSON codecs, artifact validator and <see cref="ScriptHarness"/> while a blank
+    /// pre-warmed worker waits in the supervisor's ready pool. Exits immediately between steps if the real script
+    /// arrives first, and never touches user code or host tools.
+    /// </summary>
+    internal void StartIdleWarmUp()
+    {
+        if (Volatile.Read(ref executed) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(WarmUpCoreAsync);
+    }
+
+    private async Task WarmUpCoreAsync()
+    {
+        try
+        {
+            if (Volatile.Read(ref executed) != 0)
+            {
+                return;
+            }
+
+            var req = new ExecuteScriptRequest
+            {
+                Image = [0],
+                Descriptor = new ScriptDescriptor(),
+                Context = new WorkerCallContext { RunId = "warmup" },
+                Tools = [new WorkerToolDeclaration { Name = "warmup", SideEffect = 0 }],
+                Options = new WorkerExecutionOptions(),
+            };
+            var encodedReq = WorkerPayload.From(req, WorkerJsonContext.Default.ExecuteScriptRequest);
+            try
+            {
+                _ = encodedReq.Deserialize(WorkerJsonContext.Default.ExecuteScriptRequest);
+            }
+            finally
+            {
+                encodedReq.Release();
+            }
+
+            if (Volatile.Read(ref executed) != 0)
+            {
+                return;
+            }
+
+            var encodedResp = WorkerPayload.From(new ExecuteScriptResponse(), WorkerJsonContext.Default.ExecuteScriptResponse);
+            encodedResp.Release();
+
+            var encodedToolCall = WorkerPayload.CreateToolCall("warmup", "warmup", ReadOnlyMemory<byte>.Empty);
+            encodedToolCall.Release();
+
+            var encodedToolResp = WorkerPayload.From(new ToolCallResponse(), WorkerJsonContext.Default.ToolCallResponse);
+            try
+            {
+                _ = encodedToolResp.Deserialize(WorkerJsonContext.Default.ToolCallResponse);
+            }
+            finally
+            {
+                encodedToolResp.Release();
+            }
+
+            _ = ScriptArtifact.Sha256(ReadOnlySpan<byte>.Empty);
+
+            if (Volatile.Read(ref executed) != 0)
+            {
+                return;
+            }
+
+            var settings = new ScriptRunSettings(
+                [new ToolDeclaration("warmup", string.Empty, "{}", ToolSideEffect.ReadOnly)],
+                new CodeExecutionOptions(),
+                TimeoutMilliseconds: 1000);
+            _ = await ScriptHarness.RunAsync(
+                static (_, _) => Task.FromResult<object?>(null),
+                NoopWarmUpHost.Instance,
+                settings,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Warmup is strictly best-effort and must never affect a real script run.
+        }
+    }
+
+    private sealed class NoopWarmUpHost : IHostFacade
+    {
+        public static readonly NoopWarmUpHost Instance = new();
+
+        public Task<HostToolResult> CallToolAsync(string name, JsonElement arguments, CancellationToken ct) =>
+            Task.FromResult(new HostToolResult(string.Empty));
+    }
+
     public async Task<WorkerPayload> HandleRequestAsync(string type, WorkerPayload payload, CancellationToken ct)
     {
         if (string.Equals(type, WorkerProtocol.OperationExecuteScript, StringComparison.Ordinal))
