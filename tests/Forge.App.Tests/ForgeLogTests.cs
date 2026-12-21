@@ -262,6 +262,15 @@ public sealed class ForgeLogTests
         }
     }
 
+    [Fact]
+    public void IsEnabled_treats_a_broken_logging_factory_as_disabled()
+    {
+        using (ForgeLog.Use(new ThrowingLoggerFactory()))
+        {
+            Assert.False(ForgeLog.IsEnabled(LogLevel.Debug, "cache"));
+        }
+    }
+
     /// <summary>
     /// Records what reached it, so a test can assert on the category, level, text, exception and session separately. The
     /// session is the scope <see cref="ForgeLog.Scope"/> pushed on the flow that wrote the line, so the capture mirrors the
@@ -324,6 +333,35 @@ public sealed class ForgeLogTests
             var parent = current.Value;
             current.Value = new Scope(this, state, parent);
             return current.Value;
+        }
+    }
+
+    private sealed class ThrowingLoggerFactory : ILoggerFactory
+    {
+        public ILogger CreateLogger(string categoryName) => new ThrowingLogger();
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class ThrowingLogger : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => throw new InvalidOperationException("the logger is broken");
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                throw new InvalidOperationException("the logger is broken");
         }
     }
 

@@ -42,6 +42,26 @@ public static class ForgeLog
 
     public static void Info(string area, string message) => Write(LogLevel.Information, area, message, null);
 
+    public static void Debug(string area, string message) => Write(LogLevel.Debug, area, message, null);
+
+    /// <summary>
+    /// Whether <paramref name="area"/> accepts <paramref name="level"/>; a broken logging factory or disposed sink is
+    /// treated as disabled, so logging never changes whether a request runs.
+    /// </summary>
+    public static bool IsEnabled(LogLevel level, string area)
+    {
+        var category = string.IsNullOrWhiteSpace(area) ? InvalidArea : area;
+        try
+        {
+            return GetOrCreateAreaLogger(category).IsEnabled(level);
+        }
+        catch (Exception)
+        {
+            // Mirror Write: logging must never change the caller's outcome.
+            return false;
+        }
+    }
+
     public static void Warn(string area, string message) => Write(LogLevel.Warning, area, message, null);
 
     /// <summary>

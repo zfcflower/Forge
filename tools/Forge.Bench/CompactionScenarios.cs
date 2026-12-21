@@ -24,6 +24,100 @@ internal static class CompactionScenarios
         yield return ShapedEstimate();
         yield return RecentText();
         yield return Flatten();
+        yield return CacheProbeOff();
+        yield return CacheProbeOn();
+    }
+
+    /// <summary>The per-request gate when debug logging is off: one IsEnabled check, no fingerprinting or allocation.</summary>
+    private static BenchScenario CacheProbeOff()
+    {
+        var disabled = Task.FromResult(new OpResult(Items: 1, Signature: 0, Observation: "debug off"));
+        return new BenchScenario(
+            "compaction.cache-probe.off",
+            "compaction",
+            Heavy: false,
+            token => Task.FromResult(new BenchCase
+            {
+                Warmup = 10_000,
+                Iterations = 1_000_000,
+                Note = "one cache-probe logger IsEnabled(Debug) gate per request; no fingerprint is computed",
+                Run = _ => PromptCacheProbe.IsEnabled
+                    ? Task.FromResult(new OpResult(Items: 1, Signature: 1, Observation: "debug on"))
+                    : disabled,
+                Check = comparison => comparison.Implementation.Signature == 0
+                    && comparison.Implementation.AllocatedBytesPerOp == 0
+                        ? new Verdict("the disabled cache probe allocates nothing", "0 B/op", true)
+                        : new Verdict(
+                            "the disabled cache probe allocates nothing",
+                            $"signature={comparison.Implementation.Signature} alloc={comparison.Implementation.AllocatedBytesPerOp} B/op",
+                            false),
+            }));
+    }
+
+    /// <summary>Fingerprinting a realistic old session on the debug-enabled path: 200 messages, 400 KB text, 512 KB image, 20 tools.</summary>
+    private static BenchScenario CacheProbeOn()
+    {
+        var text = new string('x', 2_000);
+        var tools = new ToolDefinition[20];
+        for (var index = 0; index < tools.Length; index++)
+        {
+            tools[index] = new ToolDefinition(
+                "tool_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "description " + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}");
+        }
+
+        var messages = new List<ChatMessage>(200);
+        for (var index = 0; index < 200; index++)
+        {
+            if (index == 0)
+            {
+                messages.Add(new ChatMessage(
+                    MessageRole.User,
+                    [new TextBlock(text), new ImageBlock("image/png", new string('A', 512 * 1024))]));
+            }
+            else
+            {
+                messages.Add(index % 2 == 0 ? ChatMessage.User(text) : ChatMessage.Assistant(text));
+            }
+        }
+
+        var request = new ChatRequest(
+            new string('s', 8_000),
+            tools,
+            messages,
+            new ModelSettings("claude-sonnet-5", ThinkingEffort.High),
+            new CacheHint(CacheSystemAndTools: true, CacheThroughMessageIndex: messages.Count - 1, Ttl: "1h"))
+        {
+            CacheRoutingKey = "root-session",
+            SessionId = "bench-session",
+        };
+        const int expected = 220;
+
+        return new BenchScenario(
+            "compaction.cache-probe.on",
+            "compaction",
+            Heavy: false,
+            token => Task.FromResult(new BenchCase
+            {
+                Warmup = 5,
+                Iterations = 40,
+                Note = "only PromptCacheProbe.Print fingerprint computation (200 messages x 2000 chars + 512 KiB image + 8 KiB system + 20 tools); excludes Tracker.Observe lock/LRU update and log write",
+                Run = _ =>
+                {
+                    var print = PromptCacheProbe.Print(request, 1_000);
+                    return Task.FromResult(new OpResult(
+                        Items: messages.Count,
+                        Signature: print.Messages.Length + print.Tools.Length,
+                        Observation: $"messages={print.Messages.Length} tools={print.Tools.Length}"));
+                },
+                Check = comparison => comparison.Implementation.Signature == expected
+                    ? new Verdict("the cache probe fingerprints every message and tool", $"{expected} items", true)
+                    : new Verdict(
+                        "the cache probe fingerprints every message and tool",
+                        $"signature={comparison.Implementation.Signature}",
+                        false),
+            }));
     }
 
     /// <summary>The ceiling arithmetic: window and buffer in, no allocation, called before every model request.</summary>

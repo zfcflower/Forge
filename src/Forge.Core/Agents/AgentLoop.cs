@@ -123,6 +123,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     internal bool CancelToolCall(string agentId, string callId) => toolCalls.Cancel(agentId, callId);
 
     private CompactionPolicy compactionPolicy = services.Options.Compaction;
+    private readonly PromptCacheProbe.Tracker promptCacheProbe = new(services.Options.CacheTtlClock);
 
     /// <summary>
     /// Replaces the cap on how many agents of this tree may run at once (the <c>agents</c> settings section). Raising it lets
@@ -375,6 +376,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             var stop = StopReason.Other;
             var requestStartedMs = 0L;
             var overflowRetried = false;
+            PromptCacheProbe.Pending? cacheProbe = null;
             while (true)
             {
                 var registry = tools.Current();
@@ -383,9 +385,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     await RecordFingerprintAsync(instance, registry, ct).ConfigureAwait(false);
                 }
 
+                cacheProbe = null;
                 var request = providerOwned
                     ? BuildProviderOwnedRequest(instance)
-                    : BuildRequest(instance, registry.Definitions);
+                    : BuildRequest(instance, registry.Definitions, out cacheProbe);
                 requestStartedMs = services.Options.CacheTtlClock.GetUtcNow().ToUnixTimeMilliseconds();
                 instance.BeginText();
                 instance.BeginRunRequest();
@@ -539,6 +542,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             if (assistant is null)
             {
                 throw new ProviderException($"Provider '{provider.Id}' ended the stream without a completed message.", retryable: false);
+            }
+
+            if (cacheProbe is { } pending && promptCacheProbe.Settle(pending, usage, cacheTtl) is { } miss)
+            {
+                PromptCacheProbe.Log(miss);
             }
 
             instance.AddUsage(usage);
@@ -966,7 +974,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
     private ChatRequest BuildRequest(
         AgentInstance instance,
-        IReadOnlyList<ToolDefinition> definitions)
+        IReadOnlyList<ToolDefinition> definitions,
+        out PromptCacheProbe.Pending? probe)
     {
         // The context carrier and the turn note are added on top of the projected history as two pairs, so the capacity
         // covers every shape a request can take and no request grows the list behind its back.
@@ -1004,7 +1013,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             SendsToolImages(model),
             instance.MediaLimits.Bounds(model));
         var prompt = instance.Prompt;
-        return new ChatRequest(
+        var request = new ChatRequest(
             prompt.StablePrefix,
             definitions,
             shaped,
@@ -1015,6 +1024,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             SessionId = instance.SessionId,
             IncludeToolImages = SendsToolImages(model),
         };
+        probe = promptCacheProbe.ObserveIfEnabled(instance.SessionId, request);
+        return request;
     }
 
     /// <summary>
