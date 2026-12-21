@@ -255,10 +255,14 @@ public sealed class WorkerHandle : IAsyncDisposable
         }
 
         environment["DOTNET_EnableDiagnostics"] = "0";
-        if (string.Equals(options.Mode, WorkerProtocol.ModeScript, StringComparison.Ordinal) &&
-            options.ScriptGcHeapHardLimitBytes is { } limit and > 0)
+        if (string.Equals(options.Mode, WorkerProtocol.ModeScript, StringComparison.Ordinal))
         {
-            environment["DOTNET_GCHeapHardLimit"] = "0x" + limit.ToString("X", CultureInfo.InvariantCulture);
+            // Single-use script workers run one script and exit; disabling Dynamic PGO avoids Tier-0 instrumentation overhead.
+            environment["DOTNET_TieredPGO"] = "0";
+            if (options.ScriptGcHeapHardLimitBytes is { } limit and > 0)
+            {
+                environment["DOTNET_GCHeapHardLimit"] = "0x" + limit.ToString("X", CultureInfo.InvariantCulture);
+            }
         }
 
         foreach (var pair in options.Environment)
