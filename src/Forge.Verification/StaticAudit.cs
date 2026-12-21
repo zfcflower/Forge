@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Forge.Abstractions;
+using Forge.IO;
 using Forge.Logging;
 
 namespace Forge.Verification;
@@ -19,55 +20,52 @@ public sealed record StaticAuditResult(
     IReadOnlyList<string> Gaps);
 
 /// <summary>Mode-aware static checks and structured rule-to-layer traceability.</summary>
-public static class StaticAudit
+public static partial class StaticAudit
 {
-    private static readonly Regex SpecRuleAttribute = new(
-        @"\[\s*SpecRule\s*\(\s*""(?<id>[^""]+)""\s*\)\s*\]",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\[\s*SpecRule\s*\(\s*""(?<id>[^""]+)""\s*\)\s*\]", RegexOptions.CultureInvariant)]
+    private static partial Regex SpecRuleAttribute();
 
-    private static readonly Regex InternalsAttribute = new(
-        @"InternalsVisibleTo\s*\(\s*""(?<name>[^""]+)""",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"InternalsVisibleTo\s*\(\s*""(?<name>[^""]+)""", RegexOptions.CultureInvariant)]
+    private static partial Regex InternalsAttribute();
 
-    private static readonly Regex TestMethodAttribute = new(
-        @"\[\s*(?:Fact|Theory)\b[^\]]*\]",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\[\s*(?:Fact|Theory)\b[^\]]*\]", RegexOptions.CultureInvariant)]
+    private static partial Regex TestMethodAttribute();
 
-    private static readonly Regex SkipArgument = new(
-        @"\bSkip(?:When|Unless)?\s*=",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    [GeneratedRegex(@"\bSkip(?:When|Unless)?\s*=", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SkipArgument();
 
-    private static readonly Regex TheoryDataAttribute = new(
-        @"\[\s*(?:InlineData|MemberData|ClassData)\b",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\[\s*(?:InlineData|MemberData|ClassData)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex TheoryDataAttribute();
 
-    private static readonly Regex FormalEngineToken = new(
-        @"\b(?:CsCheck|Gen|Check|Sample|Coyote|Z3|Solver|Dafny)\b",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\b(?:CsCheck|Gen|Check|Sample|Coyote|Z3|Solver|Dafny)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex FormalEngineToken();
 
-    private static readonly Regex E2eBypass = new(
-        @"\bnew\s+(?:Sqlite\w*(?:Store|Registry)|ReviewStore|FileArtifactStore)\s*\(",
-        RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\bnew\s+(?:Sqlite\w*(?:Store|Registry)|ReviewStore|FileArtifactStore)\s*\(", RegexOptions.CultureInvariant)]
+    private static partial Regex E2eBypass();
 
     public static StaticAuditResult Audit(string workspaceRoot, VerificationPolicy policy, SpecAuditResult spec, WorkspaceScan? scan = null)
     {
         scan ??= WorkspaceFiles.Discover(workspaceRoot);
         var diagnostics = new List<VerificationDiagnostic>();
         var files = WorkspaceFiles.Enumerate(scan.Root);
+        // Cache text and parsed test methods for layered/build files so multi-pass static checks never re-read or
+        // re-strip the same file during one audit.
+        var fileTextCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var testMethodsCache = new Dictionary<string, IReadOnlyList<TestMethod>>(StringComparer.OrdinalIgnoreCase);
 
-        CheckMockPackages(scan, files, diagnostics);
-        CheckInternalVisibility(scan, policy, files, diagnostics);
+        CheckMockPackages(scan, files, fileTextCache, diagnostics);
+        CheckInternalVisibility(scan, policy, files, fileTextCache, diagnostics);
         foreach (var project in scan.FormalProjects)
         {
-            CheckFormalProject(scan, project, files, diagnostics);
+            CheckFormalProject(scan, project, files, fileTextCache, testMethodsCache, diagnostics);
         }
 
         foreach (var project in scan.E2EProjects)
         {
-            CheckE2eProject(scan, project, files, diagnostics);
+            CheckE2eProject(scan, project, files, fileTextCache, diagnostics);
         }
 
-        var bindings = ScanBindings(scan, files);
+        var bindings = ScanBindings(scan, files, fileTextCache, testMethodsCache);
         var catalog = new Dictionary<string, SpecRuleInfo>(StringComparer.Ordinal);
         foreach (var rule in spec.Rules)
         {
@@ -157,6 +155,7 @@ public static class StaticAudit
     private static void CheckMockPackages(
         WorkspaceScan scan,
         IReadOnlyList<(string Relative, string FullPath)> files,
+        Dictionary<string, string?> fileTextCache,
         List<VerificationDiagnostic> diagnostics)
     {
         foreach (var project in scan.Projects)
@@ -181,7 +180,7 @@ public static class StaticAudit
                 continue;
             }
 
-            var text = ReadText(fullPath);
+            var text = ReadTextCached(fullPath, fileTextCache);
             if (text is null || !text.Contains("PackageReference", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -235,6 +234,7 @@ public static class StaticAudit
         WorkspaceScan scan,
         VerificationPolicy policy,
         IReadOnlyList<(string Relative, string FullPath)> files,
+        Dictionary<string, string?> fileTextCache,
         List<VerificationDiagnostic> diagnostics)
     {
         var restricted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -270,16 +270,40 @@ public static class StaticAudit
             }
         }
 
+        // Precompute normalized prefixes of layered projects so only files reused by later passes are retained in fileTextCache.
+        var layeredPrefixes = new List<string>();
+        foreach (var project in scan.Projects)
+        {
+            if (project.Layer is not null)
+            {
+                var prefix = WorkspacePath.NormalizeRelative(project.Directory).Trim('/', ' ');
+                if (prefix.Length > 0)
+                {
+                    layeredPrefixes.Add(prefix);
+                }
+            }
+        }
+
         foreach (var (relative, fullPath) in files)
         {
-            if (!relative.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+            var isCs = relative.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+            if (!isCs
                 && !relative.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
                 && !relative.EndsWith(".targets", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var text = ReadText(fullPath);
+            string? text;
+            if (!isCs || IsUnderAnyPrefix(relative, layeredPrefixes))
+            {
+                text = ReadTextCached(fullPath, fileTextCache);
+            }
+            else
+            {
+                text = ReadText(fullPath);
+            }
+
             if (text is null || !text.Contains("InternalsVisibleTo", StringComparison.Ordinal))
             {
                 continue;
@@ -287,7 +311,7 @@ public static class StaticAudit
 
             var code = SourceText.StripComments(text);
             var nonCode = SourceText.StripNonCode(text);
-            foreach (Match match in InternalsAttribute.Matches(code))
+            foreach (Match match in InternalsAttribute().Matches(code))
             {
                 if (!IsCodeMatch(nonCode, match))
                 {
@@ -310,6 +334,8 @@ public static class StaticAudit
         WorkspaceScan scan,
         ProjectInfo project,
         IReadOnlyList<(string Relative, string FullPath)> files,
+        Dictionary<string, string?> fileTextCache,
+        Dictionary<string, IReadOnlyList<TestMethod>> testMethodsCache,
         List<VerificationDiagnostic> diagnostics)
     {
         foreach (var (relative, fullPath) in WorkspaceFiles.ProjectFiles(scan, project, files))
@@ -319,15 +345,16 @@ public static class StaticAudit
                 continue;
             }
 
-            var text = ReadText(fullPath);
+            var text = ReadTextCached(fullPath, fileTextCache);
             if (text is null)
             {
                 continue;
             }
 
-            foreach (var method in TestMethods(text))
+            var methods = GetTestMethodsCached(fullPath, text, testMethodsCache);
+            foreach (var method in methods)
             {
-                if (method.ReducedRegression || FormalEngineToken.IsMatch(method.Body))
+                if (method.ReducedRegression || FormalEngineToken().IsMatch(method.Body))
                 {
                     continue;
                 }
@@ -344,6 +371,7 @@ public static class StaticAudit
         WorkspaceScan scan,
         ProjectInfo project,
         IReadOnlyList<(string Relative, string FullPath)> files,
+        Dictionary<string, string?> fileTextCache,
         List<VerificationDiagnostic> diagnostics)
     {
         foreach (var (relative, fullPath) in WorkspaceFiles.ProjectFiles(scan, project, files))
@@ -353,14 +381,14 @@ public static class StaticAudit
                 continue;
             }
 
-            var text = ReadText(fullPath);
+            var text = ReadTextCached(fullPath, fileTextCache);
             if (text is null)
             {
                 continue;
             }
 
             var code = SourceText.StripNonCode(text);
-            if (E2eBypass.IsMatch(code))
+            if (E2eBypass().IsMatch(code))
             {
                 diagnostics.Add(new VerificationDiagnostic(
                     "e2e-bypass",
@@ -370,7 +398,11 @@ public static class StaticAudit
         }
     }
 
-    private static IReadOnlyList<RuleBinding> ScanBindings(WorkspaceScan scan, IReadOnlyList<(string Relative, string FullPath)> files)
+    private static IReadOnlyList<RuleBinding> ScanBindings(
+        WorkspaceScan scan,
+        IReadOnlyList<(string Relative, string FullPath)> files,
+        Dictionary<string, string?> fileTextCache,
+        Dictionary<string, IReadOnlyList<TestMethod>> testMethodsCache)
     {
         var bindings = new List<RuleBinding>();
         foreach (var project in scan.Projects)
@@ -387,13 +419,13 @@ public static class StaticAudit
                     continue;
                 }
 
-                var text = ReadText(fullPath);
+                var text = ReadTextCached(fullPath, fileTextCache);
                 if (text is null || !text.Contains("SpecRule", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                foreach (var method in TestMethods(text))
+                foreach (var method in GetTestMethodsCached(fullPath, text, testMethodsCache))
                 {
                     foreach (var ruleId in method.RuleIds)
                     {
@@ -421,12 +453,31 @@ public static class StaticAudit
         return false;
     }
 
+    private static IReadOnlyList<TestMethod> GetTestMethodsCached(
+        string fullPath,
+        string source,
+        Dictionary<string, IReadOnlyList<TestMethod>> cache)
+    {
+        if (!cache.TryGetValue(fullPath, out var methods))
+        {
+            methods = TestMethods(source);
+            cache[fullPath] = methods;
+        }
+
+        return methods;
+    }
+
     private static IReadOnlyList<TestMethod> TestMethods(string source)
     {
+        if (!source.Contains("Fact", StringComparison.Ordinal) && !source.Contains("Theory", StringComparison.Ordinal))
+        {
+            return [];
+        }
+
         var code = SourceText.StripComments(source);
         var nonCode = SourceText.StripNonCode(source);
         var methods = new List<TestMethod>();
-        foreach (Match attribute in TestMethodAttribute.Matches(code))
+        foreach (Match attribute in TestMethodAttribute().Matches(code))
         {
             if (!IsCodeMatch(nonCode, attribute))
             {
@@ -466,11 +517,11 @@ public static class StaticAudit
             var declaration = code[declarationStart..open];
             var declarationNonCode = nonCode[declarationStart..open];
             var reduced = declaration.Contains("ReducedRegression", StringComparison.Ordinal);
-            var skipped = SkipArgument.IsMatch(attribute.Value);
+            var skipped = SkipArgument().IsMatch(attribute.Value);
             var isTheory = attribute.Value.Contains("Theory", StringComparison.Ordinal);
-            var executable = !skipped && (!isTheory || TheoryDataAttribute.IsMatch(declaration));
+            var executable = !skipped && (!isTheory || TheoryDataAttribute().IsMatch(declaration));
             var ruleIds = new List<string>();
-            foreach (Match rule in SpecRuleAttribute.Matches(declaration))
+            foreach (Match rule in SpecRuleAttribute().Matches(declaration))
             {
                 if (!executable || !IsCodeMatch(declarationNonCode, rule))
                 {
@@ -574,6 +625,31 @@ public static class StaticAudit
     {
         var comma = value.IndexOf(',');
         return (comma >= 0 ? value[..comma] : value).Trim();
+    }
+
+    private static bool IsUnderAnyPrefix(string relative, List<string> prefixes)
+    {
+        var span = relative.AsSpan().TrimStart('/');
+        for (var i = 0; i < prefixes.Count; i++)
+        {
+            if (VerificationPaths.IsUnderNormalizedPrefix(span, prefixes[i].AsSpan()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ReadTextCached(string fullPath, Dictionary<string, string?> cache)
+    {
+        if (!cache.TryGetValue(fullPath, out var text))
+        {
+            text = ReadText(fullPath);
+            cache[fullPath] = text;
+        }
+
+        return text;
     }
 
     private static string? ReadText(string fullPath)

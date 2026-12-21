@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
@@ -28,70 +29,82 @@ public static class VerificationPaths
 
     public static VerificationPathKind Classify(string relativePath)
     {
-        var relative = WorkspacePath.NormalizeRelative(relativePath).TrimStart('/');
-        if (string.Equals(relative, PolicyRelativePath, StringComparison.OrdinalIgnoreCase))
+        var relative = WorkspacePath.NormalizeRelative(relativePath).AsSpan().TrimStart('/');
+        if (relative.Equals(PolicyRelativePath, StringComparison.OrdinalIgnoreCase))
         {
             return VerificationPathKind.PolicyFile;
         }
 
-        var segments = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var segment in segments)
+        // Single-pass segment scan preserving the exact priority order: Specs > FormalTests > E2ETests > UnitTests > LegacyTests.
+        var bestRank = int.MaxValue;
+        var segmentCount = 0;
+        ReadOnlySpan<char> lastSegment = default;
+        var remaining = relative;
+        while (!remaining.IsEmpty)
         {
+            var slash = remaining.IndexOf('/');
+            ReadOnlySpan<char> segment;
+            if (slash < 0)
+            {
+                segment = remaining;
+                remaining = default;
+            }
+            else
+            {
+                segment = remaining[..slash];
+                remaining = remaining[(slash + 1)..];
+            }
+
+            if (segment.IsEmpty)
+            {
+                continue;
+            }
+
+            segmentCount++;
+            lastSegment = segment;
             var stem = Path.GetFileNameWithoutExtension(segment);
             if (EndsWith(segment, ".Specs") || EndsWith(stem, ".Specs"))
             {
                 return VerificationPathKind.SpecsProject;
             }
-        }
 
-        foreach (var segment in segments)
-        {
-            var stem = Path.GetFileNameWithoutExtension(segment);
-            if (EndsWith(segment, ".FormalTests") || EndsWith(stem, ".FormalTests"))
+            if (bestRank > 2 && (EndsWith(segment, ".FormalTests") || EndsWith(stem, ".FormalTests")))
             {
-                return VerificationPathKind.FormalTests;
+                bestRank = 2;
+            }
+            else if (bestRank > 3 && (EndsWith(segment, ".E2ETests") || EndsWith(stem, ".E2ETests")))
+            {
+                bestRank = 3;
+            }
+            else if (bestRank > 4 && (EndsWith(segment, ".UnitTests") || EndsWith(stem, ".UnitTests")))
+            {
+                bestRank = 4;
+            }
+            else if (bestRank > 5 && (EndsWith(segment, ".Tests") || EndsWith(stem, ".Tests")))
+            {
+                bestRank = 5;
             }
         }
 
-        foreach (var segment in segments)
+        switch (bestRank)
         {
-            var stem = Path.GetFileNameWithoutExtension(segment);
-            if (EndsWith(segment, ".E2ETests") || EndsWith(stem, ".E2ETests"))
-            {
-                return VerificationPathKind.E2ETests;
-            }
+            case 2: return VerificationPathKind.FormalTests;
+            case 3: return VerificationPathKind.E2ETests;
+            case 4: return VerificationPathKind.UnitTests;
+            case 5: return VerificationPathKind.LegacyTests;
         }
 
-        foreach (var segment in segments)
-        {
-            var stem = Path.GetFileNameWithoutExtension(segment);
-            if (EndsWith(segment, ".UnitTests") || EndsWith(stem, ".UnitTests"))
-            {
-                return VerificationPathKind.UnitTests;
-            }
-        }
-
-        foreach (var segment in segments)
-        {
-            var stem = Path.GetFileNameWithoutExtension(segment);
-            if (EndsWith(segment, ".Tests") || EndsWith(stem, ".Tests"))
-            {
-                return VerificationPathKind.LegacyTests;
-            }
-        }
-
-        var name = Path.GetFileName(relative);
-        if (string.Equals(name, "Directory.Build.props", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "Directory.Build.targets", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "Directory.Packages.props", StringComparison.OrdinalIgnoreCase)
-            || (segments.Length == 1
-                && (string.Equals(relative, "global.json", StringComparison.OrdinalIgnoreCase)
+        if (lastSegment.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase)
+            || lastSegment.Equals("Directory.Build.targets", StringComparison.OrdinalIgnoreCase)
+            || lastSegment.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase)
+            || (segmentCount == 1
+                && (relative.Equals("global.json", StringComparison.OrdinalIgnoreCase)
                     || EndsWith(relative, ".sln") || EndsWith(relative, ".slnx"))))
         {
             return VerificationPathKind.BuildConfig;
         }
 
-        return string.Equals(name, "SPEC.md", StringComparison.OrdinalIgnoreCase) || EndsWith(name, ".SPEC.md")
+        return lastSegment.Equals("SPEC.md", StringComparison.OrdinalIgnoreCase) || EndsWith(lastSegment, ".SPEC.md")
             ? VerificationPathKind.SpecCandidate
             : VerificationPathKind.Product;
     }
@@ -107,17 +120,22 @@ public static class VerificationPaths
 
     public static bool IsUnderDirectory(string relativePath, string directory)
     {
-        var relative = WorkspacePath.NormalizeRelative(relativePath).TrimStart('/');
-        var prefix = WorkspacePath.NormalizeRelative(directory).Trim('/', ' ');
+        var relative = WorkspacePath.NormalizeRelative(relativePath).AsSpan().TrimStart('/');
+        var prefix = WorkspacePath.NormalizeRelative(directory).AsSpan().Trim("/ ");
         if (prefix.Length == 0)
         {
             return true;
         }
 
-        return relative.StartsWith(prefix + "/", WorkspacePath.Comparison);
+        return IsUnderNormalizedPrefix(relative, prefix);
     }
 
-    private static bool EndsWith(string value, string suffix) =>
+    internal static bool IsUnderNormalizedPrefix(ReadOnlySpan<char> normalizedRelative, ReadOnlySpan<char> normalizedPrefix) =>
+        normalizedRelative.Length > normalizedPrefix.Length
+        && normalizedRelative[normalizedPrefix.Length] == '/'
+        && normalizedRelative.StartsWith(normalizedPrefix, WorkspacePath.Comparison);
+
+    private static bool EndsWith(ReadOnlySpan<char> value, ReadOnlySpan<char> suffix) =>
         value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
 }
 
@@ -140,40 +158,13 @@ public static class WorkspaceFiles
         var root = WorkspacePath.Normalize(workspaceRoot);
         var filter = new SearchFilter(root, ToolOptions.DefaultIgnoredDirectories);
         var files = new List<(string, string)>();
-        var pending = new Stack<DirectoryInfo>();
-        pending.Push(new DirectoryInfo(root));
-        while (pending.Count > 0)
+        // Reuse FileWalker's FileSystemEnumerator + directory-scoped SearchFilter fast path instead of allocating
+        // DirectoryInfo/FileInfo objects and calling Path.GetRelativePath per entry.
+        foreach (var entry in FileWalker.Walk(root, root, maxDepth: 64, filter, CancellationToken.None))
         {
-            var directory = pending.Pop();
-            FileSystemInfo[] children;
-            try
+            if (!entry.IsDirectory && !entry.IsLink)
             {
-                children = directory.GetFileSystemInfos();
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                continue;
-            }
-
-            foreach (var child in children)
-            {
-                if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    continue;
-                }
-
-                var relative = Path.GetRelativePath(root, child.FullName).Replace('\\', '/');
-                if (child is DirectoryInfo)
-                {
-                    if (!filter.IsIgnored(relative, isDirectory: true))
-                    {
-                        pending.Push((DirectoryInfo)child);
-                    }
-                }
-                else if (child is FileInfo file && !filter.IsIgnored(relative, isDirectory: false))
-                {
-                    files.Add((relative, file.FullName));
-                }
+                files.Add((entry.RelativePath, entry.FullPath));
             }
         }
 
@@ -187,13 +178,21 @@ public static class WorkspaceFiles
         return files;
     }
 
-    public static string Sha256Hex(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    public static string Sha256Hex(ReadOnlySpan<byte> bytes)
+    {
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(bytes, digest);
+        return Convert.ToHexStringLower(digest);
+    }
 
     public static string? HashFile(string fullPath)
     {
         try
         {
-            return Sha256Hex(File.ReadAllBytes(fullPath));
+            using var stream = File.OpenRead(fullPath);
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            SHA256.HashData(stream, digest);
+            return Convert.ToHexStringLower(digest);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -206,25 +205,66 @@ public static class WorkspaceFiles
         var root = WorkspacePath.Normalize(workspaceRoot);
         var files = Enumerate(root);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var (relative, fullPath) in files)
+        using var fileHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var readBuffer = ArrayPool<byte>.Shared.Rent(65_536);
+        Span<byte> fileDigest = stackalloc byte[SHA256.HashSizeInBytes];
+        Span<byte> pathStack = stackalloc byte[512];
+        ReadOnlySpan<byte> zero = [0];
+        try
         {
-            byte[] content;
-            try
+            foreach (var (relative, fullPath) in files)
             {
-                content = File.ReadAllBytes(fullPath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                content = Encoding.UTF8.GetBytes("!unreadable:" + exception.GetType().Name);
+                try
+                {
+                    using var stream = File.OpenRead(fullPath);
+                    int read;
+                    while ((read = stream.Read(readBuffer, 0, readBuffer.Length)) > 0)
+                    {
+                        fileHash.AppendData(readBuffer.AsSpan(0, read));
+                    }
+
+                    fileHash.TryGetHashAndReset(fileDigest, out _);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    fileHash.TryGetHashAndReset(fileDigest, out _);
+                    var marker = Encoding.UTF8.GetBytes("!unreadable:" + exception.GetType().Name);
+                    SHA256.HashData(marker, fileDigest);
+                }
+
+                var maxPathBytes = Encoding.UTF8.GetMaxByteCount(relative.Length);
+                if (maxPathBytes <= pathStack.Length)
+                {
+                    var written = Encoding.UTF8.GetBytes(relative, pathStack);
+                    hash.AppendData(pathStack[..written]);
+                }
+                else
+                {
+                    var rentedPath = ArrayPool<byte>.Shared.Rent(maxPathBytes);
+                    try
+                    {
+                        var written = Encoding.UTF8.GetBytes(relative, rentedPath);
+                        hash.AppendData(rentedPath.AsSpan(0, written));
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(rentedPath);
+                    }
+                }
+
+                hash.AppendData(zero);
+                hash.AppendData(fileDigest);
+                hash.AppendData(zero);
             }
 
-            hash.AppendData(Encoding.UTF8.GetBytes(relative));
-            hash.AppendData([0]);
-            hash.AppendData(SHA256.HashData(content));
-            hash.AppendData([0]);
+            Span<byte> finalDigest = stackalloc byte[SHA256.HashSizeInBytes];
+            hash.TryGetHashAndReset(finalDigest, out _);
+            return Convert.ToHexStringLower(finalDigest);
         }
-
-        return Convert.ToHexStringLower(hash.GetHashAndReset());
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(readBuffer);
+        }
     }
 
     public static WorkspaceScan Discover(string workspaceRoot)
@@ -232,18 +272,19 @@ public static class WorkspaceFiles
         var root = WorkspacePath.Normalize(workspaceRoot);
         var files = Enumerate(root);
         var projects = new List<ProjectInfo>();
-        foreach (var (relative, fullPath) in files)
+        var allFiles = new string[files.Count];
+        for (var i = 0; i < files.Count; i++)
         {
-            if (!relative.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            var (relative, fullPath) = files[i];
+            allFiles[i] = relative;
+            if (relative.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                projects.Add(ReadProject(root, relative, fullPath));
             }
-
-            projects.Add(ReadProject(root, relative, fullPath));
         }
 
         projects.Sort(static (left, right) => string.CompareOrdinal(left.RelativePath, right.RelativePath));
-        return new WorkspaceScan(root, projects, [.. files.Select(static file => file.Relative)]);
+        return new WorkspaceScan(root, projects, allFiles);
     }
 
     public static IReadOnlyList<(string Relative, string FullPath)> ProjectFiles(
@@ -252,7 +293,27 @@ public static class WorkspaceFiles
         IReadOnlyList<(string Relative, string FullPath)>? allFiles = null)
     {
         allFiles ??= Enumerate(scan.Root);
-        return [.. allFiles.Where(file => VerificationPaths.IsUnderDirectory(file.Relative, project.Directory))];
+        var prefix = WorkspacePath.NormalizeRelative(project.Directory).Trim('/', ' ');
+        if (prefix.Length == 0)
+        {
+            return allFiles;
+        }
+
+        var result = new List<(string Relative, string FullPath)>();
+        var prefixSpan = prefix.AsSpan();
+        for (var i = 0; i < allFiles.Count; i++)
+        {
+            var file = allFiles[i];
+            var rel = file.Relative.Contains('\\')
+                ? WorkspacePath.NormalizeRelative(file.Relative).AsSpan().TrimStart('/')
+                : file.Relative.AsSpan().TrimStart('/');
+            if (VerificationPaths.IsUnderNormalizedPrefix(rel, prefixSpan))
+            {
+                result.Add(file);
+            }
+        }
+
+        return result;
     }
 
     public static bool IsForbiddenMockPackage(string packageName) => MockPackages.Contains(packageName);
@@ -379,179 +440,214 @@ public static class WorkspaceFiles
 internal static class SourceText
 {
     /// <summary>Returns <paramref name="source"/> with comments blanked, keeping strings and code positions.</summary>
+    private static readonly SearchValues<char> NonCodeTriggers = SearchValues.Create(['/', '"', '\'']);
+
     public static string StripComments(string source)
     {
-        var builder = new StringBuilder(source.Length);
-        var state = LexState.Code;
-        var rawQuotes = 0;
-        for (var index = 0; index < source.Length; index++)
+        if (!source.Contains("//", StringComparison.Ordinal) && !source.Contains("/*", StringComparison.Ordinal))
         {
-            var current = source[index];
-            var next = index + 1 < source.Length ? source[index + 1] : '\0';
-            switch (state)
-            {
-                case LexState.Code:
-                    if (current == '/' && next == '/')
-                    {
-                        builder.Append("  ");
-                        index++;
-                        state = LexState.LineComment;
-                    }
-                    else if (current == '/' && next == '*')
-                    {
-                        builder.Append("  ");
-                        index++;
-                        state = LexState.BlockComment;
-                    }
-                    else if (current == '"')
-                    {
-                        var quotes = QuoteRun(source, index);
-                        if (quotes >= 3)
-                        {
-                            builder.Append(source, index, quotes);
-                            index += quotes - 1;
-                            rawQuotes = quotes;
-                            state = LexState.RawString;
-                        }
-                        else
-                        {
-                            builder.Append(current);
-                            state = IsVerbatimString(source, index) ? LexState.VerbatimString : LexState.String;
-                        }
-                    }
-                    else if (current == '\'')
-                    {
-                        builder.Append(current);
-                        state = LexState.Char;
-                    }
-                    else
-                    {
-                        builder.Append(current);
-                    }
-
-                    break;
-                case LexState.LineComment:
-                    if (current == '\n')
-                    {
-                        builder.Append('\n');
-                        state = LexState.Code;
-                    }
-                    else
-                    {
-                        builder.Append(' ');
-                    }
-
-                    break;
-                case LexState.BlockComment:
-                    if (current == '*' && next == '/')
-                    {
-                        builder.Append("  ");
-                        index++;
-                        state = LexState.Code;
-                    }
-                    else
-                    {
-                        builder.Append(current == '\n' ? '\n' : ' ');
-                    }
-
-                    break;
-                case LexState.String:
-                    builder.Append(current);
-                    if (current == '\\' && index + 1 < source.Length)
-                    {
-                        builder.Append(source[++index]);
-                    }
-                    else if (current == '"')
-                    {
-                        state = LexState.Code;
-                    }
-
-                    break;
-                case LexState.VerbatimString:
-                    builder.Append(current);
-                    if (current == '"')
-                    {
-                        if (next == '"')
-                        {
-                            builder.Append(source[++index]);
-                        }
-                        else
-                        {
-                            state = LexState.Code;
-                        }
-                    }
-
-                    break;
-                case LexState.Char:
-                    builder.Append(current);
-                    if (current == '\\' && index + 1 < source.Length)
-                    {
-                        builder.Append(source[++index]);
-                    }
-                    else if (current == '\'')
-                    {
-                        state = LexState.Code;
-                    }
-
-                    break;
-                case LexState.RawString:
-                    if (current == '"')
-                    {
-                        var quotes = QuoteRun(source, index);
-                        builder.Append(source, index, quotes);
-                        index += quotes - 1;
-                        if (quotes >= rawQuotes)
-                        {
-                            state = LexState.Code;
-                        }
-                    }
-                    else
-                    {
-                        builder.Append(current);
-                    }
-
-                    break;
-            }
+            return source;
         }
 
-        return builder.ToString();
+        var rented = ArrayPool<char>.Shared.Rent(source.Length);
+        try
+        {
+            var buffer = rented.AsSpan(0, source.Length);
+            var state = LexState.Code;
+            var rawQuotes = 0;
+            var written = 0;
+            for (var index = 0; index < source.Length; index++)
+            {
+                var current = source[index];
+                var next = index + 1 < source.Length ? source[index + 1] : '\0';
+                switch (state)
+                {
+                    case LexState.Code:
+                        if (current == '/' && next == '/')
+                        {
+                            buffer[written++] = ' ';
+                            buffer[written++] = ' ';
+                            index++;
+                            state = LexState.LineComment;
+                        }
+                        else if (current == '/' && next == '*')
+                        {
+                            buffer[written++] = ' ';
+                            buffer[written++] = ' ';
+                            index++;
+                            state = LexState.BlockComment;
+                        }
+                        else if (current == '"')
+                        {
+                            var quotes = QuoteRun(source, index);
+                            if (quotes >= 3)
+                            {
+                                source.AsSpan(index, quotes).CopyTo(buffer[written..]);
+                                written += quotes;
+                                index += quotes - 1;
+                                rawQuotes = quotes;
+                                state = LexState.RawString;
+                            }
+                            else
+                            {
+                                buffer[written++] = current;
+                                state = IsVerbatimString(source, index) ? LexState.VerbatimString : LexState.String;
+                            }
+                        }
+                        else if (current == '\'')
+                        {
+                            buffer[written++] = current;
+                            state = LexState.Char;
+                        }
+                        else
+                        {
+                            buffer[written++] = current;
+                        }
+
+                        break;
+                    case LexState.LineComment:
+                        if (current == '\n')
+                        {
+                            buffer[written++] = '\n';
+                            state = LexState.Code;
+                        }
+                        else
+                        {
+                            buffer[written++] = ' ';
+                        }
+
+                        break;
+                    case LexState.BlockComment:
+                        if (current == '*' && next == '/')
+                        {
+                            buffer[written++] = ' ';
+                            buffer[written++] = ' ';
+                            index++;
+                            state = LexState.Code;
+                        }
+                        else
+                        {
+                            buffer[written++] = current == '\n' ? '\n' : ' ';
+                        }
+
+                        break;
+                    case LexState.String:
+                        buffer[written++] = current;
+                        if (current == '\\' && index + 1 < source.Length)
+                        {
+                            buffer[written++] = source[++index];
+                        }
+                        else if (current == '"')
+                        {
+                            state = LexState.Code;
+                        }
+
+                        break;
+                    case LexState.VerbatimString:
+                        buffer[written++] = current;
+                        if (current == '"')
+                        {
+                            if (next == '"')
+                            {
+                                buffer[written++] = source[++index];
+                            }
+                            else
+                            {
+                                state = LexState.Code;
+                            }
+                        }
+
+                        break;
+                    case LexState.Char:
+                        buffer[written++] = current;
+                        if (current == '\\' && index + 1 < source.Length)
+                        {
+                            buffer[written++] = source[++index];
+                        }
+                        else if (current == '\'')
+                        {
+                            state = LexState.Code;
+                        }
+
+                        break;
+                    case LexState.RawString:
+                        if (current == '"')
+                        {
+                            var quotes = QuoteRun(source, index);
+                            source.AsSpan(index, quotes).CopyTo(buffer[written..]);
+                            written += quotes;
+                            index += quotes - 1;
+                            if (quotes >= rawQuotes)
+                            {
+                                state = LexState.Code;
+                            }
+                        }
+                        else
+                        {
+                            buffer[written++] = current;
+                        }
+
+                        break;
+                }
+            }
+
+            return new string(buffer[..written]);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented);
+        }
     }
 
     /// <summary>Blanks comments, literal string/char contents and interpolation literal text while preserving expression code.</summary>
     public static string StripNonCode(string source)
     {
-        var buffer = source.ToCharArray();
-        var index = 0;
-        while (index < source.Length)
+        if (source.AsSpan().IndexOfAny(NonCodeTriggers) < 0)
         {
-            var current = source[index];
-            var next = index + 1 < source.Length ? source[index + 1] : '\0';
-            if (current == '/' && next == '/')
-            {
-                BlankLineComment(source, buffer, ref index);
-            }
-            else if (current == '/' && next == '*')
-            {
-                BlankBlockComment(source, buffer, ref index);
-            }
-            else if (current == '\'')
-            {
-                BlankCharLiteral(source, buffer, ref index);
-            }
-            else if (current == '"')
-            {
-                var prefix = StringPrefix(source, index);
-                var quotes = QuoteRun(source, index);
-                var raw = quotes >= 3;
-                BlankString(source, buffer, ref index, prefix, raw ? quotes : 0);
-            }
-            else
-            {
-                index++;
-            }
+            return source;
         }
 
-        return new string(buffer);
+        var rented = ArrayPool<char>.Shared.Rent(source.Length);
+        try
+        {
+            var buffer = rented.AsSpan(0, source.Length);
+            source.CopyTo(buffer);
+            var index = 0;
+            while (index < source.Length)
+            {
+                var current = source[index];
+                var next = index + 1 < source.Length ? source[index + 1] : '\0';
+                if (current == '/' && next == '/')
+                {
+                    BlankLineComment(source, buffer, ref index);
+                }
+                else if (current == '/' && next == '*')
+                {
+                    BlankBlockComment(source, buffer, ref index);
+                }
+                else if (current == '\'')
+                {
+                    BlankCharLiteral(source, buffer, ref index);
+                }
+                else if (current == '"')
+                {
+                    var prefix = StringPrefix(source, index);
+                    var quotes = QuoteRun(source, index);
+                    var raw = quotes >= 3;
+                    BlankString(source, buffer, ref index, prefix, raw ? quotes : 0);
+                }
+                else
+                {
+                    index++;
+                }
+            }
+
+            return new string(buffer);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented);
+        }
     }
 
     private static (bool Verbatim, int Dollars) StringPrefix(string source, int quoteIndex)
@@ -573,7 +669,7 @@ internal static class SourceText
         return (verbatim, dollars);
     }
 
-    private static void BlankLineComment(string source, char[] buffer, ref int index)
+    private static void BlankLineComment(string source, Span<char> buffer, ref int index)
     {
         Blank(buffer, index);
         Blank(buffer, index + 1);
@@ -585,7 +681,7 @@ internal static class SourceText
         }
     }
 
-    private static void BlankBlockComment(string source, char[] buffer, ref int index)
+    private static void BlankBlockComment(string source, Span<char> buffer, ref int index)
     {
         Blank(buffer, index);
         Blank(buffer, index + 1);
@@ -605,7 +701,7 @@ internal static class SourceText
         }
     }
 
-    private static void BlankCharLiteral(string source, char[] buffer, ref int index)
+    private static void BlankCharLiteral(string source, Span<char> buffer, ref int index)
     {
         Blank(buffer, index);
         index++;
@@ -631,7 +727,7 @@ internal static class SourceText
 
     private static void BlankString(
         string source,
-        char[] buffer,
+        Span<char> buffer,
         ref int index,
         (bool Verbatim, int Dollars) prefix,
         int rawQuotes)
@@ -653,7 +749,7 @@ internal static class SourceText
 
     private static void BlankQuotedStringBody(
         string source,
-        char[] buffer,
+        Span<char> buffer,
         ref int index,
         bool verbatim,
         bool interpolated)
@@ -716,7 +812,7 @@ internal static class SourceText
 
     private static void BlankRawStringBody(
         string source,
-        char[] buffer,
+        Span<char> buffer,
         ref int index,
         int rawQuotes,
         int interpolationDollars)
@@ -758,7 +854,7 @@ internal static class SourceText
         }
     }
 
-    private static void MaskInterpolationHole(string source, char[] buffer, ref int index, int closeCount)
+    private static void MaskInterpolationHole(string source, Span<char> buffer, ref int index, int closeCount)
     {
         var depth = 1;
         while (index < source.Length && depth > 0)
@@ -829,7 +925,7 @@ internal static class SourceText
         return count;
     }
 
-    private static void BlankRange(char[] buffer, int start, int length)
+    private static void BlankRange(Span<char> buffer, int start, int length)
     {
         for (var index = 0; index < length && start + index < buffer.Length; index++)
         {
@@ -837,7 +933,7 @@ internal static class SourceText
         }
     }
 
-    private static void Blank(char[] buffer, int index)
+    private static void Blank(Span<char> buffer, int index)
     {
         if (index >= 0 && index < buffer.Length && buffer[index] is not ('\r' or '\n'))
         {
