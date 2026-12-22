@@ -8,6 +8,16 @@
              x:DataType="vm:SessionWorkspaceViewModel">
   <UserControl.DataTemplates>
   </UserControl.DataTemplates>
+  <UserControl.Styles>
+    <!-- The composer's outer margin: the resting 12 on every side, or - while the question sheet is docked above it - no top
+         inset, so the sheet's own 1px bottom margin is the whole seam between the two cards. -->
+    <Style Selector="Grid.composer-row">
+      <Setter Property="Margin" Value="{DynamicResource ChatComposerMargin}" />
+    </Style>
+    <Style Selector="Grid.composer-row.docked">
+      <Setter Property="Margin" Value="{DynamicResource ChatComposerDockedMargin}" />
+    </Style>
+  </UserControl.Styles>
   <Grid RowDefinitions="*,Auto,Auto,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <Panel Grid.Row="0">
       <Grid RowDefinitions="Auto,*">
@@ -100,9 +110,10 @@
     </Border>
 
     <!-- The active ask_user_question card docks as a sheet directly above the message box (ThinkRail); the transcript
-         carries its stub/receipt. -->
+         carries its stub/receipt. Its 1px bottom margin is the seam to the composer card, whose top inset goes to zero
+         while the sheet is shown (Grid.composer-row.docked). -->
     <ContentControl Grid.Row="2"
-                    Margin="12,0,12,8"
+                    Margin="12,0,12,1"
                     HorizontalContentAlignment="Stretch"
                     VerticalContentAlignment="Stretch"
                     Content="{Binding PendingQuestion}"
@@ -111,7 +122,8 @@
     <!-- A session that is not the active one of its workspace is a read-only view: its input area (composer and the old
          read-only bar) is not shown at all - the tab is the transcript, and "restore session" lives in the tree's menu. -->
     <Grid Grid.Row="3"
-          Margin="{DynamicResource ChatComposerMargin}"
+          Classes="composer-row"
+          Classes.docked="{Binding HasPendingQuestion}"
           IsVisible="{Binding !IsReadOnlyView}">
       <Grid.Styles>
         <StyleInclude Source="avares://Forge.App/Resources/ComposerStyles.axaml" />

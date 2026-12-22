@@ -8,10 +8,22 @@
              x:DataType="ap:UserQuestionCardViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <!-- The sheet is a card like the composer below it: a 1px outline on all four edges, rounded at RadiusMd (8). -->
     <Style Selector="Border.question-sheet">
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <!-- The 2px brand top line is its own element: one Border paints every edge with one brush, so the brand edge cannot share
+         the sheet's grey outline. Its top corners take the sheet's radius (RadiusMd = 8) so the line follows the arcs. -->
+    <Style Selector="Border.question-accent">
       <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
       <Setter Property="BorderThickness" Value="0,2,0,0" />
+      <Setter Property="CornerRadius" Value="8,8,0,0" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
     <Style Selector="Button.question-tab">
       <Setter Property="Background" Value="Transparent" />
@@ -252,6 +264,12 @@
           </StackPanel>
         </Grid>
       </Border>
+
+      <!-- The brand line rides over the sheet's own 1px top edge (the negative margin reaches it from inside the outline), so
+           the visible top edge is 2px of brand rather than a grey line with brand beneath it. -->
+      <Border Grid.Row="0"
+              Classes="question-accent"
+              Margin="-1,-1,-1,0" />
 
       <!-- Body: only the current question is visible; the sheet caps its height and scrolls inside. -->
       <ScrollViewer Grid.Row="1"

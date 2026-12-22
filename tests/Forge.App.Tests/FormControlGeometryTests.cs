@@ -471,6 +471,39 @@ public sealed class FormControlGeometryTests
         return Task.CompletedTask;
     });
 
+    /// <summary>
+    /// The docked question sheet is a card like the composer below it: a 1px outline on all four edges, rounded at RadiusMd
+    /// (8), with the 2px brand line riding over the top edge and following the same arcs.
+    /// </summary>
+    [Fact]
+    public Task The_question_sheet_is_a_rounded_bordered_card_with_a_brand_top_line() => SharedUi.RunAsync(() =>
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("问题一", "要哪种做法？", [new UserQuestionOption("甲", "")]),
+        ]);
+        var view = new QuestionPanelView { DataContext = new UserQuestionCardViewModel(request, "会话") };
+        var window = Pane(view);
+
+        var sheet = view.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("question-sheet"));
+        var accent = view.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("question-accent"));
+
+        Assert.Equal(new Thickness(1), sheet.BorderThickness);
+        Assert.Same(Resource(sheet, "BorderBrush"), sheet.BorderBrush);
+        Assert.Same(Resource(sheet, "CardBackgroundBrush"), sheet.Background);
+        Assert.Equal(new CornerRadius(8), sheet.CornerRadius);
+
+        // The brand line covers the sheet's own 1px top edge: same width, same top, same top arcs, 2px thick.
+        Assert.Equal(new Thickness(0, 2, 0, 0), accent.BorderThickness);
+        Assert.Same(Resource(accent, "BrandActionBrush"), accent.BorderBrush);
+        Assert.Equal(new CornerRadius(8, 8, 0, 0), accent.CornerRadius);
+        Assert.Equal(sheet.Bounds.Width, accent.Bounds.Width);
+        Assert.Equal(2, accent.Bounds.Height);
+        Assert.Equal(TopY(window, sheet), TopY(window, accent));
+
+        window.Close();
+        return Task.CompletedTask;
+    });
     private static double CentreY(Window window, Control control) => TopY(window, control) + control.Bounds.Height / 2;
 
     private static double TopY(Window window, Control control) =>

@@ -49,6 +49,9 @@
        上下两个方向同样对齐:列表底部 8 + 输入卡顶部 8 = 16,与窗口左右边距同档。 -->
   <Thickness x:Key="ChatTranscriptPadding">12</Thickness>
   <Thickness x:Key="ChatComposerMargin">12</Thickness>
+  <!-- 问问题面板停在输入卡上方时输入卡用的边距：顶部归零，面板行自己留 1（SessionView 的停靠行），两张卡之间正好 1px；
+       没有面板时输入卡仍取 ChatComposerMargin，位置不变。 -->
+  <Thickness x:Key="ChatComposerDockedMargin">12,0,12,12</Thickness>
   <Thickness x:Key="ChatBannerMargin">12,6,12,0</Thickness>
   <!-- 转录的那条引导线落在卡片的圆角切线上,不是卡片左沿:线在内容列左沿 + RadiusMd(= 圆角半径,今天 8)处,
        于是它两端的切点正好接住用户气泡的下沿与最终回答卡的上沿,两块看起来连成一体。改圆角就必须同步改这里。 -->

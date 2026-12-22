@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Approval;
 using Forge.App.Localization;
 using Forge.App.Providers;
 using Forge.App.Services;
@@ -361,6 +362,34 @@ public sealed class ComposerBarStyleTests : IDisposable
         window.Close();
     });
 
+    [Fact]
+    public Task The_question_sheet_sits_one_pixel_above_the_composer() => SharedUi.RunAsync(async () =>
+    {
+        var session = await SessionAsync();
+        session.SetPendingQuestion(new UserQuestionCardViewModel(
+            new UserQuestionRequest("session", null, "main",
+            [
+                new UserQuestion("问题一", "要哪种做法？", [new UserQuestionOption("甲", "")]),
+            ]),
+            "会话"));
+        var (window, view) = Show(session);
+
+        var sheet = view.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("question-sheet"));
+        var composer = view.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "ComposerCard");
+        double Top(Visual visual) => visual.TranslatePoint(default, window)!.Value.Y;
+        double Bottom(Visual visual) => visual.TranslatePoint(new Point(0, visual.Bounds.Height), window)!.Value.Y;
+
+        // The sheet's 1px bottom margin is the whole seam: the composer gives up its 12px top inset while the sheet is docked.
+        Assert.Equal(1d, Top(composer) - Bottom(sheet), 3);
+
+        // Without a question the composer keeps its resting margin on all four sides.
+        session.SetPendingQuestion(null);
+        SharedUi.Settle(window);
+        Assert.Equal(new Thickness(12), composer.GetVisualAncestors().OfType<Grid>().First().Margin);
+
+        session.Dispose();
+        window.Close();
+    });
     private static (Window Window, SessionView View) Show(SessionWorkspaceViewModel session)
     {
         var view = new SessionView { DataContext = session };
