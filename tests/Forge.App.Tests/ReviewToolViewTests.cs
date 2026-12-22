@@ -8,7 +8,6 @@ using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.App.Views;
-using Forge.App.Workbench.Controls;
 using Forge.Core.Tools;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
@@ -204,27 +203,29 @@ public sealed class ReviewToolViewTests : IDisposable
         await store.AddAsync(Comment("src/A.cs", 2, "a draft"), ct);
         await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-layout"));
         var seam = new StepReviewSeam(todos, static (_, _) => Task.FromResult(ReviewStartResult.Empty));
-        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
-        panel.Attach(new PanelContext(SessionId, workspace, null));
-        await panel.RefreshAsync(ct);
-
-        var view = new ReviewToolView { DataContext = panel };
-        var window = new Window { Width = 480, Height = 720, Content = view };
-        window.Show();
-        SharedUi.Settle(window);
 
         // No guide yet: the header row still carries the right-aligned "全部评审" button; no guide toggle or card is drawn.
-        Assert.False(panel.HasGuide);
-        Assert.True(panel.ShowGuideHeader);
-        Assert.False(panel.ShowGuideContent);
-        var reviewAll = Assert.IsType<Button>(FindAll(window, "review-all-steps").Single());
-        Assert.True(reviewAll.IsEffectivelyVisible);
-        Assert.Contains("tinted", reviewAll.Classes);
-        Assert.Equal(28, reviewAll.Bounds.Height);
-        Assert.False(FindAll(window, "review-guide-toggle").Single().IsEffectivelyVisible);
-        Assert.False(panel.Files.Single(group => group.Path == "src/A.cs").IsExpanded);
+        var noGuidePanel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
+        noGuidePanel.Attach(new PanelContext(SessionId, workspace, null));
+        await noGuidePanel.RefreshAsync(ct);
+        var noGuideWindow = new Window { Width = 480, Height = 720, Content = new ReviewToolView { DataContext = noGuidePanel } };
+        noGuideWindow.Show();
+        SharedUi.Settle(noGuideWindow);
 
-        // Save a guide and refresh: the toggle appears with a real FluentIcon chevron and the review-all button stays right of the title.
+        Assert.False(noGuidePanel.HasGuide);
+        Assert.True(noGuidePanel.ShowGuideHeader);
+        Assert.False(noGuidePanel.ShowGuideContent);
+        var noGuideReviewAll = Assert.IsType<Button>(FindAll(noGuideWindow, "review-all-steps").Single());
+        Assert.True(noGuideReviewAll.IsEffectivelyVisible);
+        Assert.Contains("tinted", noGuideReviewAll.Classes);
+        Assert.Equal(28, noGuideReviewAll.Bounds.Height);
+        Assert.False(FindAll(noGuideWindow, "review-guide-toggle").Single().IsEffectivelyVisible);
+        Assert.False(noGuidePanel.Files.Single(group => group.Path == "src/A.cs").IsExpanded);
+        noGuideWindow.Close();
+        noGuidePanel.Dispose();
+
+        // Save a guide while no panel listens, then a fresh panel reads it: the toggle appears with a real FluentIcon chevron
+        // and the review-all button stays right of the title.
         await store.SaveGuideAsync(
             workspace,
             SessionId,
@@ -232,22 +233,30 @@ public sealed class ReviewToolViewTests : IDisposable
             new ReviewGuideContent("The guide summary.", [new Forge.Workspace.ReviewReadingStep("src/A.cs", "start here")]),
             null,
             ct);
+        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
+        panel.Attach(new PanelContext(SessionId, workspace, null));
         await panel.RefreshAsync(ct);
+        var window = new Window { Width = 480, Height = 720, Content = new ReviewToolView { DataContext = panel } };
+        window.Show();
         SharedUi.Settle(window);
 
         Assert.True(panel.HasGuide);
         var toggle = Assert.IsType<Button>(FindAll(window, "review-guide-toggle").Single());
         Assert.True(toggle.IsEffectivelyVisible);
         Assert.Contains("icon", toggle.Classes);
-        Assert.Contains(toggle.GetVisualDescendants().OfType<FluentIcon>(), static icon => icon.IsEffectivelyVisible);
+        Assert.True(FindAll(window, "review-guide-chevron-right").Single().IsEffectivelyVisible);
+        Assert.False(FindAll(window, "review-guide-chevron-down").Single().IsEffectivelyVisible);
         var title = window.GetVisualDescendants().OfType<TextBlock>().Single(static block => block.Classes.Contains("review-section-title"));
+        var reviewAll = Assert.IsType<Button>(FindAll(window, "review-all-steps").Single());
         Assert.True(toggle.Bounds.X < title.Bounds.X);
         Assert.True(reviewAll.Bounds.X > title.Bounds.X);
 
-        // The guide expands into a card carrying the summary.
+        // The guide expands into a card carrying the summary; the chevron flips to Down.
         panel.ToggleGuideCommand.Execute(null);
         SharedUi.Settle(window);
         Assert.True(panel.ShowGuideContent);
+        Assert.False(FindAll(window, "review-guide-chevron-right").Single().IsEffectivelyVisible);
+        Assert.True(FindAll(window, "review-guide-chevron-down").Single().IsEffectivelyVisible);
         var summary = FindText(window, "The guide summary.").Single(static text => text.IsEffectivelyVisible);
         Assert.Contains(summary.GetVisualAncestors().OfType<Border>(), static border => border.Classes.Contains("card"));
 

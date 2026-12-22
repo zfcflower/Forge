@@ -89,6 +89,7 @@ public sealed class ReviewPanelGroupingTests : IDisposable
         Assert.Equal(otherDraft.Id, Assert.Single(groupB.Drafts).Id);
 
         // Every file group starts collapsed; the reader unfolds the ones to read.
+        Assert.False(overallGroup.IsExpanded);
         Assert.False(groupA.IsExpanded);
         Assert.False(groupB.IsExpanded);
 

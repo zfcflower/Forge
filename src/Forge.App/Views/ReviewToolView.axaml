@@ -225,7 +225,7 @@
         <!-- The reviewer's guide: what the change does and the order that makes it readable. Guidance, not findings, so it sits
              above the work and folds away; "全部评审" shares this row on the right. A review that named neither leaves the
              guide's own controls out entirely while "全部评审" stays reachable. -->
-        <StackPanel Spacing="4" IsVisible="{Binding ShowGuideHeader}" AutomationProperties.AutomationId="review-guide">
+        <StackPanel Spacing="4" IsVisible="{Binding ShowGuideHeader}" AutomationProperties.AutomationId="review-guide-header">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
             <Button Grid.Column="0"
                     Classes="ghost icon"
@@ -235,8 +235,10 @@
                     AutomationProperties.AutomationId="review-guide-toggle"
                     AutomationProperties.Name="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}">
               <Panel>
-                <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" IsVisible="{Binding IsGuideExpanded}" />
-                <wc:FluentIcon Data="{StaticResource IconChevronRight}" Width="12" Height="12" IsVisible="{Binding !IsGuideExpanded}" />
+                <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" IsVisible="{Binding IsGuideExpanded}"
+                               AutomationProperties.AutomationId="review-guide-chevron-down" />
+                <wc:FluentIcon Data="{StaticResource IconChevronRight}" Width="12" Height="12" IsVisible="{Binding !IsGuideExpanded}"
+                               AutomationProperties.AutomationId="review-guide-chevron-right" />
               </Panel>
             </Button>
             <TextBlock Grid.Column="1"

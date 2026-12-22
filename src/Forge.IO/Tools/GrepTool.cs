@@ -36,7 +36,7 @@ public sealed class GrepTool : ToolBase
         : base(
             "grep",
             "Search files for a literal string (default) or .NET regex (`regex: true`); returns sorted `path:line:text` (context: `path-line-text`). "
-            + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped), skips binary/oversized files with counts. "
+            + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped), skips binary/oversized files. "
             + "Zero hits is not an error (reports scanned count). Shape large output with `filesOnly` or `totalBytes` (trims densest file first with omitted counts; answer stays within the budget and 2000 lines).",
             Schema,
             ToolSideEffect.ReadOnly)
@@ -240,16 +240,6 @@ public sealed class GrepTool : ToolBase
         foreach (var note in notes)
         {
             afterShaping.Add(HarnessMarkers.Fact(note));
-        }
-
-        if (result.FilesSkippedTooLarge > 0)
-        {
-            afterShaping.Add(HarnessMarkers.Fact($"{result.FilesSkippedTooLarge} file(s) skipped: larger than {request.MaxFileBytes} bytes"));
-        }
-
-        if (result.FilesSkippedBinary > 0)
-        {
-            afterShaping.Add(HarnessMarkers.Fact($"{result.FilesSkippedBinary} file(s) skipped: binary"));
         }
 
         foreach (var file in result.RegexTimeoutFiles)
