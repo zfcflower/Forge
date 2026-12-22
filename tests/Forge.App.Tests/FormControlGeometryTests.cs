@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -415,8 +416,9 @@ public sealed class FormControlGeometryTests
     });
 
     /// <summary>
-    /// The docked question sheet keeps its question tabs in the header beside the collapse toggle, with the prompt's discuss
-    /// toggle in the body and the primary Next action in the pinned footer.
+    /// The docked question sheet keeps every action in the header: question tabs, Skip and Next/Submit all sit on the title
+    /// row beside the collapse toggle at the 28 px small-button tier, while the prompt's discuss toggle stays in the body and
+    /// the footer holds only the keyboard legend.
     /// </summary>
     [Fact]
     public Task A_question_sheet_shows_tabs_discuss_and_next_in_their_own_zones() => SharedUi.RunAsync(() =>
@@ -426,7 +428,8 @@ public sealed class FormControlGeometryTests
             new UserQuestion("问题一", "要哪种做法？", [new UserQuestionOption("甲", ""), new UserQuestionOption("乙", "")]),
             new UserQuestion("问题二", "还要别的吗？", [new UserQuestionOption("丙", "")]),
         ]);
-        var view = new QuestionPanelView { DataContext = new UserQuestionCardViewModel(request, "会话") };
+        var card = new UserQuestionCardViewModel(request, "会话");
+        var view = new QuestionPanelView { DataContext = card };
         var window = Pane(view);
 
         var buttons = view.GetVisualDescendants().OfType<Button>().ToArray();
@@ -439,12 +442,30 @@ public sealed class FormControlGeometryTests
         Assert.Equal(2, chips.Length);
         Assert.All(chips, chip => Assert.Equal(new Thickness(8, 3), chip.Padding));
         Assert.Equal(28, discuss.Bounds.Height);
-        Assert.Equal(32, next.Bounds.Height);
+        Assert.Equal(28, next.Bounds.Height);
+        Assert.Equal(28, skip.Bounds.Height);
         Assert.InRange(Math.Abs(CentreY(window, chips[0]) - CentreY(window, collapse)), 0, 1);
-        Assert.True(CentreY(window, chips[0]) < CentreY(window, discuss));
-        Assert.True(CentreY(window, discuss) < CentreY(window, next));
-        Assert.InRange(Math.Abs(CentreY(window, skip) - CentreY(window, next)), 0, 1);
-        Assert.InRange(Math.Abs(window.Height - 8 - BottomY(window, next)), 0, 1);
+        Assert.InRange(Math.Abs(CentreY(window, skip) - CentreY(window, collapse)), 0, 1);
+        Assert.InRange(Math.Abs(CentreY(window, next) - CentreY(window, collapse)), 0, 1);
+        Assert.True(CentreY(window, collapse) < CentreY(window, discuss));
+        Assert.True(LeftX(window, chips[0]) < LeftX(window, skip));
+        Assert.True(LeftX(window, skip) < LeftX(window, next));
+        Assert.True(LeftX(window, next) < LeftX(window, collapse));
+        // Only the choice rows (a ToggleButton, so a Button too) sit below the header; no action button stays at the bottom.
+        Assert.All(
+            buttons.Where(button => button.IsEffectivelyVisible && button is not ToggleButton),
+            button => Assert.True(CentreY(window, button) <= CentreY(window, discuss), "every action button lives in the header"));
+
+        // The last question's Submit takes Next's seat on the same row, never the footer.
+        card.SelectPage(1);
+        SharedUi.Settle(window);
+        var submit = view.GetVisualDescendants()
+            .OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "question-submit");
+        Assert.Equal(28, submit.Bounds.Height);
+        Assert.InRange(Math.Abs(CentreY(window, submit) - CentreY(window, collapse)), 0, 1);
+        Assert.True(LeftX(window, skip) < LeftX(window, submit));
+        Assert.True(LeftX(window, submit) < LeftX(window, collapse));
 
         window.Close();
         return Task.CompletedTask;
@@ -452,10 +473,11 @@ public sealed class FormControlGeometryTests
 
     private static double CentreY(Window window, Control control) => TopY(window, control) + control.Bounds.Height / 2;
 
-    private static double BottomY(Window window, Control control) => TopY(window, control) + control.Bounds.Height;
-
     private static double TopY(Window window, Control control) =>
         control.TranslatePoint(new Point(0, 0), window)?.Y ?? throw new InvalidOperationException("control is not in the window");
+
+    private static double LeftX(Window window, Control control) =>
+        control.TranslatePoint(new Point(0, 0), window)?.X ?? throw new InvalidOperationException("control is not in the window");
 
     /// <summary>A shown window carrying the same chrome sheet a settings page gets. The field sheet itself is application-wide
     /// sheet, so a window in this suite already has it.</summary>

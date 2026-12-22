@@ -214,16 +214,18 @@ public sealed class QuestionCardTests
         question.IsDiscussing = true;
         question.Reasons[0].IsSelected = true;
 
-        // Clicking the already-selected option (or opening its note) ends the discuss mark without losing the typed reason.
+        // Picking the already-picked option ends the discuss mark without losing the typed reason.
         question.Options[0].IsSelected = true;
         Assert.False(question.IsDiscussing);
         Assert.True(question.Reasons[0].IsSelected);
         Assert.Equal(UserQuestionAnswerKind.Option, question.ToAnswer()!.Kind);
 
+        // A note typed while discussing survives the pick that ends the discussion.
         question.IsDiscussing = true;
-        question.OpenNote(question.Options[0]);
+        question.Options[0].Note = "keep the tests";
+        question.Options[0].IsSelected = true;
         Assert.False(question.IsDiscussing);
-        Assert.True(question.Options[0].IsNoteEditing);
+        Assert.Equal("keep the tests", question.ToAnswer()!.Notes);
     }
 
     [Fact]
@@ -478,36 +480,36 @@ public sealed class QuestionCardTests
 }
 
 /// <summary>
-/// The note slot belongs to a pick: Add note opens the editor under the picked option, clicking it never unpicks, and what
-/// it holds travels with that option alone.
+/// The note box belongs to the picked option card: it appears the moment the option is picked (no button to press), sits
+/// inside the card, clicking into it never unpicks the option, and what it holds travels with that option alone.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class QuestionPanelNoteTests
 {
     [Fact]
-    public Task The_note_slot_opens_an_editor_under_a_picked_option_and_clicking_it_keeps_the_pick() => SharedUi.RunAsync(() =>
+    public Task Picking_an_option_shows_its_note_box_inside_the_card_and_typing_in_it_keeps_the_pick() => SharedUi.RunAsync(() =>
     {
         var card = Card(out var view, out var window);
         Assert.Empty(NoteBoxes(view));
-        Assert.False(AddNoteButton(view, 0).IsEffectivelyVisible);
 
         var option = card.Questions[0].Options[0];
         option.IsSelected = true;
         SharedUi.Settle(window);
-        Assert.True(AddNoteButton(view, 0).IsEffectivelyVisible);
+        var box = Assert.Single(NoteBoxes(view));
+        var cardBorder = view.GetVisualDescendants()
+            .OfType<Border>()
+            .Single(border => border.Classes.Contains("choice") && ReferenceEquals(border.DataContext, option));
+        Assert.Contains(cardBorder, box.GetVisualAncestors());
+        Assert.False(box.IsFocused);
 
-        var add = AddNoteButton(view, 0);
-        var centre = Centre(window, add);
+        var centre = Centre(window, box);
         window.MouseDown(centre, MouseButton.Left);
         window.MouseUp(centre, MouseButton.Left);
         SharedUi.Settle(window);
-        var boxes = NoteBoxes(view);
-        Assert.Single(boxes);
-        Assert.True(boxes[0].IsFocused);
+        Assert.True(box.IsFocused);
         Assert.True(option.IsSelected);
 
-        boxes[0].Text = "  only the parser  ";
-        option.FinishNote();
+        box.Text = "  only the parser  ";
         var answer = card.Questions[0].ToAnswer();
         Assert.Equal("Only the diff", answer!.Answer);
         Assert.Equal("only the parser", answer.Notes);
@@ -532,12 +534,16 @@ public sealed class QuestionPanelNoteTests
         first.Note = "only the parser";
         SharedUi.Settle(window);
         Assert.True(toggles[0].IsChecked);
+        Assert.Same(first, Assert.Single(NoteBoxes(view)).DataContext);
 
-        // Single select: the second pick clears the first in the view as well as in the answer, and its note follows.
+        // Single select: the second pick clears the first in the view as well as in the answer, and its note box follows.
         card.Questions[0].Options[1].IsSelected = true;
         SharedUi.Settle(window);
         Assert.False(toggles[0].IsChecked);
         Assert.True(toggles[1].IsChecked);
+        var moved = Assert.Single(NoteBoxes(view));
+        Assert.Same(card.Questions[0].Options[1], moved.DataContext);
+        Assert.Equal("only the parser", moved.Text);
 
         var answer = card.Questions[0].ToAnswer();
         Assert.Equal("The whole file", answer!.Answer);
@@ -566,7 +572,7 @@ public sealed class QuestionPanelNoteTests
     });
 
     [Fact]
-    public Task Space_opens_the_note_and_escape_parks_and_enter_reopens() => SharedUi.RunAsync(() =>
+    public Task Space_picks_the_option_and_focuses_its_note_box_and_escape_parks_on_the_option() => SharedUi.RunAsync(() =>
     {
         var card = Card(out var view, out var window);
         var options = OptionToggles(view);
@@ -574,19 +580,16 @@ public sealed class QuestionPanelNoteTests
         SharedUi.Settle(window);
 
         Press(window, Key.Space, RawInputModifiers.None);
-        var boxes = NoteBoxes(view);
-        Assert.Single(boxes);
-        Assert.True(boxes[0].IsFocused);
-        boxes[0].Text = "keep the tests";
+        var box = Assert.Single(NoteBoxes(view));
+        Assert.True(box.IsFocused);
+        Assert.True(card.Questions[0].Options[1].IsSelected);
+        box.Text = "keep the tests";
         Press(window, Key.Escape, RawInputModifiers.None);
-        Assert.Empty(NoteBoxes(view));
-        var savedNote = SavedNoteButton(view);
-        Assert.True(savedNote.IsFocused);
-
-        Press(window, Key.Enter, RawInputModifiers.None);
+        Assert.True(options[1].IsFocused);
         Assert.Single(NoteBoxes(view));
-        Press(window, Key.Escape, RawInputModifiers.None);
-        Assert.True(SavedNoteButton(view).IsFocused);
+
+        Press(window, Key.Space, RawInputModifiers.None);
+        Assert.True(Assert.Single(NoteBoxes(view)).IsFocused);
         Assert.Equal("keep the tests", card.Questions[0].ToAnswer()!.Notes);
 
         window.Close();
@@ -594,7 +597,7 @@ public sealed class QuestionPanelNoteTests
     });
 
     [Fact]
-    public Task Arrows_from_a_saved_note_move_to_the_next_choice() => SharedUi.RunAsync(() =>
+    public Task Arrows_from_a_note_box_move_to_the_next_choice() => SharedUi.RunAsync(() =>
     {
         var card = Card(out var view, out var window);
         var options = OptionToggles(view);
@@ -677,10 +680,6 @@ public sealed class QuestionPanelNoteTests
             .OfType<ToggleButton>()
             .Where(toggle => AutomationProperties.GetAutomationId(toggle) == "question-option")];
 
-    private static Button SavedNoteButton(QuestionPanelView view) =>
-        view.GetVisualDescendants()
-            .OfType<Button>()
-            .Single(button => AutomationProperties.GetAutomationId(button) == "question-note-saved" && button.IsEffectivelyVisible);
 
     private static void Press(Window window, Key key, RawInputModifiers modifiers)
     {
@@ -725,11 +724,6 @@ public sealed class QuestionPanelNoteTests
             .OfType<TextBox>()
             .Where(box => box.IsEffectivelyVisible && AutomationProperties.GetAutomationId(box) == "question-option-note")];
 
-    private static Button AddNoteButton(QuestionPanelView view, int index) =>
-        view.GetVisualDescendants()
-            .OfType<Button>()
-            .Where(button => AutomationProperties.GetAutomationId(button) == "question-note-add")
-            .ElementAt(index);
 
     /// <summary>The control's centre in window coordinates, the space the headless input helpers navigate in.</summary>
     private static Point Centre(Window window, Control control)

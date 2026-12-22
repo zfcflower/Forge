@@ -163,22 +163,6 @@ public partial class QuestionPanelView : UserControl
         }
     }
 
-    private void OnNoteOpenClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Control { DataContext: QuestionOptionViewModel option })
-        {
-            return;
-        }
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            var field = this.GetVisualDescendants()
-                .OfType<TextBox>()
-                .FirstOrDefault(box => box.IsEffectivelyVisible && AutomationIdOf(box) == "question-option-note" && ReferenceEquals(box.DataContext, option));
-            field?.Focus(NavigationMethod.Tab);
-        }, DispatcherPriority.Input);
-    }
-
     private void OnCardKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || DataContext is not UserQuestionCardViewModel card)
@@ -192,7 +176,6 @@ public partial class QuestionPanelView : UserControl
             if (e.Key == Key.Escape || (e.Key == Key.Enter && (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Control | KeyModifiers.Meta)) == KeyModifiers.None))
             {
                 e.Handled = true;
-                noteOption.FinishNote();
                 Dispatcher.UIThread.Post(() => ParkNoteFocus(noteOption), DispatcherPriority.Loaded);
                 return;
             }
@@ -317,33 +300,28 @@ public partial class QuestionPanelView : UserControl
             {
                 e.Handled = true;
                 card.Current.SetCursor(option);
-                option.Owner.OpenNote(option);
-                Dispatcher.UIThread.Post(() =>
-                {
-                    var field = this.GetVisualDescendants()
-                        .OfType<TextBox>()
-                        .FirstOrDefault(box => box.IsEffectivelyVisible && AutomationIdOf(box) == "question-option-note" && ReferenceEquals(box.DataContext, option));
-                    field?.Focus(NavigationMethod.Tab);
-                }, DispatcherPriority.Input);
+                option.IsSelected = true;
+                Dispatcher.UIThread.Post(() => FocusNote(option), DispatcherPriority.Input);
                 return;
             }
         }
     }
 
-    private void ParkNoteFocus(QuestionOptionViewModel noteOption)
+    private void FocusNote(QuestionOptionViewModel option)
     {
-        var noteButton = this.GetVisualDescendants()
-            .OfType<Control>()
-            .FirstOrDefault(control => control.IsEffectivelyVisible
-                && (AutomationIdOf(control) is "question-note-saved" or "question-note-add")
-                && ReferenceEquals(control.DataContext, noteOption));
-        var row = noteButton ?? this.GetVisualDescendants()
+        var field = this.GetVisualDescendants()
+            .OfType<TextBox>()
+            .FirstOrDefault(box => box.IsEffectivelyVisible && AutomationIdOf(box) == "question-option-note" && ReferenceEquals(box.DataContext, option));
+        field?.Focus(NavigationMethod.Tab);
+    }
+
+    private void ParkNoteFocus(QuestionOptionViewModel noteOption) =>
+        this.GetVisualDescendants()
             .OfType<Control>()
             .FirstOrDefault(control => control.IsEffectivelyVisible
                 && AutomationIdOf(control) == "question-option"
-                && ReferenceEquals(control.DataContext, noteOption));
-        row?.Focus(NavigationMethod.Tab);
-    }
+                && ReferenceEquals(control.DataContext, noteOption))
+            ?.Focus(NavigationMethod.Tab);
 
     private void ParkField(TextBox box)
     {
@@ -465,11 +443,6 @@ public partial class QuestionPanelView : UserControl
         }
 
         var id = AutomationIdOf(focused);
-        if (id is "question-note-saved" or "question-note-add" && focused.DataContext is QuestionOptionViewModel noteOption)
-        {
-            return choices.FindIndex(control => AutomationIdOf(control) == "question-option" && ReferenceEquals(control.DataContext, noteOption));
-        }
-
         if (id is "question-other" or "question-other-toggle")
         {
             return choices.FindIndex(control => AutomationIdOf(control) == "question-other-text" && ReferenceEquals(control.DataContext, focused.DataContext));

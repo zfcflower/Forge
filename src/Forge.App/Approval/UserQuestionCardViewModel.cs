@@ -114,7 +114,6 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
     private readonly QuestionItemViewModel owner;
     private bool isSelected;
     private string note = string.Empty;
-    private bool isNoteEditing;
     private bool isCursor;
 
     public QuestionOptionViewModel(QuestionItemViewModel owner, UserQuestionOption option)
@@ -127,8 +126,6 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
         RecommendedReason = option.RecommendedReason?.Trim() ?? string.Empty;
         Description = option.Description ?? string.Empty;
         Preview = QuestionPreviewViewModel.Create(option.Preview, option.PreviewFile, option.PreviewBefore, owner.Workspace, path => owner.OpenFile(path));
-        OpenNoteCommand = new RelayCommand(OpenNote);
-        EditNoteCommand = new RelayCommand(OpenNote);
     }
 
     public UserQuestionOption Option { get; }
@@ -180,57 +177,12 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
         }
     }
 
-    public bool ShowsNoteSlot => isSelected;
-
-    public bool ShowNoteAdd => isSelected && !isNoteEditing && note.Trim().Length == 0;
-
-    public bool ShowNoteSaved => isSelected && !isNoteEditing && note.Trim().Length > 0;
-
-    public bool ShowNoteEditor => isSelected && isNoteEditing;
-
+    /// <summary>The note box belongs to the picked card: it shows exactly while this option is picked.</summary>
     public string Note
     {
         get => note;
-        set
-        {
-            if (!Set(ref note, value ?? string.Empty))
-            {
-                return;
-            }
-
-            OnPropertyChanged(nameof(ShowNoteAdd));
-            OnPropertyChanged(nameof(ShowNoteSaved));
-            OnPropertyChanged(nameof(HasNote));
-        }
+        set => Set(ref note, value ?? string.Empty);
     }
-
-    public bool HasNote => note.Trim().Length > 0;
-
-    public bool IsNoteEditing
-    {
-        get => isNoteEditing;
-        internal set
-        {
-            if (Set(ref isNoteEditing, value))
-            {
-                OnPropertyChanged(nameof(ShowNoteAdd));
-                OnPropertyChanged(nameof(ShowNoteSaved));
-                OnPropertyChanged(nameof(ShowNoteEditor));
-            }
-        }
-    }
-
-    public RelayCommand OpenNoteCommand { get; }
-
-    public RelayCommand EditNoteCommand { get; }
-
-    internal QuestionItemViewModel Owner => owner;
-
-    internal void FinishNote() => owner.FinishNote(this);
-
-    public string NoteButtonLabel => QuestionsStrings.QuestionsNoteAddLabel(DisplayLabel);
-
-    public string NoteEditLabel => QuestionsStrings.QuestionsNoteEditLabel(DisplayLabel);
 
     public string NoteEditorLabel => QuestionsStrings.QuestionsNoteLabel(DisplayLabel);
 
@@ -242,27 +194,10 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
         }
 
         isSelected = value;
-        if (!value)
-        {
-            isNoteEditing = false;
-        }
-
         OnPropertyChanged(nameof(IsSelected));
-        OnPropertyChanged(nameof(ShowsNoteSlot));
-        OnPropertyChanged(nameof(ShowNoteAdd));
-        OnPropertyChanged(nameof(ShowNoteSaved));
-        OnPropertyChanged(nameof(ShowNoteEditor));
-        OnPropertyChanged(nameof(HasNote));
     }
 
-    internal void RefreshLanguage()
-    {
-        OnPropertyChanged(nameof(NoteButtonLabel));
-        OnPropertyChanged(nameof(NoteEditLabel));
-        OnPropertyChanged(nameof(NoteEditorLabel));
-    }
-
-    private void OpenNote() => owner.OpenNote(this);
+    internal void RefreshLanguage() => OnPropertyChanged(nameof(NoteEditorLabel));
 
     internal static (string Text, bool Recommended) SplitRecommended(string label)
     {
@@ -496,11 +431,6 @@ internal sealed class QuestionItemViewModel : NotifyingObject
             }
 
             discussing = value;
-            if (value)
-            {
-                CloseAllNoteEditors();
-            }
-
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsAnswered));
             OnPropertyChanged(nameof(ChipAnswered));
@@ -693,38 +623,10 @@ internal sealed class QuestionItemViewModel : NotifyingObject
         {
             CursorIndex = OptionsIndex(option);
         }
-        else
-        {
-            option.IsNoteEditing = false;
-        }
 
         RefreshState();
         card.OnAnswerChanged();
         return true;
-    }
-
-    internal void OpenNote(QuestionOptionViewModel option)
-    {
-        if (!option.IsSelected)
-        {
-            if (!SetOptionSelected(option, true))
-            {
-                return;
-            }
-        }
-
-        ClearDiscussionMark();
-        CloseAllNoteEditors(except: option);
-        option.IsNoteEditing = true;
-        CursorIndex = OptionsIndex(option);
-        RefreshState();
-        card.OnAnswerChanged();
-    }
-
-    internal void FinishNote(QuestionOptionViewModel option)
-    {
-        option.IsNoteEditing = false;
-        card.OnAnswerChanged();
     }
 
     internal void ToggleOther()
@@ -755,7 +657,6 @@ internal sealed class QuestionItemViewModel : NotifyingObject
             if (!discussing)
             {
                 discussing = true;
-                CloseAllNoteEditors();
                 OnPropertyChanged(nameof(IsDiscussing));
                 OnPropertyChanged(nameof(ChipAnswered));
                 OnPropertyChanged(nameof(ChipDiscuss));
@@ -788,17 +689,6 @@ internal sealed class QuestionItemViewModel : NotifyingObject
         }
 
         return 0;
-    }
-
-    private void CloseAllNoteEditors(QuestionOptionViewModel? except = null)
-    {
-        foreach (var option in Options)
-        {
-            if (!ReferenceEquals(option, except))
-            {
-                option.IsNoteEditing = false;
-            }
-        }
     }
 
     private void SetOther(bool value, bool clearOptions)
@@ -931,7 +821,6 @@ internal sealed class QuestionItemViewModel : NotifyingObject
             {
                 option.SetSelectedSilently(false);
                 option.Note = string.Empty;
-                option.IsNoteEditing = false;
             }
 
             foreach (var reason in Reasons)

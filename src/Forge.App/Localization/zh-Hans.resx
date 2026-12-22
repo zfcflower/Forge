@@ -6570,15 +6570,6 @@
   <data name="questions.own.exclude" feature="questions" xml:space="preserve">
     <value>排除你的回答</value>
   </data>
-  <data name="questions.note.add" feature="questions" xml:space="preserve">
-    <value>添加说明</value>
-  </data>
-  <data name="questions.note.addLabel" feature="questions" xml:space="preserve">
-    <value>为「{0}」添加说明</value>
-  </data>
-  <data name="questions.note.editLabel" feature="questions" xml:space="preserve">
-    <value>编辑「{0}」的说明</value>
-  </data>
   <data name="questions.note.label" feature="questions" xml:space="preserve">
     <value>「{0}」的说明</value>
   </data>

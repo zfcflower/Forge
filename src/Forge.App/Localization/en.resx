@@ -6603,15 +6603,6 @@ Try again once it is idle.</value>
   <data name="questions.own.exclude" feature="questions" xml:space="preserve">
     <value>Exclude your own answer</value>
   </data>
-  <data name="questions.note.add" feature="questions" xml:space="preserve">
-    <value>Add note</value>
-  </data>
-  <data name="questions.note.addLabel" feature="questions" xml:space="preserve">
-    <value>Add note for {0}</value>
-  </data>
-  <data name="questions.note.editLabel" feature="questions" xml:space="preserve">
-    <value>Edit note for {0}</value>
-  </data>
   <data name="questions.note.label" feature="questions" xml:space="preserve">
     <value>Note for {0}</value>
   </data>

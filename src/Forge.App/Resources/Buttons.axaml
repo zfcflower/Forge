@@ -313,6 +313,10 @@
   <Style Selector="Button.primary">
     <Setter Property="Theme" Value="{StaticResource ForgePrimaryLarge}" />
   </Style>
+  <!-- 品牌实心小档（28px）：与面板标题栏同高，用在标题栏里的主操作（问问题面板的下一步/提交）。 -->
+  <Style Selector="Button.primary.small">
+    <Setter Property="Theme" Value="{StaticResource ForgePrimarySmall}" />
+  </Style>
   <Style Selector="Button.ghost">
     <Setter Property="Theme" Value="{StaticResource ForgeOutlinedLarge}" />
   </Style>
