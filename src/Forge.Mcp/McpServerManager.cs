@@ -264,6 +264,7 @@ public sealed class McpServerManager : IAsyncDisposable
                 managed.ConsecutiveFailures = 0;
                 managed.LastError = null;
                 managed.ReadyAt = null;
+                managed.ReconnectExhausted = false;
                 managed.CachedToken = null;
                 managed.OAuthChallenge = null;
                 managed.NeedsSignIn = false;
@@ -416,6 +417,7 @@ public sealed class McpServerManager : IAsyncDisposable
             managed.ConsecutiveFailures = 0;
             managed.LastError = null;
             managed.ReadyAt = null;
+            managed.ReconnectExhausted = false;
         });
     }
 
@@ -679,6 +681,74 @@ public sealed class McpServerManager : IAsyncDisposable
             return running;
         }
 
+        Task<McpClient> connecting;
+        TaskCompletionSource<McpClient>? started = null;
+        lock (gate)
+        {
+            if (server.Connecting is { } existing)
+            {
+                connecting = existing;
+            }
+            else
+            {
+                started = new TaskCompletionSource<McpClient>(TaskCreationOptions.RunContinuationsAsynchronously);
+                connecting = started.Task;
+                server.Connecting = connecting;
+            }
+        }
+
+        // Started outside the gate: the connect path takes the gate itself, and a task started under a lock would run its
+        // first synchronous chunk while the lock is held.
+        if (started is not null)
+        {
+            _ = RunConnectAsync(server, started);
+        }
+
+        return await connecting.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One connect attempt per server at a time: every caller that needs a server while it is down awaits the same attempt,
+    /// so a burst of requests cannot start a storm of connections or spend the retry budget several times for one outage.
+    /// The attempt runs on the manager lifetime, so one caller giving up its wait does not abort it for the others.
+    /// </summary>
+    private async Task RunConnectAsync(ManagedServer server, TaskCompletionSource<McpClient> completion)
+    {
+        McpClient? client = null;
+        Exception? error = null;
+        try
+        {
+            client = await ConnectOnceAsync(server, lifetime.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            error = exception;
+        }
+
+        // Clear the slot before completing: a caller arriving right after sees a fresh attempt instead of this finished
+        // result, finds the connected client (or retries) through the gate.
+        lock (gate)
+        {
+            if (ReferenceEquals(server.Connecting, completion.Task))
+            {
+                server.Connecting = null;
+            }
+        }
+
+        if (error is not null)
+        {
+            completion.TrySetException(error);
+            // A caller whose wait was cancelled no longer observes the task; keep the failure observed regardless.
+            _ = completion.Task.Exception;
+        }
+        else
+        {
+            completion.TrySetResult(client!);
+        }
+    }
+
+    private async Task<McpClient> ConnectOnceAsync(ManagedServer server, CancellationToken ct)
+    {
         await server.StartGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -899,6 +969,7 @@ public sealed class McpServerManager : IAsyncDisposable
             managed.Status = McpServerStatus.Starting;
             managed.LastError = null;
             managed.ReadyAt = null;
+            managed.ReconnectExhausted = false;
         });
 
         McpClient? client = null;
@@ -923,14 +994,13 @@ public sealed class McpServerManager : IAsyncDisposable
             lock (gate)
             {
                 server.Client = created;
-                server.ConsecutiveFailures = 0;
             }
 
             await RefreshToolsCoreAsync(server, ct).ConfigureAwait(false);
             lock (gate)
             {
                 server.Status = McpServerStatus.Ready;
-                server.ReadyAt = DateTimeOffset.UtcNow;
+                server.ReadyAt = Time.GetUtcNow();
                 PublishServerMetadataLocked();
             }
 
@@ -949,6 +1019,8 @@ public sealed class McpServerManager : IAsyncDisposable
                 server.ReadyAt = null;
                 server.ConsecutiveFailures = 0;
                 server.Tools = [];
+                // The failed attempt releases its single-flight slot before the next caller can share it.
+                server.Connecting = null;
                 PublishToolsLocked();
             }
 
@@ -971,8 +1043,11 @@ public sealed class McpServerManager : IAsyncDisposable
                 // The challenge is what the sign-in action starts from, so a connect that 401'd keeps it even though no token
                 // was ever handed to the transport.
                 server.OAuthChallenge = (ex as McpOAuthRequiredException)?.Challenge ?? server.OAuthChallenge;
-                server.ConsecutiveFailures++;
+                CountFailureLocked(server);
                 server.Tools = [];
+                // Released here, before ScheduleReconnect arms the retry: a retry timer (even with a zero delay) must start a
+                // fresh attempt instead of awaiting this finished one and spending no attempt at all.
+                server.Connecting = null;
                 PublishToolsLocked();
             }
 
@@ -1302,7 +1377,7 @@ public sealed class McpServerManager : IAsyncDisposable
             server.NeedsSignIn = needsSignIn;
             server.LastError = needsSignIn ? SignInRequiredMessage : error?.Message ?? "The MCP connection closed.";
             server.OAuthChallenge = (error as McpOAuthRequiredException)?.Challenge ?? server.OAuthChallenge;
-            server.ConsecutiveFailures++;
+            CountFailureLocked(server);
             server.Tools = [];
             server.ReadyAt = null;
             PublishToolsLocked();
@@ -1351,10 +1426,12 @@ public sealed class McpServerManager : IAsyncDisposable
         var options = Options;
         if (options.MaxReconnectAttempts <= 0 || failures > options.MaxReconnectAttempts)
         {
+            GiveUpOnReconnect(server, failures - 1);
             return;
         }
 
         var delay = Backoff(failures, options);
+        var time = options.TimeProvider ?? TimeProvider.System;
         CancellationTokenSource cts;
         lock (gate)
         {
@@ -1389,7 +1466,7 @@ public sealed class McpServerManager : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+                await Task.Delay(delay, time, cts.Token).ConfigureAwait(false);
                 lock (gate)
                 {
                     if (ReferenceEquals(server.Reconnect, cts))
@@ -1446,6 +1523,42 @@ public sealed class McpServerManager : IAsyncDisposable
         return ticks >= options.MaxReconnectDelay.Ticks
             ? options.MaxReconnectDelay
             : TimeSpan.FromTicks((long)ticks);
+    }
+
+    private TimeProvider Time => Options.TimeProvider ?? TimeProvider.System;
+
+    /// <summary>Caller holds <see cref="gate"/>: counts one failure, resetting the backoff only after a stable connection.</summary>
+    private void CountFailureLocked(ManagedServer server)
+    {
+        var stable = server.ReadyAt is { } readyAt &&
+            Time.GetUtcNow() - readyAt >= Options.StableConnectionDuration;
+        if (stable)
+        {
+            server.ConsecutiveFailures = 0;
+        }
+
+        server.ConsecutiveFailures++;
+    }
+
+    /// <summary>
+    /// Records that the retry budget is spent, so the state carries a hint the settings page and the toast show; the server
+    /// stays Failed until someone starts it again.
+    /// </summary>
+    private void GiveUpOnReconnect(ManagedServer server, int attempts)
+    {
+        lock (gate)
+        {
+            if (disposed || server.IntentionalStop || server.ReconnectExhausted)
+            {
+                return;
+            }
+
+            server.ReconnectExhausted = true;
+            var hint = $"Automatic reconnect gave up after {Math.Max(0, attempts)} attempts; restart the server to try again.";
+            server.LastError = server.LastError is { Length: > 0 } error ? error + ' ' + hint : hint;
+        }
+
+        RaiseState(server);
     }
 
     private IMcpTransport CreateTransport(ManagedServer server)
@@ -1640,6 +1753,12 @@ public sealed class McpServerManager : IAsyncDisposable
         public McpTokenSet? CachedToken;
         public McpOAuthChallenge? OAuthChallenge;
         public bool NeedsSignIn;
+
+        /// <summary>The one connect attempt callers share while the server has no live client (see EnsureClientAsync).</summary>
+        public Task<McpClient>? Connecting;
+
+        /// <summary>True once the retry budget ran out, so the give-up hint is written onto the state only once.</summary>
+        public bool ReconnectExhausted;
 
         /// <summary>The resources the user subscribed to; replayed onto every new session (see ReplaySubscriptionsAsync).</summary>
         public HashSet<string> Subscriptions = new(StringComparer.Ordinal);

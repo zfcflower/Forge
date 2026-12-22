@@ -41,12 +41,20 @@ public sealed class McpServerManagerOptions
 {
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
-    public TimeSpan InitialReconnectDelay { get; init; } = TimeSpan.FromSeconds(1);
+    /// <summary>The first wait before a failed server is retried; each further retry doubles it up to <see cref="MaxReconnectDelay"/>.</summary>
+    public TimeSpan InitialReconnectDelay { get; init; } = TimeSpan.FromSeconds(3);
 
-    public TimeSpan MaxReconnectDelay { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>Cap of the exponential reconnect wait; the default 60 s lets the five default attempts wait 3/6/12/24/48 s.</summary>
+    public TimeSpan MaxReconnectDelay { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Zero or negative gives up after the first failure instead of retrying.</summary>
     public int MaxReconnectAttempts { get; init; } = 5;
+
+    /// <summary>
+    /// How long a connection must have stayed Ready before a drop starts the backoff over. A server that connects and
+    /// dies again inside this window keeps climbing the backoff instead of being restarted at the first delay every time.
+    /// </summary>
+    public TimeSpan StableConnectionDuration { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
     /// Head-kept cap on one tool result: a memory guard rather than the context's boundary. The agent loop spills anything past
@@ -89,6 +97,6 @@ public sealed class McpServerManagerOptions
     /// <summary>The browser side of the OAuth sign-in; required with <see cref="TokenStore"/> for the interactive flow.</summary>
     public IMcpOAuthUi? OAuthUi { get; init; }
 
-    /// <summary>Clock for token lifetimes and the sign-in timeout.</summary>
+    /// <summary>Clock for token lifetimes, the sign-in timeout, reconnect delays and the stable-connection window.</summary>
     public TimeProvider? TimeProvider { get; init; }
 }
