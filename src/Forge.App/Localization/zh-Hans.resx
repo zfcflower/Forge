@@ -5825,9 +5825,6 @@
   <data name="providers.row.apiKey" feature="provider" xml:space="preserve">
     <value>API 密钥</value>
   </data>
-  <data name="providers.row.deleteArmed" feature="provider" xml:space="preserve">
-    <value>再次点击删除</value>
-  </data>
   <data name="providers.section.refresh" feature="provider" xml:space="preserve">
     <value>刷新</value>
   </data>
@@ -6229,6 +6226,12 @@
   </data>
   <data name="providers.row.delete" feature="provider" xml:space="preserve">
     <value>删除提供商</value>
+  </data>
+  <data name="providers.deleteConfirm.action" feature="provider" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="providers.deleteConfirm.message" feature="provider" xml:space="preserve">
+    <value>删除提供商“{0}”?</value>
   </data>
   <data name="providers.row.statusReady" feature="provider" xml:space="preserve">
     <value>已连接</value>

@@ -292,7 +292,7 @@ internal sealed class ProvidersSettingsViewModel : NotifyingObject, IDisposable,
         }
     }
 
-    /// <summary>Removes a connected provider; the caller has already asked the user twice.</summary>
+    /// <summary>Removes a connected provider; the view has already confirmed with the user.</summary>
     public Task<bool> DeleteAsync(ProviderRowViewModel row, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -541,8 +541,6 @@ internal sealed class RemovedProviderRowViewModel(RemovedProviderNotice notice)
 /// <summary>One connected provider as the section lists it: name, credential line, status, and the row actions.</summary>
 internal sealed class ProviderRowViewModel : ObservableObject
 {
-    private bool deleteArmed;
-
     /// <param name="cacheTtlChanged">
     /// Saves a new cache lifetime for this provider; null when the row is built without a catalogue behind it (a design-time
     /// instance), in which case the control still shows the current value but does nothing.
@@ -654,24 +652,7 @@ internal sealed class ProviderRowViewModel : ObservableObject
 
     public string MakeDefaultText => ProviderStrings.ProvidersRowMakeDefault;
 
-    /// <summary>"删除" first; after one click the same button reads "再次点击删除" until the second click or a reload.</summary>
-    public string DeleteText => Localization.Loc.Instance[deleteArmed ? ProviderStrings.Keys.ProvidersRowDeleteArmed : ProviderStrings.Keys.ProvidersRowDelete];
-
-    /// <summary>
-    /// The first click arms the delete, the second confirms it. Returns <c>true</c> only for the confirming click, so a stray
-    /// click on a row that holds a credential cannot remove it.
-    /// </summary>
-    public bool ConfirmDelete()
-    {
-        if (deleteArmed)
-        {
-            return true;
-        }
-
-        deleteArmed = true;
-        OnPropertyChanged(nameof(DeleteText));
-        return false;
-    }
+    public string DeleteText => ProviderStrings.ProvidersRowDelete;
 
     /// <summary>
     /// The sentence next to the name: where the key comes from, or which sign-in is in use. It never contains a key, only

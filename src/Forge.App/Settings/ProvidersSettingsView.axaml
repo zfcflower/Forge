@@ -149,18 +149,6 @@
 
                   <Button Grid.Column="4"
                           Classes="outline"
-                          Click="OnEditClick"
-                          ToolTip.Tip="{Binding EditText}"
-                          AutomationProperties.Name="{Binding EditText}"
-                          AutomationProperties.AutomationId="{Binding Id}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <wc:FluentIcon Data="{StaticResource IconEdit}" Width="14" Height="14" />
-                      <TextBlock Text="{Binding EditText}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </Button>
-
-                  <Button Grid.Column="5"
-                          Classes="outline"
                           Click="OnModelsClick"
                           ToolTip.Tip="{Binding StatusText}"
                           AutomationProperties.Name="{Binding ModelsLabel}">
@@ -170,19 +158,31 @@
                     </StackPanel>
                   </Button>
 
-                  <Button Grid.Column="6"
+                  <Button Grid.Column="5"
                           Classes="outline"
                           IsVisible="{Binding !IsDefault}"
                           Click="OnMakeDefaultClick"
                           Content="{Binding MakeDefaultText}"
                           AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-default-{0}}" />
 
+                  <Button Grid.Column="6"
+                          Classes="ghost icon"
+                          Click="OnEditClick"
+                          ToolTip.Tip="{Binding EditText}"
+                          AutomationProperties.Name="{Binding EditText}"
+                          AutomationProperties.AutomationId="{Binding Id}">
+                    <wc:FluentIcon Data="{StaticResource IconEdit}" Width="14" Height="14" />
+                  </Button>
+
                   <Button Grid.Column="7"
-                          Classes="flat"
+                          Classes="ghost icon"
                           Foreground="{DynamicResource StatusErrorBrush}"
                           Click="OnDeleteClick"
-                          Content="{Binding DeleteText}"
-                          AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-delete-{0}}" />
+                          ToolTip.Tip="{Binding DeleteText}"
+                          AutomationProperties.Name="{Binding DeleteText}"
+                          AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-delete-{0}}">
+                    <wc:FluentIcon Data="{StaticResource IconTrash}" Width="14" Height="14" />
+                  </Button>
                 </Grid>
               </Border>
             </DataTemplate>

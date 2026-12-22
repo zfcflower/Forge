@@ -1,7 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Forge.App.Localization;
 using Forge.App.Providers;
+using Forge.App.Views;
 using Forge.Core.Providers;
 
 namespace Forge.App.Settings;
@@ -82,13 +84,50 @@ internal sealed partial class ProvidersSettingsView : UserControl
         }
     }
 
-    /// <summary>Delete takes two clicks: the first arms the button, the second removes the provider.</summary>
+    /// <summary>The delete icon asks first: the dialog names the provider, and only its confirm removes it.</summary>
     private async void OnDeleteClick(object? sender, RoutedEventArgs e)
     {
-        if (Model is { } page && sender is Button { DataContext: ProviderRowViewModel row } && row.ConfirmDelete())
+        if (Model is { } page
+            && sender is Button { DataContext: ProviderRowViewModel row }
+            && await ConfirmDeleteAsync(row).ConfigureAwait(true))
         {
             await page.DeleteAsync(row);
         }
+    }
+
+    /// <summary>
+    /// The delete confirmation, built from the shared <see cref="DialogFrame"/>. A host without an owner window cannot ask,
+    /// and then the answer is no - never an unasked delete.
+    /// </summary>
+    private async Task<bool> ConfirmDeleteAsync(ProviderRowViewModel row)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner)
+        {
+            return false;
+        }
+
+        var confirm = DialogFrame.Action(ProviderStrings.ProvidersDeleteConfirmAction);
+        var cancel = DialogFrame.Cancel(ShellStrings.DialogCancel);
+        var dialog = DialogFrame.Create(
+            ProviderStrings.ProvidersRowDelete,
+            460,
+            new StackPanel
+            {
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = ProviderStrings.ProvidersDeleteConfirmMessage(row.Name),
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                },
+            },
+            DialogFrame.Row(cancel, confirm));
+
+        confirm.Click += (_, _) => dialog.Close(true);
+        cancel.Click += (_, _) => dialog.Close(false);
+        return await dialog.ShowDialog<bool?>(owner).ConfigureAwait(true) == true;
     }
 
     private void OnModelsClick(object? sender, RoutedEventArgs e)

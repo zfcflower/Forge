@@ -5831,9 +5831,6 @@ Try again once it is idle.</value>
   <data name="providers.row.apiKey" feature="provider" xml:space="preserve">
     <value>API key</value>
   </data>
-  <data name="providers.row.deleteArmed" feature="provider" xml:space="preserve">
-    <value>Click again to delete</value>
-  </data>
   <data name="providers.section.refresh" feature="provider" xml:space="preserve">
     <value>Refresh</value>
   </data>
@@ -6258,6 +6255,12 @@ Try again once it is idle.</value>
   </data>
   <data name="providers.row.delete" feature="provider" xml:space="preserve">
     <value>Delete provider</value>
+  </data>
+  <data name="providers.deleteConfirm.action" feature="provider" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="providers.deleteConfirm.message" feature="provider" xml:space="preserve">
+    <value>Delete the provider "{0}"?</value>
   </data>
   <data name="providers.row.statusReady" feature="provider" xml:space="preserve">
     <value>Connected</value>
