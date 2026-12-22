@@ -87,6 +87,52 @@ public sealed class McpConnectionStabilityTests
     }
 
     [Fact]
+    public async Task Give_up_cancels_a_pending_retry_and_a_manual_start_gets_a_fresh_budget()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1), new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
+        var starts = 0;
+        await using var manager = new McpServerManager(
+            new McpConfig([new McpServerConfig { Name = "down", Command = "fake" }], []),
+            new McpServerManagerOptions
+            {
+                TimeProvider = clock,
+                MaxReconnectAttempts = 1,
+                TransportFactory = _ => new ScriptedTransport(onStart: () =>
+                {
+                    Interlocked.Increment(ref starts);
+                    throw new McpTransportException("down is down.");
+                }),
+            });
+
+        var firstFailure = WaitForStateAsync(
+            manager, state => state.Status == McpServerStatus.Failed && state.ConsecutiveFailures == 1, ct);
+        await Assert.ThrowsAsync<McpTransportException>(() => manager.StartAsync("down", ct));
+        await firstFailure;
+        await clock.WaitForTimerAsync(ct);
+
+        // A manual start before that retry fires spends the last attempt, gives up, and cancels the pending timer.
+        var gaveUp = WaitForStateAsync(
+            manager,
+            state => state.LastError is { } message &&
+                     message.EndsWith("Automatic reconnect gave up after 1 attempt; restart the server to try again.", StringComparison.Ordinal),
+            ct);
+        await Assert.ThrowsAsync<McpTransportException>(() => manager.StartAsync("down", ct));
+        var givenUp = await gaveUp;
+        Assert.Equal(2, givenUp.ConsecutiveFailures);
+        Assert.Equal(0, clock.ArmedTimerCount);
+
+        // Starting again after the hint starts a fresh budget: failure count 1, no hint, and the 3 s retry is armed.
+        var freshFailure = WaitForStateAsync(
+            manager, state => state.Status == McpServerStatus.Failed && state.ConsecutiveFailures == 1, ct);
+        await Assert.ThrowsAsync<McpTransportException>(() => manager.StartAsync("down", ct));
+        var fresh = await freshFailure;
+        Assert.Equal("down is down.", fresh.LastError);
+        await clock.WaitForTimerAsync(ct);
+        Assert.Equal(3, Volatile.Read(ref starts));
+    }
+
+    [Fact]
     public async Task Backoff_resets_only_after_a_stable_connection_window()
     {
         var ct = TestContext.Current.CancellationToken;

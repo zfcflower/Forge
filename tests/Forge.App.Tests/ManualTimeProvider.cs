@@ -68,7 +68,7 @@ internal sealed class ManualTimeProvider(TimeSpan step, DateTimeOffset? origin =
         }
     }
 
-    /// <summary>How many timers are still armed; what proves no retry was scheduled after the retry budget ran out.</summary>
+    /// <summary>How many timers are still armed; what proves no retry is scheduled after the retry budget ran out.</summary>
     public int ArmedTimerCount
     {
         get
@@ -90,7 +90,7 @@ internal sealed class ManualTimeProvider(TimeSpan step, DateTimeOffset? origin =
         var due = dueTime == Timeout.InfiniteTimeSpan
             ? long.MaxValue
             : Interlocked.Read(ref timestamp) + dueTime.Ticks;
-        var timer = new ArmedTimer(callback, state, due);
+        var timer = new ArmedTimer(this, callback, state, due);
         lock (timers)
         {
             timers.Add(timer);
@@ -109,27 +109,31 @@ internal sealed class ManualTimeProvider(TimeSpan step, DateTimeOffset? origin =
         return timer;
     }
 
-    private sealed class ArmedTimer(TimerCallback callback, object? state, long dueAt) : ITimer
+    private sealed class ArmedTimer(ManualTimeProvider owner, TimerCallback callback, object? state, long dueAt) : ITimer
     {
-        private bool armed = true;
+        private int armed = 1;
 
-        public bool IsDue(long now) => armed && now >= dueAt;
+        public bool IsDue(long now) => Volatile.Read(ref armed) != 0 && now >= dueAt;
 
         public void Fire()
         {
-            if (!armed)
+            if (Interlocked.Exchange(ref armed, 0) != 0)
             {
-                return;
+                callback(state);
             }
-
-            armed = false;
-            callback(state);
         }
 
         public bool Change(TimeSpan dueTime, TimeSpan period) =>
             throw new NotSupportedException("this clock arms a replacement timer instead of moving one");
 
-        public void Dispose() => armed = false;
+        public void Dispose()
+        {
+            Volatile.Write(ref armed, 0);
+            lock (owner.timers)
+            {
+                owner.timers.Remove(this);
+            }
+        }
 
         public ValueTask DisposeAsync()
         {

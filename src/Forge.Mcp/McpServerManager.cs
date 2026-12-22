@@ -969,7 +969,13 @@ public sealed class McpServerManager : IAsyncDisposable
             managed.Status = McpServerStatus.Starting;
             managed.LastError = null;
             managed.ReadyAt = null;
-            managed.ReconnectExhausted = false;
+            if (managed.ReconnectExhausted)
+            {
+                // A start after the give-up hint is user-initiated: it gets a fresh retry budget instead of failing straight
+                // into another give-up with the previous streak's count.
+                managed.ConsecutiveFailures = 0;
+                managed.ReconnectExhausted = false;
+            }
         });
 
         McpClient? client = null;
@@ -994,6 +1000,10 @@ public sealed class McpServerManager : IAsyncDisposable
             lock (gate)
             {
                 server.Client = created;
+                // The single-flight slot closes together with the client publication, so a caller arriving between here and
+                // RunConnectAsync's continuation cannot be handed a client that a concurrent stop or config apply already
+                // detached.
+                server.Connecting = null;
             }
 
             await RefreshToolsCoreAsync(server, ct).ConfigureAwait(false);
@@ -1554,10 +1564,14 @@ public sealed class McpServerManager : IAsyncDisposable
             }
 
             server.ReconnectExhausted = true;
-            var hint = $"Automatic reconnect gave up after {Math.Max(0, attempts)} attempts; restart the server to try again.";
+            var count = Math.Max(0, attempts);
+            var noun = count == 1 ? "attempt" : "attempts";
+            var hint = $"Automatic reconnect gave up after {count} {noun}; restart the server to try again.";
             server.LastError = server.LastError is { Length: > 0 } error ? error + ' ' + hint : hint;
         }
 
+        // A retry already waiting in its delay is cancelled here: no automatic attempt may run after the budget is spent.
+        CancelReconnect(server);
         RaiseState(server);
     }
 
