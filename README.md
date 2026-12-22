@@ -11,7 +11,7 @@
 </div>
 
 FORGE puts a large language model coding agent inside the rest of the job: sessions, isolated Git workspaces, tools, subagents, project specs, an editor, a terminal, review and pull requests. It is a native, cross-platform desktop application — C# 15 on .NET 11, Avalonia for the UI, published with Native AOT for Windows, macOS and Linux — not a chat window wrapped around a shell. It opens on a cold start in roughly 170 ms on the machine we measure on, and carries no Python, Node or system .NET runtime. FORGE is itself a vibe coding project in the plain sense.
-
+<div align="center"><img src="forge.png"></div>
 ## Features
 
 - One task, one workspace

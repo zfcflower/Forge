@@ -11,7 +11,7 @@
 </div>
 
 FORGE 把大模型编码 Agent 放回它本该待的位置：会话、隔离的 Git 工作区、工具、子 Agent、项目规格、编辑器、终端、评审与 PR 串在同一个桌面应用里。它是原生、跨平台的桌面程序——C# 15 / .NET 11，界面用 Avalonia，主程序按 Windows、macOS、Linux 分别 Native AOT 发布——不是给 shell 套一层聊天窗口。冷启动到出窗口约 170 ms（我们实测的那台机器），不背 Python、Node 或系统 .NET 运行时。FORGE 自己就是一个 vibe coding 项目。
-
+<div align="center"><img src="forge.png"></div>
 ## 特点
 
 - 一个任务，一个工作区
