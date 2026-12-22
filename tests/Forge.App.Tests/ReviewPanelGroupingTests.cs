@@ -8,7 +8,7 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The review panel groups every comment of one file under that file's heading (drafts, unresolved and closed subsections),
-/// remembers which files the reader folded, sizes its bottom batch strip from the ticks, and opens the code through an
+/// remembers which files the reader unfolded, sizes its bottom batch strip from the ticks, and opens the code through an
 /// anchor-aware target (forge-app-editor「评审面板」).
 /// </summary>
 public sealed class ReviewPanelGroupingTests : IDisposable
