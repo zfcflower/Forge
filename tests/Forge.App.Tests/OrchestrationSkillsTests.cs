@@ -33,11 +33,11 @@ public sealed class OrchestrationSkillsTests : IDisposable
         var skills = DiscoverBuiltIn();
 
         Assert.Equal(
-            ["asking-user-questions", "brainstorming", "choosing-a-workflow", "codemode", "csharp-file-apps", "hardening-tests", "reviewing-a-pr", "shipping-a-pr", "todos", "writing-specs"],
+            ["asking-user-questions", "brainstorming", "choosing-a-workflow", "codemode", "csharp-file-apps", "reviewing-a-pr", "shipping-a-pr", "todos", "writing-specs"],
             skills.Select(skill => skill.Name));
         // codemode, csharp-file-apps and writing-specs are techniques, not workflows: they must not show up in the orchestration chip or in the routing table.
         Assert.Equal(
-            ["brainstorming", "hardening-tests", "reviewing-a-pr", "shipping-a-pr"],
+            ["brainstorming", "reviewing-a-pr", "shipping-a-pr"],
             skills.Where(skill => skill.IsWorkflow).Select(skill => skill.Name));
         Assert.All(skills, skill => Assert.False(string.IsNullOrWhiteSpace(skill.Description)));
     }
@@ -47,7 +47,7 @@ public sealed class OrchestrationSkillsTests : IDisposable
     {
         var text = OrchestrationPrompt.Build(DiscoverBuiltIn());
 
-        foreach (var name in new[] { "asking-user-questions", "brainstorming", "choosing-a-workflow", "codemode", "csharp-file-apps", "hardening-tests", "reviewing-a-pr", "shipping-a-pr", "todos", "writing-specs" })
+        foreach (var name in new[] { "asking-user-questions", "brainstorming", "choosing-a-workflow", "codemode", "csharp-file-apps", "reviewing-a-pr", "shipping-a-pr", "todos", "writing-specs" })
         {
             Assert.Contains("- " + name + " — ", text, StringComparison.Ordinal);
         }
@@ -71,17 +71,6 @@ public sealed class OrchestrationSkillsTests : IDisposable
             "prompt",
             new ModelSettings("default", ThinkingEffort.Off),
             ToolPermissions.FromAllowList(["read"]))));
-    }
-
-    [Fact]
-    public void The_router_skill_offers_the_test_hardening_route()
-    {
-        var router = DiscoverBuiltIn().Single(skill => skill.Name == "choosing-a-workflow");
-
-        var text = File.ReadAllText(router.Path);
-
-        Assert.Contains("| `hardening-tests` |", text, StringComparison.Ordinal);
-        Assert.Contains("`skill {\"name\": \"hardening-tests\"}`", text, StringComparison.Ordinal);
     }
 
     [Fact]
