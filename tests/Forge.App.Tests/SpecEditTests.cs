@@ -42,7 +42,7 @@ public sealed class SpecEditTests : IDisposable
         using var created = await AnswerAsync(
             """{"action":"create","path":"src/App/SPEC.md","id":"app","type":"module-design","title":"App"}""");
         Assert.Equal("draft", created.RootElement.GetProperty("status").GetString());
-        Assert.DoesNotContain("status:", await File.ReadAllTextAsync(Path.Combine(root, "src/App/SPEC.md"), ct), StringComparison.Ordinal);
+        Assert.Contains("status: draft", await File.ReadAllTextAsync(Path.Combine(root, "src/App/SPEC.md"), ct), StringComparison.Ordinal);
 
         var existing = await CallAsync(
             """{"action":"create","path":"src/App/SPEC.md","id":"other","type":"module-design","title":"Other"}""",

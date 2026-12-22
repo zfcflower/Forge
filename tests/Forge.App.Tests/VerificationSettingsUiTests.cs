@@ -46,7 +46,6 @@ public sealed class VerificationSettingsUiTests : IDisposable
         try
         {
             Assert.True(Radio(window, "verification-mode-hybrid").IsChecked);
-            Assert.True(Check(window, "verification-freeze-specs").IsChecked);
             Assert.True(Check(window, "verification-traceability").IsChecked);
             Assert.True(Check(window, "verification-vacuous").IsChecked);
             Assert.True(Check(window, "verification-legacy-exemption").IsChecked);
@@ -64,7 +63,7 @@ public sealed class VerificationSettingsUiTests : IDisposable
             Assert.True(model.UsesInheritedPolicy);
             Assert.False(model.HasWorkspaceOverride);
 
-            model.FreezeSpecsAndInvariants = false;
+            model.RequireFullTraceability = false;
             SharedUi.Settle(window);
 
             var overridePath = VerificationPolicyService.WorkspaceFilePath(workspace);
@@ -74,12 +73,11 @@ public sealed class VerificationSettingsUiTests : IDisposable
             Assert.Equal(
                 new VerificationPolicy(
                     VerificationMode.FormalE2E,
-                    FreezeSpecsAndInvariants: false,
-                    RequireFullTraceability: true,
+                    RequireFullTraceability: false,
                     RejectVacuousProofs: true,
                     ExemptLegacyUnitTests: true),
                 service.EffectiveFor(workspace));
-            Assert.False(Check(window, "verification-freeze-specs").IsChecked);
+            Assert.False(Check(window, "verification-traceability").IsChecked);
 
             model.ClearWorkspaceOverrideCommand.Execute(null);
             SharedUi.Settle(window);
@@ -87,9 +85,9 @@ public sealed class VerificationSettingsUiTests : IDisposable
             Assert.False(File.Exists(overridePath));
             Assert.False(model.HasWorkspaceOverride);
             Assert.True(model.UsesInheritedPolicy);
-            Assert.True(model.FreezeSpecsAndInvariants);
+            Assert.True(model.RequireFullTraceability);
             SharedUi.Settle(window);
-            Assert.True(Check(window, "verification-freeze-specs").IsChecked);
+            Assert.True(Check(window, "verification-traceability").IsChecked);
         }
         finally
         {
@@ -160,7 +158,7 @@ public sealed class VerificationSettingsUiTests : IDisposable
             VerificationStrings.VerificationBadgeTooltip(VerificationStrings.VerificationBadgeSourceGlobal, workspace),
             badge.Tooltip);
 
-        service.SaveWorkspace(otherWorkspace, VerificationPolicy.Default with { Mode = VerificationMode.Hybrid, FreezeSpecsAndInvariants = false });
+        service.SaveWorkspace(otherWorkspace, VerificationPolicy.Default with { Mode = VerificationMode.Hybrid, RejectVacuousProofs = false });
         Assert.Equal(VerificationStrings.VerificationBadgeFormalE2e, badge.Text);
 
         active = otherWorkspace;
@@ -170,7 +168,7 @@ public sealed class VerificationSettingsUiTests : IDisposable
             VerificationStrings.VerificationBadgeTooltip(VerificationStrings.VerificationBadgeSourceWorkspace, otherWorkspace),
             badge.Tooltip);
 
-        service.SaveGlobal(VerificationPolicy.Default with { Mode = VerificationMode.FormalE2E, FreezeSpecsAndInvariants = false });
+        service.SaveGlobal(VerificationPolicy.Default with { Mode = VerificationMode.FormalE2E, RejectVacuousProofs = false });
         Assert.Equal(VerificationStrings.VerificationBadgeHybrid, badge.Text);
 
         service.ClearWorkspace(otherWorkspace);

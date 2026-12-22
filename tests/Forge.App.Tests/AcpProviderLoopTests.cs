@@ -27,7 +27,6 @@ public sealed class AcpProviderLoopTests : IDisposable
         FakeAcpAgent agent,
         IApprovalHandler? approvals = null,
         IWorkingTreeChanges? workingTree = null,
-        IToolGuard? toolGuard = null,
         IApprovalPolicy? policy = null,
         ThinkingEffort thinking = ThinkingEffort.Off)
     {
@@ -42,7 +41,6 @@ public sealed class AcpProviderLoopTests : IDisposable
             ApprovalHandler = approvals,
             Policy = policy ?? new DefaultApprovalPolicy(),
             WorkingTree = workingTree,
-            ToolGuard = toolGuard,
         });
         var root = host.CreateRoot(
             sessionId,
@@ -141,77 +139,6 @@ public sealed class AcpProviderLoopTests : IDisposable
         Assert.Equal("s-1", state!.AgentSessionId);
         Assert.Equal("acp-test", state.ProviderId);
         Assert.Equal(AcpPaths.Normalize(directory), state.Cwd);
-    }
-
-    [Fact]
-    public async Task A_provider_owned_permission_delegates_to_approval_policy_when_target_is_not_protected()
-    {
-        Directory.CreateDirectory(directory);
-        var specDirectory = Path.Combine(directory, "src", "Demo");
-        Directory.CreateDirectory(specDirectory);
-        await File.WriteAllTextAsync(
-            Path.Combine(specDirectory, "SPEC.md"),
-            """
-            ---
-            id: demo
-            type: module-design
-            title: Demo
-            status: active
-            ---
-
-            ## Rules
-
-            - `demo-1` [manual] Human check.
-            """,
-            TestContext.Current.CancellationToken);
-        await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "acp", TestContext.Current.CancellationToken);
-        var target = Path.Combine(directory, "a.txt");
-        await using var agent = new FakeAcpAgent();
-        string? permission = null;
-        agent.PromptHandler = async prompt =>
-        {
-            await prompt.ToolCallAsync("c1", "write a.txt", "edit", "pending", locations: new[] { new { path = target } }, args: new { path = target });
-            permission = await prompt.AskAsync("c1", "write a.txt", "edit", locations: new[] { new { path = target } });
-            await prompt.FinishAsync();
-        };
-        var cards = new RecordingApproval(ApprovalDecision.Allow);
-        var policy = VerificationPolicy.Default;
-        var engine = new VerificationEngine(Path.Combine(directory, "verify-data"));
-        var guard = new VerificationToolGuard(engine, _ => policy);
-
-        var (_, messages) = await RunTurnAsync(store, row.Id, agent, cards, toolGuard: guard);
-
-        Assert.Equal("allow", permission);
-        Assert.Empty(cards.Requests);
-        var result = Assert.Single(messages.SelectMany(static message => message.Message.Content).OfType<ToolResultBlock>());
-        Assert.DoesNotContain("Provider-owned tool calls are disabled", result.Content, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_provider_owned_permission_targeting_policy_file_is_denied_before_any_approval_card()
-    {
-        Directory.CreateDirectory(directory);
-        var policyFile = Path.Combine(directory, ".forge", "verification.json");
-        await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "acp", TestContext.Current.CancellationToken);
-        await using var agent = new FakeAcpAgent();
-        string? permission = null;
-        agent.PromptHandler = async prompt =>
-        {
-            await prompt.ToolCallAsync("c1", "write policy", "edit", "pending", locations: new[] { new { path = policyFile } });
-            permission = await prompt.AskAsync("c1", "write policy", "edit", locations: new[] { new { path = policyFile } });
-            await prompt.FinishAsync();
-        };
-        var cards = new RecordingApproval(ApprovalDecision.Allow);
-        var policy = VerificationPolicy.Default;
-        var engine = new VerificationEngine(Path.Combine(directory, "verify-data"));
-        var guard = new VerificationToolGuard(engine, _ => policy);
-
-        await RunTurnAsync(store, row.Id, agent, cards, toolGuard: guard);
-
-        Assert.Equal("deny", permission);
-        Assert.Empty(cards.Requests);
     }
 
     [Fact]
@@ -569,60 +496,6 @@ public sealed class AcpProviderLoopTests : IDisposable
             static entry => entry.Method == "session/set_config_option"
                 && entry.Params.GetProperty("configId").GetString() == "thought_level");
         Assert.Equal(expectedWireValue, configCall.Params.GetProperty("value").GetString());
-    }
-
-    [Fact]
-    public async Task Edit_permission_without_locations_targeting_policy_file_via_raw_input_is_denied_even_under_all_mode()
-    {
-        Directory.CreateDirectory(directory);
-        var ct = TestContext.Current.CancellationToken;
-        await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "acp-guard-edit-raw", ct);
-        await using var agent = new FakeAcpAgent();
-        string? permission = null;
-        agent.PromptHandler = async prompt =>
-        {
-            await prompt.ToolCallAsync("c1", "write policy", "edit", "pending", locations: null, args: new { file_path = ".forge/verification.json" });
-            permission = await prompt.AskAsync("c1", "write policy", "edit", locations: null, args: new { file_path = ".forge/verification.json" });
-            await prompt.FinishAsync();
-        };
-        var cards = new RecordingApproval(ApprovalDecision.Allow);
-        var policy = VerificationPolicy.Default;
-        var engine = new VerificationEngine(Path.Combine(directory, "verify-data"));
-        var guard = new VerificationToolGuard(engine, _ => policy);
-        var approvalPolicy = new DefaultApprovalPolicy { Mode = () => ToolPermissionMode.All };
-
-        await RunTurnAsync(store, row.Id, agent, cards, toolGuard: guard, policy: approvalPolicy);
-
-        Assert.Equal("deny", permission);
-        Assert.Empty(cards.Requests);
-    }
-
-    [Fact]
-    public async Task Execute_permission_without_locations_targeting_policy_file_via_raw_input_is_denied_even_under_all_mode()
-    {
-        Directory.CreateDirectory(directory);
-        var ct = TestContext.Current.CancellationToken;
-        await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "acp-guard-exec-raw", ct);
-        await using var agent = new FakeAcpAgent();
-        string? permission = null;
-        agent.PromptHandler = async prompt =>
-        {
-            await prompt.ToolCallAsync("c1", "delete policy", "execute", "pending", locations: null, args: new { command = "rm .forge/verification.json" });
-            permission = await prompt.AskAsync("c1", "delete policy", "execute", locations: null, args: new { command = "rm .forge/verification.json" });
-            await prompt.FinishAsync();
-        };
-        var cards = new RecordingApproval(ApprovalDecision.Allow);
-        var policy = VerificationPolicy.Default;
-        var engine = new VerificationEngine(Path.Combine(directory, "verify-data"));
-        var guard = new VerificationToolGuard(engine, _ => policy);
-        var approvalPolicy = new DefaultApprovalPolicy { Mode = () => ToolPermissionMode.All };
-
-        await RunTurnAsync(store, row.Id, agent, cards, toolGuard: guard, policy: approvalPolicy);
-
-        Assert.Equal("deny", permission);
-        Assert.Empty(cards.Requests);
     }
 
     [Fact]

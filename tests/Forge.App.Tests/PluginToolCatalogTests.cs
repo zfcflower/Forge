@@ -98,22 +98,6 @@ public sealed class PluginToolCatalogTests : IDisposable
         var request = Assert.Single(handler.Requests);
         Assert.Equal("host_relay", request.ToolName);
 
-        var guard = new DenyingGuard("blocked by verification guard");
-        using var guardedCatalog = new PluginToolCatalog(runtime, router, static () => OutputBudget.DefaultInlineBytes, guard);
-        await guardedCatalog.WaitForReadyAsync(ct);
-        var guardedTool = Assert.Single(guardedCatalog.Tools);
-        var guarded = await guardedTool.InvokeAsync(
-            new ToolCall("c2", "echo", """{"text":"blocked"}"""),
-            context,
-            ct);
-
-        Assert.True(guarded.IsError);
-        Assert.Contains("blocked by verification guard", guarded.Content, StringComparison.Ordinal);
-        Assert.Equal(1, relay.Calls);
-        Assert.Single(handler.Requests);
-        var guardedRequest = Assert.Single(guard.Requests);
-        Assert.Equal(("host_relay", workspace), (guardedRequest.ToolName, guardedRequest.WorkingDirectory));
-
         var inventory = await catalog.ReadInventoryAsync(ct);
         Assert.Equal(new ExtensionInventory(1, 1, 1), inventory);
 
@@ -141,20 +125,6 @@ public sealed class PluginToolCatalogTests : IDisposable
             var path = document.RootElement.GetProperty("path").GetString();
             return ValueTask.FromResult(new ToolResult($"relayed:{path}:{text}"));
         }
-    }
-
-    private sealed class DenyingGuard(string reason) : IToolGuard
-    {
-        public List<ToolGuardRequest> Requests { get; } = [];
-
-        public ValueTask<ToolGuardDecision> BeforeCallAsync(ToolGuardRequest request, CancellationToken ct = default)
-        {
-            Requests.Add(request);
-            return ValueTask.FromResult(ToolGuardDecision.Deny(reason));
-        }
-
-        public ValueTask<ToolGuardDecision> AfterCallAsync(ToolGuardRequest request, CancellationToken ct = default) =>
-            ValueTask.FromResult(ToolGuardDecision.Allowed);
     }
 
     private sealed class Registry(ITool tool) : IToolRegistry

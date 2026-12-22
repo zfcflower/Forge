@@ -22,8 +22,7 @@ internal sealed class RunCodeTestHost : IAsyncDisposable
         RunCodeApprovalPath? approval = null,
         int maxConcurrent = 4,
         int prewarmTarget = 0,
-        TimeProvider? timeProvider = null,
-        IToolGuard? toolGuard = null)
+        TimeProvider? timeProvider = null)
     {
         Workspace = workspace;
         var executable = WorkerHostOptions.Locate();
@@ -48,7 +47,7 @@ internal sealed class RunCodeTestHost : IAsyncDisposable
             gcHeapHardLimitBytes: GcHeapLimitBytes,
             maxConcurrent: maxConcurrent,
             prewarmTarget: prewarmTarget);
-        service = new RunCodeService(supervisor, approval ?? AllowAll, timeProvider, toolGuard);
+        service = new RunCodeService(supervisor, approval ?? AllowAll, timeProvider);
     }
 
     public string Workspace { get; }

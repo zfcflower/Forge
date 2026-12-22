@@ -86,7 +86,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     [Fact]
     public void Opencode_direct_policy_model_hiding_and_permission_actions_are_one_rule()
     {
-        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent" })
+        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent" })
         {
             Assert.False(ToolExposure.IsScriptable(name), $"'{name}' is direct-only");
         }
@@ -192,7 +192,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task Spec_tools_depend_only_on_workspace_specs_not_orchestration()
+    public async Task Spec_write_and_validate_are_always_offered_while_the_other_spec_tools_need_a_workspace_spec()
     {
         var ct = TestContext.Current.CancellationToken;
         var skillDir = Path.Combine(directory, ".forge", "skills", "choosing-a-workflow");
@@ -235,9 +235,11 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         Assert.Equal(2, captured.Count);
         Assert.DoesNotContain("spec_get", captured[0]);
         Assert.DoesNotContain("spec_graph", captured[0]);
-        Assert.DoesNotContain("spec_validate", captured[0]);
+        Assert.Contains("spec_edit", captured[0]);
+        Assert.Contains("spec_validate", captured[0]);
         Assert.Contains("spec_get", captured[1]);
         Assert.Contains("spec_graph", captured[1]);
+        Assert.Contains("spec_edit", captured[1]);
         Assert.Contains("spec_validate", captured[1]);
     }
 
@@ -475,7 +477,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var separator = body.IndexOf('|');
             Assert.True(separator > 0, body);
             Assert.Equal(
-                [GitTools.BranchName, GitTools.FetchName, GitTools.LogName, GitTools.StatusName, GitTools.SyncName],
+                [GitTools.BranchName, GitTools.FetchName, GitTools.LogName, GitTools.StatusName, GitTools.SyncName, "spec_edit", "spec_validate"],
                 body[..separator].Split(',', StringSplitOptions.RemoveEmptyEntries));
             Assert.Contains("git_diff", body[(separator + 1)..], StringComparison.Ordinal);
         }

@@ -37,7 +37,6 @@ public sealed class VerificationPolicyTests : IDisposable
 
         var changed = new VerificationPolicy(
             VerificationMode.FormalE2E,
-            FreezeSpecsAndInvariants: false,
             RequireFullTraceability: true,
             RejectVacuousProofs: false,
             ExemptLegacyUnitTests: true);
@@ -52,7 +51,6 @@ public sealed class VerificationPolicyTests : IDisposable
             Assert.Equal("dark", root.GetProperty("preferences").GetProperty("theme").GetString());
             var verification = root.GetProperty("verification");
             Assert.Equal("formal-e2e", verification.GetProperty("mode").GetString());
-            Assert.False(verification.GetProperty("freezeSpecsAndInvariants").GetBoolean());
             Assert.True(verification.GetProperty("requireFullTraceability").GetBoolean());
             Assert.False(verification.GetProperty("rejectVacuousProofs").GetBoolean());
             Assert.True(verification.GetProperty("exemptLegacyUnitTests").GetBoolean());
@@ -69,14 +67,13 @@ public sealed class VerificationPolicyTests : IDisposable
         var service = new VerificationPolicyService(SettingsPath);
         var global = new VerificationPolicy(
             VerificationMode.FormalE2E,
-            FreezeSpecsAndInvariants: false,
             RequireFullTraceability: true,
             RejectVacuousProofs: false,
             ExemptLegacyUnitTests: true);
         service.SaveGlobal(global);
         var overridePath = VerificationPolicyService.WorkspaceFilePath(workspace);
         Directory.CreateDirectory(Path.GetDirectoryName(overridePath)!);
-        File.WriteAllText(overridePath, """{"mode":"hybrid","freezeSpecsAndInvariants":true}""");
+        File.WriteAllText(overridePath, """{"mode":"hybrid","rejectVacuousProofs":true}""");
 
         var state = service.WorkspaceState(workspace);
         Assert.True(state.HasOverride);
@@ -84,9 +81,8 @@ public sealed class VerificationPolicyTests : IDisposable
         Assert.Equal(
             new VerificationPolicy(
                 VerificationMode.Hybrid,
-                FreezeSpecsAndInvariants: true,
                 RequireFullTraceability: true,
-                RejectVacuousProofs: false,
+                RejectVacuousProofs: true,
                 ExemptLegacyUnitTests: true),
             state.Policy);
 
@@ -107,7 +103,6 @@ public sealed class VerificationPolicyTests : IDisposable
         var service = new VerificationPolicyService(SettingsPath);
         var global = new VerificationPolicy(
             VerificationMode.FormalE2E,
-            FreezeSpecsAndInvariants: false,
             RequireFullTraceability: true,
             RejectVacuousProofs: true,
             ExemptLegacyUnitTests: true);
@@ -132,14 +127,13 @@ public sealed class VerificationPolicyTests : IDisposable
     {
         File.WriteAllText(
             SettingsPath,
-            """{"verification":{"mode":"bogus","freezeSpecsAndInvariants":false,"rejectVacuousProofs":"no"}}""");
+            """{"verification":{"mode":"bogus","requireFullTraceability":false,"rejectVacuousProofs":"no"}}""");
         var service = new VerificationPolicyService(SettingsPath);
 
         Assert.Equal(
             new VerificationPolicy(
                 VerificationMode.Hybrid,
-                FreezeSpecsAndInvariants: false,
-                RequireFullTraceability: true,
+                RequireFullTraceability: false,
                 RejectVacuousProofs: true,
                 ExemptLegacyUnitTests: true),
             service.Global);
@@ -153,16 +147,16 @@ public sealed class VerificationPolicyTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(overridePath)!);
         File.WriteAllText(
             overridePath,
-            """{"mode":"formal-e2e","freezeSpecsAndInvariants":"no","exemptLegacyUnitTests":false}""");
+            """{"mode":"formal-e2e","requireFullTraceability":"no","exemptLegacyUnitTests":false}""");
         var serviceWithValidGlobal = NewServiceWithGlobalMode(VerificationMode.Hybrid);
 
         var state = serviceWithValidGlobal.WorkspaceState(workspace);
 
         Assert.True(state.HasOverride);
         Assert.NotNull(state.Problem);
-        Assert.Contains("freezeSpecsAndInvariants", state.Problem, StringComparison.Ordinal);
+        Assert.Contains("requireFullTraceability", state.Problem, StringComparison.Ordinal);
         Assert.Equal(VerificationMode.FormalE2E, state.Policy.Mode);
-        Assert.True(state.Policy.FreezeSpecsAndInvariants);
+        Assert.True(state.Policy.RequireFullTraceability);
         Assert.False(state.Policy.ExemptLegacyUnitTests);
     }
 
@@ -181,15 +175,15 @@ public sealed class VerificationPolicyTests : IDisposable
 
         var formal = service.EffectiveFor(workspace);
         Assert.Equal(VerificationMode.FormalE2E, formal.Mode);
-        Assert.True(formal.FreezeSpecsAndInvariants);
+        Assert.True(formal.RequireFullTraceability);
         Assert.Equal(workspace, Assert.Single(events).WorkspaceDirectory);
 
-        File.WriteAllText(overridePath, """{"mode":"hybrid","freezeSpecsAndInvariants":false}""");
+        File.WriteAllText(overridePath, """{"mode":"hybrid","rejectVacuousProofs":false}""");
         service.Refresh();
 
         var changed = service.EffectiveFor(workspace);
         Assert.Equal(VerificationMode.Hybrid, changed.Mode);
-        Assert.False(changed.FreezeSpecsAndInvariants);
+        Assert.False(changed.RejectVacuousProofs);
         Assert.Equal(workspace, events[^1].WorkspaceDirectory);
     }
 
@@ -204,10 +198,10 @@ public sealed class VerificationPolicyTests : IDisposable
 
         Assert.Equal(VerificationMode.FormalE2E, service.EffectiveFor(workspace).Mode);
 
-        File.WriteAllText(overridePath, """{"mode":"hybrid","freezeSpecsAndInvariants":false}""");
+        File.WriteAllText(overridePath, """{"mode":"hybrid","rejectVacuousProofs":false}""");
         var state = service.WorkspaceState(workspace);
         Assert.Equal(VerificationMode.Hybrid, state.Policy.Mode);
-        Assert.False(state.Policy.FreezeSpecsAndInvariants);
+        Assert.False(state.Policy.RejectVacuousProofs);
     }
 
     private VerificationPolicyService NewServiceWithGlobalMode(VerificationMode mode)

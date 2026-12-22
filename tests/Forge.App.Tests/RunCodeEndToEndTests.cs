@@ -62,59 +62,6 @@ public sealed class RunCodeEndToEndTests : IDisposable
     }
 
     [Fact]
-    public async Task A_verification_guard_denial_refuses_an_inner_call_before_approval_and_execution()
-    {
-        var write = new RecordingTool("write", ToolSideEffect.Write, _ => "written");
-        var registry = new Registry(write);
-        var guard = new DenyingGuard("blocked by verification guard");
-        var approvals = 0;
-        await using var host = new RunCodeTestHost(
-            workspace,
-            (sessionId, request, ct) =>
-            {
-                approvals++;
-                return ValueTask.FromResult(ApprovalDecision.Allow);
-            },
-            toolGuard: guard);
-
-        var result = await InvokeAsync(
-            host,
-            registry,
-            registry,
-            """
-            var answer = await Tools.CallAsync("write", new { path = "src/app.cs" });
-            return answer.Error;
-            """);
-
-        Assert.False(result.IsError, result.Content);
-        Assert.Contains("blocked by verification guard", result.Content, StringComparison.Ordinal);
-        Assert.Empty(write.Calls);
-        Assert.Equal(0, approvals);
-        var request = Assert.Single(guard.BeforeRequests);
-        Assert.Equal(("write", host.Workspace), (request.ToolName, request.WorkingDirectory));
-        Assert.Empty(guard.AfterRequests);
-    }
-
-    private sealed class DenyingGuard(string reason) : IToolGuard
-    {
-        public List<ToolGuardRequest> BeforeRequests { get; } = [];
-
-        public List<ToolGuardRequest> AfterRequests { get; } = [];
-
-        public ValueTask<ToolGuardDecision> BeforeCallAsync(ToolGuardRequest request, CancellationToken ct = default)
-        {
-            BeforeRequests.Add(request);
-            return ValueTask.FromResult(ToolGuardDecision.Deny(reason));
-        }
-
-        public ValueTask<ToolGuardDecision> AfterCallAsync(ToolGuardRequest request, CancellationToken ct = default)
-        {
-            AfterRequests.Add(request);
-            return ValueTask.FromResult(ToolGuardDecision.Allowed);
-        }
-    }
-
-    [Fact]
     public async Task A_script_call_to_a_tool_the_agent_does_not_hold_never_runs()
     {
         var write = new RecordingTool("write", ToolSideEffect.Write, _ => "written");

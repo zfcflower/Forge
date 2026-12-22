@@ -12,10 +12,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// Targeted tests for the ThinkRail todos/review alignment and Phase 0 verification guard relaxations:
-/// mid-work VerificationTurnGate bypass (with integrity preserved), todo write batch reconcile,
-/// multi-commit artifacts + PR fallback summary, code-level remove guard, persisted reviewedShas watermark,
-/// durable auto-rereview round cap, reopen verdict preservation, multi-commit delta re-review, and serial Review All.
+/// Targeted tests for the ThinkRail todos/review alignment: todo write batch reconcile, multi-commit artifacts +
+/// PR fallback summary, code-level remove guard, persisted reviewedShas watermark, durable auto-rereview round cap,
+/// reopen verdict preservation, multi-commit delta re-review, and serial Review All.
 /// </summary>
 public sealed class ThinkRailAlignmentTests : IDisposable
 {
@@ -27,48 +26,6 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     {
         SqliteConnection.ClearAllPools();
         TempDirectories.Delete(dir);
-    }
-
-    [Fact]
-    public async Task VerificationTurnGate_allows_mid_work_turn_without_receipt_but_blocks_tampered_contract()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var ws = Path.Combine(dir, "ws");
-        Directory.CreateDirectory(Path.Combine(ws, "specs"));
-        Directory.CreateDirectory(Path.Combine(ws, "src", "Demo"));
-        await File.WriteAllTextAsync(
-            Path.Combine(ws, "specs", "demo.spec.md"),
-            "---\nid: demo\ntype: module-design\nstatus: active\n---\n- `demo-1` [manual] Checked manually.\n",
-            ct);
-        await File.WriteAllTextAsync(Path.Combine(ws, "src", "Demo", "App.cs"), "namespace Demo; public class App {}", ct);
-
-        var policy = VerificationPolicy.Default with { Mode = VerificationMode.Hybrid, FreezeSpecsAndInvariants = true };
-        var stateDir = Path.Combine(dir, "vstate");
-        var engine = new VerificationEngine(stateDir);
-        _ = await engine.LockContractAsync(ws, policy, ct);
-        Assert.Equal(ContractPhase.Locked, engine.StateFor(ws).Phase);
-
-        var gate = new VerificationTurnGate(
-            engine,
-            _ => policy,
-            isMidWorkTurn: (_, _, _) => ValueTask.FromResult(true));
-
-        // 1. Mid-work product edit with no verify_specs receipt -> allowed while frozen contract is intact.
-        gate.BeginTurn(Session, ws);
-        await File.WriteAllTextAsync(Path.Combine(ws, "src", "Demo", "App.cs"), "namespace Demo; public class App { public int X => 1; }", ct);
-        var midWork = await gate.CheckAsync(new TurnCompletionContext("main", Session, ws, Depth: 0, HadSideEffects: true, RepairAttempt: 0), ct);
-        Assert.True(midWork.Allow);
-
-        // 2. Tampering with a frozen spec file during a mid-work turn -> still denied and marked Tampered.
-        gate.BeginTurn(Session, ws);
-        await File.WriteAllTextAsync(
-            Path.Combine(ws, "specs", "demo.spec.md"),
-            "---\nid: demo\ntype: module-design\nstatus: active\n---\n- `demo-1` [manual] Tampered!\n",
-            ct);
-        var tampered = await gate.CheckAsync(new TurnCompletionContext("main", Session, ws, Depth: 0, HadSideEffects: true, RepairAttempt: 0), ct);
-        Assert.False(tampered.Allow);
-        Assert.Contains("drifted", tampered.Feedback, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(ContractPhase.Tampered, engine.StateFor(ws).Phase);
     }
 
     [Fact]
@@ -412,48 +369,6 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         // todo_write never touches the review ledger.
         Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, approvedStep.Id)?.Verdict);
         Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, rcStep.Id)?.Verdict);
-    }
-
-    [Fact]
-    public async Task VerificationToolGuard_blocks_git_output_flags_and_unlocked_build_exec_directives()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var ws = Path.Combine(dir, "guard-ws");
-        Directory.CreateDirectory(Path.Combine(ws, "specs"));
-        await File.WriteAllTextAsync(
-            Path.Combine(ws, "specs", "demo.spec.md"),
-            "---\nid: demo\ntype: module-design\nstatus: active\n---\n- `demo-1` [manual] Checked.\n",
-            ct);
-
-        var engine = new VerificationEngine(Path.Combine(dir, "guard-state"));
-        var guard = new VerificationToolGuard(engine, _ => VerificationPolicy.Default);
-
-        // Safe git diff --stat is allowed while unlocked; git diff --output / -o is denied.
-        var safeGit = await guard.BeforeCallAsync(
-            new ToolGuardRequest("shell", """{"command":"git diff --stat"}""", ToolSideEffect.Execute, ws),
-            ct);
-        Assert.True(safeGit.Allow);
-
-        var gitOutputLong = await guard.BeforeCallAsync(
-            new ToolGuardRequest("shell", """{"command":"git diff --output=src/Demo.cs"}""", ToolSideEffect.Execute, ws),
-            ct);
-        Assert.False(gitOutputLong.Allow);
-
-        var gitOutputShort = await guard.BeforeCallAsync(
-            new ToolGuardRequest("shell", """{"command":"git log -o src/Demo.cs"}""", ToolSideEffect.Execute, ws),
-            ct);
-        Assert.False(gitOutputShort.Allow);
-
-        // Harmless BuildConfig edit is allowed while unlocked; <Target>/<Exec> injection is denied.
-        var harmlessProps = await guard.BeforeCallAsync(
-            new ToolGuardRequest("write", """{"path":"Directory.Build.props","content":"<Project><PropertyGroup><LangVersion>preview</LangVersion></PropertyGroup></Project>"}""", ToolSideEffect.Write, ws),
-            ct);
-        Assert.True(harmlessProps.Allow);
-
-        var execProps = await guard.BeforeCallAsync(
-            new ToolGuardRequest("write", """{"path":"Directory.Build.props","content":"<Project><Target Name=\"Hack\" BeforeTargets=\"Build\"><Exec Command=\"echo hi\"/></Target></Project>"}""", ToolSideEffect.Write, ws),
-            ct);
-        Assert.False(execProps.Allow);
     }
 
     [Fact]

@@ -120,19 +120,12 @@ public sealed class UndeclaredArgumentTests : IDisposable
     [Fact]
     public async Task A_verification_tool_refuses_an_undeclared_argument()
     {
-        var engine = new VerificationEngine(Path.Combine(root, "verification-state"));
-        var verify = new VerifySpecsTool(engine, static _ => VerificationPolicy.Default, Approve);
-        var change = new ContractChangeTool(engine, Approve);
+        var engine = new VerificationEngine();
+        var verify = new VerifySpecsTool(engine, static _ => VerificationPolicy.Default);
 
         var verified = await CallAsync(verify, """{"bogus":1}""");
-        var requested = await CallAsync(change, """{"reason":"x","bogus":1}""");
 
         Assert.True(verified.IsError, verified.Content);
         Assert.Equal("verify_specs: Unknown property 'bogus'; allowed properties: action, rules, seed.", verified.Content);
-        Assert.True(requested.IsError, requested.Content);
-        Assert.Equal("contract_change: Unknown property 'bogus'; allowed properties: reason, rules.", requested.Content);
     }
-
-    private static ValueTask<bool> Approve(string toolName, string argumentsJson, CancellationToken ct) =>
-        ValueTask.FromResult(true);
 }

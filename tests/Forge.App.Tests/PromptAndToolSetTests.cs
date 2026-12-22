@@ -78,16 +78,6 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
-    public void The_reviewer_prompt_defers_to_the_injected_verification_contract()
-    {
-        Assert.Contains("<verification-contract>", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("Hybrid mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("Formal+E2E mode", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("FORGE repository", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("tests/Forge.Verification", BuiltInAgents.Reviewer.Prompt, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Both_system_prompts_declare_the_system_update_trust_boundary()
     {
         Assert.Contains(
