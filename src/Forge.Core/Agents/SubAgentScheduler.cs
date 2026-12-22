@@ -2025,7 +2025,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 // this kind and model: its conversation and its cached prompt prefix are exactly what a fresh child would
                 // have to rebuild. An idle child dropped from memory to free its history is still the same candidate: the
                 // stored state names it, and the chosen one is rebuilt from the store on demand instead of being lost.
-                foreach (var candidate in Reusable(definition.Name, owningSession, definition.Model))
+                // The default provider is read once for the whole pick, so every candidate is judged against one answer.
+                var defaultProviderId = options.DefaultProviderId?.Invoke();
+                foreach (var candidate in Reusable(definition.Name, owningSession, definition.Model, defaultProviderId))
                 {
                     lock (gate)
                     {
@@ -2045,7 +2047,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
                 if (instance is null)
                 {
-                    instance = await RestoreAutoCandidateAsync(definition, owningSession, ct).ConfigureAwait(false);
+                    instance = await RestoreAutoCandidateAsync(definition, owningSession, defaultProviderId, ct).ConfigureAwait(false);
                     if (instance is not null)
                     {
                         reused = true;
@@ -2114,7 +2116,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// <para>The model comparison is what keeps a changed agent default from being handed to a child that already ran under the
     /// old one: a continued instance keeps its model, so it may only continue work meant for that model.</para>
     /// </summary>
-    private List<AgentInstance> Reusable(string kind, string owningSession, ModelSettings model)
+    private List<AgentInstance> Reusable(string kind, string owningSession, ModelSettings model, string? defaultProviderId)
     {
         var now = options.SubAgentReuseClock.GetUtcNow();
         var candidates = new List<(AgentInstance Instance, DateTimeOffset FinishedAt)>();
@@ -2124,7 +2126,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             foreach (var instance in instances.Values)
             {
                 if (!string.Equals(instance.Definition.Name, kind, StringComparison.OrdinalIgnoreCase)
-                    || !SameModel(instance.Definition.Model, model)
+                    || !SameModel(instance.Definition.Model, model, defaultProviderId)
                     || instance.IsAcquired
                     || reporting.Contains(instance.Id)
                     || notReusable.Contains(instance.Id)
@@ -2156,17 +2158,17 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>
     /// Whether two model settings name the same sub-agent reuse identity: the same provider (a null
-    /// <see cref="ModelSettings.ProviderId"/> counts as <see cref="AgentOptions.DefaultProviderId"/>), model id and
-    /// thinking step. The output cap is not part of it - a changed wire cap does not make a continued conversation the
-    /// wrong model, and the resumed child keeps the settings it started with.
+    /// <see cref="ModelSettings.ProviderId"/> counts as <paramref name="defaultProviderId"/>), model id and thinking
+    /// step. The output cap is not part of it - a changed wire cap does not make a continued conversation the wrong
+    /// model, and the resumed child keeps the settings it started with.
     /// </summary>
-    private bool SameModel(ModelSettings left, ModelSettings right) =>
+    private static bool SameModel(ModelSettings left, ModelSettings right, string? defaultProviderId) =>
         left.Thinking == right.Thinking
         && string.Equals(left.Model, right.Model, StringComparison.Ordinal)
-        && string.Equals(ProviderIdentity(left.ProviderId), ProviderIdentity(right.ProviderId), StringComparison.OrdinalIgnoreCase);
+        && string.Equals(ProviderIdentity(left.ProviderId, defaultProviderId), ProviderIdentity(right.ProviderId, defaultProviderId), StringComparison.OrdinalIgnoreCase);
 
-    private string? ProviderIdentity(string? providerId) =>
-        string.IsNullOrWhiteSpace(providerId) ? options.DefaultProviderId?.Invoke() : providerId.Trim();
+    private static string? ProviderIdentity(string? providerId, string? defaultProviderId) =>
+        string.IsNullOrWhiteSpace(providerId) ? defaultProviderId : providerId.Trim();
 
     /// <summary>
     /// The idle child a spawn of <paramref name="definition"/> continues when the in-memory roster holds none: idle children
@@ -2181,6 +2183,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private async Task<AgentInstance?> RestoreAutoCandidateAsync(
         AgentDefinition definition,
         string owningSession,
+        string? defaultProviderId,
         CancellationToken ct)
     {
         if (stateStore is null || string.IsNullOrWhiteSpace(owningSession))
@@ -2208,7 +2211,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 var state = candidate.State;
                 if (!string.Equals(candidate.OwningSession, owningSession, StringComparison.Ordinal)
                     || !string.Equals(state.Kind, definition.Name, StringComparison.OrdinalIgnoreCase)
-                    || !SameModel(state.Model, definition.Model)
+                    || !SameModel(state.Model, definition.Model, defaultProviderId)
                     || !state.Reusable
                     || state.FinishedAt is not { } finishedAt
                     || finishedAt > now
@@ -2382,9 +2385,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     if (registered)
                     {
                         lastFinishedAt[instance.Id] = finishedAt;
+                        lastTask[instance.Id] = task;
                     }
 
-                    lastTask[instance.Id] = task;
                     reusable = registered && !notReusable.Contains(instance.Id);
                     PruneExpiredModelSubAgentsLocked(finishedAt);
                 }
@@ -2555,8 +2558,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// Whether the scheduler still holds this idle model-owned child for reuse inside its window, so a later spawn may
-    /// continue it (explicitly by id or automatically). The UI reads this before dropping a finished child's transcript:
+    /// Whether the scheduler still holds this idle model-owned child in memory inside its window, so a later spawn may
+    /// continue it without reloading its history (explicitly by id or automatically). A child it dropped to the idle
+    /// quota or under memory pressure is no longer held here but stays continuable from its stored state - a spawn or an
+    /// explicit <c>resumeId</c> rebuilds the chosen one. The UI reads this before dropping a finished child's transcript:
     /// a resumed run continues its rounds and must not start over against the stored metrics of the earlier ones.
     /// </summary>
     public bool IsSubAgentResumable(string agentId)

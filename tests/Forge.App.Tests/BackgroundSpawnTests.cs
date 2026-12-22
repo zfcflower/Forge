@@ -257,6 +257,82 @@ public sealed class BackgroundSpawnTests : IDisposable
         });
 
     [Fact]
+    public Task A_finished_child_the_scheduler_already_dropped_is_retired_by_a_trim_that_drops_nothing() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var store = TempDirectories.Sessions(directory);
+            var root = await ((ISessionCatalog)store).CreateAsync(
+                new SessionCreate(directory, "trim retires dropped child"),
+                CancellationToken.None);
+            var provider = new ScriptedProvider();
+            var receipts = new Receipts();
+            var runtime = new SessionRuntime(
+                new AgentRuntimeServices(
+                    ProviderFactory: _ => provider,
+                    RunCode: null,
+                    Store: store,
+                    Catalog: store,
+                    Todos: TempDirectories.Todos(directory),
+                    Model: new ModelSettings("test-model"))
+                {
+                    SessionMessages = () => receipts,
+                },
+                root);
+            using var http = new HttpClient();
+            var tab = new SessionWorkspaceViewModel(
+                root,
+                runtime,
+                checkpoints: null,
+                store,
+                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            {
+                AutoResumeDelay = TimeSpan.FromMinutes(5),
+            };
+            var parentDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => parentDone.TrySetResult();
+
+            try
+            {
+                tab.Draft = "delegate the analysis and keep going";
+                tab.SendCommand.Execute(null);
+                await WaitForTurnEndAsync(tab, parentDone);
+                provider.ReleaseChild();
+                await Receipts.WaitAsync(receipts, TimeSpan.FromMinutes(1));
+
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.SubAgentsChanged += () =>
+                {
+                    if (tab.SubAgents.Count > 0 && tab.SubAgents[0].Status == SubAgentStatus.Completed)
+                    {
+                        finished.TrySetResult();
+                    }
+                };
+                var child = Assert.Single(tab.SubAgents);
+                if (child.Status != SubAgentStatus.Completed)
+                {
+                    await finished.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                }
+
+                // The scheduler drops the idle child from memory (quota or pressure) without the roster being told.
+                Assert.Equal(1, runtime.TrimIdleSubAgents());
+                Assert.Same(child, Assert.Single(tab.SubAgents));
+
+                // A later pressure pass that drops nothing more still retires the row the scheduler no longer holds in
+                // memory: the roster follows what the runtime holds, not whether this trim removed anything itself.
+                tab.TrimIdleSubAgents(AgentOptions.DefaultSubAgentIdleLimit);
+                Assert.Empty(tab.SubAgents);
+                Assert.Same(child, Assert.Single(tab.Finished));
+                Assert.True(child.Transcript.IsEmpty);
+            }
+            finally
+            {
+                provider.ReleaseChild();
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    [Fact]
     public void Child_report_escapes_attributes_and_defuses_forged_receipt_tags()
     {
         var receipt = SessionReplies.BuildChildReport(

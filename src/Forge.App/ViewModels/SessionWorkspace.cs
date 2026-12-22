@@ -2658,11 +2658,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     internal void TrimIdleSubAgents(int keepPerSession)
     {
-        if (runtime is not { } live || live.TrimIdleSubAgents(keepPerSession) is not > 0)
+        if (runtime is not { } live)
         {
             return;
         }
 
+        // The trim is the scheduler's; the roster follows whatever it no longer holds in memory - including children it
+        // already dropped when a later run filled the idle quota, and children whose window just expired.
+        live.TrimIdleSubAgents(keepPerSession);
         var retired = false;
         for (var index = subAgents.Count - 1; index >= 0; index--)
         {
@@ -6749,9 +6752,11 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>
-    /// Drops the replayed transcript and readings of a finished child that has left the reuse window. The row stays in the
-    /// finished menu; opening it replays its stored messages again (<see cref="SessionWorkspaceViewModel.OpenFinished"/>).
-    /// Never called for a child the scheduler can still resume, so no live run appends to a cleared transcript.
+    /// Drops the replayed transcript and readings of a finished child the scheduler no longer holds in memory - it left
+    /// the reuse window, or a trim / idle-limit eviction moved it to its stored state. The row stays in the finished
+    /// menu; opening it replays its stored messages again (<see cref="SessionWorkspaceViewModel.OpenFinished"/>), and a
+    /// later spawn or resume rebuilds the child from that state. Never called for a child the scheduler still holds,
+    /// whose transcript the next run continues.
     /// </summary>
     internal void UnloadTranscript()
     {
