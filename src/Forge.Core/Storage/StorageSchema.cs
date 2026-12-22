@@ -183,6 +183,7 @@ internal static partial class StorageSchema
             provider       TEXT NULL,
             thinking       TEXT NULL,
             max_output     INTEGER NULL,
+            task           TEXT NULL,
             finished_at    TEXT NULL,
             reusable       INTEGER NOT NULL DEFAULT 1
         );
@@ -380,6 +381,7 @@ internal static partial class StorageSchema
         // feature is missing the columns added since, and reading one of them fails the whole row (and the history load that
         // reads it). Same stance as the table itself - repaired here instead of by a ladder step.
         await EnsureColumnAsync(connection, "sub_agent_state", "max_output", "INTEGER NULL", ct).ConfigureAwait(false);
+        await EnsureColumnAsync(connection, "sub_agent_state", "task", "TEXT NULL", ct).ConfigureAwait(false);
         // The table is younger than the ladder step that installs timestamp guards, so it installs its own from the same
         // registration - the way `artifacts` does (see EnsureOwnedTimestampsAsync).
         await EnsureOwnedTimestampsAsync(connection, "sub_agent_state", ct).ConfigureAwait(false);

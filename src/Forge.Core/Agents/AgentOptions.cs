@@ -47,6 +47,17 @@ public sealed record AgentOptions
     /// <summary>Clock for the reuse window only.</summary>
     public TimeProvider SubAgentReuseClock { get; init; } = TimeProvider.System;
 
+    /// <summary>The default cap of idle finished children kept in memory per owning session for reuse.</summary>
+    public const int DefaultSubAgentIdleLimit = 2;
+
+    /// <summary>
+    /// How many finished, idle sub-agents one owning session keeps in memory at once (most recently finished first).
+    /// Beyond this the oldest idle instances are dropped from memory to free their histories; they stay continuable - their
+    /// stored state still names them, and a later spawn or an explicit <c>resumeId</c> rebuilds the chosen child from the
+    /// store on demand. So the cap bounds idle memory without taking a child out of the reuse pool.
+    /// </summary>
+    public int SubAgentIdleLimit { get; init; } = DefaultSubAgentIdleLimit;
+
     /// <summary>
     /// When automatic compaction runs, relative to each model's window. Without a <see cref="CompactionPolicy.ContextWindow"/>
     /// resolver no window is known and only the overflow fallback and manual compaction apply.

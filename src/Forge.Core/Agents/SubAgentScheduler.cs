@@ -165,6 +165,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private readonly Dictionary<string, DateTimeOffset> lastFinishedAt = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// The task each in-memory child last ran, for the list a parent asks for before spawning. Scheduling state like
+    /// <see cref="lastFinishedAt"/>; an evicted child's task comes back with its stored state row. Guarded by <see cref="gate"/>.
+    /// </summary>
+    private readonly Dictionary<string, string> lastTask = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Children a <c>reuse: false</c> spawn created - an automation's child. Its run is not the parent conversation's work,
     /// so the scheduler never hands it a later <c>spawn_agent</c> task on its own; an explicit <c>resumeId</c> still can.
     /// </summary>
@@ -1982,6 +1988,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         AgentInstance? instance = null;
         var reused = false;
+        var restored = false;
         var watch = Stopwatch.StartNew();
         // Each host serves one session's tree: which conversation this spawn belongs to decides what it may continue.
         var owningSession = OwningSessionOf(parentId, context.SessionId);
@@ -2003,7 +2010,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
             {
                 // Nobody named an id, so the scheduler hands the task to an idle child of this session that already ran on
                 // this kind and model: its conversation and its cached prompt prefix are exactly what a fresh child would
-                // have to rebuild.
+                // have to rebuild. An idle child dropped from memory to free its history is still the same candidate: the
+                // stored state names it, and the chosen one is rebuilt from the store on demand instead of being lost.
                 foreach (var candidate in Reusable(definition.Name, owningSession, definition.Model))
                 {
                     lock (gate)
@@ -2020,6 +2028,16 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     instance = candidate;
                     reused = true;
                     break;
+                }
+
+                if (instance is null)
+                {
+                    instance = await RestoreAutoCandidateAsync(definition, owningSession, ct).ConfigureAwait(false);
+                    if (instance is not null)
+                    {
+                        reused = true;
+                        restored = true;
+                    }
                 }
             }
 
@@ -2041,9 +2059,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 // The id and the model it starts with are what the next process needs to continue this child at all. No caller
                 // token: a stop that arrives now would otherwise abandon a child whose session row is already written, and the
                 // bookkeeping must not turn a spawn into a failure.
-                await SaveStateAsync(instance, reuse, null, CancellationToken.None).ConfigureAwait(false);
+                await SaveStateAsync(instance, reuse, finishedAt: null, task, CancellationToken.None).ConfigureAwait(false);
 
                 instance.TryAcquire();
+                lock (gate)
+                {
+                    lastTask[instance.Id] = task;
+                }
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -2053,7 +2075,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return new SubAgentOutcome(id, $"Sub-agent '{id}' failed: {exception.Message}", IsError: true);
         }
 
-        return new Prepared(instance, Refusal: null, reused, watch);
+        return new Prepared(instance, Refusal: null, reused, restored, watch);
     }
 
     /// <summary>
@@ -2061,9 +2083,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// spawn before it started. A bare <see cref="SubAgentOutcome"/> converts, so a refusal reads exactly as it did when the
     /// whole spawn lived in one method.
     /// </summary>
-    private readonly record struct Prepared(AgentInstance? Instance, SubAgentOutcome? Refusal, bool Reused, Stopwatch Watch)
+    private readonly record struct Prepared(
+        AgentInstance? Instance,
+        SubAgentOutcome? Refusal,
+        bool Reused,
+        bool Restored,
+        Stopwatch Watch)
     {
-        public static implicit operator Prepared(SubAgentOutcome refusal) => new(null, refusal, Reused: false, Stopwatch.StartNew());
+        public static implicit operator Prepared(SubAgentOutcome refusal) =>
+            new(null, refusal, Reused: false, Restored: false, Stopwatch.StartNew());
     }
 
     /// <summary>
@@ -2083,7 +2111,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             foreach (var instance in instances.Values)
             {
                 if (!string.Equals(instance.Definition.Name, kind, StringComparison.OrdinalIgnoreCase)
-                    || !instance.Definition.Model.Equals(model)
+                    || !SameModel(instance.Definition.Model, model)
                     || instance.IsAcquired
                     || reporting.Contains(instance.Id)
                     || notReusable.Contains(instance.Id)
@@ -2111,6 +2139,97 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
 
         return ordered;
+    }
+
+    /// <summary>Whether two model settings name the same sub-agent reuse identity.</summary>
+    private bool SameModel(ModelSettings left, ModelSettings right) => left.Equals(right);
+
+    /// <summary>
+    /// The idle child a spawn of <paramref name="definition"/> continues when the in-memory roster holds none: idle children
+    /// dropped from memory (the idle cap, memory-pressure trim, a restart that did not pre-load them) still live in the
+    /// stored state, and the most recently finished matching one is rebuilt from its saved conversation on demand.
+    /// <para>Only a row that is reusable, of the same kind and model identity, in this owning session's tree and finished
+    /// inside the reuse window can be picked; a child still in <see cref="instances"/> (running, reporting, or simply idle
+    /// and already considered by the caller) is never rebuilt alongside it. The rebuild happens outside the gate, so the
+    /// registration re-checks under it and another spawn that won the race makes this call fall through to the next
+    /// candidate.</para>
+    /// </summary>
+    private async Task<AgentInstance?> RestoreAutoCandidateAsync(
+        AgentDefinition definition,
+        string owningSession,
+        CancellationToken ct)
+    {
+        if (stateStore is null || string.IsNullOrWhiteSpace(owningSession))
+        {
+            return null;
+        }
+
+        IReadOnlyList<RestorableSubAgent> stored;
+        try
+        {
+            stored = await stateStore.LoadSubAgentStatesAsync(owningSession, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ForgeLog.Warn("sub-agent", $"stored sub-agent states could not be read for reuse: {exception.Message}");
+            return null;
+        }
+
+        var now = options.SubAgentReuseClock.GetUtcNow();
+        var candidates = new List<(RestorableSubAgent Candidate, DateTimeOffset FinishedAt)>();
+        lock (gate)
+        {
+            foreach (var candidate in stored)
+            {
+                var state = candidate.State;
+                if (!string.Equals(candidate.OwningSession, owningSession, StringComparison.Ordinal)
+                    || !string.Equals(state.Kind, definition.Name, StringComparison.OrdinalIgnoreCase)
+                    || !SameModel(state.Model, definition.Model)
+                    || !state.Reusable
+                    || state.FinishedAt is not { } finishedAt
+                    || finishedAt > now
+                    || now - finishedAt > options.SubAgentReuseWindow
+                    || notReusable.Contains(state.AgentId)
+                    || instances.ContainsKey(state.AgentId))
+                {
+                    continue;
+                }
+
+                candidates.Add((candidate, finishedAt));
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        candidates.Sort(static (left, right) => right.FinishedAt.CompareTo(left.FinishedAt));
+        foreach (var (candidate, _) in candidates)
+        {
+            var instance = await BuildRestoredInstanceAsync(candidate, ct).ConfigureAwait(false);
+            if (instance is null)
+            {
+                continue;
+            }
+
+            lock (gate)
+            {
+                if (instances.ContainsKey(candidate.State.AgentId)
+                    || notReusable.Contains(candidate.State.AgentId)
+                    || !instance.TryAcquire())
+                {
+                    continue;
+                }
+
+                instances[instance.Id] = instance;
+                Account(candidate.State, instance);
+            }
+
+            return instance;
+        }
+
+        return null;
     }
 
     private static SubAgentOutcome Refuse(string id, string reason, IAgentEventSink sink)

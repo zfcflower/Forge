@@ -39,7 +39,8 @@ public sealed partial class SqliteSessionStore
                 FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
                 WHERE tree.depth < 1024)
             SELECT state.session_id, state.agent_id, state.kind, state.model, state.provider, state.thinking,
-                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth, $root
+                   state.finished_at, state.reusable, state.max_output, state.task,
+                   sessions.workspace_path, tree.depth, $root
             FROM sub_agent_state state
             JOIN tree ON tree.id = state.session_id
             JOIN sessions ON sessions.id = state.session_id
@@ -78,7 +79,8 @@ public sealed partial class SqliteSessionStore
                 FROM sessions JOIN tree ON sessions.parent_session_id = tree.id
                 WHERE tree.depth < 1024)
             SELECT state.session_id, state.agent_id, state.kind, state.model, state.provider, state.thinking,
-                   state.finished_at, state.reusable, state.max_output, sessions.workspace_path, tree.depth, $root
+                   state.finished_at, state.reusable, state.max_output, state.task,
+                   sessions.workspace_path, tree.depth, $root
             FROM sub_agent_state state
             JOIN tree ON tree.id = state.session_id
             JOIN sessions ON sessions.id = state.session_id
@@ -121,12 +123,13 @@ public sealed partial class SqliteSessionStore
                 : StorageDb.ParseCanonicalTimestamp(reader.GetString(6), "finished_at", _databasePath, row))
         {
             Reusable = reader.GetInt64(7) != 0,
+            Task = reader.IsDBNull(9) ? null : reader.GetString(9),
         };
         return new RestorableSubAgent(
             state,
-            StorageDb.ReadText(reader, 9, "workspace_path", _databasePath, row),
-            (int)reader.GetInt64(10),
-            StorageDb.ReadText(reader, 11, "owning_session", _databasePath, row));
+            StorageDb.ReadText(reader, 10, "workspace_path", _databasePath, row),
+            (int)reader.GetInt64(11),
+            StorageDb.ReadText(reader, 12, "owning_session", _databasePath, row));
     }
 
     /// <summary>One child's state, upserted by session id: the spawn writes a row without an end, each run end rewrites it.</summary>
@@ -141,8 +144,8 @@ public sealed partial class SqliteSessionStore
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO sub_agent_state
-                    (session_id, agent_id, kind, model, provider, thinking, max_output, finished_at, reusable)
-                VALUES ($session, $agent, $kind, $model, $provider, $thinking, $maxOutput, $finished, $reusable)
+                    (session_id, agent_id, kind, model, provider, thinking, max_output, task, finished_at, reusable)
+                VALUES ($session, $agent, $kind, $model, $provider, $thinking, $maxOutput, $task, $finished, $reusable)
                 ON CONFLICT(session_id) DO UPDATE SET
                     agent_id    = excluded.agent_id,
                     kind        = excluded.kind,
@@ -150,6 +153,7 @@ public sealed partial class SqliteSessionStore
                     provider    = excluded.provider,
                     thinking    = excluded.thinking,
                     max_output  = excluded.max_output,
+                    task        = excluded.task,
                     finished_at = excluded.finished_at,
                     reusable    = excluded.reusable
                 """;
@@ -160,6 +164,7 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$provider", (object?)state.Model.ProviderId ?? DBNull.Value);
             command.Parameters.AddWithValue("$thinking", state.Model.Thinking.ToString());
             command.Parameters.AddWithValue("$maxOutput", (object?)state.Model.MaxOutputTokens ?? DBNull.Value);
+            command.Parameters.AddWithValue("$task", (object?)state.Task ?? DBNull.Value);
             command.Parameters.AddWithValue(
                 "$finished",
                 state.FinishedAt is { } finishedAt ? StorageDb.FormatTimestamp(finishedAt) : DBNull.Value);

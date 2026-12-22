@@ -35,6 +35,15 @@ internal sealed class SyntheticNoticeContent(
 
     public ReviewVerdict? ReviewVerdict { get; } = reviewVerdict;
 
+    /// <summary>Whether the review approved the change, so the row draws its verdict in the success colour.</summary>
+    public bool IsReviewApproved => ReviewVerdict == Forge.Core.Tools.ReviewVerdict.Approve;
+
+    /// <summary>Whether the review asked for changes, so the row draws its verdict in the warning colour.</summary>
+    public bool IsReviewChangesRequested => ReviewVerdict == Forge.Core.Tools.ReviewVerdict.RequestChanges;
+
+    /// <summary>Whether the review gave no verdict, which keeps its status a neutral grey.</summary>
+    public bool IsReviewUnstructured => ReviewVerdict == Forge.Core.Tools.ReviewVerdict.Unstructured;
+
     private string ReviewStatus => ReviewVerdict is { } verdict ? PlanStrings.ReviewLine(verdict, 0) : string.Empty;
 
     public bool HasDetail => Detail.Length > 0;
@@ -430,6 +439,12 @@ internal sealed class SyntheticNoticeViewModel(SyntheticNoticeContent content) :
 
     public bool IsWarning => Content.IsWarning;
 
+    public bool IsReviewApproved => Content.IsReviewApproved;
+
+    public bool IsReviewChangesRequested => Content.IsReviewChangesRequested;
+
+    public bool IsReviewUnstructured => Content.IsReviewUnstructured;
+
     public override void RefreshText()
     {
         OnPropertyChanged(nameof(Heading));
@@ -456,6 +471,12 @@ internal sealed class TurnSyntheticNoticeViewModel(SyntheticNoticeContent conten
     public bool IsError => Content.IsError;
 
     public bool IsWarning => Content.IsWarning;
+
+    public bool IsReviewApproved => Content.IsReviewApproved;
+
+    public bool IsReviewChangesRequested => Content.IsReviewChangesRequested;
+
+    public bool IsReviewUnstructured => Content.IsReviewUnstructured;
 
     public override void RefreshText()
     {

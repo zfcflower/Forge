@@ -292,7 +292,10 @@
                      TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center" />
           <TextBlock Grid.Column="1"
-                     Classes="caption"
+                     Classes="caption synthetic-detail"
+                     Classes.review-approve="{Binding IsReviewApproved}"
+                     Classes.review-changes="{Binding IsReviewChangesRequested}"
+                     Classes.review-unstructured="{Binding IsReviewUnstructured}"
                      IsVisible="{Binding HasDetail}"
                      Text="{Binding Detail}"
                      TextTrimming="CharacterEllipsis"
@@ -451,7 +454,10 @@
                        TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
             <TextBlock Grid.Column="1"
-                       Classes="caption"
+                       Classes="caption synthetic-detail"
+                       Classes.review-approve="{Binding IsReviewApproved}"
+                       Classes.review-changes="{Binding IsReviewChangesRequested}"
+                       Classes.review-unstructured="{Binding IsReviewUnstructured}"
                        IsVisible="{Binding HasDetail}"
                        Text="{Binding Detail}"
                        TextTrimming="CharacterEllipsis"

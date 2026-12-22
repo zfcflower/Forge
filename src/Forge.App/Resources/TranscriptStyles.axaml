@@ -173,6 +173,20 @@
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
   </Style>
 
+  <!-- A reviewer report's verdict takes the status ink its outcome earns: approved is the success green, changes requested the
+       warning amber, and no verdict stays a neutral grey. Any other report detail keeps the caption's muted ink. -->
+  <Style Selector="TextBlock.synthetic-detail.review-approve">
+    <Setter Property="Foreground" Value="{DynamicResource StatusSuccessBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.synthetic-detail.review-changes">
+    <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.synthetic-detail.review-unstructured">
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+  </Style>
+
   <!-- The reply's own surface: a card on the text column's left edge, matching the user bubble opposite it. A neutral near-white
        rather than the page white, so a long answer reads as one surface instead of having to outshine the row beside it; the
        outline is the same hairline the regions and panels divide on, so a card never draws a second, tinted edge of its own. -->

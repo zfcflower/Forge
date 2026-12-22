@@ -9,6 +9,12 @@ public sealed record SubAgentState(string SessionId, string AgentId, string Kind
 {
     /// <summary>False for a child a <c>reuse: false</c> spawn created (an automation's): it is never continued.</summary>
     public bool Reusable { get; init; } = true;
+
+    /// <summary>
+    /// The task the child last ran, so a parent that asks which children it can continue sees what each one worked on
+    /// instead of only an id. Null for a row written by a build or a caller that carried none.
+    /// </summary>
+    public string? Task { get; init; }
 }
 
 /// <summary>One restorable child: its state, where it ran, and how deep under the root it sits (a direct child is 1).</summary>
