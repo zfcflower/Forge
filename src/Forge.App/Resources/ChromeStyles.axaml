@@ -1,5 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wc="using:Forge.App.Workbench.Controls">
 
   <Styles.Resources />
 
@@ -316,6 +317,22 @@
 
   <Style Selector="Ellipse.status-dot.failed">
     <Setter Property="Fill" Value="{DynamicResource StatusErrorBrush}" />
+  </Style>
+
+  <!-- The title row's microphone: one ink per speech state, painted on the glyph itself. Idle keeps the icon tier's own
+       ink (no rule here); recording warms it, transcribing mutes it and a failed take names the error. Each state names
+       the glyph rather than the button: the icon tier paints its own ink onto the button's presenter on hover and press,
+       and a state the user has to be able to read must survive the pointer crossing it. -->
+  <Style Selector="Button.speech-mic.recording wc|FluentIcon">
+    <Setter Property="Foreground" Value="{DynamicResource AccentWarmBrush}" />
+  </Style>
+
+  <Style Selector="Button.speech-mic.transcribing wc|FluentIcon">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+
+  <Style Selector="Button.speech-mic.error wc|FluentIcon">
+    <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
 </Styles>

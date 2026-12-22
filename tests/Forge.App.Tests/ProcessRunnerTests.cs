@@ -48,7 +48,7 @@ public sealed class ProcessRunnerTests : IDisposable
     public async Task ATimeoutIsStillClassifiedAsTimedOutAndNamesTheKillOnPosix()
     {
         var command = OperatingSystem.IsWindows()
-            ? Command("cmd.exe", "/c", "ping -n 6 127.0.0.1")
+            ? Command("powershell.exe", "-NoProfile", "-Command", "Start-Sleep -Seconds 5")
             : Command("/bin/sh", "-c", "sleep 5");
 
         var result = await RunAsync(command with { Timeout = TimeSpan.FromMilliseconds(500) });

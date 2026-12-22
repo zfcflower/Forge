@@ -54,6 +54,9 @@
          build shipped libSkiaSharp 119 against managed 4.151 and every Skia call threw (Mermaid, SVG, image thumbnails).
          Win32 and macOS resolve 4.151.1 on their own, so only Linux needs the pin, and it must match managed 4.151.1. -->
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
+    <!-- The microphone side of speech input: SoundFlow's MiniAudio backend is the one cross-platform capture engine
+         that ships native binaries for Windows, macOS and Linux (MIT, github.com/LSXPrime/SoundFlow). -->
+    <PackageReference Include="SoundFlow" Version="1.4.2" />
     <PackageReference Include="ZLogger" Version="2.6.2" />
     <PackageReference Include="ZLinq" Version="1.6.1" />
   </ItemGroup>

@@ -7,11 +7,11 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A <c>spawn_agent</c> hands the task to a child that just did the same work instead of starting a new one: the child's
-/// conversation and its provider-side prompt cache are the two things a fresh child would have to rebuild, and they only
-/// pay off when the task really is the same work. These pin the selection rules — same kind, the model's own, idle, inside
-/// the reuse window, and above the affinity threshold — plus the escape hatches that must never reuse (a mismatched
-/// model override, an automation child, empty assistant context), and the roster a rebuilt host takes over.
+/// A <c>spawn_agent</c> hands the task to an idle child of the same kind and model instead of starting a new one: the
+/// child's conversation and its provider-side prompt cache are the two things a fresh child would have to rebuild. These
+/// pin the selection rules — same kind, the model's own, idle, inside the reuse window, most recently finished first —
+/// plus the escape hatches that must never reuse (a mismatched model override, an automation child), and the roster a
+/// rebuilt host takes over.
 /// </summary>
 public sealed class SubAgentReuseTests
 {
@@ -33,7 +33,7 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
-    public async Task A_child_that_just_did_the_same_work_is_continued()
+    public async Task An_idle_child_of_the_same_kind_and_model_is_continued()
     {
         var clock = new Clock();
         var scheduler = Scheduler(clock, Kind("Worker"));
@@ -48,15 +48,38 @@ public sealed class SubAgentReuseTests
     }
 
     [Fact]
-    public async Task An_unrelated_task_gets_a_fresh_child()
+    public async Task An_unrelated_task_continues_the_most_recently_finished_idle_child()
     {
-        var scheduler = Scheduler(new Clock(), Kind("Worker"));
+        var clock = new Clock();
+        var scheduler = Scheduler(clock, Kind("Worker"));
         var first = await Spawn(scheduler, "Worker", BadgeTask);
+        Assert.False(first.IsError, first.Text);
 
-        var second = await Spawn(scheduler, "Worker", "Write the release notes for the next version.");
+        // A second idle child of the same kind and model, started with auto-reuse off, finishes later than the first.
+        clock.Now += TimeSpan.FromMinutes(5);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = _ =>
+        {
+            finished.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
+        var second = await scheduler.StartBackgroundAsync(
+            "Worker",
+            "Write the release notes for the next version.",
+            resumeId: null,
+            new ToolContext("session", "wd", 0),
+            new Sink(),
+            "main",
+            allowAutoReuse: false,
+            ct: TestContext.Current.CancellationToken);
+        Assert.Null(second.Refusal);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
-        Assert.False(second.Resumed);
-        Assert.NotEqual(first.AgentId, second.AgentId);
+        // Neither topic overlap nor a shared file decides: a plain spawn takes the most recently finished idle child.
+        var third = await Spawn(scheduler, "Worker", "List printer queue jobs and summarize failed jobs.");
+        Assert.True(third.Resumed);
+        Assert.Equal(second.AgentId, third.AgentId);
+        Assert.NotEqual(first.AgentId, third.AgentId);
     }
 
     [Fact]
@@ -138,62 +161,7 @@ public sealed class SubAgentReuseTests
         Assert.NotEqual(first.AgentId, second.AgentId);
     }
 
-    [Fact]
-    public async Task A_chinese_task_on_the_same_topic_continues_the_idle_child()
-    {
-        var scheduler = Scheduler(new Clock(), Kind("Worker"));
-        var first = await Spawn(scheduler, "Worker", "把运行计数放进标签里，数字要居中");
 
-        // A Chinese task arrives without word separators, so it matches through the terms of its adjacent characters: the
-        // same topic worded differently shares several, and the child is continued instead of rebuilt.
-        var second = await Spawn(scheduler, "Worker", "继续修标签里数字居中的问题，顺便看运行计数");
-
-        Assert.True(second.Resumed);
-        Assert.Equal(first.AgentId, second.AgentId);
-    }
-
-    [Fact]
-    public async Task A_chinese_task_about_something_else_starts_a_fresh_child()
-    {
-        var scheduler = Scheduler(new Clock(), Kind("Worker"));
-        var first = await Spawn(scheduler, "Worker", "把运行计数放进标签里，数字要居中");
-
-        var second = await Spawn(scheduler, "Worker", "重写工作区树的行高与缩进");
-
-        Assert.False(second.Resumed);
-        Assert.NotEqual(first.AgentId, second.AgentId);
-    }
-
-    [Fact]
-    public async Task A_file_named_in_an_earlier_turn_still_counts()
-    {
-        var scheduler = Scheduler(new Clock(), Kind("Worker"));
-        var first = await Spawn(scheduler, "Worker", BadgeTask);
-
-        // A later run on the same child says nothing about the badge, so the newest exchange is unrelated - but the file it
-        // already worked on is still in its history, and that is what a task about that file must find.
-        await Spawn(scheduler, "Worker", "Write the release notes for the next version.", resumeId: first.AgentId);
-
-        var third = await Spawn(scheduler, "Worker", "Look at SubAgentView.axaml again");
-
-        Assert.True(third.Resumed);
-        Assert.Equal(first.AgentId, third.AgentId);
-    }
-
-    [Fact]
-    public async Task A_path_that_ends_in_a_separator_is_evidence_not_a_crash()
-    {
-        var scheduler = Scheduler(new Clock(), Kind("Worker"));
-        var first = await Spawn(scheduler, "Worker", "I updated src/Forge.App/Views/SubAgentView.axaml and tests/ as well.");
-
-        // The run that ends in a separator used to index past the trimmed run and throw, which failed the whole spawn.
-        var second = await Spawn(scheduler, "Worker", "Look at SubAgentView.axaml again");
-
-        Assert.False(first.IsError, first.Text);
-        Assert.False(second.IsError, second.Text);
-        Assert.True(second.Resumed);
-        Assert.Equal(first.AgentId, second.AgentId);
-    }
 
     [Fact]
     public async Task A_rebuilt_host_keeps_the_children_it_can_still_continue()
@@ -212,10 +180,11 @@ public sealed class SubAgentReuseTests
         Assert.True(second.Resumed);
         Assert.Equal(first.AgentId, second.AgentId);
 
-        // The replaced scheduler no longer answers for that child, and the id it handed out is not handed out again.
+        // The replaced scheduler no longer answers for that child, and a fresh child gets an id the old one never handed out.
         Assert.False(previous.TryGetInstance(first.AgentId, out _));
-        var next = await Spawn(rebuilt, "Worker", "Write the release notes for the next version.");
-        Assert.NotEqual(first.AgentId, next.AgentId);
+        var next = await Spawn(rebuilt, "Worker", "Write the release notes for the next version.", model: new ModelSettings("other-model"));
+        Assert.False(next.Resumed);
+        Assert.Equal("Worker-2", next.AgentId);
     }
 
     [Fact]
@@ -239,60 +208,6 @@ public sealed class SubAgentReuseTests
 
         var second = await Spawn(scheduler, "Scout", BadgeTask);
 
-        Assert.False(second.Resumed);
-        Assert.NotEqual(first.AgentId, second.AgentId);
-    }
-
-    [Fact]
-    public void One_shared_file_is_enough_and_one_shared_term_is_not()
-    {
-        // The threshold is 2: a file counts 3, a bare identifier 1.
-        Assert.Equal(3, SubAgentAffinity.Score(
-            "centre the count in SubAgentView.axaml", SubAgentAffinity.Read("SubAgentView.axaml")));
-        Assert.Equal(1, SubAgentAffinity.Score("refactor the composer", SubAgentAffinity.Read("the composer split")));
-        Assert.Equal(2, SubAgentAffinity.Score("refactor composer split", SubAgentAffinity.Read("composer split")));
-        // A file named in the candidate's answer counts like one named in its task: the report is where a child says what it
-        // touched.
-        Assert.Equal(3, SubAgentAffinity.Score("fix the badge in SubAgentView.axaml", SubAgentAffinity.Read("I changed SubAgentView.axaml.")));
-        // A Chinese sentence has no spaces, so its terms are the adjacent character pairs: two tasks on one topic share
-        // several and clear the threshold, one shared pair does not.
-        Assert.Equal(2, SubAgentAffinity.Score("把徽标居中", SubAgentAffinity.Read("徽标要居中显示")));
-        Assert.Equal(1, SubAgentAffinity.Score("修复徽标", SubAgentAffinity.Read("徽标旁边加个提示")));
-        // One CJK character alone names nothing.
-        Assert.Equal(0, SubAgentAffinity.Score("字", SubAgentAffinity.Read("字")));
-        // A fenced json report says how a review ended, not what it was about: it never counts as topic evidence.
-        Assert.True(SubAgentAffinity.Read("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```").IsEmpty);
-        Assert.Equal(1, SubAgentAffinity.Score("fix the badge", SubAgentAffinity.Read("```json\n{\"verdict\":\"approve\"}\n```\nThe badge was fixed in SubAgentView.axaml.")));
-    }
-
-    [Fact]
-    public async Task Harness_wrapper_blocks_in_candidate_history_do_not_trigger_unrelated_reuse()
-    {
-        var clock = new Clock();
-        var scheduler = new SubAgentScheduler(
-            new AgentCatalog([Kind("Scout")]),
-            new PromptLayers(string.Empty, null, null),
-            new PromptComposer(),
-            null,
-            new AgentOptions { SubAgentReuseClock = clock, MaxSubAgentDepth = 2 });
-
-        scheduler.Runner = (instance, message, _, _) =>
-        {
-            // Simulate a dynamic <forge-context> wrapper and <system-reminder> carried on the child's history.
-            instance.Add(
-                ChatMessage.User(
-                    "Read package.json and report its name.\n\n"
-                    + "<forge-context>\nSession title: hidden harness title context.\n</forge-context>\n"
-                    + "<system-reminder>spec notice</system-reminder>"),
-                1);
-            instance.Add(ChatMessage.Assistant("Lines: 16; specs directory also exists at root."), 2);
-            return Task.FromResult(new AgentRunResult("Lines: 16.", TokenUsage.Empty, StopReason.EndTurn));
-        };
-
-        var first = await Spawn(scheduler, "Scout", "Read package.json and report its name.");
-        var second = await Spawn(scheduler, "Scout", "Summarize each file's frontmatter id and title in specs/.");
-
-        // "specs" alone scores 1 (< threshold 2); "title" inside <forge-context> must be stripped and not contribute +1.
         Assert.False(second.Resumed);
         Assert.NotEqual(first.AgentId, second.AgentId);
     }
@@ -608,7 +523,7 @@ public sealed class SubAgentReuseTests
         await firstDone.Task;
         Assert.True(scheduler.IsSubAgentResumable(reports[0].AgentId));
 
-        // Same file -> background auto-reuse announces Resumed in the opening sentence, with no trailing agentId fact.
+        // A plain second spawn auto-reuses the idle child and announces Resumed in the opening sentence, with no trailing agentId fact.
         var start2 = await tool.InvokeAsync(
             new ToolCall("c2", SpawnAgentTool.Name, """{"kind":"Worker","task":"Verify src/Forge.App/Views/SubAgentView.axaml alignment."}"""),
             context,
@@ -618,7 +533,7 @@ public sealed class SubAgentReuseTests
         Assert.DoesNotContain("[--- agentId:", start2.Content, StringComparison.Ordinal);
         await secondDone.Task;
 
-        // `fresh: true` bypasses auto-reuse and allocates a fresh child despite overlapping files.
+        // `fresh: true` bypasses auto-reuse and allocates a fresh child.
         var start3 = await tool.InvokeAsync(
             new ToolCall("c3", SpawnAgentTool.Name, """{"kind":"Worker","task":"Fresh check of SubAgentView.axaml.","fresh":true}"""),
             context,
@@ -656,61 +571,6 @@ public sealed class SubAgentReuseTests
         Assert.Equal(first.AgentId, second.AgentId);
         Assert.False(third.Resumed);
         Assert.NotEqual(first.AgentId, third.AgentId);
-    }
-
-    [Fact]
-    public async Task An_empty_assistant_context_child_is_excluded_from_auto_reuse()
-    {
-        var clock = new Clock();
-        var scheduler = new SubAgentScheduler(
-            new AgentCatalog([Kind("Worker")]),
-            new PromptLayers(string.Empty, null, null),
-            new PromptComposer(),
-            null,
-            new AgentOptions { SubAgentReuseClock = clock, MaxSubAgentDepth = 2 });
-
-        var run = 0;
-        scheduler.Runner = (instance, message, sink, ct) =>
-        {
-            run++;
-            instance.Add(message, 1);
-            if (run == 1)
-            {
-                // First child ends with zero assistant output/tool calls (failed empty shell).
-                return Task.FromResult(new AgentRunResult(string.Empty, TokenUsage.Empty, StopReason.EndTurn));
-            }
-
-            instance.Add(ChatMessage.Assistant("done."), 2);
-            return Task.FromResult(new AgentRunResult("done.", TokenUsage.Empty, StopReason.EndTurn));
-        };
-
-        var reports = new List<BackgroundChildReport>();
-        var firstReport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        scheduler.BackgroundReports = report =>
-        {
-            reports.Add(report);
-            firstReport.TrySetResult();
-            return ValueTask.CompletedTask;
-        };
-
-        var pool = new AgentSlotPool(4);
-        using var permit = pool.TryAcquire();
-        Assert.NotNull(permit);
-        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
-        var context = new ToolContext("session", "wd") { AgentId = "main", AgentName = "main", MessageSeq = 4 };
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
-
-        var start1 = await tool.InvokeAsync(
-            new ToolCall("c1", SpawnAgentTool.Name, $$"""{"kind":"Worker","task":"{{BadgeTask}}"}"""),
-            context,
-            TestContext.Current.CancellationToken);
-        Assert.False(start1.IsError, start1.Content);
-        await firstReport.Task;
-
-        // Next spawn with overlapping files must NOT reuse the empty-context child.
-        var next = await Spawn(scheduler, "Worker", BadgeTask);
-        Assert.False(next.Resumed);
-        Assert.Equal("Worker-2", next.AgentId);
     }
 
     [Fact]
@@ -818,7 +678,7 @@ public sealed class SubAgentReuseTests
             null,
             new AgentOptions { SubAgentReuseClock = clock, MaxSubAgentDepth = 2 });
 
-        // A stand-in for the loop: it records the exchange the affinity reader looks at, and answers at once.
+        // A stand-in for the loop: it appends the exchange as the real loop does, and answers at once.
         scheduler.Runner = (instance, message, sink, ct) =>
         {
             instance.Add(message, 1);

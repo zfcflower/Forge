@@ -1700,7 +1700,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return null;
         }
 
-        var instance = await BuildRestoredInstanceAsync(candidate, requireAssistantContext: false, ct).ConfigureAwait(false);
+        var instance = await BuildRestoredInstanceAsync(candidate, ct).ConfigureAwait(false);
         if (instance is null)
         {
             return null;
@@ -2000,9 +2000,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
             if (instance is null && resumeId is null && reuse && allowAutoReuse)
             {
-                // Nobody named an id, so the scheduler may hand the task to a child that just did this same work: its
-                // context and its cached prompt prefix are exactly what a fresh child would have to rebuild.
-                foreach (var candidate in Reusable(definition.Name, task, owningSession, definition.Model))
+                // Nobody named an id, so the scheduler hands the task to an idle child of this session that already ran on
+                // this kind and model: its conversation and its cached prompt prefix are exactly what a fresh child would
+                // have to rebuild.
+                foreach (var candidate in Reusable(definition.Name, owningSession, definition.Model))
                 {
                     lock (gate)
                     {
@@ -2066,17 +2067,15 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>
     /// The children a spawn of <paramref name="kind"/> may continue, best first: same kind, the same model, owned by the model, in
-    /// <paramref name="owningSession"/>'s tree, idle, and with their last run ended inside the reuse window; ranked by
-    /// <see cref="SubAgentAffinity"/> over the whole prose of their history, then by how recently they ran, and only above the
-    /// threshold - an unrelated task starts a fresh child rather than joining somebody else's conversation. The gate is still
-    /// taken by the caller, so two spawns racing for one child cannot both win it.
+    /// <paramref name="owningSession"/>'s tree, idle, and with their last run ended inside the reuse window - the most
+    /// recently finished first. The gate is still taken by the caller, so two spawns racing for one child cannot both win it.
     /// <para>The model comparison is what keeps a changed agent default from being handed to a child that already ran under the
     /// old one: a continued instance keeps its model, so it may only continue work meant for that model.</para>
     /// </summary>
-    private List<AgentInstance> Reusable(string kind, string task, string owningSession, ModelSettings model)
+    private List<AgentInstance> Reusable(string kind, string owningSession, ModelSettings model)
     {
         var now = options.SubAgentReuseClock.GetUtcNow();
-        var eligible = new List<(AgentInstance Instance, DateTimeOffset FinishedAt, AgentMessage[] History)>();
+        var candidates = new List<(AgentInstance Instance, DateTimeOffset FinishedAt)>();
         lock (gate)
         {
             PruneExpiredModelSubAgentsLocked(now);
@@ -2094,36 +2093,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     continue;
                 }
 
-                // Copied under the instance's own lock and scored outside the scheduler gate: walking a whole conversation is
-                // the expensive half, and every run start and end waits on that gate.
-                eligible.Add((instance, finishedAt, instance.SnapshotHistory()));
-            }
-        }
-
-        var candidates = new List<(AgentInstance Instance, int Score, DateTimeOffset FinishedAt)>();
-        foreach (var (instance, finishedAt, history) in eligible)
-        {
-            if (!HasReusableContext(history))
-            {
-                continue;
-            }
-
-            int score;
-            try
-            {
-                score = SubAgentAffinity.Score(task, SubAgentAffinity.ReadHistory(history));
-            }
-            catch (Exception exception)
-            {
-                // Reading text is a heuristic over whatever a conversation happens to contain: a shape it cannot parse is one
-                // more reason not to continue that child, never a reason for the spawn of a new one to fail.
-                ForgeLog.Warn("sub-agent", $"sub-agent '{instance.Id}' was not scored: {exception.GetType().Name}: {exception.Message}");
-                continue;
-            }
-
-            if (score >= options.SubAgentReuseThreshold)
-            {
-                candidates.Add((instance, score, finishedAt));
+                candidates.Add((instance, finishedAt));
             }
         }
 
@@ -2132,9 +2102,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return [];
         }
 
-        candidates.Sort(static (left, right) => left.Score != right.Score
-            ? right.Score.CompareTo(left.Score)
-            : right.FinishedAt.CompareTo(left.FinishedAt));
+        candidates.Sort(static (left, right) => right.FinishedAt.CompareTo(left.FinishedAt));
         var ordered = new List<AgentInstance>(candidates.Count);
         foreach (var candidate in candidates)
         {
@@ -2263,7 +2231,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 Detach(instance, run);
                 run.Dispose();
                 var finishedAt = options.SubAgentReuseClock.GetUtcNow();
-                var hasContext = HasReusableContext(instance.SnapshotHistory());
                 bool reusable;
                 lock (gate)
                 {
@@ -2273,7 +2240,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                         lastFinishedAt[instance.Id] = finishedAt;
                     }
 
-                    reusable = registered && !notReusable.Contains(instance.Id) && hasContext;
+                    reusable = registered && !notReusable.Contains(instance.Id);
                     PruneExpiredModelSubAgentsLocked(finishedAt);
                 }
 
@@ -2671,7 +2638,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
             }
 
-            var instance = await BuildRestoredInstanceAsync(candidate, requireAssistantContext: true, ct).ConfigureAwait(false);
+            var instance = await BuildRestoredInstanceAsync(candidate, ct).ConfigureAwait(false);
             if (instance is null)
             {
                 continue;
@@ -2850,7 +2817,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             return (null, new SubAgentOutcome(id, $"Sub-agent '{id}' is a {stored.Name}, not a {kind}.", IsError: true));
         }
 
-        var instance = await BuildRestoredInstanceAsync(candidate, requireAssistantContext: false, ct).ConfigureAwait(false);
+        var instance = await BuildRestoredInstanceAsync(candidate, ct).ConfigureAwait(false);
         if (instance is null)
         {
             return (null, null);
@@ -2906,12 +2873,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// <summary>
     /// Builds one child from its stored state: the model it started with, the directory and depth it ran at, and the
     /// conversation the store kept. Null when there is nothing to continue - a kind the catalog no longer carries with
-    /// tools, or, where <paramref name="requireAssistantContext"/> asks for it, a history with no assistant output to
-    /// continue from (the automatic restore's gate; an explicitly named id continues even a child that never spoke).
+    /// tools.
     /// </summary>
     private async Task<AgentInstance?> BuildRestoredInstanceAsync(
         RestorableSubAgent candidate,
-        bool requireAssistantContext,
         CancellationToken ct)
     {
         if (store is not { } sessionStore)
@@ -2945,10 +2910,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     ct,
                     options.CredentialId?.Invoke(definition.Model))
                 .ConfigureAwait(false);
-            if (requireAssistantContext && !HasReusableContext(loaded.History))
-            {
-                return null;
-            }
 
             instance.ReplaceHistory(loaded.History, loaded.State);
             instance.CompactionsSettled = loaded.CompactionsSettled;
@@ -2961,33 +2922,6 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
     }
 
-    private static bool HasReusableContext(IReadOnlyList<AgentMessage> history)
-    {
-        for (var messageIndex = 0; messageIndex < history.Count; messageIndex++)
-        {
-            var message = history[messageIndex].Message;
-            if (message.Role != MessageRole.Assistant)
-            {
-                continue;
-            }
-
-            for (var blockIndex = 0; blockIndex < message.Content.Count; blockIndex++)
-            {
-                var block = message.Content[blockIndex];
-                if (block is ToolCallBlock)
-                {
-                    return true;
-                }
-
-                if (block is TextBlock text && !string.IsNullOrWhiteSpace(text.Text))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>
     /// Moves the id counter past a restored id, so the next spawn of that kind cannot hand out a number a living child still

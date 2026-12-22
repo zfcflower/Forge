@@ -17,5 +17,6 @@ internal static class FeatureComposition
         PrerequisitesComposition.Register(composition, settings);
         KeymapComposition.Register(composition, settings);
         VerificationComposition.Register(composition, settings);
+        SpeechComposition.Register(composition, settings);
     }
 }

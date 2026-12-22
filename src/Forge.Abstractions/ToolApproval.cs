@@ -35,6 +35,12 @@ public sealed record ApprovalRequest(
     /// grant - the arguments are another agent's own tool input and do not bound what it reaches.
     /// </summary>
     public ToolCallSource Source { get; init; }
+
+    /// <summary>
+    /// Explicit target paths reported by a loop-owning provider (for example ACP <c>locations[].path</c>), when available.
+    /// Used by the verification guard to enforce policy and frozen-contract checks before execution.
+    /// </summary>
+    public IReadOnlyList<string>? TargetPaths { get; init; }
 }
 
 /// <summary>Pure policy evaluation; configurable per tool/directory in settings.</summary>
@@ -76,4 +82,12 @@ public interface IExternalToolBridge
     /// on a card), so a delegate from a finished turn is never called by a later one.
     /// </summary>
     IDisposable BindApproval(ApprovalJudge approve);
+
+    /// <summary>
+    /// Closes the bridge's turn state when the agent loop exits: a no-op if the prompt already finished normally, otherwise
+    /// cancels the in-flight prompt (sending <c>session/cancel</c>) and releases the prompt gate so the next turn is never
+    /// wedged by a cancellation or failure that happened outside <see cref="IChatProvider.StreamAsync"/> (for example during
+    /// tool execution).
+    /// </summary>
+    ValueTask EndTurnAsync(bool cancelled);
 }

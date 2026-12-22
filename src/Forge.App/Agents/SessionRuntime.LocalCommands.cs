@@ -114,7 +114,7 @@ internal sealed partial class SessionRuntime
                 throw new InvalidOperationException($"Session {SessionId} could not be updated.");
             }
 
-            AcpChannel? acpToClose;
+            AcpChannel[] acpToClose;
             lock (gate)
             {
                 session = Session with { WorkingDirectory = stored };
@@ -123,12 +123,15 @@ internal sealed partial class SessionRuntime
                 reloadBuilt = false;
                 preHostSkills = null;
                 skillSnapshot = null;
-                acpToClose = acpChannel;
-                acpChannel = null;
+                acpToClose = [.. acpChannels.Values];
+                acpChannels.Clear();
                 acpProviderId = null;
             }
 
-            acpToClose?.Shutdown();
+            foreach (var channel in acpToClose)
+            {
+                channel.Shutdown();
+            }
             return resolved;
         }
         finally

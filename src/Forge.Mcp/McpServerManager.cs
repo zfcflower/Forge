@@ -24,6 +24,8 @@ public sealed class McpServerManager : IAsyncDisposable
     private McpOAuth? oauth;
     private McpToolAdapter[] tools = [];
     private McpConfigDiagnostic[] diagnostics = [];
+    private (string ServerName, string Instructions)[] serverInstructions = [];
+    private bool hasResourceServers;
     private bool disposed;
 
     public McpServerManager(McpConfig config, McpServerManagerOptions? options = null)
@@ -71,6 +73,31 @@ public sealed class McpServerManager : IAsyncDisposable
 
     /// <summary>The adapters of every server that is currently ready, ordered by exposed name.</summary>
     public IReadOnlyList<McpToolAdapter> Tools => Volatile.Read(ref tools);
+
+    /// <summary>Server-supplied initialize <c>instructions</c> from every ready server, ordered by server name.</summary>
+    public IReadOnlyList<(string ServerName, string Instructions)> ServerInstructions => Volatile.Read(ref serverInstructions);
+
+    /// <summary>True when at least one currently ready server advertises MCP <c>resources</c>.</summary>
+    public bool HasResourceServers => Volatile.Read(ref hasResourceServers);
+
+    /// <summary>The names of ready servers that advertise MCP <c>resources</c>, ordered by server name.</summary>
+    public IReadOnlyList<string> ReadyResourceServers()
+    {
+        lock (gate)
+        {
+            var result = new List<string>();
+            foreach (var server in servers.Values)
+            {
+                if (server.Status == McpServerStatus.Ready && server.Client is { IsConnected: true, Capabilities.Resources: true })
+                {
+                    result.Add(server.Config.Name);
+                }
+            }
+
+            result.Sort(StringComparer.Ordinal);
+            return result;
+        }
+    }
 
     public IReadOnlyList<McpServerState> States
     {
@@ -137,11 +164,28 @@ public sealed class McpServerManager : IAsyncDisposable
 
     public async Task StartAllAsync(CancellationToken ct)
     {
-        var names = ServerNames;
-        var tasks = new Task[names.Count];
-        for (var i = 0; i < names.Count; i++)
+        List<string> enabledNames;
+        lock (gate)
         {
-            tasks[i] = StartSafelyAsync(names[i], ct);
+            enabledNames = new List<string>(servers.Count);
+            foreach (var server in servers.Values)
+            {
+                if (server.Enabled)
+                {
+                    enabledNames.Add(server.Config.Name);
+                }
+            }
+        }
+
+        if (enabledNames.Count == 0)
+        {
+            return;
+        }
+
+        var tasks = new Task[enabledNames.Count];
+        for (var i = 0; i < enabledNames.Count; i++)
+        {
+            tasks[i] = StartSafelyAsync(enabledNames[i], ct);
         }
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -606,12 +650,17 @@ public sealed class McpServerManager : IAsyncDisposable
 
         await lifetime.CancelAsync().ConfigureAwait(false);
 
-        foreach (var server in servers.Values)
+        ManagedServer[] snapshot;
+        lock (gate)
         {
-            server.Reconnect?.Cancel();
+            snapshot = [.. servers.Values];
+        }
+
+        foreach (var server in snapshot)
+        {
+            CancelReconnect(server);
             await DetachAsync(server).ConfigureAwait(false);
             await DisposeTransportAsync(server).ConfigureAwait(false);
-            server.StartGate.Dispose();
         }
 
         lifetime.Dispose();
@@ -742,7 +791,11 @@ public sealed class McpServerManager : IAsyncDisposable
     /// the slower one would present a token the server has already invalidated, which shows up as a sign-in failure the user
     /// never caused. The second caller therefore waits and then reuses whatever the first one stored.</para>
     /// </summary>
-    private async ValueTask<string?> ProvideTokenAsync(ManagedServer server, McpOAuthChallenge challenge, CancellationToken ct)
+    private async ValueTask<string?> ProvideTokenAsync(
+        ManagedServer server,
+        McpOAuthChallenge challenge,
+        bool forceRefresh,
+        CancellationToken ct)
     {
         if (tokenStore is null)
         {
@@ -760,18 +813,20 @@ public sealed class McpServerManager : IAsyncDisposable
             return null;
         }
 
-        if (!IsExpired(tokens))
+        if (!forceRefresh && !IsExpired(tokens))
         {
             return tokens.AccessToken;
         }
 
+        var rejectedAccessToken = forceRefresh ? tokens.AccessToken : null;
         await server.RefreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             // A 401 that arrived while this one waited may already have refreshed the token: reuse it instead of refreshing
-            // (and rotating) a second time.
+            // (and rotating) a second time, as long as it is not the exact token the server just rejected.
             tokens = server.CachedToken ?? tokens;
-            if (!IsExpired(tokens))
+            if (!IsExpired(tokens) &&
+                (!forceRefresh || !string.Equals(tokens.AccessToken, rejectedAccessToken, StringComparison.Ordinal)))
             {
                 return tokens.AccessToken;
             }
@@ -823,8 +878,8 @@ public sealed class McpServerManager : IAsyncDisposable
         return tokens;
     }
 
-    private static bool IsExpired(McpTokenSet tokens) =>
-        tokens.ExpiresAt is { } expires && expires <= DateTimeOffset.UtcNow + TimeSpan.FromSeconds(30);
+    private bool IsExpired(McpTokenSet tokens) =>
+        tokens.ExpiresAt is { } expires && expires <= (oauthTime ?? TimeProvider.System).GetUtcNow() + TimeSpan.FromSeconds(30);
 
     /// <summary>The store key is stable across reconnects: the URL origin plus the resource the tokens were issued for.</summary>
     internal static string OAuthKey(McpServerConfig config, string? resource)
@@ -876,9 +931,11 @@ public sealed class McpServerManager : IAsyncDisposable
             {
                 server.Status = McpServerStatus.Ready;
                 server.ReadyAt = DateTimeOffset.UtcNow;
+                PublishServerMetadataLocked();
             }
 
             RaiseState(server);
+            ToolsChanged?.Invoke();
             await ReplaySubscriptionsAsync(server, created, ct).ConfigureAwait(false);
             return created;
         }
@@ -929,7 +986,7 @@ public sealed class McpServerManager : IAsyncDisposable
 
             await RecycleTransportAsync(server).ConfigureAwait(false);
 
-            if (!server.IntentionalStop)
+            if (!server.IntentionalStop && !needsSignIn)
             {
                 ScheduleReconnect(server);
             }
@@ -972,7 +1029,13 @@ public sealed class McpServerManager : IAsyncDisposable
 
         if (reconnect is not null)
         {
-            await reconnect.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await reconnect.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         if (client is not null)
@@ -1105,6 +1168,7 @@ public sealed class McpServerManager : IAsyncDisposable
                 server.LastError = $"tools/list failed: {ex.Message}";
             }
 
+            RaiseState(server);
             return;
         }
 
@@ -1225,6 +1289,7 @@ public sealed class McpServerManager : IAsyncDisposable
 
     private void OnClientClosed(ManagedServer server, McpClient client, Exception? error)
     {
+        var needsSignIn = error is McpOAuthRequiredException;
         lock (gate)
         {
             if (disposed || server.IntentionalStop || !ReferenceEquals(server.Client, client))
@@ -1234,8 +1299,8 @@ public sealed class McpServerManager : IAsyncDisposable
 
             server.Client = null;
             server.Status = McpServerStatus.Failed;
-            server.NeedsSignIn = error is McpOAuthRequiredException;
-            server.LastError = server.NeedsSignIn ? SignInRequiredMessage : error?.Message ?? "The MCP connection closed.";
+            server.NeedsSignIn = needsSignIn;
+            server.LastError = needsSignIn ? SignInRequiredMessage : error?.Message ?? "The MCP connection closed.";
             server.OAuthChallenge = (error as McpOAuthRequiredException)?.Challenge ?? server.OAuthChallenge;
             server.ConsecutiveFailures++;
             server.Tools = [];
@@ -1245,7 +1310,10 @@ public sealed class McpServerManager : IAsyncDisposable
 
         RaiseState(server);
         ToolsChanged?.Invoke();
-        ScheduleReconnect(server);
+        if (!needsSignIn)
+        {
+            ScheduleReconnect(server);
+        }
         _ = Task.Run(async () =>
         {
             try
@@ -1287,11 +1355,34 @@ public sealed class McpServerManager : IAsyncDisposable
         }
 
         var delay = Backoff(failures, options);
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        CancellationTokenSource cts;
+        lock (gate)
+        {
+            if (disposed || server.IntentionalStop)
+            {
+                return;
+            }
+
+            try
+            {
+                cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+        }
+
         var previous = Interlocked.Exchange(ref server.Reconnect, cts);
         if (previous is not null)
         {
-            previous.Cancel();
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         _ = Task.Run(async () =>
@@ -1309,11 +1400,43 @@ public sealed class McpServerManager : IAsyncDisposable
 
                 await EnsureClientAsync(server.Config.Name, lifetime.Token).ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+            }
             catch (Exception exception)
             {
                 ForgeLog.Report("mcp.reconnect", exception);
             }
+            finally
+            {
+                lock (gate)
+                {
+                    if (ReferenceEquals(server.Reconnect, cts))
+                    {
+                        server.Reconnect = null;
+                    }
+                }
+
+                cts.Dispose();
+            }
         });
+    }
+
+    private static void CancelReconnect(ManagedServer server)
+    {
+        var previous = Interlocked.Exchange(ref server.Reconnect, null);
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private static TimeSpan Backoff(int failures, McpServerManagerOptions options)
@@ -1344,7 +1467,7 @@ public sealed class McpServerManager : IAsyncDisposable
                 BearerToken = server.CachedToken?.AccessToken,
                 OAuthTokenProvider = tokenStore is null
                     ? null
-                    : (challenge, ct) => ProvideTokenAsync(server, challenge, ct),
+                    : (challenge, forceRefresh, ct) => ProvideTokenAsync(server, challenge, forceRefresh, ct),
             });
         }
 
@@ -1353,7 +1476,7 @@ public sealed class McpServerManager : IAsyncDisposable
             Command = config.Command!,
             Args = config.Args,
             Env = config.Env,
-            WorkingDirectory = config.WorkingDirectory,
+            WorkingDirectory = config.WorkingDirectory ?? options.DefaultWorkingDirectory,
             StderrCapacityChars = options.StderrCapacityChars,
         });
     }
@@ -1407,6 +1530,34 @@ public sealed class McpServerManager : IAsyncDisposable
             .OrderBy(static tool => tool.ExposedName, StringComparer.Ordinal)
             .ToArray();
         Volatile.Write(ref tools, snapshot);
+        PublishServerMetadataLocked();
+    }
+
+    private void PublishServerMetadataLocked()
+    {
+        var instructions = new List<(string ServerName, string Instructions)>();
+        var resources = false;
+        foreach (var server in servers.Values)
+        {
+            if (server.Status != McpServerStatus.Ready || server.Client is not { IsConnected: true } client)
+            {
+                continue;
+            }
+
+            if (client.Capabilities.Resources)
+            {
+                resources = true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(client.Instructions))
+            {
+                instructions.Add((server.Config.Name, client.Instructions.Trim()));
+            }
+        }
+
+        instructions.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.ServerName, right.ServerName));
+        Volatile.Write(ref serverInstructions, instructions.Count == 0 ? [] : [.. instructions]);
+        Volatile.Write(ref hasResourceServers, resources);
     }
 
     private void Mutate(ManagedServer server, Action<ManagedServer> mutate)

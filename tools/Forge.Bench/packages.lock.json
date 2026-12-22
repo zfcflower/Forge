@@ -269,6 +269,11 @@
         "resolved": "4.151.1",
         "contentHash": "G+nln30ZX2ZuhH+ungf6x/QMXCje38KTS0VTfQeMyeY8uyMBmsZwFz2D30ZxUjZqsVbEIcaC2bsYF65876s4Yg=="
       },
+      "SoundFlow": {
+        "type": "Transitive",
+        "resolved": "1.4.2",
+        "contentHash": "f9rldhD+hKQ+4TsOXHpXQxZdwausqUECGKmfpUCRwhbhXSWwKSR5v5uLulTpHdT8ZQmq/58gKep/wPuO9Qd02A=="
+      },
       "SQLite": {
         "type": "Transitive",
         "resolved": "3.53.4",
@@ -444,6 +449,7 @@
           "Mermaider": "[0.20.2, )",
           "Microsoft.Extensions.Logging": "[11.*, )",
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
+          "SoundFlow": "[1.4.2, )",
           "Svg.Skia": "[6.0.0, )",
           "ZLinq": "[1.6.1, )",
           "ZLogger": "[2.6.2, )"

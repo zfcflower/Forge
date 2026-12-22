@@ -80,6 +80,8 @@ internal sealed class AcpProcess : IAsyncDisposable
         }
     }
 
+    private const string BatchLiteralCharacters = "#$*+-./:?@\\_";
+
     /// <param name="fileName">The executable to start.</param>
     /// <param name="arguments">Arguments passed after it.</param>
     /// <param name="workingDirectory">The session's working directory (the agent's cwd).</param>
@@ -96,18 +98,36 @@ internal sealed class AcpProcess : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
 
-        var startInfo = new ProcessStartInfo(AcpExecutable.LocateOnPath(fileName) ?? fileName)
+        var resolvedCommand = AcpExecutable.LocateOnPath(fileName) ?? fileName;
+        var needsShellShim = OperatingSystem.IsWindows()
+            && (resolvedCommand.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+                || resolvedCommand.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
+        var startInfo = new ProcessStartInfo
         {
+            FileName = needsShellShim ? "cmd.exe" : resolvedCommand,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardErrorEncoding = Encoding.UTF8,
             WorkingDirectory = workingDirectory,
         };
-        foreach (var argument in arguments)
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
         {
-            startInfo.ArgumentList.Add(argument);
+            startInfo.KillOnParentExit = true;
+        }
+
+        if (needsShellShim)
+        {
+            startInfo.Arguments = BuildBatchCommandLine(resolvedCommand, arguments);
+        }
+        else
+        {
+            foreach (var argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
         }
 
         foreach (var (name, value) in environment ?? new Dictionary<string, string?>())
@@ -130,6 +150,96 @@ internal sealed class AcpProcess : IAsyncDisposable
         var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException($"The ACP agent '{fileName}' did not start.");
         return new AcpProcess(process, label);
+    }
+
+    internal static string BuildBatchCommandLine(string script, IReadOnlyList<string> arguments)
+    {
+        if (script.AsSpan().IndexOfAny('"', '^', '%') >= 0 || script.EndsWith('\\'))
+        {
+            throw new InvalidOperationException(
+                $"Batch ACP agent '{script}' cannot be launched: its path contains a quote, caret or percent or ends with a backslash.");
+        }
+
+        var builder = new StringBuilder(64 + script.Length + (arguments.Count * 8));
+        builder.Append("/e:ON /v:OFF /d /s /c \"");
+        builder.Append('"').Append(script).Append('"');
+        foreach (var argument in arguments)
+        {
+            if (argument.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            {
+                throw new InvalidOperationException(
+                    $"Batch ACP agent '{script}' cannot receive an argument containing a line break.");
+            }
+
+            builder.Append(' ');
+            AppendBatchArgument(builder, argument);
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
+
+    private static void AppendBatchArgument(StringBuilder builder, string argument)
+    {
+        var quote = BatchArgumentNeedsQuotes(argument);
+        if (quote)
+        {
+            builder.Append('"');
+        }
+
+        var backslashes = 0;
+        foreach (var character in argument)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+            }
+            else
+            {
+                if (character == '"')
+                {
+                    builder.Append('\\', backslashes);
+                    builder.Append('"');
+                }
+                else if (character == '%')
+                {
+                    builder.Append("%%cd:~,");
+                }
+
+                backslashes = 0;
+            }
+
+            builder.Append(character);
+        }
+
+        if (quote)
+        {
+            builder.Append('\\', backslashes);
+            builder.Append('"');
+        }
+    }
+
+    private static bool BatchArgumentNeedsQuotes(string argument)
+    {
+        if (argument.Length == 0 || argument[^1] == '\\')
+        {
+            return true;
+        }
+
+        foreach (var character in argument)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+
+            if (character < 128 && !(char.IsAsciiLetterOrDigit(character) || BatchLiteralCharacters.Contains(character)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

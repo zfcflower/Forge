@@ -19,6 +19,18 @@ public sealed record TemplateSlotTransition(string Value, TemplateSlotSession? S
 /// <summary>A text whose slots were re-tracked after an edit.</summary>
 public sealed record TemplateText(string Value, IReadOnlyList<TemplateSlot> Slots);
 
+/// <summary>The visual role of one template segment in the highlight backdrop.</summary>
+public enum TemplateSlotVisualState
+{
+    Plain,
+    Unfilled,
+    Filled,
+    Active,
+}
+
+/// <summary>One contiguous run of the draft text and its slot highlight state.</summary>
+public sealed record TemplateSlotSegment(string Text, TemplateSlotVisualState State);
+
 internal static partial class TemplatePlaceholderPattern
 {
     /// <summary>The PI template placeholder grammar: <c>${N:-default}</c>, <c>${@:N[:L]}</c>, <c>$ARGUMENTS</c>, <c>$@</c> and <c>$N</c>.</summary>
@@ -284,6 +296,42 @@ public static class TemplateSlots
 
         var mirrored = MirrorAllGroups(value, session.Slots);
         return StripUntouched(mirrored.Value, mirrored.Slots);
+    }
+
+    /// <summary>
+    /// Splits the draft into ordered plain, unfilled, filled and active runs for the highlight backdrop. Adjacent slots
+    /// produce no empty plain segment, and the segments always concatenate back to <paramref name="value"/>.
+    /// </summary>
+    public static IReadOnlyList<TemplateSlotSegment> Highlight(string value, IReadOnlyList<TemplateSlot> slots, int activeIndex)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(slots);
+        var ordered = slots
+            .Select((slot, index) => (Slot: slot, Index: index))
+            .OrderBy(static item => item.Slot.Start)
+            .ToArray();
+        var segments = new List<TemplateSlotSegment>();
+        var cursor = 0;
+        foreach (var (slot, index) in ordered)
+        {
+            if (slot.Start > cursor)
+            {
+                segments.Add(new TemplateSlotSegment(value[cursor..slot.Start], TemplateSlotVisualState.Plain));
+            }
+
+            var state = index == activeIndex
+                ? TemplateSlotVisualState.Active
+                : slot.Filled ? TemplateSlotVisualState.Filled : TemplateSlotVisualState.Unfilled;
+            segments.Add(new TemplateSlotSegment(value[slot.Start..slot.End], state));
+            cursor = Math.Max(cursor, slot.End);
+        }
+
+        if (cursor < value.Length || segments.Count == 0)
+        {
+            segments.Add(new TemplateSlotSegment(value[cursor..], TemplateSlotVisualState.Plain));
+        }
+
+        return segments;
     }
 
     private static int GroupFor(string key, Dictionary<string, int> groups)

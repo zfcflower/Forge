@@ -133,9 +133,9 @@ internal sealed class SpawnModelResolver(Func<ProviderCatalog> catalog)
         var providers = new List<ProviderModels>(live.Providers.Count);
         foreach (var provider in live.Providers)
         {
-            // An ACP provider belongs to the root session that owns its channel: a spawned sub-agent cannot run on an external
-            // agent's conversation, so it is not a candidate here at all.
-            if (!live.SelectableOutsideRoot(provider.Id))
+            // Probed ACP providers are multiplexed inside the session's shared ACP channel, so sub-agents may select them
+            // alongside HTTP providers; only unprobed ACP providers (no discovered models) are excluded.
+            if (!live.SelectableForSubAgent(provider.Id))
             {
                 continue;
             }

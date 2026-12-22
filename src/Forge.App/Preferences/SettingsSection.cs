@@ -111,6 +111,7 @@ internal static class SettingsSectionIds
     public const string Editor = "editor";
     public const string Terminal = "terminal";
     public const string Keymap = "keymap";
+    public const string Speech = "speech";
 
     // 2. Models & Agents (agent)
     public const string Provider = "provider";
@@ -140,6 +141,7 @@ internal static class SettingsSectionIds
     public const int EditorOrder = 110;
     public const int TerminalOrder = 120;
     public const int KeymapOrder = 130;
+    public const int SpeechOrder = 140;
 
     public const int ProviderOrder = 200;
     public const int AgentsOrder = 210;

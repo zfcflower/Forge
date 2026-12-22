@@ -88,6 +88,8 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         public ValueTask<ToolResult> ExecuteAsync(ToolCall call, CancellationToken ct) =>
             throw new InvalidOperationException("No call was expected to reach the bridge.");
 
+        public ValueTask EndTurnAsync(bool cancelled) => ValueTask.CompletedTask;
+
         public IDisposable BindApproval(ApprovalJudge approve) => new Binding();
 
         private sealed class Binding : IDisposable

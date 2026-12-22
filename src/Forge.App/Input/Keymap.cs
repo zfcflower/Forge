@@ -34,6 +34,8 @@ internal static class KeymapActionIds
     public const string OpenFilePalette = "window.openFilePalette";
     public const string OpenCommandPalette = "window.openCommandPalette";
     public const string OpenSearchPalette = "window.openSearchPalette";
+    public const string ToggleSpeech = "window.toggleSpeech";
+    public const string CancelSpeech = "window.cancelSpeech";
 
     public const string EditorUndo = "editor.undo";
     public const string EditorRedo = "editor.redo";
@@ -75,6 +77,12 @@ internal static class KeymapCatalog
             new KeyGesture(Key.P, KeyModifiers.Control | KeyModifiers.Shift)),
         new(KeymapActionIds.OpenSearchPalette, KeymapStrings.Keys.KeymapActionWindowOpenSearchPalette, KeymapScope.Window,
             new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Shift)),
+        // Speech input: the window also catches these two in a tunnel handler, because a terminal turns Alt+letter into
+        // an ESC-prefixed input on its own key handler and the bubble binding would never be reached there.
+        new(KeymapActionIds.ToggleSpeech, KeymapStrings.Keys.KeymapActionWindowToggleSpeech, KeymapScope.Window,
+            new KeyGesture(Key.M, KeyModifiers.Alt)),
+        new(KeymapActionIds.CancelSpeech, KeymapStrings.Keys.KeymapActionWindowCancelSpeech, KeymapScope.Window,
+            new KeyGesture(Key.N, KeyModifiers.Alt)),
 
         // Editor menu commands: the menu shows these gestures and FileDocumentView runs every one of them from the catalog
         // (undo, redo, cut, copy, paste, select all, find, replace and folding).

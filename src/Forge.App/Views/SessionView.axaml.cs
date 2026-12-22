@@ -1,18 +1,24 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Forge.App.ViewModels;
 using Forge.App.Workbench.Controls;
+using Forge.Core.Prompts.Templates;
 
 namespace Forge.App.Views;
 
 public partial class SessionView : UserControl
 {
     private SessionWorkspaceViewModel? viewModel;
+    private ComposerViewModel? boundComposer;
     private TranscriptFollower? follower;
 
     public SessionView()
@@ -25,6 +31,7 @@ public partial class SessionView : UserControl
             input.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
             // A text box selects a word on a double click; the third click selects the whole draft, the way an editor does.
             input.AddHandler(PointerPressedEvent, OnInputPointerPressed, RoutingStrategies.Tunnel);
+            input.AddHandler(ScrollViewer.ScrollChangedEvent, OnInputScrollChanged, RoutingStrategies.Bubble, handledEventsToo: true);
             input.PropertyChanged += OnInputPropertyChanged;
             input.LostFocus += OnInputLostFocus;
             AttachImageInput(input);
@@ -144,11 +151,111 @@ public partial class SessionView : UserControl
     {
         base.OnDataContextChanged(e);
         viewModel = DataContext as SessionWorkspaceViewModel;
+        BindComposer(viewModel?.Composer);
     }
 
-    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)    {
+    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
         base.OnAttachedToVisualTree(e);
+        BindComposer(viewModel?.Composer);
+        UpdateSlotBackdrop();
         ScrollToEnd();
+    }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        BindComposer(null);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void BindComposer(ComposerViewModel? composer)
+    {
+        if (ReferenceEquals(boundComposer, composer))
+        {
+            return;
+        }
+
+        if (boundComposer is not null)
+        {
+            boundComposer.PropertyChanged -= OnComposerPropertyChanged;
+        }
+
+        boundComposer = composer;
+        if (boundComposer is not null)
+        {
+            boundComposer.PropertyChanged += OnComposerPropertyChanged;
+        }
+
+        UpdateSlotBackdrop();
+    }
+
+    private void OnComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ComposerViewModel.SlotSegments))
+        {
+            UpdateSlotBackdrop();
+        }
+    }
+
+    private void UpdateSlotBackdrop()
+    {
+        if (this.FindControl<TextBlock>("SlotBackdropText") is not { } mirror)
+        {
+            return;
+        }
+
+        var inlines = new InlineCollection();
+        foreach (var segment in viewModel?.Composer.SlotSegments ?? [])
+        {
+            if (segment.Text.Length == 0)
+            {
+                continue;
+            }
+
+            var run = new Run(segment.Text);
+            if (segment.State != TemplateSlotVisualState.Plain)
+            {
+                var key = segment.State switch
+                {
+                    TemplateSlotVisualState.Active => "SurfaceSelectedStrongBrush",
+                    TemplateSlotVisualState.Filled => "SurfaceSelectedBrush",
+                    _ => "SurfaceSubtleBrush",
+                };
+                run.Bind(TextElement.BackgroundProperty, new DynamicResourceExtension(key));
+            }
+
+            inlines.Add(run);
+        }
+
+        mirror.Inlines = inlines;
+        SyncSlotBackdropScroll();
+    }
+
+    private void OnInputScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (e.Source is ScrollViewer { Name: "PART_ScrollViewer" } source
+            && this.FindControl<ScrollViewer>("SlotBackdropScroll") is { } target
+            && target.Offset != source.Offset)
+        {
+            target.Offset = source.Offset;
+        }
+    }
+
+    private void SyncSlotBackdropScroll()
+    {
+        if (this.FindControl<TextBox>("Input") is not { } input
+            || this.FindControl<ScrollViewer>("SlotBackdropScroll") is not { } target)
+        {
+            return;
+        }
+
+        var source = input.GetVisualDescendants()
+            .OfType<ScrollViewer>()
+            .FirstOrDefault(static scroller => scroller.Name == "PART_ScrollViewer");
+        if (source is not null && target.Offset != source.Offset)
+        {
+            target.Offset = source.Offset;
+        }
     }
 
     private void ScrollToEnd()
@@ -191,6 +298,25 @@ public partial class SessionView : UserControl
                     composer.CloseSuggestions(dismissed: true);
                     e.Handled = true;
                     return;
+            }
+        }
+
+        if (composer.HasSlotSession && !composer.IsSuggestionOpen)
+        {
+            var slotModifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta);
+            if (e.Key == Key.Tab && (slotModifiers == KeyModifiers.None || slotModifiers == KeyModifiers.Shift))
+            {
+                if (StepComposerSlot(slotModifiers == KeyModifiers.Shift ? -1 : 1))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.Escape && slotModifiers == KeyModifiers.None)
+            {
+                composer.ClearSlotSession();
+                e.Handled = true;
+                return;
             }
         }
 
@@ -264,6 +390,21 @@ public partial class SessionView : UserControl
         }
     }
 
+    private void OnSlotHintClick(object? sender, RoutedEventArgs e) => StepComposerSlot(1);
+
+    private bool StepComposerSlot(int direction)
+    {
+        var input = this.FindControl<TextBox>("Input");
+        if (input is null || viewModel is null
+            || viewModel.Composer.StepSlot(input.Text, input.CaretIndex, direction) is not { } result)
+        {
+            return false;
+        }
+
+        ApplyComposerResult(input, result);
+        return true;
+    }
+
     private void AcceptSuggestion(ComposerSuggestionItem? item)
     {
         var input = this.FindControl<TextBox>("Input");
@@ -272,9 +413,20 @@ public partial class SessionView : UserControl
             return;
         }
 
-        input.Text = result.Text;
-        input.CaretIndex = result.Caret;
+        ApplyComposerResult(input, result);
+    }
+
+    private static void ApplyComposerResult(TextBox input, ComposerAcceptResult result)
+    {
+        if (!string.Equals(input.Text, result.Text, StringComparison.Ordinal))
+        {
+            input.Text = result.Text;
+        }
+
         input.Focus();
+        input.CaretIndex = result.SelectionEnd;
+        input.SelectionStart = result.SelectionStart;
+        input.SelectionEnd = result.SelectionEnd;
     }
 
     private void BringSelectedSuggestionIntoView()

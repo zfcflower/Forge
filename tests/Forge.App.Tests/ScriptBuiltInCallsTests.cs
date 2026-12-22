@@ -766,9 +766,9 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
             "[--- result ---]\n"
-            + "Unknown tool 'git_diff'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.\n"
+            + "Unknown tool 'git_diff'. Scripts cannot call harness or conversation tools (session, agent tree, `run_code`, delegation), `git_diff`, `git_commit`, MCP tool search or extension authoring — call them directly instead. Available here: echo.\n"
             + "---\n"
-            + "Unknown tool 'session_read'. Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, review comments, extension authoring) — call them directly instead. Available here: echo.",
+            + "Unknown tool 'session_read'. Scripts cannot call harness or conversation tools (session, agent tree, `run_code`, delegation), `git_diff`, `git_commit`, MCP tool search or extension authoring — call them directly instead. Available here: echo.",
             result.Content);
     }
 

@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -62,18 +64,28 @@ public sealed class PromptTemplateSlotTests : IDisposable
         Assert.True(composer.HasSlotSession);
         Assert.Equal(2, composer.SlotCount);
         Assert.Equal(SessionStrings.ComposerSlotHint(1, 2), composer.SlotHintText);
+        Assert.Collection(
+            composer.SlotSegments,
+            static segment => AssertSlot(segment, "Rename ", TemplateSlotVisualState.Plain),
+            static segment => AssertSlot(segment, "?name?", TemplateSlotVisualState.Active),
+            static segment => AssertSlot(segment, " and update every ", TemplateSlotVisualState.Plain),
+            static segment => AssertSlot(segment, "?name?", TemplateSlotVisualState.Unfilled),
+            static segment => AssertSlot(segment, " reference.", TemplateSlotVisualState.Plain));
 
         // Typing over the selected marker fills the slot; stepping mirrors the edited text into its group.
         var typed = draft.Text[..draft.SelectionStart] + "Widget" + draft.Text[draft.SelectionEnd..];
         var caret = draft.SelectionStart + "Widget".Length;
         composer.UpdateSuggestions(typed, caret);
         Assert.Equal("Rename Widget and update every ?name? reference.", typed);
+        Assert.Equal("Widget", composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Active).Text);
         var stepped = composer.StepSlot(typed, caret, 1);
         Assert.NotNull(stepped);
         Assert.Equal("Rename Widget and update every Widget reference.", stepped!.Value.Text);
         Assert.Equal("Widget", stepped.Value.Text[stepped.Value.SelectionStart..stepped.Value.SelectionEnd]);
         Assert.Equal(2, composer.SlotIndex + 1);
         Assert.Equal(SessionStrings.ComposerSlotHint(2, 2), composer.SlotHintText);
+        Assert.Equal("Widget", composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Filled).Text);
+        Assert.Equal("Widget", composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Active).Text);
 
         var back = composer.StepSlot(stepped.Value.Text, stepped.Value.SelectionEnd, -1);
         Assert.NotNull(back);
@@ -83,6 +95,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
         Assert.Equal("Rename Widget and update every Widget reference.", finalized);
         composer.EndSlotSession(finalized);
         Assert.False(composer.HasSlotSession);
+        Assert.Empty(composer.SlotSegments);
 
         // Differing defaults in one group stay independent until one is edited, then mirror on send.
         composer.UpdateSuggestions("/slot-defaults", "/slot-defaults".Length);
@@ -146,6 +159,26 @@ public sealed class PromptTemplateSlotTests : IDisposable
         Assert.Equal("$١", CommandExpander.Expand("$١", null));
         Assert.Equal(string.Empty, CommandExpander.Expand("${@:999999999999}", "a b"));
         Assert.Empty(TemplateSlots.Parse("$١").Slots);
+    }
+
+    [Fact]
+    public void Highlight_segments_cover_adjacent_slots_without_empty_plain_runs()
+    {
+        var segments = TemplateSlots.Highlight(
+            "a?b?",
+            [new TemplateSlot(0, 1, 0, Filled: false), new TemplateSlot(1, 4, 1, Filled: true)],
+            activeIndex: 1);
+
+        Assert.Collection(
+            segments,
+            static segment => AssertSlot(segment, "a", TemplateSlotVisualState.Unfilled),
+            static segment => AssertSlot(segment, "?b?", TemplateSlotVisualState.Active));
+    }
+
+    private static void AssertSlot(TemplateSlotSegment segment, string text, TemplateSlotVisualState state)
+    {
+        Assert.Equal(text, segment.Text);
+        Assert.Equal(state, segment.State);
     }
 
     [Fact]
@@ -248,6 +281,19 @@ public sealed class PromptTemplateSlotTests : IDisposable
                 .Single(button => AutomationProperties.GetAutomationId(button) == "composer-slot-hint");
             Assert.True(hint.IsVisible);
             Assert.Equal(SessionStrings.ComposerSlotHint(1, 2), hint.Content);
+            var backdrop = window.GetVisualDescendants().OfType<Border>()
+                .Single(border => AutomationProperties.GetAutomationId(border) == "composer-slot-backdrop");
+            Assert.True(backdrop.IsVisible);
+            var mirror = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
+                .Single(block => block.Name == "SlotBackdropText");
+            var runs = mirror.Inlines!.OfType<Run>().ToArray();
+            Assert.Equal(["Rename ", "?name?", " and update every ", "?name?", " reference."], runs.Select(static run => run.Text));
+            Assert.Null(runs[0].Background);
+            Assert.NotNull(runs[1].Background);
+            Assert.NotNull(runs[3].Background);
+            Assert.NotEqual(
+                ((ISolidColorBrush)runs[1].Background!).Color,
+                ((ISolidColorBrush)runs[3].Background!).Color);
 
             window.KeyTextInput("Widget");
             SharedUi.Settle(window);
@@ -257,6 +303,11 @@ public sealed class PromptTemplateSlotTests : IDisposable
             Assert.Equal("Rename Widget and update every Widget reference.", input.Text);
             Assert.Equal("Widget", input.Text[input.SelectionStart..input.SelectionEnd]);
             Assert.Equal(SessionStrings.ComposerSlotHint(2, 2), hint.Content);
+            runs = mirror.Inlines!.OfType<Run>().ToArray();
+            Assert.Equal(["Rename ", "Widget", " and update every ", "Widget", " reference."], runs.Select(static run => run.Text));
+            Assert.NotEqual(
+                ((ISolidColorBrush)runs[1].Background!).Color,
+                ((ISolidColorBrush)runs[3].Background!).Color);
 
             window.KeyPress(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, null);
             SharedUi.Settle(window);
@@ -271,11 +322,78 @@ public sealed class PromptTemplateSlotTests : IDisposable
             Assert.Equal(string.Empty, tab.Draft);
             Assert.False(tab.Composer.HasSlotSession);
             Assert.False(hint.IsVisible);
+            Assert.False(backdrop.IsVisible);
+            Assert.Empty(mirror.Inlines!.OfType<Run>());
             var request = Assert.Single(provider.Requests);
             var sent = string.Join(
                 "\n",
                 request[^1].Content.OfType<Forge.Abstractions.TextBlock>().Select(static block => block.Text));
             Assert.Equal("Rename Widget and update every Widget reference.", sent);
+        }
+        finally
+        {
+            window?.Close();
+            tab.Dispose();
+            runtime.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Template_backdrop_tracks_a_long_draft_scroll() => SharedUi.RunAsync(async () =>
+    {
+        WriteTemplate("slot-long", "---\ndescription: Long\n---\nStart $1 end");
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "long slot", TestContext.Current.CancellationToken);
+        var provider = new RecordingAnswerProvider();
+        var runtime = new SessionRuntime(
+            new AgentRuntimeServices(
+                ProviderFactory: _ => provider,
+                RunCode: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Todos(directory),
+                Model: new ModelSettings("test-model")),
+            root);
+        using var tab = new SessionWorkspaceViewModel(
+            root,
+            runtime,
+            checkpoints: null,
+            store,
+            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+        {
+            AutoResumeDelay = TimeSpan.FromMinutes(5),
+        };
+        Window? window = null;
+        try
+        {
+            window = new Window { Width = 900, Height = 640, Content = new SessionView { DataContext = tab } };
+            window.Show();
+            SharedUi.Settle(window);
+            var input = window.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Input");
+            input.Focus();
+            input.Text = "/slot-long";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+            Assert.Equal("Start ?arg1? end", input.Text);
+
+            var longText = new string('x', 2000);
+            window.KeyTextInput(longText);
+            SharedUi.Settle(window);
+            var inputScroll = input.GetVisualDescendants().OfType<ScrollViewer>()
+                .Single(scroller => scroller.Name == "PART_ScrollViewer");
+            var backdropScroll = window.GetVisualDescendants().OfType<ScrollViewer>()
+                .Single(scroller => scroller.Name == "SlotBackdropScroll");
+            Assert.True(inputScroll.Extent.Height > inputScroll.Viewport.Height);
+            inputScroll.Offset = new Vector(0, inputScroll.Extent.Height - inputScroll.Viewport.Height);
+            SharedUi.Settle(window);
+            Assert.True(inputScroll.Offset.Y > 0);
+            Assert.Equal(inputScroll.Offset.Y, backdropScroll.Offset.Y);
+            var mirror = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
+                .Single(block => block.Name == "SlotBackdropText");
+            Assert.Equal(input.Text, string.Concat(mirror.Inlines!.OfType<Run>().Select(static run => run.Text)));
         }
         finally
         {

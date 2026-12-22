@@ -69,6 +69,8 @@ internal static class AppLogs
 
     public static readonly ILogger Ship = ForgeLog.Create("ship");
 
+    public static readonly ILogger Speech = ForgeLog.Create("speech");
+
     public static readonly ILogger StepCommit = ForgeLog.Create("step-commit");
 
     public static readonly ILogger Terminal = ForgeLog.Create("terminal");

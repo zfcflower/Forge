@@ -35,17 +35,18 @@
               Content="{Binding [settings.mcp.page.import], Source={x:Static loc:Loc.Instance}}"
               AutomationProperties.AutomationId="mcp-import"
               AutomationProperties.Name="{Binding [settings.mcp.page.import], Source={x:Static loc:Loc.Instance}}" />
-      <Button Classes="outline"
+      <Button x:Name="PresetsButton"
+              Classes="outline"
               Content="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}"
               AutomationProperties.AutomationId="mcp-presets"
               AutomationProperties.Name="{Binding [settings.mcp.page.presets], Source={x:Static loc:Loc.Instance}}">
         <Button.Flyout>
           <Flyout Placement="BottomEdgeAlignedLeft">
-            <ScrollViewer Classes="menu-body">
+            <ScrollViewer Classes="menu-body" Width="360">
               <ItemsControl ItemsSource="{Binding Presets}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="set:McpPresetOptionViewModel">
-                    <views:MenuRow Command="{Binding ApplyCommand}">
+                    <views:MenuRow Command="{Binding ApplyCommand}" Click="OnPresetPicked">
                       <StackPanel Spacing="2">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                           <TextBlock Classes="menu-label" Text="{Binding Title}" />
@@ -284,7 +285,7 @@
                IsVisible="{Binding !HasServers}" />
 
     <!-- 4. The entry editor. -->
-    <Border Classes="group-card" Padding="14,12" IsVisible="{Binding IsEditing}">
+    <Border x:Name="EditorCard" Classes="group-card" Padding="14,12" IsVisible="{Binding IsEditing}">
       <StackPanel Spacing="8">
         <TextBlock Classes="h2" Text="{Binding Editor.Title}" />
 

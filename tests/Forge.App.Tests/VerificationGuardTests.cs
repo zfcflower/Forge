@@ -55,11 +55,28 @@ public sealed class VerificationGuardTests : IDisposable
         var providerOwnedBefore = await guard.BeforeCallAsync(
             new ToolGuardRequest("acp_edit", "{}", ToolSideEffect.Execute, workspace, ProviderOwned: true),
             TestContext.Current.CancellationToken);
-        Assert.False(providerOwnedBefore.Allow);
-        Assert.Contains("Provider-owned", providerOwnedBefore.Reason, StringComparison.Ordinal);
+        Assert.True(providerOwnedBefore.Allow);
+
+        var providerOwnedPolicy = await guard.BeforeCallAsync(
+            new ToolGuardRequest("acp_edit", "{}", ToolSideEffect.Write, workspace, ProviderOwned: true, TargetPaths: [Path.Combine(workspace, ".forge", "verification.json")]),
+            TestContext.Current.CancellationToken);
+        Assert.False(providerOwnedPolicy.Allow);
+        Assert.Contains("Settings", providerOwnedPolicy.Reason, StringComparison.Ordinal);
 
         var locked = await engine.LockContractAsync(workspace, policy, TestContext.Current.CancellationToken);
         Assert.True(locked.Succeeded, locked.Report.ToJson());
+
+        var providerOwnedFrozen = await guard.BeforeCallAsync(
+            new ToolGuardRequest("acp_edit", "{}", ToolSideEffect.Write, workspace, ProviderOwned: true, TargetPaths: [Path.Combine(workspace, "src", "Demo", "SPEC.md")]),
+            TestContext.Current.CancellationToken);
+        Assert.False(providerOwnedFrozen.Allow);
+        Assert.Contains("frozen", providerOwnedFrozen.Reason, StringComparison.OrdinalIgnoreCase);
+
+        var providerOwnedWildcard = await guard.BeforeCallAsync(
+            new ToolGuardRequest("acp_edit", "{}", ToolSideEffect.Write, workspace, ProviderOwned: true, TargetPaths: [Path.Combine(workspace, "src", "*.cs")]),
+            TestContext.Current.CancellationToken);
+        Assert.False(providerOwnedWildcard.Allow);
+        Assert.Contains("wildcard", providerOwnedWildcard.Reason, StringComparison.OrdinalIgnoreCase);
 
         Assert.True((await guard.BeforeCallAsync(WriteCall(workspace, "src/Demo/App.cs", "x"), TestContext.Current.CancellationToken)).Allow);
 

@@ -34,6 +34,25 @@
                   BodyBleed="True">
     <wc:WindowShell.HeaderLeading>
         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <StackPanel.Styles>
+            <!-- The speech button's state inks (`.speech-mic`) live in ChromeStyles, which this sheet only needs on the
+                 leading row's subtree: a sheet applied to the whole window would cost every control a match. -->
+            <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+          </StackPanel.Styles>
+          <!-- Speech input: the shell's one microphone control, first on the row so it reads as a thing of the window
+               rather than one of the tools on the right. The button is pure binding - the state flags come from
+               Speech (MainWindowViewModel.Speech), the click runs the same toggle Alt+M runs, and the tooltip is the
+               state's own sentence. Recording warms the glyph, transcribing mutes it, a failure names the error. -->
+          <Button Classes="ghost icon title-box speech-mic"
+                  Classes.recording="{Binding Speech.IsRecording}"
+                  Classes.transcribing="{Binding Speech.IsTranscribing}"
+                  Classes.error="{Binding Speech.HasError}"
+                  Command="{Binding ToggleSpeechCommand}"
+                  ToolTip.Tip="{Binding Speech.Tooltip}"
+                  AutomationProperties.AutomationId="speech-mic"
+                  AutomationProperties.Name="{Binding Speech.AutomationName}">
+            <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
+          </Button>
           <!-- The title row carries the logo lockup only: the project tree on the left already shows the open session
           and its branch, so repeating them here was redundant. The wordmark is the product's own name, so it is
           not translated. -->

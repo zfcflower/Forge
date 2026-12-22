@@ -68,6 +68,39 @@ public sealed class SessionHistoryStoreTests : IDisposable
         Assert.Equal(6, await store.AppendAsync(source.Id, ChatMessage.User("replacement"), null, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Deleting_a_turn_keeps_the_sessions_provider_jobs_inbox_and_staged_rewind()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        await using var metrics = new SqliteTurnMetricsStore(directory);
+        await using var checkpoints = new SqliteTurnCheckpointStore(directory);
+        var (source, _, boundary) = await SeedAsync(store, metrics, checkpoints);
+        var ct = CancellationToken.None;
+        await store.EnqueueAsync(
+            new SessionInboxItem("inbox-1", source.Id, SessionInboxKind.User, SessionInboxDelivery.Queue, "queued", EnqueuedAt: At),
+            ct);
+        await ((IProviderSessionStore)store).SaveAsync(
+            new ProviderSession(source.Id, "acp", "agent-1", Directory.GetCurrentDirectory(), null, null, null, At),
+            ct);
+        await ((IBackgroundJobStore)store).AddBackgroundJobAsync(
+            new BackgroundJobRecord("job-1", source.Id, source.Id, null, BackgroundJobKinds.Shell, "echo", At),
+            ct);
+        await ((ISessionRevertStore)store).StageAsync(new SessionRevertRecord(source.Id, 1, 0, "[]", At), ct);
+
+        Assert.True(await store.DeleteTurnAsync(source.Id, boundary, fromTurn: 99, ct));
+
+        var remaining = await ReadAllAsync(store, source.Id);
+        Assert.Equal([1L, 2L, 4L, 5L], remaining.Select(static stored => stored.Seq));
+        Assert.Equal(3, Assert.Single(await store.GetCompactionsAsync(source.Id, ct)).Seq);
+        Assert.Equal([1], (await metrics.ListAsync(source.Id, ct)).Select(static row => row.Turn));
+        Assert.Equal([0, 1], (await checkpoints.ListAsync(source.Id, ct)).Select(static row => row.Turn));
+        Assert.Equal("inbox-1", Assert.Single(await store.ListInboxAsync(source.Id, ct)).Id);
+        Assert.Equal("agent-1", (await ((IProviderSessionStore)store).GetAsync(source.Id, ct))!.AgentSessionId);
+        Assert.Equal("job-1", Assert.Single(await ((IBackgroundJobStore)store).ListBackgroundJobsAsync(source.Id, ct)).Id);
+        Assert.NotNull(await store.GetStagedAsync(source.Id, ct));
+    }
+
     private static async Task<(SessionInfo Source, SessionInfo Target, long Boundary)> SeedAsync(
         SqliteSessionStore store,
         SqliteTurnMetricsStore metrics,

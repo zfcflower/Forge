@@ -29,7 +29,15 @@ public sealed partial class SqliteSessionStore
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentOutOfRangeException.ThrowIfLessThan(fromSeq, 1);
         ArgumentOutOfRangeException.ThrowIfNegative(fromTurn);
-        return EnqueueAsync(new DeleteFromOp(this, sessionId, fromSeq, fromTurn, ct), ct);
+        return EnqueueAsync(new DeleteFromOp(this, sessionId, fromSeq, fromTurn, clearSessionState: true, ct), ct);
+    }
+
+    public Task<bool> DeleteTurnAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentOutOfRangeException.ThrowIfLessThan(fromSeq, 1);
+        ArgumentOutOfRangeException.ThrowIfNegative(fromTurn);
+        return EnqueueAsync(new DeleteFromOp(this, sessionId, fromSeq, fromTurn, clearSessionState: false, ct), ct);
     }
 
     private static async Task<bool> SessionExistsAsync(
@@ -279,6 +287,7 @@ public sealed partial class SqliteSessionStore
         string sessionId,
         long fromSeq,
         int fromTurn,
+        bool clearSessionState,
         CancellationToken ct) : WriteOp<bool>(ct)
     {
         public override bool UsesSavepoint => true;
@@ -359,32 +368,35 @@ public sealed partial class SqliteSessionStore
                 await checkpoints.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
-            // Feature #3: a rewound session must not continue an ACP conversation from the removed tail, nor resurrect a
-            // delivered background-job receipt for a reverted turn. The whole session's jobs are cleared (the UI stops the
-            // running family before staging a rewind); todos/plans/usage/written paths/sub-agent children stay.
-            if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
+            if (clearSessionState)
             {
-                await using var providers = Command(connection, transaction, "DELETE FROM provider_sessions WHERE session_id = $id");
-                providers.Parameters.AddWithValue("$id", sessionId);
-                await providers.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-            }
+                // Feature #3: a rewound session must not continue an ACP conversation from the removed tail, nor resurrect a
+                // delivered background-job receipt for a reverted turn. The whole session's jobs are cleared (the UI stops the
+                // running family before staging a rewind); todos/plans/usage/written paths/sub-agent children stay.
+                if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
+                {
+                    await using var providers = Command(connection, transaction, "DELETE FROM provider_sessions WHERE session_id = $id");
+                    providers.Parameters.AddWithValue("$id", sessionId);
+                    await providers.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                }
 
-            await using (var jobs = Command(
-                             connection,
-                             transaction,
-                             "DELETE FROM background_jobs WHERE owner_session_id = $id OR session_id = $id"))
-            {
-                jobs.Parameters.AddWithValue("$id", sessionId);
-                await jobs.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-            }
+                await using (var jobs = Command(
+                                 connection,
+                                 transaction,
+                                 "DELETE FROM background_jobs WHERE owner_session_id = $id OR session_id = $id"))
+                {
+                    jobs.Parameters.AddWithValue("$id", sessionId);
+                    await jobs.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                }
 
-            // Pending queued inputs and the staged revert row belong to the removed suffix; the commit transaction clears
-            // the revert marker atomically with the tail so a crash cannot undo files after history was already cut (#2).
-            foreach (var table in new[] { "session_inbox", "session_reverts" })
-            {
-                await using var clear = Command(connection, transaction, $"DELETE FROM {table} WHERE session_id = $id");
-                clear.Parameters.AddWithValue("$id", sessionId);
-                await clear.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                // Pending queued inputs and the staged revert row belong to the removed suffix; the commit transaction clears
+                // the revert marker atomically with the tail so a crash cannot undo files after history was already cut (#2).
+                foreach (var table in new[] { "session_inbox", "session_reverts" })
+                {
+                    await using var clear = Command(connection, transaction, $"DELETE FROM {table} WHERE session_id = $id");
+                    clear.Parameters.AddWithValue("$id", sessionId);
+                    await clear.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                }
             }
 
             return true;

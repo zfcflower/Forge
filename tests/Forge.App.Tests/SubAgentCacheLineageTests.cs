@@ -13,9 +13,9 @@ namespace Forge.App.Tests;
 /// model request carries that root as <see cref="ChatRequest.CacheRoutingKey"/>. Its finished report arrives as a typed
 /// synthetic <c>&lt;background-result kind="subagent"&gt;</c> message, not a system reminder or a user turn.
 /// </summary>
-public sealed class SubAgentAffinityTests : IDisposable
+public sealed class SubAgentCacheLineageTests : IDisposable
 {
-    private readonly string directory = TempDirectories.Create("forge-subagent-affinity-");
+    private readonly string directory = TempDirectories.Create("forge-subagent-cache-lineage-");
     private readonly CancellationToken ct = TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -84,7 +84,7 @@ public sealed class SubAgentAffinityTests : IDisposable
         private readonly List<ChatRequest> requests = [];
         private int rootCalls;
 
-        public string Id => "affinity-capture";
+        public string Id => "lineage-capture";
 
         public IReadOnlyList<ChatRequest> Requests
         {

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -74,7 +75,7 @@ public sealed record AcpCompletion(string Text, AcpPromptUsage Usage);
 /// fails every wait instead of parking the loop. There is no wall-clock bound on a turn.
 /// </para>
 /// </summary>
-public sealed class AcpChannel : IAsyncDisposable
+public sealed class AcpChannel : IAsyncDisposable, IAcpTurnHost
 {
     private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(5);
 
@@ -90,6 +91,8 @@ public sealed class AcpChannel : IAsyncDisposable
     private readonly SemaphoreSlim promptGate = new(1, 1);
     private readonly SemaphoreSlim clientGate = new(1, 1);
     private readonly ConcurrentDictionary<string, TemporarySession> temporarySessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AcpChildSession> childSessionsByKey = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AcpChildSession> childSessionsByAgentId = new(StringComparer.Ordinal);
 
     private AcpClient? client;
     private IReadOnlyList<AcpAuthMethod> authMethods = [];
@@ -99,6 +102,9 @@ public sealed class AcpChannel : IAsyncDisposable
     private CancellationTokenSource? turnCancellation;
     private Task<JsonElement>? promptTask;
     private long promptGeneration;
+    private long activePromptGeneration;
+    private long promptStartedTimestamp;
+    private long loggedFirstUpdateGeneration;
     private AcpPromptUsage promptUsage = AcpPromptUsage.None;
     private string promptStopReason = "end_turn";
     private string? primer;
@@ -135,6 +141,8 @@ public sealed class AcpChannel : IAsyncDisposable
         this.transcriptSummary = transcriptSummary;
         this.connect = connect;
         mapper.SegmentReady = segment => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), segment, null));
+        mapper.TextDeltaReceived = chunk => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), null, null, chunk, IsThinking: false));
+        mapper.ThinkingDeltaReceived = chunk => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), null, null, chunk, IsThinking: true));
         mapper.UsageUpdated = update => UsageUpdated?.Invoke(update);
         mapper.ConfigUpdated = updated => SetConfig(updated);
     }
@@ -261,7 +269,7 @@ public sealed class AcpChannel : IAsyncDisposable
         {
             try
             {
-                await ApplyModelAsync(started, session, model, ReadConfig(created, []), ct).ConfigureAwait(false);
+                await ApplyModelAsync(started, session, model, AcpSessionConfig.ParseSessionResult(created), ct).ConfigureAwait(false);
             }
             catch (AcpRefusalException exception)
             {
@@ -310,15 +318,41 @@ public sealed class AcpChannel : IAsyncDisposable
     }
 
     /// <summary>
+    /// Creates an <see cref="AcpProvider"/> backed by a multiplexed sub-agent ACP session inside this channel's single
+    /// agent process. Each distinct <paramref name="childKey"/> (the sub-agent's session id) gets its own ACP
+    /// <c>session/new</c>, segment stream, model/thinking state, and approval delegate without spawning a second process or
+    /// touching the root conversation's session id or <c>provider_sessions</c> row.
+    /// </summary>
+    public AcpProvider CreateSubAgentProvider(string providerId, string childKey, string? workingDirectory = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(childKey);
+        ThrowIfDisposed();
+        var directory = string.IsNullOrWhiteSpace(workingDirectory) ? options.WorkingDirectory : workingDirectory;
+        var child = childSessionsByKey.GetOrAdd(childKey, key => new AcpChildSession(this, key, directory));
+        return new AcpProvider(providerId, child);
+    }
+
+    /// <summary>
     /// Starts one prompt (<c>session/prompt</c>) in the background: makes sure the process and the agent session exist,
     /// applies the model and thinking choice, and returns once the request is on the wire. Segments arrive through
     /// <see cref="NextSegmentAsync"/>; the prompt's end is what commits the final segment (see <see cref="AcpSegmentMapper"/>).
     /// A second prompt waits on the serial gate.
     /// </summary>
-    public async Task StartPromptAsync(ModelSettings model, string promptText, CancellationToken cancellationToken)
+    public Task StartPromptAsync(ModelSettings model, string promptText, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(promptText);
+        return StartPromptAsync(model, [new TextBlock(promptText)], cancellationToken);
+    }
+
+    internal async Task<long> StartPromptAsync(
+        ModelSettings model,
+        IReadOnlyList<ContentBlock> promptBlocks,
+        CancellationToken cancellationToken,
+        string? openingPrefix = null)
     {
         ArgumentNullException.ThrowIfNull(model);
-        ArgumentNullException.ThrowIfNull(promptText);
+        ArgumentNullException.ThrowIfNull(promptBlocks);
         ThrowIfDisposed();
         await promptGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -332,30 +366,36 @@ public sealed class AcpChannel : IAsyncDisposable
             {
             }
 
+            mapper.ResetTurn("A new prompt started.");
+
+            var totalWatch = Stopwatch.StartNew();
+            var stepWatch = Stopwatch.StartNew();
             var started = await EnsureClientAsync(cancellationToken).ConfigureAwait(false);
+            var clientMs = stepWatch.ElapsedMilliseconds;
+
+            stepWatch.Restart();
             await EnsureSessionAsync(started, cancellationToken).ConfigureAwait(false);
+            var sessionMs = stepWatch.ElapsedMilliseconds;
+
             var session = agentSessionId ?? throw new AcpRefusalException("The ACP agent did not create a session.");
+            stepWatch.Restart();
             await ApplyModelAsync(started, session, model, cancellationToken).ConfigureAwait(false);
+            var modelMs = stepWatch.ElapsedMilliseconds;
 
-            var body = promptText;
-            if (Volatile.Read(ref primer) is { Length: > 0 } summary)
-            {
-                body = summary + "\n\n" + promptText;
-                Volatile.Write(ref primer, null);
-            }
-
-            lock (stateGate)
-            {
-                promptUsage = AcpPromptUsage.None;
-                promptStopReason = "end_turn";
-            }
+            var body = ApplyPrimer(promptBlocks, openingPrefix);
 
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             lock (stateGate)
             {
+                promptUsage = AcpPromptUsage.None;
+                promptStopReason = "end_turn";
                 turnCancellation?.Dispose();
                 turnCancellation = cancellation;
+                Volatile.Write(ref promptStartedTimestamp, Stopwatch.GetTimestamp());
+                Volatile.Write(ref loggedFirstUpdateGeneration, 0);
             }
+
+            ForgeLog.Info("acp", $"{options.ProviderId}: prompt start client={clientMs}ms session={sessionMs}ms model={modelMs}ms total={totalWatch.ElapsedMilliseconds}ms");
 
             // The prompt request is NOT tied to the caller's token: its answer is how this client learns that the agent really
             // stopped the turn after session/cancel (or ended it on its own), so it stays alive to receive the result.
@@ -363,9 +403,11 @@ public sealed class AcpChannel : IAsyncDisposable
             lock (stateGate)
             {
                 promptTask = pending;
+                activePromptGeneration = generation;
             }
 
             _ = ObservePromptAsync(pending, generation);
+            return generation;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -375,6 +417,72 @@ public sealed class AcpChannel : IAsyncDisposable
             throw;
         }
     }
+
+    private IReadOnlyList<ContentBlock> ApplyPrimer(IReadOnlyList<ContentBlock> promptBlocks, string? openingPrefix)
+    {
+        var summary = Volatile.Read(ref primer);
+        if (!string.IsNullOrWhiteSpace(summary))
+        {
+            Volatile.Write(ref primer, null);
+        }
+
+        var prefix = !string.IsNullOrWhiteSpace(summary) && !string.IsNullOrWhiteSpace(openingPrefix)
+            ? summary + "\n\n" + openingPrefix
+            : !string.IsNullOrWhiteSpace(summary)
+                ? summary
+                : openingPrefix;
+        return PrependTextPrefix(promptBlocks, prefix);
+    }
+
+    private static IReadOnlyList<ContentBlock> PrependTextPrefix(IReadOnlyList<ContentBlock> promptBlocks, string? prefix)
+    {
+        if (string.IsNullOrWhiteSpace(prefix))
+        {
+            return promptBlocks;
+        }
+
+        if (promptBlocks.Count == 0)
+        {
+            return [new TextBlock(prefix)];
+        }
+
+        if (promptBlocks[0] is TextBlock first)
+        {
+            var merged = new ContentBlock[promptBlocks.Count];
+            merged[0] = new TextBlock(prefix + "\n\n" + first.Text);
+            for (var index = 1; index < promptBlocks.Count; index++)
+            {
+                merged[index] = promptBlocks[index];
+            }
+
+            return merged;
+        }
+
+        var prefixed = new ContentBlock[promptBlocks.Count + 1];
+        prefixed[0] = new TextBlock(prefix);
+        for (var index = 0; index < promptBlocks.Count; index++)
+        {
+            prefixed[index + 1] = promptBlocks[index];
+        }
+
+        return prefixed;
+    }
+
+    Task<long> IAcpTurnHost.StartPromptAsync(
+        ModelSettings model,
+        IReadOnlyList<ContentBlock> promptBlocks,
+        CancellationToken cancellationToken,
+        string? openingPrefix) =>
+        StartPromptAsync(model, promptBlocks, cancellationToken, openingPrefix);
+
+    Task<AcpChannelEvent> IAcpTurnHost.NextEventAsync(CancellationToken cancellationToken) =>
+        NextEventAsync(cancellationToken);
+
+    Task IAcpTurnHost.CancelAsync(long? generation) =>
+        CancelAsync(generation);
+
+    void IAcpTurnHost.EndPrompt(long? generation) =>
+        EndPrompt(generation);
 
     /// <summary>
     /// Waits for the next segment of the prompt in flight. The final segment (the one the prompt's end committed) ends the
@@ -395,27 +503,67 @@ public sealed class AcpChannel : IAsyncDisposable
                 throw error is AcpRefusalException ? error : new AcpRefusalException(error.Message);
             }
 
-            return delivery.Segment!;
+            if (delivery.Segment is { } segment)
+            {
+                return segment;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the next live event (text/thinking delta or committed segment) of the prompt in flight.
+    /// Deliveries of an earlier prompt's generation are skipped; a prompt failure surfaces here as an exception.
+    /// </summary>
+    internal async Task<AcpChannelEvent> NextEventAsync(CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var delivery = await deliveries.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            if (delivery.Generation != Volatile.Read(ref promptGeneration))
+            {
+                continue;
+            }
+
+            if (delivery.Error is { } error)
+            {
+                throw error is AcpRefusalException ? error : new AcpRefusalException(error.Message);
+            }
+
+            if (delivery.Segment is { } segment)
+            {
+                return new AcpChannelEvent(AcpChannelEventKind.Segment, Segment: segment);
+            }
+
+            if (delivery.DeltaText is { Length: > 0 } delta)
+            {
+                return new AcpChannelEvent(
+                    delivery.IsThinking ? AcpChannelEventKind.ThinkingDelta : AcpChannelEventKind.TextDelta,
+                    DeltaText: delta);
+            }
         }
     }
 
     /// <summary>Releases the prompt gate once the turn consumed the final segment (or the loop abandoned the turn).</summary>
-    public void EndPrompt()
+    public void EndPrompt() => EndPrompt(generation: null);
+
+    internal void EndPrompt(long? generation)
     {
+        var release = false;
         lock (stateGate)
         {
-            promptTask = null;
-            turnCancellation?.Dispose();
-            turnCancellation = null;
+            if (activePromptGeneration != 0 && (generation is null || activePromptGeneration == generation.Value))
+            {
+                activePromptGeneration = 0;
+                promptTask = null;
+                turnCancellation?.Dispose();
+                turnCancellation = null;
+                release = true;
+            }
         }
 
-        try
+        if (release)
         {
             promptGate.Release();
-        }
-        catch (SemaphoreFullException)
-        {
-            // The turn already ended the prompt through its failure path.
         }
     }
 
@@ -427,7 +575,7 @@ public sealed class AcpChannel : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(call);
         var result = await mapper.WhenResultAsync(call.Id, ct).ConfigureAwait(false);
-        return new ToolResult(result.Text, result.IsError);
+        return new ToolResult(result.Text, result.IsError) { RunElapsed = result.Elapsed };
     }
 
     /// <summary>
@@ -435,13 +583,20 @@ public sealed class AcpChannel : IAsyncDisposable
     /// turn inside <see cref="AcpSessionOptions.CancelGrace"/> its process tree is killed. The next prompt restarts the process
     /// and continues the stored agent session if the agent still has it.
     /// </summary>
-    public async Task CancelAsync()
+    public Task CancelAsync() => CancelAsync(generation: null);
+
+    internal async Task CancelAsync(long? generation)
     {
         AcpClient? started;
         Task<JsonElement>? pending;
         CancellationTokenSource? turn;
         lock (stateGate)
         {
+            if (generation is { } expected && activePromptGeneration != expected)
+            {
+                return;
+            }
+
             started = client;
             pending = promptTask;
             turn = turnCancellation;
@@ -519,8 +674,19 @@ public sealed class AcpChannel : IAsyncDisposable
         turn?.Cancel();
         turn?.Dispose();
         mapper.SegmentReady = null;
+        mapper.TextDeltaReceived = null;
+        mapper.ThinkingDeltaReceived = null;
+        mapper.UsageUpdated = null;
+        mapper.ConfigUpdated = null;
         mapper.FailPending("The ACP channel was released.");
         deliveries.Writer.TryComplete();
+        foreach (var child in childSessionsByKey.Values)
+        {
+            child.Dispose();
+        }
+
+        childSessionsByKey.Clear();
+        childSessionsByAgentId.Clear();
         try
         {
             // The kill is bounded: a child that ignores the close must not hold the release past the grace.
@@ -870,7 +1036,7 @@ public sealed class AcpChannel : IAsyncDisposable
                 AdoptConfig(result);
                 return true;
             }
-            catch (Exception exception) when (exception is AcpJsonRpcException or AcpConnectionClosedException or TimeoutException)
+            catch (AcpJsonRpcException exception)
             {
                 ForgeLog.Info("acp", $"session/resume was refused ({exception.Message}); trying session/load");
             }
@@ -890,7 +1056,7 @@ public sealed class AcpChannel : IAsyncDisposable
             AdoptConfig(result);
             return true;
         }
-        catch (Exception exception) when (exception is AcpJsonRpcException or AcpConnectionClosedException or TimeoutException)
+        catch (AcpJsonRpcException exception)
         {
             ForgeLog.Info("acp", $"session/load was refused: {exception.Message}");
             return false;
@@ -986,13 +1152,15 @@ public sealed class AcpChannel : IAsyncDisposable
         }
 
         // Off means "do not send the option": the agent keeps whatever level it has.
-        if (AcpThinking.ValueOf(model.Thinking) is { } thinking)
+        if (model.Thinking != ThinkingEffort.Off)
         {
             var now = AcpSessionConfig.Find(options, "thought_level");
-            if (now is null || !HasValue(now, thinking))
+            var thinking = AcpThinking.ResolveValue(now, model.Thinking);
+            if (now is null || thinking is null)
             {
+                var requested = AcpThinking.ValueOf(model.Thinking) ?? model.Thinking.ToString().ToLowerInvariant();
                 throw new AcpRefusalException(
-                    $"Unknown thinking level '{thinking}'. Available: {(now is null ? "none" : ListValues(now))}.");
+                    $"Unknown thinking level '{requested}'. Available: {(now is null ? "none" : ListValues(now))}.");
             }
 
             if (!string.Equals(now.CurrentValue, thinking, StringComparison.Ordinal))
@@ -1039,25 +1207,36 @@ public sealed class AcpChannel : IAsyncDisposable
                     && message.Params.TryGetProperty("sessionId"u8, out var sessionElement)
                     && sessionElement.ValueKind == JsonValueKind.String)
                 {
-                    if (!temporarySessions.IsEmpty)
+                    if (!temporarySessions.IsEmpty || !childSessionsByAgentId.IsEmpty)
                     {
                         var sessionId = sessionElement.GetString();
-                        if (sessionId is not null && temporarySessions.TryGetValue(sessionId, out var temporary))
+                        if (sessionId is not null)
                         {
-                            temporary.OnUpdate(message.Params);
-                            return;
+                            if (temporarySessions.TryGetValue(sessionId, out var temporary))
+                            {
+                                temporary.OnUpdate(message.Params);
+                                return;
+                            }
+
+                            if (childSessionsByAgentId.TryGetValue(sessionId, out var child))
+                            {
+                                child.OnUpdate(message.Params);
+                                return;
+                            }
                         }
                     }
 
                     if (Volatile.Read(ref agentSessionId) is { Length: > 0 } conversation
                         && sessionElement.ValueEquals(conversation))
                     {
+                        LogFirstUpdateIfNeeded();
                         mapper.OnUpdate(message.Params);
                     }
 
                     return;
                 }
 
+                LogFirstUpdateIfNeeded();
                 mapper.OnUpdate(message.Params);
                 return;
             case "session/request_permission":
@@ -1067,6 +1246,10 @@ public sealed class AcpChannel : IAsyncDisposable
                     if (permissionSession is not null && temporarySessions.ContainsKey(permissionSession))
                     {
                         _ = AnswerTemporaryPermissionAsync(message, id);
+                    }
+                    else if (permissionSession is not null && childSessionsByAgentId.TryGetValue(permissionSession, out var child))
+                    {
+                        _ = child.AnswerPermissionAsync(message, id);
                     }
                     else
                     {
@@ -1155,25 +1338,42 @@ public sealed class AcpChannel : IAsyncDisposable
         }
     }
 
-    private async ValueTask<string?> DecideAsync(AcpServerMessage message)
+    private ValueTask<string?> DecideAsync(AcpServerMessage message) =>
+        DecidePermissionAsync(message, options.WorkingDirectory, Volatile.Read(ref approval), TurnToken());
+
+    private static async ValueTask<string?> DecidePermissionAsync(
+        AcpServerMessage message,
+        string workingDirectory,
+        ApprovalJudge? approve,
+        CancellationToken turnToken)
     {
         var parameters = message.Params;
         var toolCall = AcpJson.TryGetObject(parameters, "toolCall", out var reported) ? reported : default;
         var kind = AcpJson.GetString(toolCall, "kind") ?? "other";
-        var name = AcpJson.GetString(toolCall, "name") ?? AcpJson.GetString(toolCall, "title") ?? "action";
-        var argsJson = AcpJson.GetRawStructured(toolCall, "args") ?? AcpJson.GetRawStructured(toolCall, "rawInput") ?? "{}";
-        var scope = AcpPermissions.ScopeOf(options.WorkingDirectory, toolCall, kind);
-        var sideEffect = string.Equals(kind, "execute", StringComparison.Ordinal) ? ToolSideEffect.Execute : ToolSideEffect.Write;
+        var name = AcpJson.GetString(toolCall, "name")
+            ?? AcpJson.GetString(toolCall, "title")
+            ?? AcpJson.GetString(toolCall, "kind")
+            ?? "action";
+        var argsJson = AcpJson.GetRawStructured(toolCall, "rawInput") ?? AcpJson.GetRawStructured(toolCall, "args") ?? "{}";
+        var explicitPaths = AcpPermissions.PathsOf(toolCall);
+        var scope = AcpPermissions.ScopeOf(workingDirectory, toolCall, kind, explicitPaths);
+        var targetPaths = AcpPermissions.TargetPathsOf(toolCall, kind, explicitPaths);
+        var sideEffect = kind switch
+        {
+            "read" or "search" or "fetch" => ToolSideEffect.ReadOnly,
+            "execute" => ToolSideEffect.Execute,
+            _ => ToolSideEffect.Write,
+        };
         // ApprovalRequest carries ToolName only, which the card shows: the agent's own name for the action (or its title when
         // the agent gave no name).
-        var request = new ApprovalRequest(name, argsJson, sideEffect, options.WorkingDirectory, scope)
+        var request = new ApprovalRequest(name, argsJson, sideEffect, workingDirectory, scope)
         {
             Source = ToolCallSource.ProviderOwned,
+            TargetPaths = targetPaths,
         };
 
-        var approve = Volatile.Read(ref approval);
         var allow = approve is not null
-            && await approve(request, TurnToken()).ConfigureAwait(false) == ApprovalDecision.Allow;
+            && await approve(request, turnToken).ConfigureAwait(false) == ApprovalDecision.Allow;
         return AcpPermissions.SelectOption(parameters, allow);
     }
 
@@ -1226,9 +1426,30 @@ public sealed class AcpChannel : IAsyncDisposable
         // prompt continues it from the stored state (session/resume or session/load) instead of assuming it is live.
         Volatile.Write(ref agentSessionId, null);
         SetConfig([]);
+        childSessionsByAgentId.Clear();
+        foreach (var child in childSessionsByKey.Values)
+        {
+            child.OnClientLost("The ACP agent connection ended.");
+        }
+
         if (current is not null)
         {
             await current.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private void LogFirstUpdateIfNeeded()
+    {
+        var currentGeneration = Volatile.Read(ref promptGeneration);
+        if (currentGeneration > 0
+            && Interlocked.CompareExchange(ref loggedFirstUpdateGeneration, currentGeneration, 0) == 0)
+        {
+            var startedAt = Volatile.Read(ref promptStartedTimestamp);
+            if (startedAt > 0)
+            {
+                var firstMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                ForgeLog.Info("acp", $"{options.ProviderId}: first session/update in {firstMs}ms");
+            }
         }
     }
 
@@ -1239,7 +1460,7 @@ public sealed class AcpChannel : IAsyncDisposable
             return;
         }
 
-        if (!AcpOccupancy.TryClaim(options.ProviderId, options.SessionId))
+        if (!AcpOccupancy.TryClaim(options.ProviderId, options.SessionId, this))
         {
             throw new AcpRefusalException(
                 $"The ACP provider is already serving another session ({options.ProviderId}). Close that session or use another provider.");
@@ -1256,7 +1477,7 @@ public sealed class AcpChannel : IAsyncDisposable
         }
 
         claimed = false;
-        AcpOccupancy.Release(options.ProviderId, options.SessionId);
+        AcpOccupancy.Release(options.ProviderId, this);
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
@@ -1314,7 +1535,431 @@ public sealed class AcpChannel : IAsyncDisposable
         }
     }
 
-    private readonly record struct AcpDelivery(long Generation, AcpSegment? Segment, Exception? Error);
+    private readonly record struct AcpDelivery(long Generation, AcpSegment? Segment, Exception? Error, string? DeltaText = null, bool IsThinking = false);
+
+    /// <summary>
+    /// One multiplexed sub-agent ACP session hosted inside the parent <see cref="AcpChannel"/>'s single agent process.
+    /// Owns its own ACP session id, segment mapper, delivery queue, prompt gate, model config, and approval delegate.
+    /// </summary>
+    private sealed class AcpChildSession : IAcpTurnHost, IDisposable
+    {
+        private readonly AcpChannel parent;
+        private readonly string childKey;
+        private readonly string workingDirectory;
+        private readonly AcpSegmentMapper mapper = new();
+        private readonly Channel<AcpDelivery> deliveries = Channel.CreateUnbounded<AcpDelivery>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        private readonly Lock stateGate = new();
+        private readonly SemaphoreSlim promptGate = new(1, 1);
+
+        private string? childAgentSessionId;
+        private IReadOnlyList<AcpConfigOption> config = [];
+        private ApprovalJudge? approval;
+        private CancellationTokenSource? turnCancellation;
+        private Task<JsonElement>? promptTask;
+        private long promptGeneration;
+        private long activePromptGeneration;
+        private AcpPromptUsage promptUsage = AcpPromptUsage.None;
+        private string promptStopReason = "end_turn";
+        private int disposed;
+
+        public AcpChildSession(AcpChannel parent, string childKey, string workingDirectory)
+        {
+            this.parent = parent;
+            this.childKey = childKey;
+            this.workingDirectory = workingDirectory;
+            mapper.SegmentReady = segment => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), segment, null));
+            mapper.TextDeltaReceived = chunk => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), null, null, chunk, IsThinking: false));
+            mapper.ThinkingDeltaReceived = chunk => deliveries.Writer.TryWrite(new AcpDelivery(Volatile.Read(ref promptGeneration), null, null, chunk, IsThinking: true));
+            mapper.ConfigUpdated = updated =>
+            {
+                Volatile.Write(ref config, updated);
+                parent.ConfigChanged?.Invoke(updated);
+            };
+        }
+
+        public bool HasActivePrompt
+        {
+            get
+            {
+                lock (stateGate)
+                {
+                    return promptTask is not null;
+                }
+            }
+        }
+
+        public AcpPromptUsage LastPromptUsage => promptUsage;
+
+        public string LastPromptStopReason => promptStopReason;
+
+        public IDisposable BindApproval(ApprovalJudge approve)
+        {
+            ArgumentNullException.ThrowIfNull(approve);
+            Volatile.Write(ref approval, approve);
+            return new ChildApprovalBinding(this, approve);
+        }
+
+        public async ValueTask<ToolResult> ExecuteAsync(ToolCall call, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(call);
+            var result = await mapper.WhenResultAsync(call.Id, ct).ConfigureAwait(false);
+            return new ToolResult(result.Text, result.IsError) { RunElapsed = result.Elapsed };
+        }
+
+        public void OnUpdate(JsonElement parameters) => mapper.OnUpdate(parameters);
+
+        public async Task<long> StartPromptAsync(
+            ModelSettings model,
+            IReadOnlyList<ContentBlock> promptBlocks,
+            CancellationToken cancellationToken,
+            string? openingPrefix = null)
+        {
+            ArgumentNullException.ThrowIfNull(model);
+            ArgumentNullException.ThrowIfNull(promptBlocks);
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+            parent.ThrowIfDisposed();
+
+            await promptGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+                parent.ThrowIfDisposed();
+                parent.Claim();
+
+                var generation = Interlocked.Increment(ref promptGeneration);
+                while (deliveries.Reader.TryRead(out _))
+                {
+                }
+
+                mapper.ResetTurn("A new sub-agent prompt started.");
+
+                var started = await parent.EnsureClientAsync(cancellationToken).ConfigureAwait(false);
+                var freshSession = false;
+                var session = Volatile.Read(ref childAgentSessionId);
+                if (string.IsNullOrWhiteSpace(session))
+                {
+                    var created = await started.NewSessionAsync(workingDirectory, cancellationToken).ConfigureAwait(false);
+                    session = AcpJson.GetString(created, "sessionId");
+                    if (string.IsNullOrWhiteSpace(session))
+                    {
+                        throw new AcpRefusalException("The ACP agent created a sub-agent session without an id.");
+                    }
+
+                    Volatile.Write(ref childAgentSessionId, session);
+                    parent.childSessionsByAgentId[session] = this;
+                    var parsed = AcpSessionConfig.ParseSessionResult(created);
+                    Volatile.Write(ref config, parsed);
+                    if (parsed.Count > 0)
+                    {
+                        parent.ConfigChanged?.Invoke(parsed);
+                    }
+
+                    freshSession = true;
+                }
+
+                var currentConfig = Volatile.Read(ref config);
+                var updatedConfig = await ApplyModelAsync(started, session, model, currentConfig, cancellationToken).ConfigureAwait(false);
+                if (!ReferenceEquals(updatedConfig, currentConfig))
+                {
+                    Volatile.Write(ref config, updatedConfig);
+                    parent.ConfigChanged?.Invoke(updatedConfig);
+                }
+
+                var body = freshSession ? PrependTextPrefix(promptBlocks, openingPrefix) : promptBlocks;
+                var cancellation = CancellationTokenSource.CreateLinkedTokenSource(parent.lifetime.Token);
+                lock (stateGate)
+                {
+                    promptUsage = AcpPromptUsage.None;
+                    promptStopReason = "end_turn";
+                    turnCancellation?.Dispose();
+                    turnCancellation = cancellation;
+                }
+
+                var pending = started.PromptAsync(session, body, CancellationToken.None);
+                lock (stateGate)
+                {
+                    promptTask = pending;
+                    activePromptGeneration = generation;
+                }
+
+                _ = ObservePromptAsync(pending, generation);
+                return generation;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                promptGate.Release();
+                throw;
+            }
+        }
+
+        public async Task<AcpChannelEvent> NextEventAsync(CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                var delivery = await deliveries.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                if (delivery.Generation != Volatile.Read(ref promptGeneration))
+                {
+                    continue;
+                }
+
+                if (delivery.Error is { } error)
+                {
+                    throw error is AcpRefusalException ? error : new AcpRefusalException(error.Message);
+                }
+
+                if (delivery.Segment is { } segment)
+                {
+                    return new AcpChannelEvent(AcpChannelEventKind.Segment, Segment: segment);
+                }
+
+                if (delivery.DeltaText is { Length: > 0 } delta)
+                {
+                    return new AcpChannelEvent(
+                        delivery.IsThinking ? AcpChannelEventKind.ThinkingDelta : AcpChannelEventKind.TextDelta,
+                        DeltaText: delta);
+                }
+            }
+        }
+
+        public async Task CancelAsync(long? generation)
+        {
+            AcpClient? started;
+            Task<JsonElement>? pending;
+            CancellationTokenSource? turn;
+            lock (stateGate)
+            {
+                if (generation is { } expected && activePromptGeneration != expected)
+                {
+                    return;
+                }
+
+                pending = promptTask;
+                turn = turnCancellation;
+            }
+
+            lock (parent.stateGate)
+            {
+                started = parent.client;
+            }
+
+            turn?.Cancel();
+            mapper.FailPending("The sub-agent turn was cancelled.");
+            var session = Volatile.Read(ref childAgentSessionId);
+            if (started is not null && session is { Length: > 0 })
+            {
+                try
+                {
+                    using var cancel = new CancellationTokenSource(parent.options.CancelGrace);
+                    await started.CancelAsync(session, cancel.Token).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is AcpConnectionClosedException or IOException or ObjectDisposedException or OperationCanceledException)
+                {
+                }
+            }
+
+            if (pending is not null)
+            {
+                try
+                {
+                    await pending.WaitAsync(parent.options.CancelGrace).ConfigureAwait(false);
+                    return;
+                }
+                catch (TimeoutException)
+                {
+                }
+                catch (Exception exception) when (exception is AcpConnectionClosedException or AcpJsonRpcException or OperationCanceledException or IOException)
+                {
+                    return;
+                }
+
+                // Detach and close only the stalled child session rather than killing the shared root agent process.
+                ForgeLog.Warn("acp", $"sub-agent session '{childKey}' did not stop after session/cancel; detaching child session");
+                if (session is { Length: > 0 })
+                {
+                    parent.childSessionsByAgentId.TryRemove(session, out _);
+                    Volatile.Write(ref childAgentSessionId, null);
+                    if (started is not null)
+                    {
+                        try
+                        {
+                            using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                            await started.CloseSessionAsync(session, closeTimeout.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception exception) when (exception is AcpJsonRpcException or AcpConnectionClosedException or IOException or ObjectDisposedException or OperationCanceledException)
+                        {
+                        }
+                    }
+                }
+            }
+        }
+
+        public void EndPrompt(long? generation)
+        {
+            var release = false;
+            lock (stateGate)
+            {
+                if (activePromptGeneration != 0 && (generation is null || activePromptGeneration == generation.Value))
+                {
+                    activePromptGeneration = 0;
+                    promptTask = null;
+                    turnCancellation?.Dispose();
+                    turnCancellation = null;
+                    release = true;
+                }
+            }
+
+            if (release)
+            {
+                promptGate.Release();
+            }
+        }
+
+        public async Task AnswerPermissionAsync(AcpServerMessage message, AcpRequestId requestId)
+        {
+            string? optionId = null;
+            try
+            {
+                optionId = await DecidePermissionAsync(message, workingDirectory, Volatile.Read(ref approval), TurnToken()).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("acp", $"a sub-agent ACP permission request could not be decided: {exception.Message}");
+            }
+
+            AcpClient? started;
+            lock (parent.stateGate)
+            {
+                started = parent.client;
+            }
+
+            if (started is null)
+            {
+                return;
+            }
+
+            try
+            {
+                await started.RespondPermissionAsync(requestId, optionId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is AcpConnectionClosedException or IOException or ObjectDisposedException)
+            {
+            }
+        }
+
+        public void OnClientLost(string reason)
+        {
+            Volatile.Write(ref childAgentSessionId, null);
+            Volatile.Write(ref config, []);
+            CancellationTokenSource? turn;
+            lock (stateGate)
+            {
+                turn = turnCancellation;
+            }
+
+            turn?.Cancel();
+            mapper.FailPending(reason);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return;
+            }
+
+            var session = Interlocked.Exchange(ref childAgentSessionId, null);
+            if (session is not null)
+            {
+                parent.childSessionsByAgentId.TryRemove(session, out _);
+            }
+
+            CancellationTokenSource? turn;
+            lock (stateGate)
+            {
+                turn = turnCancellation;
+                turnCancellation = null;
+            }
+
+            turn?.Cancel();
+            turn?.Dispose();
+            mapper.SegmentReady = null;
+            mapper.TextDeltaReceived = null;
+            mapper.ThinkingDeltaReceived = null;
+            mapper.ConfigUpdated = null;
+            mapper.FailPending("The ACP channel was released.");
+            deliveries.Writer.TryComplete();
+            promptGate.Dispose();
+        }
+
+        private CancellationToken TurnToken()
+        {
+            lock (stateGate)
+            {
+                return turnCancellation?.Token ?? parent.lifetime.Token;
+            }
+        }
+
+        private async Task ObservePromptAsync(Task<JsonElement> pending, long generation)
+        {
+            try
+            {
+                var result = await pending.ConfigureAwait(false);
+                if (Volatile.Read(ref promptGeneration) != generation)
+                {
+                    return;
+                }
+
+                lock (stateGate)
+                {
+                    promptUsage = ReadUsage(result);
+                    promptStopReason = AcpJson.GetString(result, "stopReason") ?? "end_turn";
+                }
+
+                mapper.OnPromptEnded();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                if (Volatile.Read(ref promptGeneration) != generation)
+                {
+                    return;
+                }
+
+                var reason = exception is AcpJsonRpcException rpc
+                    ? $"The ACP agent refused the sub-agent prompt ({rpc.Code}): {rpc.Message}"
+                    : exception.Message;
+                ForgeLog.Warn("acp", reason);
+                mapper.FailPending(reason);
+                deliveries.Writer.TryWrite(new AcpDelivery(generation, null, exception));
+            }
+        }
+
+        private sealed class ChildApprovalBinding(AcpChildSession child, ApprovalJudge bound) : IDisposable
+        {
+            private int released;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref released, 1) != 0)
+                {
+                    return;
+                }
+
+                if (ReferenceEquals(Volatile.Read(ref child.approval), bound))
+                {
+                    Volatile.Write(ref child.approval, null);
+                }
+
+                lock (child.stateGate)
+                {
+                    child.turnCancellation?.Cancel();
+                }
+            }
+        }
+    }
 
     /// <summary>Collects the assistant text chunks of one temporary session; other update kinds are ignored.</summary>
     private sealed class TemporarySession
@@ -1399,7 +2044,123 @@ public static class AcpPaths
 /// </summary>
 public static class AcpPermissions
 {
-    public static ToolCallScope ScopeOf(string workspace, JsonElement toolCall, string kind)
+    public static IReadOnlyList<string>? PathsOf(JsonElement toolCall)
+    {
+        List<string>? paths = null;
+        if (AcpJson.TryGetArray(toolCall, "locations"u8, out var locations))
+        {
+            foreach (var location in locations.EnumerateArray())
+            {
+                if (AcpJson.GetString(location, "path"u8) is { Length: > 0 } path)
+                {
+                    (paths ??= new List<string>(4)).Add(path);
+                }
+            }
+        }
+
+        if (paths is null
+            && (TryGetCommandObject(toolCall, "rawInput"u8, out var input)
+                || TryGetCommandObject(toolCall, "args"u8, out input)))
+        {
+            AddPathProperty(input, "path"u8, ref paths);
+            AddPathProperty(input, "file_path"u8, ref paths);
+            AddPathProperty(input, "filePath"u8, ref paths);
+            AddPathProperty(input, "from"u8, ref paths);
+            AddPathProperty(input, "to"u8, ref paths);
+        }
+
+        return paths;
+    }
+
+    /// <summary>
+    /// Target paths handed to <see cref="IToolGuard"/> for a provider-owned permission request: explicit file paths when
+    /// reported, or path-like shell fragments for an <c>execute</c> action so policy and frozen contract files are still
+    /// checked when an agent omits <c>locations</c>.
+    /// </summary>
+    public static IReadOnlyList<string>? TargetPathsOf(JsonElement toolCall, string kind, IReadOnlyList<string>? explicitPaths)
+    {
+        if (explicitPaths is { Count: > 0 })
+        {
+            return explicitPaths;
+        }
+
+        if (!string.Equals(kind, "execute", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var command = CommandOf(toolCall);
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return null;
+        }
+
+        var fragments = new List<string>(16);
+        ToolScopes.AddShellFragments(command, fragments);
+        List<string>? pathCandidates = null;
+        foreach (var fragment in fragments)
+        {
+            if (LooksLikePathToken(fragment))
+            {
+                (pathCandidates ??= new List<string>(4)).Add(fragment);
+            }
+        }
+
+        return pathCandidates;
+    }
+
+    private static bool LooksLikePathToken(string token)
+    {
+        if (token.Length == 0 || token.StartsWith('-'))
+        {
+            return false;
+        }
+
+        var colon = token.IndexOf(':');
+        if (colon >= 0)
+        {
+            var isDrivePath = colon == 1
+                && token.Length >= 3
+                && char.IsAsciiLetter(token[0])
+                && token[2] is '\\' or '/';
+            if (!isDrivePath)
+            {
+                return false;
+            }
+        }
+
+        return token.Contains('/') || token.Contains('\\') || token.Contains('.');
+    }
+
+    private static void AddPathProperty(JsonElement obj, ReadOnlySpan<byte> propertyName, ref List<string>? paths)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(propertyName, out var value))
+        {
+            return;
+        }
+
+        if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } single)
+        {
+            (paths ??= new List<string>(4)).Add(single);
+            return;
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in value.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } entry)
+                {
+                    (paths ??= new List<string>(4)).Add(entry);
+                }
+            }
+        }
+    }
+
+    public static ToolCallScope ScopeOf(string workspace, JsonElement toolCall, string kind) =>
+        ScopeOf(workspace, toolCall, kind, PathsOf(toolCall));
+
+    public static ToolCallScope ScopeOf(string workspace, JsonElement toolCall, string kind, IReadOnlyList<string>? paths)
     {
         if (string.Equals(kind, "execute", StringComparison.Ordinal))
         {
@@ -1414,21 +2175,9 @@ public static class AcpPermissions
             return values.Count == 0 ? ToolCallScope.InsideWorkspace : CallScope.Of(workspace, values);
         }
 
-        if (AcpJson.TryGetArray(toolCall, "locations"u8, out var locations))
+        if (paths is { Count: > 0 })
         {
-            var paths = new List<string>(4);
-            foreach (var location in locations.EnumerateArray())
-            {
-                if (AcpJson.GetString(location, "path"u8) is { Length: > 0 } path)
-                {
-                    paths.Add(path);
-                }
-            }
-
-            if (paths.Count > 0)
-            {
-                return CallScope.Of(workspace, paths);
-            }
+            return CallScope.Of(workspace, paths);
         }
 
         // No readable target: outside, so the user is asked instead of a silent allow.

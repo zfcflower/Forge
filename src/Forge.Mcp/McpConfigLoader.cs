@@ -158,8 +158,14 @@ public static class McpConfigLoader
     {
         try
         {
-            var command = ReadOptionalString(element, "command");
-            var url = ReadOptionalString(element, "url");
+            var lookup = environment ?? EnvironmentVariables();
+            Action<string> onMissing = variable => diagnostics.Add(new McpConfigDiagnostic(
+                source,
+                name,
+                $"Environment variable '{variable}' is not set; expanded to an empty string."));
+
+            var command = ExpandOptional(ReadOptionalString(element, "command"), lookup, onMissing);
+            var url = ExpandOptional(ReadOptionalString(element, "url"), lookup, onMissing);
 
             if (command is null && url is null)
             {
@@ -191,11 +197,11 @@ public static class McpConfigLoader
             {
                 Name = name,
                 Command = command,
-                Args = ReadStringArray(element, "args"),
-                Env = ReadPairs(element, "env", source, name, environment, diagnostics),
-                WorkingDirectory = ReadOptionalString(element, "cwd"),
+                Args = ReadExpandedStringArray(element, "args", lookup, onMissing),
+                Env = ReadPairs(element, "env", lookup, onMissing),
+                WorkingDirectory = ExpandOptional(ReadOptionalString(element, "cwd"), lookup, onMissing),
                 Url = url,
-                Headers = ReadPairs(element, "headers", source, name, environment, diagnostics),
+                Headers = ReadPairs(element, "headers", lookup, onMissing),
                 Disabled = disabled,
                 ReadOnlyTools = readOnly,
                 Timeout = ReadTimeout(element, source, name, diagnostics),
@@ -273,20 +279,51 @@ public static class McpConfigLoader
         return list;
     }
 
+    private static string? ExpandOptional(string? value, IReadOnlyDictionary<string, string> lookup, Action<string> onMissing)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        var expanded = Expand(value, lookup, onMissing);
+        return string.IsNullOrWhiteSpace(expanded) ? null : expanded;
+    }
+
+    private static IReadOnlyList<string> ReadExpandedStringArray(
+        JsonElement element,
+        string property,
+        IReadOnlyDictionary<string, string> lookup,
+        Action<string> onMissing)
+    {
+        if (!element.TryGetProperty(property, out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var list = new List<string>(array.GetArrayLength());
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } text)
+            {
+                list.Add(Expand(text, lookup, onMissing));
+            }
+        }
+
+        return list;
+    }
+
     private static FrozenDictionary<string, string> ReadPairs(
         JsonElement element,
         string property,
-        string source,
-        string name,
-        IReadOnlyDictionary<string, string>? environment,
-        List<McpConfigDiagnostic> diagnostics)
+        IReadOnlyDictionary<string, string> lookup,
+        Action<string> onMissing)
     {
         if (!element.TryGetProperty(property, out var pairs) || pairs.ValueKind != JsonValueKind.Object)
         {
             return FrozenDictionary<string, string>.Empty;
         }
 
-        var lookup = environment ?? EnvironmentVariables();
         var map = new Dictionary<string, string>(pairs.GetPropertyCount(), StringComparer.Ordinal);
         foreach (var pair in pairs.EnumerateObject())
         {
@@ -297,10 +334,7 @@ public static class McpConfigLoader
                 _ => pair.Value.GetRawText(),
             };
 
-            map[pair.Name] = Expand(raw, lookup, variable => diagnostics.Add(new McpConfigDiagnostic(
-                source,
-                name,
-                $"Environment variable '{variable}' is not set; expanded to an empty string.")));
+            map[pair.Name] = Expand(raw, lookup, onMissing);
         }
 
         return map.Count == 0 ? FrozenDictionary<string, string>.Empty : map.ToFrozenDictionary(StringComparer.Ordinal);
@@ -350,7 +384,8 @@ public static class McpConfigLoader
 
     private static FrozenDictionary<string, string> EnvironmentVariables()
     {
-        var map = new Dictionary<string, string>(64, StringComparer.Ordinal);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var map = new Dictionary<string, string>(64, comparer);
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
         {
             if (entry.Key is string key && entry.Value is string value)
@@ -359,6 +394,6 @@ public static class McpConfigLoader
             }
         }
 
-        return map.ToFrozenDictionary(StringComparer.Ordinal);
+        return map.ToFrozenDictionary(comparer);
     }
 }

@@ -15,7 +15,7 @@ namespace Forge.Mcp;
 /// RFC 8707 resource indicator. <see cref="ResourceMetadataUrl"/> is the one required field; without it the client cannot
 /// discover the authorization server, so the transport treats the 401 as plain "not authorized".
 /// </summary>
-public sealed record McpOAuthChallenge(string? ResourceMetadataUrl, string? Resource)
+public sealed record McpOAuthChallenge(string? ResourceMetadataUrl, string? Resource, string? Scope = null)
 {
     public bool IsEmpty => string.IsNullOrWhiteSpace(ResourceMetadataUrl);
 }
@@ -123,7 +123,8 @@ public sealed class McpOAuth
             redirectUri,
             pkce.Challenge,
             state,
-            challenge.Resource ?? discovery.Resource);
+            challenge.Resource ?? discovery.Resource,
+            challenge.Scope);
         try
         {
             ui.OpenBrowser(authorize);
@@ -159,7 +160,7 @@ public sealed class McpOAuth
             throw new McpOAuthException("The protected resource metadata listed no authorization servers.");
         }
 
-        using var serverMetadata = await GetJsonAsync(authorizationServers[0], "authorization server metadata", ct).ConfigureAwait(false);
+        using var serverMetadata = await GetAuthorizationServerMetadataAsync(authorizationServers[0], ct).ConfigureAwait(false);
         var serverRoot = serverMetadata.RootElement;
         var tokenEndpoint = Text(serverRoot, "token_endpoint")
             ?? throw new McpOAuthException("The authorization server metadata carried no token_endpoint.");
@@ -233,16 +234,21 @@ public sealed class McpOAuth
 
         var registration = await GetRegistrationAsync(challenge, ct).ConfigureAwait(false);
         RequireSecure(registration.TokenEndpoint, "token endpoint");
-        var form = new Dictionary<string, string>(3)
+        var resource = challenge.Resource ?? tokens.Resource;
+        var form = new Dictionary<string, string>(4)
         {
             ["grant_type"] = "refresh_token",
             ["refresh_token"] = tokens.RefreshToken,
             ["client_id"] = registration.ClientId,
         };
+        if (!string.IsNullOrWhiteSpace(resource))
+        {
+            form["resource"] = resource;
+        }
         using var message = new HttpRequestMessage(HttpMethod.Post, registration.TokenEndpoint) { Content = new FormUrlEncodedContent(form) };
         message.Headers.TryAddWithoutValidation("Accept", "application/json");
         using var document = await SendForJsonAsync(message, "token refresh", ct).ConfigureAwait(false);
-        return TokenSetOf(document.RootElement, challenge.Resource ?? tokens.Resource, tokens, registration);
+        return TokenSetOf(document.RootElement, resource, tokens, registration);
     }
 
     /// <summary>Parses the <c>Bearer</c> 401 challenge parameter (<c>resource_metadata="…", resource="…"</c>).</summary>
@@ -255,6 +261,7 @@ public sealed class McpOAuth
 
         string? resourceMetadata = null;
         string? resource = null;
+        string? scope = null;
         foreach (var part in SplitQuoted(parameter))
         {
             var equals = part.IndexOf('=');
@@ -273,9 +280,13 @@ public sealed class McpOAuth
             {
                 resource = value;
             }
+            else if (string.Equals(key, "scope", StringComparison.OrdinalIgnoreCase))
+            {
+                scope = value;
+            }
         }
 
-        return string.IsNullOrWhiteSpace(resourceMetadata) ? null : new McpOAuthChallenge(resourceMetadata, resource);
+        return string.IsNullOrWhiteSpace(resourceMetadata) ? null : new McpOAuthChallenge(resourceMetadata, resource, scope);
     }
 
     /// <summary>A fresh verifier (32 random bytes, base64url) and the SHA-256 challenge derived from it.</summary>
@@ -302,7 +313,8 @@ public sealed class McpOAuth
         string redirectUri,
         string challenge,
         string state,
-        string? resource)
+        string? resource,
+        string? scope = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(authorizationEndpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
@@ -320,6 +332,11 @@ public sealed class McpOAuth
         if (!string.IsNullOrWhiteSpace(resource))
         {
             builder.Append("&resource=").Append(Uri.EscapeDataString(resource));
+        }
+
+        if (!string.IsNullOrWhiteSpace(scope))
+        {
+            builder.Append("&scope=").Append(Uri.EscapeDataString(scope));
         }
 
         return new Uri(builder.ToString());
@@ -354,7 +371,7 @@ public sealed class McpOAuth
         string? resource,
         CancellationToken ct)
     {
-        var form = new Dictionary<string, string>(5)
+        var form = new Dictionary<string, string>(6)
         {
             ["grant_type"] = "authorization_code",
             ["code"] = code,
@@ -362,6 +379,10 @@ public sealed class McpOAuth
             ["code_verifier"] = verifier,
             ["client_id"] = registration.ClientId,
         };
+        if (!string.IsNullOrWhiteSpace(resource))
+        {
+            form["resource"] = resource;
+        }
         RequireSecure(registration.TokenEndpoint, "token endpoint");
         using var message = new HttpRequestMessage(HttpMethod.Post, registration.TokenEndpoint) { Content = new FormUrlEncodedContent(form) };
         message.Headers.TryAddWithoutValidation("Accept", "application/json");
@@ -407,6 +428,59 @@ public sealed class McpOAuth
             resource ?? Text(root, "resource"),
             registration.ClientId,
             registration.TokenEndpoint);
+    }
+
+    /// <summary>
+    /// RFC 8414 §3 + OpenID Connect discovery fallback for an issuer identifier listed in RFC 9728
+    /// <c>authorization_servers</c>. When the server already supplied a <c>/.well-known/</c> metadata URL directly,
+    /// it is probed as-is.
+    /// </summary>
+    internal static IReadOnlyList<string> AuthorizationServerMetadataUrls(string issuer)
+    {
+        RequireSecure(issuer, "authorization server metadata");
+        var uri = new Uri(issuer, UriKind.Absolute);
+        var path = uri.AbsolutePath;
+        if (path.Contains("/.well-known/", StringComparison.OrdinalIgnoreCase))
+        {
+            return [issuer];
+        }
+
+        var authority = uri.GetLeftPart(UriPartial.Authority);
+        var trimmedPath = path.TrimEnd('/');
+        if (trimmedPath.Length == 0)
+        {
+            return
+            [
+                authority + "/.well-known/oauth-authorization-server",
+                authority + "/.well-known/openid-configuration",
+            ];
+        }
+
+        return
+        [
+            authority + "/.well-known/oauth-authorization-server" + trimmedPath,
+            authority + "/.well-known/openid-configuration" + trimmedPath,
+            authority + trimmedPath + "/.well-known/openid-configuration",
+        ];
+    }
+
+    private async Task<JsonDocument> GetAuthorizationServerMetadataAsync(string issuer, CancellationToken ct)
+    {
+        var candidates = AuthorizationServerMetadataUrls(issuer);
+        McpOAuthException? lastError = null;
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                return await GetJsonAsync(candidate, "authorization server metadata", ct).ConfigureAwait(false);
+            }
+            catch (McpOAuthException exception)
+            {
+                lastError = exception;
+            }
+        }
+
+        throw lastError ?? new McpOAuthException("The authorization server metadata could not be discovered.");
     }
 
     private async Task<JsonDocument> GetJsonAsync(string url, string operation, CancellationToken ct)

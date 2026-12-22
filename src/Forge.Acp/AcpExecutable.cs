@@ -127,6 +127,8 @@ public static class AcpExecutable
         return null;
     }
 
+    private static readonly string[] LaunchableWindowsExtensions = [".exe", ".cmd", ".bat", ".com"];
+
     private static IReadOnlyList<string> GetWindowsExtensions()
     {
         var pathExt = Environment.GetEnvironmentVariable("PATHEXT");
@@ -135,11 +137,11 @@ public static class AcpExecutable
             return DefaultWindowsExtensions;
         }
 
-        var list = new List<string>(8);
+        var list = new List<string>(5);
         foreach (var part in pathExt.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var ext = part.StartsWith('.') ? part.ToLowerInvariant() : "." + part.ToLowerInvariant();
-            if (!list.Contains(ext, StringComparer.OrdinalIgnoreCase))
+            if (Array.IndexOf(LaunchableWindowsExtensions, ext) >= 0 && !list.Contains(ext, StringComparer.OrdinalIgnoreCase))
             {
                 list.Add(ext);
             }

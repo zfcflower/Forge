@@ -62,6 +62,11 @@ public static class McpPresets
                 {
                     args.Add(replacement);
                 }
+                else if (args.Count > 0 && args[^1].StartsWith('-'))
+                {
+                    // Drop a dangling option flag (such as `--repository`) whose path argument was omitted.
+                    args.RemoveAt(args.Count - 1);
+                }
 
                 continue;
             }

@@ -123,9 +123,13 @@ public sealed class StdioTransport : IMcpTransport
 
         await StopCoreAsync(notify: false, CancellationToken.None).ConfigureAwait(false);
 
+        var resolvedCommand = ResolveExecutable(options.Command, options.Env);
+        var needsShellShim = OperatingSystem.IsWindows() &&
+            (resolvedCommand.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+             resolvedCommand.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
         var startInfo = new ProcessStartInfo
         {
-            FileName = options.Command,
+            FileName = needsShellShim ? "cmd.exe" : resolvedCommand,
             WorkingDirectory = options.WorkingDirectory ?? Environment.CurrentDirectory,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -143,9 +147,16 @@ public sealed class StdioTransport : IMcpTransport
             startInfo.KillOnParentExit = true;
         }
 
-        foreach (var argument in options.Args)
+        if (needsShellShim)
         {
-            startInfo.ArgumentList.Add(argument);
+            startInfo.Arguments = BuildBatchCommandLine(resolvedCommand, options.Args);
+        }
+        else
+        {
+            foreach (var argument in options.Args)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
         }
 
         if (options.Env is { Count: > 0 } environment)
@@ -216,7 +227,13 @@ public sealed class StdioTransport : IMcpTransport
         }
         finally
         {
-            sendLock.Release();
+            try
+            {
+                sendLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 
@@ -238,15 +255,37 @@ public sealed class StdioTransport : IMcpTransport
 
         current.Graceful = true;
 
+        var sendHeld = false;
+        try
+        {
+            sendHeld = await sendLock.WaitAsync(options.ShutdownTimeout, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+
         try
         {
             var stdin = current.Process.StandardInput.BaseStream;
             await stdin.FlushAsync(ct).ConfigureAwait(false);
             current.Process.StandardInput.Close();
         }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
             // Closing a child's stdin during shutdown: a broken pipe is what the close is for.
+        }
+        finally
+        {
+            if (sendHeld)
+            {
+                try
+                {
+                    sendLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
 
         if (!await WaitForExitAsync(current, options.ShutdownTimeout).ConfigureAwait(false))
@@ -643,5 +682,280 @@ public sealed class StdioTransport : IMcpTransport
             Process.StandardError.Dispose();
             Process.Dispose();
         }
+    }
+
+    private const string BatchLiteralCharacters = "#$*+-./:?@\\_";
+
+    /// <summary>
+    /// Wraps a Windows <c>.cmd</c>/<c>.bat</c> launch in <c>cmd.exe /e:ON /v:OFF /d /s /c "…"</c> with strict argument
+    /// escaping so metacharacters (<c>&amp;</c>, <c>|</c>, <c>%</c>, <c>^</c>, etc.) are passed literally rather than
+    /// interpreted by <c>cmd.exe</c>.
+    /// </summary>
+    internal static string BuildBatchCommandLine(string script, IReadOnlyList<string>? arguments)
+    {
+        if (script.AsSpan().IndexOfAny('"', '^', '%') >= 0 || script.EndsWith('\\'))
+        {
+            throw new McpTransportException(
+                $"Batch MCP server '{script}' cannot be launched: its path contains a quote, caret or percent or ends with a backslash.");
+        }
+
+        var builder = new StringBuilder(64 + script.Length + ((arguments?.Count ?? 0) * 8));
+        builder.Append("/e:ON /v:OFF /d /s /c \"");
+        builder.Append('"').Append(script).Append('"');
+        if (arguments is not null)
+        {
+            foreach (var argument in arguments)
+            {
+                if (argument.AsSpan().IndexOfAny('\r', '\n') >= 0)
+                {
+                    throw new McpTransportException(
+                        $"Batch MCP server '{script}' cannot receive an argument containing a line break.");
+                }
+
+                builder.Append(' ');
+                AppendBatchArgument(builder, argument);
+            }
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
+
+    private static void AppendBatchArgument(StringBuilder builder, string argument)
+    {
+        var quote = BatchArgumentNeedsQuotes(argument);
+        if (quote)
+        {
+            builder.Append('"');
+        }
+
+        var backslashes = 0;
+        foreach (var character in argument)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+            }
+            else
+            {
+                if (character == '"')
+                {
+                    builder.Append('\\', backslashes);
+                    builder.Append('"');
+                }
+                else if (character == '%')
+                {
+                    builder.Append("%%cd:~,");
+                }
+
+                backslashes = 0;
+            }
+
+            builder.Append(character);
+        }
+
+        if (quote)
+        {
+            builder.Append('\\', backslashes);
+            builder.Append('"');
+        }
+    }
+
+    private static bool BatchArgumentNeedsQuotes(string argument)
+    {
+        if (argument.Length == 0 || argument[^1] == '\\')
+        {
+            return true;
+        }
+
+        foreach (var character in argument)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+
+            if (character < 128 && !(char.IsAsciiLetterOrDigit(character) || BatchLiteralCharacters.Contains(character)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly string[] DefaultWindowsExtensions = [".exe", ".cmd", ".bat", ".com", string.Empty];
+    private static readonly string[] PosixExtensions = [string.Empty];
+
+    /// <summary>
+    /// Resolves bare commands like <c>npx</c> or <c>uvx</c> on PATH (and common user tool directories).
+    /// On Windows <c>CreateProcessW</c> with <c>UseShellExecute=false</c> only resolves <c>.exe</c>, so npm's
+    /// <c>npx.cmd</c> shim would fail unless located via <c>PATHEXT</c> first.
+    /// </summary>
+    internal static string ResolveExecutable(string command, IReadOnlyDictionary<string, string>? env = null)
+    {
+        var path = GetEnvValue(env, "PATH") ?? Environment.GetEnvironmentVariable("PATH");
+        var extensions = OperatingSystem.IsWindows() ? GetWindowsExtensions(env) : PosixExtensions;
+        return LocateExecutable(command, path, extensions, File.Exists) ?? command;
+    }
+
+    internal static string? LocateExecutable(
+        string command,
+        string? path,
+        IReadOnlyList<string> extensions,
+        Func<string, bool> fileExists)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return null;
+        }
+
+        var name = command.Trim();
+        if (HasDirectoryComponent(name))
+        {
+            return ProbeExecutable(name, extensions, fileExists);
+        }
+
+        foreach (var directory in (path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = directory.Trim().Trim('"');
+            if (trimmed.Length > 0 && ProbeExecutable(Path.Combine(trimmed, name), extensions, fileExists) is { } found)
+            {
+                return found;
+            }
+        }
+
+        foreach (var extraDirectory in GetExtraToolDirectories())
+        {
+            if (ProbeExecutable(Path.Combine(extraDirectory, name), extensions, fileExists) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasDirectoryComponent(string name) =>
+        Path.IsPathRooted(name)
+        || name.Contains(Path.DirectorySeparatorChar)
+        || name.Contains(Path.AltDirectorySeparatorChar);
+
+    private static string? ProbeExecutable(string candidate, IReadOnlyList<string> extensions, Func<string, bool> fileExists)
+    {
+        var existingExt = Path.GetExtension(candidate);
+        if (existingExt.Length > 0)
+        {
+            foreach (var extension in extensions)
+            {
+                if (extension.Length > 0 && string.Equals(existingExt, extension, StringComparison.OrdinalIgnoreCase))
+                {
+                    return fileExists(candidate) ? candidate : null;
+                }
+            }
+        }
+
+        foreach (var extension in extensions)
+        {
+            var path = candidate + extension;
+            if (fileExists(path))
+            {
+                return path;
+            }
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<string> GetWindowsExtensions(IReadOnlyDictionary<string, string>? env)
+    {
+        var pathExt = GetEnvValue(env, "PATHEXT") ?? Environment.GetEnvironmentVariable("PATHEXT");
+        if (string.IsNullOrWhiteSpace(pathExt))
+        {
+            return DefaultWindowsExtensions;
+        }
+
+        var list = new List<string>(8);
+        foreach (var part in pathExt.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var ext = part.StartsWith('.') ? part.ToLowerInvariant() : "." + part.ToLowerInvariant();
+            if (!list.Contains(ext, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(ext);
+            }
+        }
+
+        if (list.Count == 0)
+        {
+            return DefaultWindowsExtensions;
+        }
+
+        list.Add(string.Empty);
+        return list;
+    }
+
+    private static string? GetEnvValue(IReadOnlyDictionary<string, string>? env, string name)
+    {
+        if (env is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var pair in env)
+        {
+            if (string.Equals(pair.Key, name, comparison))
+            {
+                return pair.Value;
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> GetExtraToolDirectories()
+    {
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        string?[] candidates = OperatingSystem.IsWindows()
+            ? [
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "pnpm"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cargo", "bin"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".bun", "bin"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "scoop", "shims"),
+            ]
+            : [
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cargo", "bin"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".npm-global", "bin"),
+                CombineIfPresent(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".bun", "bin"),
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+            ];
+
+        foreach (var directory in candidates)
+        {
+            if (!string.IsNullOrEmpty(directory) && seen.Add(directory) && Directory.Exists(directory))
+            {
+                yield return directory;
+            }
+        }
+    }
+
+    private static string? CombineIfPresent(string root, params string[] parts)
+    {
+        if (string.IsNullOrEmpty(root))
+        {
+            return null;
+        }
+
+        var current = root;
+        foreach (var part in parts)
+        {
+            current = Path.Combine(current, part);
+        }
+
+        return current;
     }
 }

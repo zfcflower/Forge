@@ -8,6 +8,7 @@ using Forge.Acp.Protocol;
 using Forge.Acp.Registry;
 using Forge.Acp.Segments;
 using Forge.App.Providers;
+using Forge.App.Views;
 
 namespace Forge.App.Tests;
 
@@ -550,6 +551,95 @@ public sealed class AcpCoreTests
         {
             TempDirectories.Delete(root);
         }
+    }
+
+    [Fact]
+    public void Occupancy_tracks_each_owner_per_session_until_the_last_owner_releases()
+    {
+        var providerId = "acp-occ-" + Guid.NewGuid().ToString("N");
+        var owner1 = new object();
+        var owner2 = new object();
+        var otherOwner = new object();
+
+        try
+        {
+            Assert.True(AcpOccupancy.TryClaim(providerId, "s1", owner1));
+            Assert.True(AcpOccupancy.TryClaim(providerId, "s1", owner2));
+            Assert.Equal("s1", AcpOccupancy.HolderOf(providerId));
+            Assert.False(AcpOccupancy.TryClaim(providerId, "s2", otherOwner));
+
+            AcpOccupancy.Release(providerId, owner1);
+
+            Assert.Equal("s1", AcpOccupancy.HolderOf(providerId));
+            Assert.False(AcpOccupancy.TryClaim(providerId, "s2", otherOwner));
+
+            AcpOccupancy.Release(providerId, owner2);
+
+            Assert.Null(AcpOccupancy.HolderOf(providerId));
+            Assert.True(AcpOccupancy.TryClaim(providerId, "s2", otherOwner));
+            Assert.Equal("s2", AcpOccupancy.HolderOf(providerId));
+        }
+        finally
+        {
+            AcpOccupancy.Release(providerId, owner1);
+            AcpOccupancy.Release(providerId, owner2);
+            AcpOccupancy.Release(providerId, otherOwner);
+        }
+    }
+
+    [Fact]
+    public async Task Already_settled_tool_call_resolves_immediately_with_zero_elapsed()
+    {
+        var mapper = new AcpSegmentMapper();
+        var segments = new List<AcpSegment>();
+        mapper.SegmentReady = segments.Add;
+
+        mapper.OnUpdate(Params("""{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"read","kind":"read","status":"completed","content":[{"type":"content","content":{"type":"text","text":"file contents"}}]}}"""));
+
+        var segment = Assert.Single(segments);
+        Assert.IsType<ToolCallBlock>(Assert.Single(segment.Content));
+
+        var task = mapper.WhenResultAsync("c1", CancellationToken.None);
+        Assert.True(task.IsCompletedSuccessfully);
+        var result = await task;
+        Assert.False(result.IsError);
+        Assert.Equal(TimeSpan.Zero, result.Elapsed);
+        Assert.Equal("file contents", result.Text);
+    }
+
+    [Fact]
+    public void Batch_command_line_escapes_special_characters_and_spaces()
+    {
+        const string script = @"C:\Program Files\nodejs\npx.cmd";
+        string[] arguments = ["plain", "two words", "a&b", "a^b", "100%PATH%", "say \"hi\""];
+
+        var commandLine = AcpProcess.BuildBatchCommandLine(script, arguments);
+
+        Assert.Equal(
+            "/e:ON /v:OFF /d /s /c \"\"C:\\Program Files\\nodejs\\npx.cmd\" plain \"two words\" \"a&b\" \"a^b\" \"100%%cd:~,%PATH%%cd:~,%\" \"say \"\"hi\"\"\"\"",
+            commandLine);
+    }
+
+    [Theory]
+    [InlineData(@"C:\bad""dir\npx.cmd", "plain")]
+    [InlineData(@"C:\bad^dir\npx.cmd", "plain")]
+    [InlineData(@"C:\bad%dir\npx.cmd", "plain")]
+    [InlineData(@"C:\trailing\", "plain")]
+    [InlineData(@"C:\Tools\npx.cmd", "line1\nline2")]
+    [InlineData(@"C:\Tools\npx.cmd", "line1\rline2")]
+    public void Batch_command_line_rejects_unsafe_script_paths_and_line_break_arguments(string script, string argument)
+    {
+        Assert.Throws<InvalidOperationException>(() => AcpProcess.BuildBatchCommandLine(script, [argument]));
+    }
+
+    [Theory]
+    [InlineData(@"Read D:\FORGE\forge\src\Forge.Acp\AcpChannel.cs", "Read AcpChannel.cs")]
+    [InlineData("Edit /workspace/src/app.ts", "Edit app.ts")]
+    [InlineData("bash", "bash")]
+    [InlineData("Run unit tests", "Run unit tests")]
+    public void Turn_duration_bar_compacts_path_titles_and_keeps_short_or_multi_word_labels(string title, string expected)
+    {
+        Assert.Equal(expected, TurnDurationBar.CompactSegmentLabel(title));
     }
 
     private sealed class StubRegistryHttp(string body) : HttpMessageHandler

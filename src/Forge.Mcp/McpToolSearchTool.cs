@@ -22,10 +22,10 @@ public sealed class McpToolSearchTool : ITool
     private const int DefaultLimit = 5;
 
     private const string Description =
-        "Search configured MCP tools by name, description, or server name and pin matches to be callable from your next turn (use when a needed MCP tool is trimmed from the current tool list). Read-only; never runs a server tool.";
+        "Search configured MCP tools by name, description, or server name and pin matches to make them callable immediately on your next step (use when a needed MCP tool is trimmed from the current tool list). Read-only; never runs a server tool.";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"query":{"type":"string","description":"Search terms matching tool name, description, or server."},"limit":{"type":"integer","minimum":1,"description":"Matches to pin for the next turn (default 5, max 20)."}},"required":["query"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"query":{"type":"string","description":"Search terms matching tool name, description, or server."},"limit":{"type":"integer","minimum":1,"description":"Matches to pin (default 5, max 20)."}},"required":["query"],"additionalProperties":false}""";
 
     private readonly Func<string, int, IReadOnlyList<McpToolAdapter>> pin;
 
@@ -79,7 +79,7 @@ public sealed class McpToolSearchTool : ITool
         var builder = new StringBuilder(matches.Count * 160 + 96);
         builder.Append(matches.Count)
             .Append(matches.Count == 1 ? " MCP tool is" : " MCP tools are")
-            .Append(" pinned and callable from your next turn:\n");
+            .Append(" pinned and callable from your next step:\n");
         foreach (var match in matches)
         {
             builder.Append("- ").Append(match.ExposedName)
@@ -92,7 +92,7 @@ public sealed class McpToolSearchTool : ITool
             builder.Append("]: ").Append(FirstLine(match.Definition.Description)).Append('\n');
         }
 
-        builder.Append("Call them by the names above from your next turn; this turn's tool list stays as it is, and they stay available while this conversation keeps using them.");
+        builder.Append("Call them directly by the names above; they stay available while this conversation keeps using them.");
         if (limit.Note is { } capNote)
         {
             builder.Append('\n').Append(HarnessMarkers.Fact(capNote));

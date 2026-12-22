@@ -256,7 +256,15 @@ public interface ISessionHistoryStore
 
     /// <summary>
     /// Deletes the messages and compactions at or after <paramref name="fromSeq"/>, together with the turn metrics and turn
-    /// checkpoints of <paramref name="fromTurn"/> and later. False when the session does not exist.
+    /// checkpoints of <paramref name="fromTurn"/> and later, and the session's provider continuation, tracked background
+    /// jobs, queued inputs and staged rewind. False when the session does not exist.
     /// </summary>
     Task<bool> DeleteFromAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes the messages and compactions at or after <paramref name="fromSeq"/>, together with the turn metrics and turn
+    /// checkpoints of <paramref name="fromTurn"/> and later, without touching the session's provider continuation,
+    /// background jobs, queued inputs or staged rewind. False when the session does not exist.
+    /// </summary>
+    Task<bool> DeleteTurnAsync(string sessionId, long fromSeq, int fromTurn, CancellationToken ct);
 }

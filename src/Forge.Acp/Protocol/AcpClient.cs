@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Forge.Abstractions;
 
 namespace Forge.Acp.Protocol;
 
@@ -262,25 +263,89 @@ internal sealed class AcpClient : IAsyncDisposable
             LoadSessionTimeout,
             cancellationToken);
 
-    /// <summary>Sends one user prompt and waits for the turn to end. The answer's text arrives as <c>session/update</c>
-    /// notifications while this waits; the result carries only the stop reason and the usage.</summary>
+    /// <summary>Sends one user prompt (text, images and file attachments) and waits for the turn to end. The answer's text
+    /// arrives as <c>session/update</c> notifications while this waits; the result carries only the stop reason and the usage.</summary>
     public Task<JsonElement> PromptAsync(string sessionId, string text, CancellationToken cancellationToken) =>
-        transport.RequestAsync(
+        PromptAsync(sessionId, [new TextBlock(text)], cancellationToken);
+
+    /// <summary>Sends one multi-block user prompt and waits for the turn to end.</summary>
+    public Task<JsonElement> PromptAsync(string sessionId, IReadOnlyList<ContentBlock> blocks, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(blocks);
+        return transport.RequestAsync(
             "session/prompt",
             writer =>
             {
                 writer.WriteStartObject();
                 writer.WriteString("sessionId", sessionId);
                 writer.WriteStartArray("prompt");
-                writer.WriteStartObject();
-                writer.WriteString("type", "text");
-                writer.WriteString("text", text);
-                writer.WriteEndObject();
+                var wroteAny = false;
+                foreach (var block in blocks)
+                {
+                    if (WritePromptBlock(writer, block))
+                    {
+                        wroteAny = true;
+                    }
+                }
+
+                if (!wroteAny)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "text");
+                    writer.WriteString("text", string.Empty);
+                    writer.WriteEndObject();
+                }
+
                 writer.WriteEndArray();
                 writer.WriteEndObject();
             },
             Timeout.InfiniteTimeSpan,
             cancellationToken);
+    }
+
+    private static bool WritePromptBlock(Utf8JsonWriter writer, ContentBlock block)
+    {
+        switch (block)
+        {
+            case TextBlock text:
+                writer.WriteStartObject();
+                writer.WriteString("type", "text");
+                writer.WriteString("text", text.Text);
+                writer.WriteEndObject();
+                return true;
+
+            case ImageBlock image:
+                writer.WriteStartObject();
+                writer.WriteString("type", "image");
+                writer.WriteString("mimeType", image.MediaType);
+                writer.WriteString("data", image.Data);
+                writer.WriteEndObject();
+                return true;
+
+            case FileBlock file when file.MediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase):
+                writer.WriteStartObject();
+                writer.WriteString("type", "audio");
+                writer.WriteString("mimeType", file.MediaType);
+                writer.WriteString("data", file.Data);
+                writer.WriteEndObject();
+                return true;
+
+            case FileBlock file:
+                var name = string.IsNullOrWhiteSpace(file.Name) ? "attachment" : file.Name.Trim();
+                writer.WriteStartObject();
+                writer.WriteString("type", "resource");
+                writer.WriteStartObject("resource");
+                writer.WriteString("uri", "forge://attachment/" + Uri.EscapeDataString(name));
+                writer.WriteString("mimeType", file.MediaType);
+                writer.WriteString("blob", file.Data);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+                return true;
+
+            default:
+                return false;
+        }
+    }
 
     public Task CancelAsync(string sessionId, CancellationToken cancellationToken) =>
         transport.NotifyAsync(

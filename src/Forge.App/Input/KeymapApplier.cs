@@ -78,7 +78,12 @@ internal static class KeymapApplier
     public static string? FindConflict(string actionId, KeyGesture candidate) =>
         KeymapGesture.FindConflict(actionId, candidate, resolved);
 
-    /// <summary>The window's four key bindings, built from the catalog and overrides; the window owns adding them to its collection.</summary>
+    /// <summary>
+    /// The window's key bindings, built from the catalog and overrides; the window owns adding them to its collection.
+    /// The speech actions (<see cref="KeymapActionIds.ToggleSpeech"/>, <see cref="KeymapActionIds.CancelSpeech"/>) are
+    /// deliberately absent: the window matches them in a tunnel handler so a focused terminal cannot swallow them, and
+    /// one press must run one command, never both the handler and a binding.
+    /// </summary>
     public static IReadOnlyList<KeyBinding> WindowKeyBindings(
         ICommand newTerminal,
         ICommand openFilePalette,

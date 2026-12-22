@@ -413,13 +413,33 @@
                 </Grid>
               </StackPanel>
 
-              <TextBox x:Name="Input"
-                       Grid.Row="2"
-                       Classes="composer-input"
-                       Text="{Binding Draft, Mode=TwoWay}"
-                       PlaceholderText="{Binding [session.messagePlaceholder], Source={x:Static loc:Loc.Instance}}"
-                       AutomationProperties.AutomationId="session-input"
-                       AutomationProperties.Name="{Binding [session.messageName], Source={x:Static loc:Loc.Instance}}" />
+              <Grid Grid.Row="2">
+                <Border x:Name="SlotBackdrop"
+                        Padding="{Binding #Input.Padding}"
+                        MaxHeight="{Binding #Input.MaxHeight}"
+                        IsVisible="{Binding Composer.HasSlotSession}"
+                        IsHitTestVisible="False"
+                        AutomationProperties.AutomationId="composer-slot-backdrop">
+                  <ScrollViewer x:Name="SlotBackdropScroll"
+                                VerticalScrollBarVisibility="Hidden"
+                                HorizontalScrollBarVisibility="Disabled"
+                                IsHitTestVisible="False"
+                                Focusable="False">
+                    <TextBlock x:Name="SlotBackdropText"
+                               Classes="slot-backdrop-text"
+                               TextWrapping="Wrap"
+                               FontSize="{Binding #Input.FontSize}"
+                               FontFamily="{Binding #Input.FontFamily}"
+                               TextAlignment="{Binding #Input.TextAlignment}" />
+                  </ScrollViewer>
+                </Border>
+                <TextBox x:Name="Input"
+                         Classes="composer-input"
+                         Text="{Binding Draft, Mode=TwoWay}"
+                         PlaceholderText="{Binding [session.messagePlaceholder], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="session-input"
+                         AutomationProperties.Name="{Binding [session.messageName], Source={x:Static loc:Loc.Instance}}" />
+              </Grid>
 
               <!-- toolbar: the agent, model and orchestration pickers on the left, send / running menu on the right -->
               <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="6,0,6,6">

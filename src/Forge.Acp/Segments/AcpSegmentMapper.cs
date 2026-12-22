@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -6,8 +7,8 @@ using Forge.Acp.Protocol;
 
 namespace Forge.Acp.Segments;
 
-/// <summary>The result the agent reported for one tool call: text and whether it failed.</summary>
-public sealed record AcpToolResult(string Text, bool IsError);
+/// <summary>The result the agent reported for one tool call: text, whether it failed, and its measured duration when known.</summary>
+public sealed record AcpToolResult(string Text, bool IsError, TimeSpan? Elapsed = null);
 
 /// <summary>The context occupancy the agent reported through <c>usage_update</c>; null fields are ones it did not name.</summary>
 public sealed record AcpUsageUpdate(long? UsedTokens, long? SizeTokens);
@@ -33,6 +34,7 @@ public sealed class AcpSegmentMapper
     private readonly StringBuilder thinking = new();
     private readonly Dictionary<string, TaskCompletionSource<AcpToolResult>> waiting = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AcpToolResult> early = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> callStartedAt = new(StringComparer.Ordinal);
     private readonly List<string> openCalls = [];
 
     private volatile bool discard;
@@ -46,6 +48,12 @@ public sealed class AcpSegmentMapper
 
     /// <summary>Raised for each committed segment, on whichever thread produced it (the read pump or the prompt's completion).</summary>
     public Action<AcpSegment>? SegmentReady { get; set; }
+
+    /// <summary>Raised for each incoming assistant text chunk as it arrives (never during <c>session/load</c> replay).</summary>
+    public Action<string>? TextDeltaReceived { get; set; }
+
+    /// <summary>Raised for each incoming assistant thought chunk as it arrives (never during <c>session/load</c> replay).</summary>
+    public Action<string>? ThinkingDeltaReceived { get; set; }
 
     /// <summary>Raised when the agent reports a context occupancy.</summary>
     public Action<AcpUsageUpdate>? UsageUpdated { get; set; }
@@ -133,25 +141,69 @@ public sealed class AcpSegmentMapper
     }
 
     /// <summary>
-    /// The turn or the connection ended without a prompt answer: every call still open fails with <paramref name="reason"/>,
-    /// so a bridge wait never parks forever.
+    /// The turn or the connection ended without a prompt answer: clears partial buffered output and fails every open or
+    /// waiting call with <paramref name="reason"/>, so a bridge wait never parks forever and partial output cannot bleed into
+    /// the next prompt.
     /// </summary>
     public void FailPending(string reason)
     {
         lock (gate)
         {
-            if (openCalls.Count > 0)
-            {
-                foreach (var id in openCalls.ToArray())
-                {
-                    ResolveLocked(id, new AcpToolResult(reason, IsError: true));
-                }
-            }
-
-            if (waiting.Count == 0 && openCalls.Count == 0 && early.Count > 0)
+            ClearBuffersLocked();
+            FailCallsLocked(reason);
+            if (waiting.Count == 0 && openCalls.Count == 0)
             {
                 early.Clear();
+                callStartedAt.Clear();
             }
+        }
+    }
+
+    /// <summary>Resets all per-turn state before a new prompt starts on the same channel.</summary>
+    public void ResetTurn(string reason)
+    {
+        lock (gate)
+        {
+            ClearBuffersLocked();
+            FailCallsLocked(reason);
+            early.Clear();
+            callStartedAt.Clear();
+        }
+    }
+
+    private void FailCallsLocked(string reason)
+    {
+        if (openCalls.Count > 0)
+        {
+            foreach (var id in openCalls.ToArray())
+            {
+                ResolveLocked(id, new AcpToolResult(reason, IsError: true));
+            }
+        }
+
+        if (waiting.Count > 0)
+        {
+            foreach (var (id, source) in waiting.ToArray())
+            {
+                waiting.Remove(id);
+                var elapsed = TakeElapsedLocked(id);
+                source.TrySetResult(new AcpToolResult(reason, IsError: true, elapsed));
+            }
+        }
+    }
+
+    private void ClearBuffersLocked()
+    {
+        thinking.Clear();
+        if (thinking.Capacity > MaxRetainedBuilderCapacity)
+        {
+            thinking.Capacity = 0;
+        }
+
+        text.Clear();
+        if (text.Capacity > MaxRetainedBuilderCapacity)
+        {
+            text.Capacity = 0;
         }
     }
 
@@ -187,6 +239,7 @@ public sealed class AcpSegmentMapper
         lock (gate)
         {
             text.Append(chunk);
+            TextDeltaReceived?.Invoke(chunk);
         }
     }
 
@@ -200,6 +253,7 @@ public sealed class AcpSegmentMapper
         lock (gate)
         {
             thinking.Append(chunk);
+            ThinkingDeltaReceived?.Invoke(chunk);
         }
     }
 
@@ -230,14 +284,39 @@ public sealed class AcpSegmentMapper
             return;
         }
 
-        var name = AcpJson.GetString(update, "title"u8) ?? AcpJson.GetString(update, "name"u8) ?? "tool";
+        var name = AcpJson.GetString(update, "name"u8)
+            ?? AcpJson.GetString(update, "title"u8)
+            ?? AcpJson.GetString(update, "kind"u8)
+            ?? "tool";
         var args = AcpJson.GetRawStructured(update, "rawInput"u8) ?? AcpJson.GetRawStructured(update, "args"u8) ?? "{}";
+        var settledCompleted = update.TryGetProperty("status"u8, out var statusElement)
+            && statusElement.ValueKind == JsonValueKind.String
+            && statusElement.ValueEquals("completed"u8);
+        var settledFailed = !settledCompleted
+            && statusElement.ValueKind == JsonValueKind.String
+            && statusElement.ValueEquals("failed"u8);
+        var settledResult = settledCompleted || settledFailed
+            ? new AcpToolResult(ReadToolOutput(update, settledFailed), settledFailed, TimeSpan.Zero)
+            : null;
         AcpSegment segment;
         lock (gate)
         {
             var blocks = FlushLocked(forceText: false);
             blocks.Add(new ToolCallBlock(callId, name, args) { Source = ToolCallSource.ProviderOwned });
-            openCalls.Add(callId);
+            if (settledResult is not null)
+            {
+                ResolveLocked(callId, settledResult);
+            }
+            else
+            {
+                if (!openCalls.Contains(callId))
+                {
+                    openCalls.Add(callId);
+                }
+
+                callStartedAt.TryAdd(callId, Stopwatch.GetTimestamp());
+            }
+
             segment = new AcpSegment(blocks);
         }
 
@@ -367,6 +446,11 @@ public sealed class AcpSegmentMapper
     private void ResolveLocked(string callId, AcpToolResult result)
     {
         openCalls.Remove(callId);
+        if (result.Elapsed is null && TakeElapsedLocked(callId) is { } elapsed)
+        {
+            result = result with { Elapsed = elapsed };
+        }
+
         if (waiting.Remove(callId, out var source))
         {
             source.TrySetResult(result);
@@ -375,6 +459,11 @@ public sealed class AcpSegmentMapper
 
         early[callId] = result;
     }
+
+    private TimeSpan? TakeElapsedLocked(string callId) =>
+        callStartedAt.Remove(callId, out var started)
+            ? Stopwatch.GetElapsedTime(started)
+            : null;
 
     /// <summary>A usage line's numbers as the input bar shows them.</summary>
     public static string FormatUsage(AcpUsageUpdate update) =>

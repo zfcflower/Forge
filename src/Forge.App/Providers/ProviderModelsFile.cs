@@ -21,8 +21,10 @@ internal static class ProviderModelsFile
 
     public const string FileName = "provider-models.json";
 
-    /// <summary>The file's bytes: provider id → array of models, in the order the provider listed them.</summary>
-    public static byte[] Write(IReadOnlyDictionary<string, ProviderModelList> lists)
+    /// <summary>The file's bytes: provider id → array of models, in the order the provider listed them, plus optional ACP surface entries.</summary>
+    public static byte[] Write(
+        IReadOnlyDictionary<string, ProviderModelList> lists,
+        IReadOnlyDictionary<string, AcpSurfaceSnapshot>? acp = null)
     {
         ArgumentNullException.ThrowIfNull(lists);
         using var buffer = new MemoryStream(64 * 1024);
@@ -63,20 +65,90 @@ internal static class ProviderModelsFile
             }
 
             writer.WriteEndObject();
+            if (acp is { Count: > 0 })
+            {
+                writer.WriteStartObject("acp");
+                foreach (var (providerId, entry) in acp)
+                {
+                    writer.WriteStartObject(providerId);
+                    WriteStringArray(writer, "models", entry.Models);
+                    WriteStepsArray(writer, "fallbackSteps", entry.FallbackSteps);
+                    if (entry.FallbackUnmapped.Count > 0)
+                    {
+                        WriteStringArray(writer, "fallbackUnmapped", entry.FallbackUnmapped);
+                    }
+
+                    if (entry.Thinking.Count > 0)
+                    {
+                        writer.WriteStartObject("thinking");
+                        foreach (var (modelId, known) in entry.Thinking)
+                        {
+                            writer.WriteStartObject(modelId);
+                            WriteStepsArray(writer, "steps", known.Steps);
+                            if (known.Unmapped.Count > 0)
+                            {
+                                WriteStringArray(writer, "unmapped", known.Unmapped);
+                            }
+
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
 
         return buffer.ToArray();
     }
 
+    private static void WriteStringArray(Utf8JsonWriter writer, string name, IReadOnlyList<string> values)
+    {
+        writer.WriteStartArray(name);
+        foreach (var value in values)
+        {
+            writer.WriteStringValue(value);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void WriteStepsArray(Utf8JsonWriter writer, string name, IReadOnlyList<ThinkingEffort> steps)
+    {
+        writer.WriteStartArray(name);
+        foreach (var step in steps)
+        {
+            writer.WriteStringValue(ThinkingEfforts.Name(step));
+        }
+
+        writer.WriteEndArray();
+    }
+
     /// <summary>
     /// Reads the file back. False when it is damaged or from another version; the caller then starts with an empty cache,
     /// which costs one refresh per provider and nothing else.
     /// </summary>
-    public static bool TryRead(byte[] payload, out Dictionary<string, ProviderModelList> lists, out string? error)
+    public static bool TryRead(byte[] payload, out Dictionary<string, ProviderModelList> lists, out string? error) =>
+        TryRead(payload, out lists, out _, out error);
+
+    /// <summary>
+    /// Reads the file back including optional ACP model surface entries.
+    /// </summary>
+    public static bool TryRead(
+        byte[] payload,
+        out Dictionary<string, ProviderModelList> lists,
+        out Dictionary<string, AcpSurfaceSnapshot> acp,
+        out string? error)
     {
         ArgumentNullException.ThrowIfNull(payload);
         lists = new Dictionary<string, ProviderModelList>(StringComparer.Ordinal);
+        acp = new Dictionary<string, AcpSurfaceSnapshot>(StringComparer.Ordinal);
         error = null;
 
         JsonDocument document;
@@ -160,7 +232,78 @@ internal static class ProviderModelsFile
                 }
             }
 
+            if (root.TryGetProperty("acp", out var acpElement) && acpElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var provider in acpElement.EnumerateObject())
+                {
+                    if (provider.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var models = ReadStringArray(provider.Value, "models");
+                    var fallbackSteps = ReadStepsArray(provider.Value, "fallbackSteps");
+                    var fallbackUnmapped = ReadStringArray(provider.Value, "fallbackUnmapped");
+                    var thinking = new Dictionary<string, AcpModelThinking>(StringComparer.Ordinal);
+                    if (provider.Value.TryGetProperty("thinking", out var thinkingObj) && thinkingObj.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var modelProp in thinkingObj.EnumerateObject())
+                        {
+                            if (modelProp.Value.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(modelProp.Name))
+                            {
+                                continue;
+                            }
+
+                            thinking[modelProp.Name] = new AcpModelThinking(
+                                ReadStepsArray(modelProp.Value, "steps"),
+                                ReadStringArray(modelProp.Value, "unmapped"));
+                        }
+                    }
+
+                    acp[provider.Name] = new AcpSurfaceSnapshot(models, thinking, fallbackSteps, fallbackUnmapped);
+                }
+            }
+
             return true;
         }
+    }
+
+    private static List<string> ReadStringArray(JsonElement parent, string name)
+    {
+        if (!parent.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var result = new List<string>(element.GetArrayLength());
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } text)
+            {
+                result.Add(text);
+            }
+        }
+
+        return result;
+    }
+
+    private static List<ThinkingEffort> ReadStepsArray(JsonElement parent, string name)
+    {
+        var names = ReadStringArray(parent, name);
+        if (names.Count == 0)
+        {
+            return [ThinkingEffort.Off];
+        }
+
+        var result = new List<ThinkingEffort>(names.Count);
+        foreach (var item in names)
+        {
+            if (ThinkingEfforts.TryParse(item, out var step) && !result.Contains(step))
+            {
+                result.Add(step);
+            }
+        }
+
+        return result.Count > 0 ? result : [ThinkingEffort.Off];
     }
 }

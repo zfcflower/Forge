@@ -691,11 +691,12 @@ public sealed class ToolsFacade
     /// <summary>
     /// The one sentence an unknown name needs: a script cannot call the harness's own tools, and a model that reached for
     /// <c>git_diff</c> or <c>session_read</c> inside a script was not making a typo - it was using the tool it wanted in the
-    /// wrong place. Naming that directly costs one line and saves the whole script it would otherwise re-send.
+    /// wrong place. Naming the categories directly costs one line and saves the whole script it would otherwise re-send; the
+    /// conditional tools stay unnamed so a session without them is not sent looking (`Tools.Names` is what lists the rest).
     /// </summary>
     private const string NotCallable =
-        "Scripts cannot call harness tools (session, agent tree, `run_code`, `mcp_tool_search`, `git_diff`, git write, "
-        + "review comments, extension authoring) — call them directly instead.";
+        "Scripts cannot call harness or conversation tools (session, agent tree, `run_code`, delegation), `git_diff`, "
+        + "`git_commit`, MCP tool search or extension authoring — call them directly instead.";
 
     private string AvailableNames()
     {

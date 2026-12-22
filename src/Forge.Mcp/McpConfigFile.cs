@@ -104,9 +104,7 @@ public sealed record McpServerEntry
         {
             issues.Add(new McpEntryIssue(McpEntryField.Transport, McpEntryProblem.NeitherSet));
         }
-        else if (normalized.IsHttp &&
-                 (!Uri.TryCreate(normalized.Url, UriKind.Absolute, out var uri) ||
-                  (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+        else if (normalized.IsHttp && !IsValidHttpUrlOrTemplate(normalized.Url!))
         {
             issues.Add(new McpEntryIssue(McpEntryField.Url, McpEntryProblem.NotHttpUrl, normalized.Url));
         }
@@ -183,6 +181,65 @@ public sealed record McpServerEntry
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// Validates an HTTP(S) URL while allowing <c>${VAR}</c> placeholders that <see cref="McpConfigLoader"/> expands
+    /// at runtime (e.g. <c>https://${MCP_HOST}/mcp</c> or <c>${MCP_URL}</c>), while still rejecting non-http schemes.
+    /// </summary>
+    private static bool IsValidHttpUrlOrTemplate(string url)
+    {
+        var candidate = url;
+        if (url.Contains("${", StringComparison.Ordinal))
+        {
+            if (url.StartsWith("${", StringComparison.Ordinal))
+            {
+                var close = url.IndexOf('}');
+                if (close > 2)
+                {
+                    // A leading placeholder may supply the scheme or whole URL (e.g. ${MCP_URL} or ${SCHEME}://host).
+                    var rest = url[(close + 1)..];
+                    candidate = rest.StartsWith("://", StringComparison.Ordinal)
+                        ? "https" + ReplacePlaceholders(rest)
+                        : "https://placeholder" + (rest.Length == 0 || rest[0] == '/' ? ReplacePlaceholders(rest) : "/" + ReplacePlaceholders(rest));
+                }
+            }
+            else
+            {
+                candidate = ReplacePlaceholders(url);
+            }
+        }
+
+        return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
+
+    private static string ReplacePlaceholders(string value)
+    {
+        var builder = new System.Text.StringBuilder(value.Length);
+        var index = 0;
+        while (index < value.Length)
+        {
+            var start = value.IndexOf("${", index, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                builder.Append(value, index, value.Length - index);
+                break;
+            }
+
+            var end = value.IndexOf('}', start + 2);
+            if (end < 0)
+            {
+                builder.Append(value, index, value.Length - index);
+                break;
+            }
+
+            builder.Append(value, index, start - index);
+            builder.Append("placeholder");
+            index = end + 1;
+        }
+
+        return builder.ToString();
     }
 
     private static string? Clean(string? value) =>

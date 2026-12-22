@@ -50,7 +50,9 @@ internal sealed record ProviderStatus(ProviderStatusKind Kind, LocText Detail)
 internal sealed class ProviderModelCache
 {
     private readonly Lock gate = new();
+    private readonly Lock saveGate = new();
     private readonly Dictionary<string, Dictionary<string, ModelMetadata>> byProvider = new(StringComparer.Ordinal);
+    private Dictionary<string, AcpSurfaceSnapshot> acpSurface = new(StringComparer.Ordinal);
     private readonly string? path;
     private readonly Task loaded;
 
@@ -129,7 +131,7 @@ internal sealed class ProviderModelCache
                 return;
             }
 
-            if (!ProviderModelsFile.TryRead(File.ReadAllBytes(path), out var lists, out var error))
+            if (!ProviderModelsFile.TryRead(File.ReadAllBytes(path), out var lists, out var acp, out var error))
             {
                 AppLogs.Providers.ZLogWarning($"{error}");
                 return;
@@ -153,12 +155,38 @@ internal sealed class ProviderModelCache
 
                     byProvider[providerId] = models;
                 }
+
+                foreach (var (providerId, entry) in acp)
+                {
+                    if (!acpSurface.ContainsKey(providerId))
+                    {
+                        acpSurface[providerId] = entry;
+                    }
+                }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             AppLogs.Providers.ZLogWarning($"model cache read failed: {exception.Message}");
         }
+    }
+
+    internal Dictionary<string, AcpSurfaceSnapshot> GetAcpSurface()
+    {
+        lock (gate)
+        {
+            return new Dictionary<string, AcpSurfaceSnapshot>(acpSurface, StringComparer.Ordinal);
+        }
+    }
+
+    internal void SetAcpSurface(Dictionary<string, AcpSurfaceSnapshot> snapshot)
+    {
+        lock (gate)
+        {
+            acpSurface = new Dictionary<string, AcpSurfaceSnapshot>(snapshot, StringComparer.Ordinal);
+        }
+
+        _ = SaveAsync();
     }
 
     /// <summary>
@@ -197,6 +225,7 @@ internal sealed class ProviderModelCache
         try
         {
             Dictionary<string, ProviderModelList> snapshot;
+            Dictionary<string, AcpSurfaceSnapshot> acpSnapshot;
             lock (gate)
             {
                 snapshot = new Dictionary<string, ProviderModelList>(byProvider.Count, StringComparer.Ordinal);
@@ -213,9 +242,14 @@ internal sealed class ProviderModelCache
 
                     snapshot[providerId] = new ProviderModelList([.. models.Keys], metadata);
                 }
+
+                acpSnapshot = new Dictionary<string, AcpSurfaceSnapshot>(acpSurface, StringComparer.Ordinal);
             }
 
-            Forge.IO.AtomicFile.WriteAllBytes(path, ProviderModelsFile.Write(snapshot));
+            lock (saveGate)
+            {
+                Forge.IO.AtomicFile.WriteAllBytes(path, ProviderModelsFile.Write(snapshot, acpSnapshot));
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -979,13 +1013,25 @@ internal sealed class ProviderCatalog
         return provider?.CreateProvider(http) ?? MissingCredentialProviderForNoProvider();
     }
 
-    /// <summary>The shared root-only predicate for ACP providers: consulted by the model picker outside a
-    /// root session and by every non-root resolution point (<c>AgentDefaultsStore</c>, <c>SpawnModelResolver</c>, <c>ModelsTool</c>,
-    /// automation settings).</summary>
+    /// <summary>
+    /// Non-root predicate for HTTP-only surfaces that have no session ACP channel (compaction summaries, automations, and
+    /// default-model resolution outside a root session): excludes all ACP providers.
+    /// </summary>
     public bool SelectableOutsideRoot(string? providerId)
     {
         var provider = Find(providerId) ?? Default;
         return provider is not null && !provider.Definition.IsAcp;
+    }
+
+    /// <summary>
+    /// Sub-agent eligibility predicate consulted by <c>spawn_agent</c>, <c>models</c>, and non-compaction agent defaults:
+    /// allows HTTP providers and probed ACP providers (multiplexed over the session's shared ACP channel), while excluding
+    /// unprobed ACP providers whose model list has not been discovered yet.
+    /// </summary>
+    public bool SelectableForSubAgent(string? providerId)
+    {
+        var provider = Find(providerId) ?? Default;
+        return provider is not null && !provider.Definition.IsUnprobed;
     }
 
     private static IChatProvider MissingCredentialProviderForNoProvider() =>

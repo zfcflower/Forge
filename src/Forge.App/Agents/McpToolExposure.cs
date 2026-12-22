@@ -25,6 +25,7 @@ internal sealed class McpToolExposure
     /// <summary>Words too common to say anything about which tool a request needs.</summary>
     private static readonly HashSet<string> StopWords = new(StringComparer.Ordinal)
     {
+        "to", "in", "of", "on", "at", "by", "is", "it", "be", "as", "or", "an", "if", "no", "do", "we", "my", "up", "so", "he", "me", "us",
         "the", "and", "for", "with", "that", "this", "you", "are", "not", "from", "have", "use", "was", "were", "can",
         "will", "into", "then", "than", "out", "all", "any", "how", "what", "when", "why", "our", "your", "its",
     };
@@ -326,7 +327,11 @@ internal sealed class McpToolExposure
         return score;
     }
 
-    /// <summary>The words a request contributes: lowercased, alphanumeric, at least three characters, no stop words.</summary>
+    /// <summary>
+    /// Extracts query terms from <paramref name="focus"/>: ASCII alphanumeric words of at least 2 characters (minus stop
+    /// words, so short technical tokens like <c>db</c>, <c>pr</c>, <c>ui</c>, <c>fs</c> match) are collected first so a
+    /// long CJK sentence never starves trailing ASCII tool/server names, followed by CJK bigrams/short terms.
+    /// </summary>
     private static HashSet<string> Words(string? focus)
     {
         if (string.IsNullOrWhiteSpace(focus))
@@ -335,37 +340,53 @@ internal sealed class McpToolExposure
         }
 
         var words = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var start = -1;
-        for (var index = 0; index <= focus.Length; index++)
+
+        // Pass 1: ASCII words (tool/server identifiers are overwhelmingly ASCII).
+        var index = 0;
+        while (index < focus.Length && words.Count < MaxFocusWords)
         {
-            var isWord = index < focus.Length && char.IsLetterOrDigit(focus[index]);
-            if (isWord)
+            if (char.IsAsciiLetterOrDigit(focus[index]))
             {
-                if (start < 0)
+                var start = index;
+                while (index < focus.Length && char.IsAsciiLetterOrDigit(focus[index]))
                 {
-                    start = index;
+                    index++;
                 }
 
-                continue;
+                AddAsciiWord(words, focus.AsSpan(start, index - start));
             }
-
-            if (start >= 0)
+            else
             {
-                AddWord(words, focus.AsSpan(start, index - start));
-                start = -1;
-                if (words.Count >= MaxFocusWords)
+                index++;
+            }
+        }
+
+        // Pass 2: non-ASCII (CJK) runs fill remaining slots.
+        index = 0;
+        while (index < focus.Length && words.Count < MaxFocusWords)
+        {
+            if (char.IsLetterOrDigit(focus[index]) && !char.IsAsciiLetterOrDigit(focus[index]))
+            {
+                var start = index;
+                while (index < focus.Length && char.IsLetterOrDigit(focus[index]) && !char.IsAsciiLetterOrDigit(focus[index]))
                 {
-                    break;
+                    index++;
                 }
+
+                AddNonAsciiRun(words, focus.AsSpan(start, index - start));
+            }
+            else
+            {
+                index++;
             }
         }
 
         return words;
     }
 
-    private static void AddWord(HashSet<string> words, ReadOnlySpan<char> word)
+    private static void AddAsciiWord(HashSet<string> words, ReadOnlySpan<char> word)
     {
-        if (word.Length < 3)
+        if (word.Length < 2)
         {
             return;
         }
@@ -374,6 +395,27 @@ internal sealed class McpToolExposure
         if (!StopWords.Contains(text))
         {
             words.Add(text);
+        }
+    }
+
+    private static void AddNonAsciiRun(HashSet<string> words, ReadOnlySpan<char> run)
+    {
+        if (run.Length < 2)
+        {
+            return;
+        }
+
+        if (run.Length <= 4)
+        {
+            words.Add(run.ToString().ToLowerInvariant());
+        }
+
+        if (run.Length >= 3)
+        {
+            for (var i = 0; i <= run.Length - 2 && words.Count < MaxFocusWords; i++)
+            {
+                words.Add(run.Slice(i, 2).ToString().ToLowerInvariant());
+            }
         }
     }
 }

@@ -29,7 +29,8 @@ public sealed record AgentLoopServices(
     Func<AgentDefinition, ModelSettings?>? ModelFallback = null,
     IToolGuard? ToolGuard = null,
     ITurnCompletionGate? CompletionGate = null,
-    Func<AgentInstance, string?>? StableContext = null);
+    Func<AgentInstance, string?>? StableContext = null,
+    Func<AgentInstance, ModelSettings, IChatProvider>? InstanceProviders = null);
 
 /// <summary>
 /// Usage of the first model request an instance made in this process, with how its session's context began. It answers
@@ -262,12 +263,14 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             AgentHost.CanSpawnSubAgent(instance.Depth, services.Options.MaxSubAgentDepth),
             instance.Depth == 0,
             services.Options.ScriptToolVisible);
-        var provider = services.Providers(instance.Definition.Model);
+        var provider = ResolveProvider(instance, instance.Definition.Model);
         // A loop-owning provider (ACP, see forge-core-loop「循环拥有型回合(ACP)」): the agent runs its own loop, so the
         // turn's self-healing set is closed, BuildRequest carries no Forge prompt or tools, and the agent's tool calls go to
         // the bridge instead of Forge's registry. The one approval path is the delegate bound here.
         var bridge = provider as IExternalToolBridge;
         var providerOwned = bridge is not null;
+        try
+        {
         using var approvalBinding = bridge?.BindApproval(
             async (request, token) =>
             {
@@ -283,10 +286,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                             request.WorkingDirectory,
                             instance.SessionId,
                             instance.Depth,
-                            ProviderOwned: true),
+                            ProviderOwned: true,
+                            TargetPaths: request.TargetPaths),
                         token).ConfigureAwait(false);
                     if (!denied.Allow)
                     {
+                        ForgeLog.Warn("verification", $"{instance.SessionId}: ACP permission request '{request.ToolName}' denied by verification guard: {denied.Reason}");
                         return ApprovalDecision.Deny;
                     }
                 }
@@ -514,7 +519,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                                     .ConfigureAwait(false);
                             }
 
-                            replacement = services.Providers(fallback);
+                            replacement = ResolveProvider(instance, fallback);
                         }
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -578,7 +583,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
             }
 
-            ReportContextAsync(instance, tools, sink);
+            if (!providerOwned)
+            {
+                ReportContextAsync(instance, tools, sink);
+            }
+
             await TouchAsync(instance, ct).ConfigureAwait(false);
 
             if (calls.Length == 0)
@@ -783,6 +792,14 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 }
             }
         }
+        }
+        finally
+        {
+            if (bridge is not null)
+            {
+                await bridge.EndTurnAsync(ct.IsCancellationRequested).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>
@@ -936,15 +953,19 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return message with { Content = content };
     }
 
+    private IChatProvider ResolveProvider(AgentInstance instance, ModelSettings model) =>
+        services.InstanceProviders?.Invoke(instance, model) ?? services.Providers(model);
+
     /// <summary>
-    /// The request of a provider-owned turn: no Forge system prompt, no Forge tool definitions and no cache breakpoint. The
-    /// agent runs its own loop and has its own context; what crosses is the turn's user message.
+    /// The request of a provider-owned turn: no Forge system prompt on root (the ACP agent owns its own loop and prompt),
+    /// while a spawned sub-agent carries its role prompt so its fresh ACP session knows its role instructions.
     /// </summary>
     private static ChatRequest BuildProviderOwnedRequest(AgentInstance instance)
     {
         var model = instance.Definition.Model;
+        var systemPrompt = instance.Depth > 0 ? instance.Definition.Prompt : string.Empty;
         return new ChatRequest(
-            string.Empty,
+            systemPrompt,
             [],
             SessionProjection.ToMessages(instance.SnapshotHistory(), model),
             model);
@@ -2070,6 +2091,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             var denied = await guard.BeforeCallAsync(guardRequest, ct).ConfigureAwait(false);
             if (!denied.Allow)
             {
+                // For a provider-owned call, the agent may already be executing on disk; cancel the in-flight prompt
+                // so the tool is stopped rather than left orphaned with an unconsumed mapper result.
+                if (bridge is not null)
+                {
+                    await bridge.EndTurnAsync(cancelled: true).ConfigureAwait(false);
+                }
+
                 sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
                 var blocked = await SpillAsync(new ToolResult(denied.Reason ?? "The verification guard denied this provider-owned call.", IsError: true),
                         ct)

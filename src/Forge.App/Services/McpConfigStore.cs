@@ -30,19 +30,26 @@ internal sealed record McpConfigSnapshot(
 internal sealed class McpConfigStore
 {
     private readonly string globalPath;
+    private readonly string? workspaceDirectory;
     private readonly string? projectPath;
 
     public McpConfigStore(string globalPath, string? workspaceDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(globalPath);
         this.globalPath = Path.GetFullPath(globalPath);
-        projectPath = string.IsNullOrWhiteSpace(workspaceDirectory)
+        this.workspaceDirectory = string.IsNullOrWhiteSpace(workspaceDirectory)
             ? null
-            : Path.GetFullPath(McpConfigLoader.ProjectPath(workspaceDirectory));
+            : Path.GetFullPath(workspaceDirectory);
+        projectPath = this.workspaceDirectory is null
+            ? null
+            : Path.GetFullPath(McpConfigLoader.ProjectPath(this.workspaceDirectory));
     }
 
     /// <summary>The user-level file; always a valid write target (its directory is created on the first save).</summary>
     public string GlobalPath => globalPath;
+
+    /// <summary>The workspace directory backing <see cref="ProjectPath"/>, or null when none is configured.</summary>
+    public string? WorkspaceDirectory => workspaceDirectory;
 
     /// <summary>The project's file; null when the app has no workspace directory.</summary>
     public string? ProjectPath => projectPath;
@@ -67,40 +74,7 @@ internal sealed class McpConfigStore
     /// project entry replacing the global one of the same name. Read fresh from disk, so a save is never applied to a stale
     /// snapshot.
     /// </summary>
-    public McpConfig Load()
-    {
-        var servers = new List<McpServerConfig>(4);
-        var diagnostics = new List<McpConfigDiagnostic>(2);
-        foreach (var (path, _) in Targets())
-        {
-            string json;
-            try
-            {
-                if (!File.Exists(path))
-                {
-                    continue;
-                }
-
-                json = File.ReadAllText(path);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                diagnostics.Add(new McpConfigDiagnostic(path, null, "Could not read the file: " + exception.Message));
-                continue;
-            }
-
-            var parsed = McpConfigLoader.Parse(json, path);
-            foreach (var server in parsed.Servers)
-            {
-                servers.RemoveAll(existing => string.Equals(existing.Name, server.Name, StringComparison.Ordinal));
-                servers.Add(server);
-            }
-
-            diagnostics.AddRange(parsed.Diagnostics);
-        }
-
-        return new McpConfig(servers, diagnostics);
-    }
+    public McpConfig Load() => McpConfigLoader.LoadFrom(globalPath, workspaceDirectory);
 
     /// <summary>
     /// Adds or replaces one entry in one file; the other file and every other entry stay as they are. A rename (the entry's

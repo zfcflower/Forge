@@ -10,8 +10,10 @@ using Forge.Abstractions;
 using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Acp.Registry;
+using Forge.App.Agents;
 using Forge.App.Providers;
 using Forge.App.Settings;
+using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
 
@@ -1149,6 +1151,281 @@ public sealed class AcpAppTests : IDisposable
         Assert.Null(await installer.FetchIconAsync("agent", "http://registry.invalid/icon.svg", ct));
         Assert.Null(await installer.FetchIconAsync("agent", "file:///C:/icon.svg", ct));
         Assert.Equal(0, handler.Requests);
+    }
+
+    [Fact]
+    public void Provider_models_file_round_trips_acp_surface_entries()
+    {
+        var lists = new Dictionary<string, ProviderModelList>(StringComparer.Ordinal)
+        {
+            ["http-1"] = new(["m1"], new Dictionary<string, ModelMetadata>(StringComparer.Ordinal)),
+        };
+        var acp = new Dictionary<string, AcpSurfaceSnapshot>(StringComparer.Ordinal)
+        {
+            ["acp-rt"] = new(
+                ["m-a", "m-b"],
+                new Dictionary<string, AcpModelThinking>(StringComparer.Ordinal)
+                {
+                    ["m-a"] = new([ThinkingEffort.Off, ThinkingEffort.Low, ThinkingEffort.High], ["turbo"]),
+                    ["m-b"] = new([ThinkingEffort.Off, ThinkingEffort.Max], []),
+                },
+                [ThinkingEffort.Off, ThinkingEffort.Medium],
+                ["custom-step"]),
+        };
+
+        var payload = ProviderModelsFile.Write(lists, acp);
+
+        using (var doc = JsonDocument.Parse(payload))
+        {
+            var acpEntry = doc.RootElement.GetProperty("acp").GetProperty("acp-rt");
+            Assert.Equal(["m-a", "m-b"], [.. acpEntry.GetProperty("models").EnumerateArray().Select(static x => x.GetString()!)]);
+            Assert.Equal(["off", "medium"], [.. acpEntry.GetProperty("fallbackSteps").EnumerateArray().Select(static x => x.GetString()!)]);
+            Assert.Equal(["custom-step"], [.. acpEntry.GetProperty("fallbackUnmapped").EnumerateArray().Select(static x => x.GetString()!)]);
+            Assert.Equal(["off", "low", "high"], [.. acpEntry.GetProperty("thinking").GetProperty("m-a").GetProperty("steps").EnumerateArray().Select(static x => x.GetString()!)]);
+            Assert.Equal(["turbo"], [.. acpEntry.GetProperty("thinking").GetProperty("m-a").GetProperty("unmapped").EnumerateArray().Select(static x => x.GetString()!)]);
+        }
+
+        Assert.True(ProviderModelsFile.TryRead(payload, out var readLists, out var readAcp, out var error), error);
+        Assert.Equal(["m1"], readLists["http-1"].Ids);
+        var roundTripped = Assert.Single(readAcp);
+        Assert.Equal("acp-rt", roundTripped.Key);
+        Assert.Equal(["m-a", "m-b"], roundTripped.Value.Models);
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Medium], roundTripped.Value.FallbackSteps);
+        Assert.Equal(["custom-step"], roundTripped.Value.FallbackUnmapped);
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Low, ThinkingEffort.High], roundTripped.Value.Thinking["m-a"].Steps);
+        Assert.Equal(["turbo"], roundTripped.Value.Thinking["m-a"].Unmapped);
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Max], roundTripped.Value.Thinking["m-b"].Steps);
+        Assert.Empty(roundTripped.Value.Thinking["m-b"].Unmapped);
+    }
+
+    [Fact]
+    public async Task Acp_model_surface_attach_hydrates_persisted_entries_without_cross_contaminating_previous_cache()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path1 = Path.Combine(root, "cache-1.json");
+        var path2 = Path.Combine(root, "cache-2.json");
+        await File.WriteAllBytesAsync(
+            path1,
+            ProviderModelsFile.Write(
+                new Dictionary<string, ProviderModelList>(StringComparer.Ordinal),
+                new Dictionary<string, AcpSurfaceSnapshot>(StringComparer.Ordinal)
+                {
+                    ["acp-cache-1"] = new(
+                        ["c1-m1"],
+                        new Dictionary<string, AcpModelThinking>(StringComparer.Ordinal)
+                        {
+                            ["c1-m1"] = new([ThinkingEffort.Off, ThinkingEffort.High], ["ultra"]),
+                        },
+                        [ThinkingEffort.Off, ThinkingEffort.Low],
+                        ["fb-1"]),
+                }),
+            ct);
+        await File.WriteAllBytesAsync(
+            path2,
+            ProviderModelsFile.Write(
+                new Dictionary<string, ProviderModelList>(StringComparer.Ordinal),
+                new Dictionary<string, AcpSurfaceSnapshot>(StringComparer.Ordinal)
+                {
+                    ["acp-cache-2"] = new(
+                        ["c2-m1"],
+                        new Dictionary<string, AcpModelThinking>(StringComparer.Ordinal)
+                        {
+                            ["c2-m1"] = new([ThinkingEffort.Off, ThinkingEffort.Max], []),
+                        },
+                        [ThinkingEffort.Off, ThinkingEffort.Medium],
+                        []),
+                }),
+            ct);
+
+        var cache1 = new ProviderModelCache(path1);
+        var cache2 = new ProviderModelCache(path2);
+        await Task.WhenAll(cache1.Loaded, cache2.Loaded);
+        var surface = new AcpModelSurface();
+
+        surface.Attach(cache1);
+        Assert.Equal(["c1-m1"], surface.ModelsOf("acp-cache-1"));
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.High], surface.ThinkingStepsFor("acp-cache-1", "c1-m1"));
+        Assert.Equal(["ultra"], surface.UnmappedFor("acp-cache-1", "c1-m1"));
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Low], surface.ThinkingStepsFor("acp-cache-1", "unknown"));
+        Assert.Equal(["fb-1"], surface.UnmappedFor("acp-cache-1", "unknown"));
+
+        surface.Attach(cache2);
+        Assert.Null(surface.ModelsOf("acp-cache-1"));
+        Assert.Equal([ThinkingEffort.Off], surface.ThinkingStepsFor("acp-cache-1", "c1-m1"));
+        Assert.Empty(surface.UnmappedFor("acp-cache-1", "c1-m1"));
+        Assert.Equal(["c2-m1"], surface.ModelsOf("acp-cache-2"));
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Max], surface.ThinkingStepsFor("acp-cache-2", "c2-m1"));
+        Assert.Equal([ThinkingEffort.Off, ThinkingEffort.Medium], surface.ThinkingStepsFor("acp-cache-2", "unknown"));
+    }
+
+    [Fact]
+    public async Task Session_runtime_surfaces_acp_usage_and_updates_model_surface_on_config_change()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var providerId = "acp-rt-" + Guid.NewGuid().ToString("N");
+        var dataRoot = Path.Combine(root, "runtime-data");
+        Directory.CreateDirectory(dataRoot);
+        var store = TempDirectories.Own(root, new SqliteSessionStore(dataRoot));
+        var created = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(root, "acp-runtime"), ct);
+        using var http = new HttpClient();
+        var secrets = new ProviderSecretStore(dataRoot);
+        var credentials = new ProviderCredentials(http, secrets);
+        var acpDefinition = new ProviderDefinition
+        {
+            Id = providerId,
+            PresetId = "custom",
+            DisplayName = "ACP Runtime",
+            Protocol = ProviderProtocol.Acp,
+            BaseUrl = string.Empty,
+            CredentialKind = ProviderCredentialKind.None,
+            Models = ["gemini-4-neon", "gemini-4-carbon"],
+            DefaultModel = "gemini-4-neon",
+            Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
+            Acp = new AcpProviderConfig("fake-agent", [], new Dictionary<string, string?>(), null, null, null),
+        };
+        var catalog = ProviderCatalog.Create([acpDefinition], providerId, secrets, credentials);
+
+        await using var agent = new FakeAcpAgent();
+        agent.PromptHandler = async prompt =>
+        {
+            await agent.SendUpdateAsync(prompt.SessionId, new { sessionUpdate = "usage_update", used = 42_000, size = 200_000 });
+            await agent.SendUpdateAsync(
+                prompt.SessionId,
+                new
+                {
+                    sessionUpdate = "config_option_update",
+                    configOptions = new object[]
+                    {
+                        new
+                        {
+                            id = "model",
+                            name = "Model",
+                            category = "model",
+                            type = "select",
+                            currentValue = "gemini-4-carbon",
+                            options = new[] { new { value = "gemini-4-carbon", name = "gemini-4-carbon" } },
+                        },
+                        new
+                        {
+                            id = "thought_level",
+                            name = "Thinking",
+                            category = "thought_level",
+                            type = "select",
+                            currentValue = "medium",
+                            options = new[]
+                            {
+                                new { value = "minimal", name = "Minimal" },
+                                new { value = "medium", name = "Medium" },
+                                new { value = "max", name = "Max" },
+                            },
+                        },
+                    },
+                });
+            await prompt.ChunkAsync("runtime ok");
+            await prompt.FinishAsync();
+        };
+
+        AcpModelSurface.Shared.Set(providerId, ["gemini-4-neon", "gemini-4-carbon"], []);
+        try
+        {
+            var services = new AgentRuntimeServices(
+                ProviderFactory: _ => throw new InvalidOperationException("ACP path does not use HTTP provider factory"),
+                RunCode: null,
+                Store: store,
+                Catalog: store,
+                Todos: TempDirectories.Own(root, new SqliteTodoStore(dataRoot)),
+                Model: new ModelSettings("gemini-4-neon", ThinkingEffort.Off, ProviderId: providerId))
+            {
+                Providers = () => catalog,
+                TitleHook = _ => new TitleHookResult("acp runtime"),
+                AcpChannelFactory = options => new AcpChannel(
+                    options,
+                    store,
+                    transcriptSummary: null,
+                    connect: (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token)),
+            };
+
+            using var runtime = new SessionRuntime(services, created);
+            var measured = new List<(int Used, int? Size)>();
+            runtime.AcpContextMeasured += (used, size) => measured.Add((used, size));
+
+            await runtime.RunTurnAsync("hello acp", [], static _ => { }, ct);
+
+            Assert.Equal((42_000, 200_000), Assert.Single(measured));
+            Assert.Equal(
+                [ThinkingEffort.Off, ThinkingEffort.Minimal, ThinkingEffort.Medium, ThinkingEffort.Max],
+                AcpModelSurface.Shared.ThinkingStepsFor(providerId, "gemini-4-carbon"));
+        }
+        finally
+        {
+            AcpModelSurface.Shared.Forget(providerId);
+        }
+    }
+
+    [Fact]
+    public async Task Spawn_resolver_models_tool_and_agent_defaults_accept_probed_acp_and_reject_unprobed_acp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new ProviderCatalogFixture();
+        var acpConfig = new AcpProviderConfig("fake-agent", [], new Dictionary<string, string?>(), null, null, null);
+        var catalog = fixture.Create(
+            "google-antigravity-acp",
+            new FixtureProvider(
+                "google-antigravity-acp",
+                "Google Antigravity acp",
+                ["gemini-4-neon"],
+                Protocol: ProviderProtocol.Acp,
+                Acp: acpConfig),
+            new FixtureProvider(
+                "unprobed-acp",
+                "Unprobed ACP",
+                [],
+                Protocol: ProviderProtocol.Acp,
+                Acp: acpConfig));
+
+        Assert.True(catalog.SelectableForSubAgent("google-antigravity-acp"));
+        Assert.False(catalog.SelectableForSubAgent("unprobed-acp"));
+        Assert.False(catalog.SelectableOutsideRoot("google-antigravity-acp"));
+        Assert.False(catalog.SelectableOutsideRoot("unprobed-acp"));
+
+        var resolver = new SpawnModelResolver(() => catalog);
+        var current = new ModelSettings("gemini-4-neon", ThinkingEffort.Off, null, "google-antigravity-acp");
+        var resolved = resolver.Resolve(new SpawnModelRequest("gemini-4-neon", "Google Antigravity acp", null, current));
+        Assert.Null(resolved.Error);
+        Assert.Equal(new ModelSettings("gemini-4-neon", ThinkingEffort.Off, null, "google-antigravity-acp"), resolved.Settings);
+
+        var unprobedChoice = resolver.Resolve(new SpawnModelRequest(null, "unprobed-acp", null, current));
+        Assert.Null(unprobedChoice.Settings);
+        Assert.Contains("unknown provider 'unprobed-acp'", unprobedChoice.Error, StringComparison.Ordinal);
+
+        var modelsTool = new ModelsTool(() => catalog, null);
+        var modelsResult = await modelsTool.InvokeAsync(
+            new ToolCall("c1", ModelsTool.Name, "{}"),
+            new ToolContext("s1", root),
+            ct);
+        Assert.False(modelsResult.IsError);
+        Assert.StartsWith("models: 1 provider, 1 model\n", modelsResult.Text, StringComparison.Ordinal);
+        Assert.Contains("google-antigravity-acp (Google Antigravity acp)", modelsResult.Text, StringComparison.Ordinal);
+        Assert.Contains("gemini-4-neon", modelsResult.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("unprobed-acp", modelsResult.Text, StringComparison.Ordinal);
+
+        var settingsPath = Path.Combine(root, "acp-subagent-defaults.json");
+        await File.WriteAllTextAsync(
+            settingsPath,
+            """
+            {
+              "agents": {
+                "worker": { "providerId": "google-antigravity-acp", "model": "gemini-4-neon", "thinking": "off" },
+                "compaction": { "providerId": "google-antigravity-acp", "model": "gemini-4-neon", "thinking": "off" }
+              }
+            }
+            """,
+            ct);
+        var defaultsStore = new AgentDefaultsStore(settingsPath);
+        Assert.Equal(
+            new ModelSettings("gemini-4-neon", ThinkingEffort.Off, null, "google-antigravity-acp"),
+            defaultsStore.ResolveSubAgent(AgentIds.Worker, catalog));
+        Assert.Null(defaultsStore.ResolveCompaction(catalog));
     }
 
     private static Dictionary<string, string?> Environment(params (string Name, string Value)[] pairs)

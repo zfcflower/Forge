@@ -28,8 +28,10 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     private readonly Lock receivedGate = new();
     private readonly Task loop;
     private readonly TaskCompletionSource cancelObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ConcurrentDictionary<string, PendingPrompt> activePrompts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> sessionCancelObserved = new(StringComparer.Ordinal);
     private int requestIds;
-    private (JsonElement? Id, TaskCompletionSource Signal)? currentPrompt;
+    private int sessionIds;
 
     public FakeAcpAgent()
     {
@@ -46,7 +48,13 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     /// <summary>The model and thinking level the scripted session currently reports.</summary>
     public string Model { get; private set; } = "gemini-4-neon";
 
-    public string? Thinking { get; private set; } = "high";
+    public string? Thinking { get; set; } = "high";
+
+    /// <summary>Optional custom <c>thought_level</c> wire values advertised by the scripted session.</summary>
+    public string[]? ThinkingLevels { get; set; }
+
+    /// <summary>Fails the next <c>session/load</c> by dropping the connection, as a transient agent crash would.</summary>
+    public bool CrashOnNextLoad { get; set; }
 
     /// <summary>True once a <c>session/cancel</c> notification arrived.</summary>
     public bool CancelRequested { get; private set; }
@@ -59,6 +67,13 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
     /// <summary>False reproduces an agent that ignores <c>session/cancel</c>: the turn stays open, so the client must kill it.</summary>
     public bool HonorCancel { get; set; } = true;
+
+    /// <summary>Specific ACP session ids that ignore <c>session/cancel</c> while other sessions still honor it.</summary>
+    public HashSet<string> IgnoreCancelSessions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Completes when <c>session/cancel</c> for <paramref name="sessionId"/> arrives.</summary>
+    public Task WhenSessionCancelObservedAsync(string sessionId) =>
+        sessionCancelObserved.GetOrAdd(sessionId, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
     /// <summary>Fails the next <c>session/new</c> with a JSON-RPC error, as a refused session creation would.</summary>
     public bool FailNextNewSession { get; set; }
@@ -192,7 +207,18 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                     return;
                 }
 
-                Respond(id, new { sessionId = "s-1", configOptions = ConfigOptions() });
+                var createdSessionId = "s-" + Interlocked.Increment(ref sessionIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Respond(id, new { sessionId = createdSessionId, configOptions = ConfigOptions() });
+                return;
+            case "session/load":
+                if (CrashOnNextLoad)
+                {
+                    CrashOnNextLoad = false;
+                    _ = CrashAsync();
+                    return;
+                }
+
+                Respond(id, new { configOptions = ConfigOptions() });
                 return;
             case "authenticate":
                 Respond(id, AuthenticateResult ?? new { });
@@ -216,19 +242,43 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                     return;
                 }
 
-                var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                currentPrompt = (id?.Clone(), signal);
-                _ = Task.Run(() => RunPromptAsync(id, parameters, signal));
+                var promptSessionId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var session)
+                    ? session.GetString() ?? "s-1"
+                    : "s-1";
+                var pendingPrompt = new PendingPrompt(id?.Clone(), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+                activePrompts[promptSessionId] = pendingPrompt;
+                _ = Task.Run(() => RunPromptAsync(id, promptSessionId, pendingPrompt));
                 return;
             case "session/cancel":
                 CancelRequested = true;
                 cancelObserved.TrySetResult();
-                if (HonorCancel && currentPrompt is { } pending)
+                var cancelSession = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var cancelSessionEl)
+                    ? cancelSessionEl.GetString()
+                    : null;
+                if (cancelSession is not null)
                 {
-                    pending.Signal.TrySetResult();
-                    if (pending.Id is { } pendingId)
+                    sessionCancelObserved.GetOrAdd(cancelSession, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+                    if (HonorCancel && !IgnoreCancelSessions.Contains(cancelSession) && activePrompts.TryRemove(cancelSession, out var active))
                     {
-                        _ = FinishAsync(pendingId, "cancelled", new { inputTokens = 1, outputTokens = 1 });
+                        active.Signal.TrySetResult();
+                        if (active.Id is { } activeId)
+                        {
+                            _ = FinishAsync(activeId, "cancelled", new { inputTokens = 1, outputTokens = 1 });
+                        }
+                    }
+                }
+                else if (HonorCancel)
+                {
+                    foreach (var key in activePrompts.Keys.ToArray())
+                    {
+                        if (!IgnoreCancelSessions.Contains(key) && activePrompts.TryRemove(key, out var active))
+                        {
+                            active.Signal.TrySetResult();
+                            if (active.Id is { } activeId)
+                            {
+                                _ = FinishAsync(activeId, "cancelled", new { inputTokens = 1, outputTokens = 1 });
+                            }
+                        }
                     }
                 }
 
@@ -241,14 +291,13 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         }
     }
 
-    private async Task RunPromptAsync(JsonElement? id, JsonElement parameters, TaskCompletionSource signal)
+    private async Task RunPromptAsync(JsonElement? id, string sessionId, PendingPrompt pendingPrompt)
     {
-        var sessionId = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("sessionId", out var session) ? session.GetString() ?? "s-1" : "s-1";
         try
         {
             if (PromptHandler is { } handler)
             {
-                await handler(new FakePrompt(this, id, sessionId, signal)).ConfigureAwait(false);
+                await handler(new FakePrompt(this, id, sessionId, pendingPrompt.Signal)).ConfigureAwait(false);
                 return;
             }
 
@@ -258,6 +307,17 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException)
         {
         }
+        finally
+        {
+            activePrompts.TryRemove(new KeyValuePair<string, PendingPrompt>(sessionId, pendingPrompt));
+        }
+    }
+
+    private sealed class PendingPrompt(JsonElement? id, TaskCompletionSource signal)
+    {
+        public JsonElement? Id { get; } = id;
+
+        public TaskCompletionSource Signal { get; } = signal;
     }
 
     private bool TryApplyOption(JsonElement parameters, out string error)
@@ -300,12 +360,12 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
     private static readonly string[] Models = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon", "claude-opus-5-5"];
 
-    private string[] Levels() => Model switch
+    private string[] Levels() => ThinkingLevels ?? (Model switch
     {
         "gemini-pro-orchestrator-neon" => [],
         "gemini-4-carbon" => ["low", "medium", "high"],
         _ => ["low", "medium", "high", "xhigh"],
-    };
+    });
 
     private object[] ConfigOptions()
     {
@@ -417,7 +477,7 @@ internal sealed class FakePrompt(FakeAcpAgent agent, JsonElement? id, string ses
     public Task<string?> AskAsync(string toolCallId, string title, string kind, object? locations = null, object? args = null) =>
         agent.RequestPermissionAsync(
             sessionId,
-            new { toolCallId, title, kind, status = "pending", locations, args },
+            new { toolCallId, title, kind, status = "pending", locations, rawInput = args },
             [
                 new { optionId = "allow", name = "Allow", kind = "allow_once" },
                 new { optionId = "deny", name = "Deny", kind = "reject_once" },

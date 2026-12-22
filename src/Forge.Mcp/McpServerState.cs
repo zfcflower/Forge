@@ -67,6 +67,9 @@ public sealed class McpServerManagerOptions
 
     public IReadOnlyList<McpRoot> Roots { get; init; } = [];
 
+    /// <summary>Fallback working directory for stdio servers whose config sets no <c>cwd</c>.</summary>
+    public string? DefaultWorkingDirectory { get; init; }
+
     public string ClientName { get; init; } = "forge";
 
     public int StderrCapacityChars { get; init; } = 8192;

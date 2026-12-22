@@ -6,9 +6,39 @@ using Forge.Acp.Segments;
 namespace Forge.Acp;
 
 /// <summary>
-/// The <see cref="IChatProvider"/> of one ACP provider in one Forge session: a thin shape over the session's
-/// <see cref="AcpChannel"/> that turns the channel's committed segments into <see cref="ChatStreamEvent"/>s and hands the
-/// agent's tool calls to the channel's bridge.
+/// Internal seam shared by the root conversation (<see cref="AcpChannel"/>) and each multiplexed sub-agent ACP session
+/// inside the same channel process so both reuse identical streaming, approval, tool-bridge, and cancellation logic.
+/// </summary>
+internal interface IAcpTurnHost
+{
+    bool HasActivePrompt { get; }
+
+    AcpPromptUsage LastPromptUsage { get; }
+
+    string LastPromptStopReason { get; }
+
+    IDisposable BindApproval(ApprovalJudge approve);
+
+    ValueTask<ToolResult> ExecuteAsync(ToolCall call, CancellationToken ct);
+
+    Task<long> StartPromptAsync(
+        ModelSettings model,
+        IReadOnlyList<ContentBlock> promptBlocks,
+        CancellationToken cancellationToken,
+        string? openingPrefix = null);
+
+    Task<AcpChannelEvent> NextEventAsync(CancellationToken cancellationToken);
+
+    Task CancelAsync(long? generation);
+
+    void EndPrompt(long? generation);
+}
+
+/// <summary>
+/// The <see cref="IChatProvider"/> of one ACP provider in one Forge session: a thin shape over an
+/// <see cref="IAcpTurnHost"/> (either the session's root <see cref="AcpChannel"/> or a multiplexed sub-agent session
+/// sharing the same agent process) that turns committed segments into <see cref="ChatStreamEvent"/>s and hands the
+/// agent's tool calls to the bridge.
 /// <para>
 /// Every call to <see cref="StreamAsync"/> advances one assistant message: the first call of a turn sends the turn's
 /// <c>session/prompt</c>, each following call continues the same prompt after the agent's tool calls were executed, and the
@@ -18,9 +48,15 @@ namespace Forge.Acp;
 /// </summary>
 public sealed class AcpProvider : IChatProvider, IExternalToolBridge
 {
-    private readonly AcpChannel channel;
+    private readonly IAcpTurnHost channel;
+    private long activeGeneration;
 
     public AcpProvider(string id, AcpChannel channel)
+        : this(id, (IAcpTurnHost)channel)
+    {
+    }
+
+    internal AcpProvider(string id, IAcpTurnHost channel)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(channel);
@@ -35,6 +71,28 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
 
     /// <inheritdoc />
     public ValueTask<ToolResult> ExecuteAsync(ToolCall call, CancellationToken ct) => channel.ExecuteAsync(call, ct);
+
+    /// <inheritdoc />
+    public async ValueTask EndTurnAsync(bool cancelled)
+    {
+        var generation = Interlocked.Exchange(ref activeGeneration, 0);
+        if (generation == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (cancelled || channel.HasActivePrompt)
+            {
+                await channel.CancelAsync(generation).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            channel.EndPrompt(generation);
+        }
+    }
 
     public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatRequest request, [EnumeratorCancellation] CancellationToken ct)
     {
@@ -52,72 +110,95 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
             }
         }
 
-        MessageCompleted completed;
-        bool promptEnded;
-        try
-        {
-            (completed, promptEnded) = await NextMessageAsync(request, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // A stopped turn asks the agent to end the prompt, and kills its process tree when the grace runs out.
-            await channel.CancelAsync().ConfigureAwait(false);
-            channel.EndPrompt();
-            throw;
-        }
-        catch
-        {
-            // A refused prompt or a closed delivery channel ends the turn: the serial gate must be released or the next
-            // turn parks in WaitAsync forever.
-            channel.EndPrompt();
-            throw;
-        }
-
-        // The deltas are the same blocks the completed message carries: the transcript streams text and thinking as they come
-        // (the mapper already buffered them into one segment), and the loop stores the message from MessageCompleted.
+        var promptEnded = false;
         var delivered = false;
+        var streamedText = false;
+        var streamedThinking = false;
         try
         {
-            foreach (var block in completed.Message.Content)
+            if (Volatile.Read(ref activeGeneration) == 0)
             {
-                switch (block)
-                {
-                    case ThinkingBlock thinking when thinking.Text.Length > 0:
-                        yield return new ThinkingDelta(thinking.Text);
-                        break;
-                    case TextBlock text when text.Text.Length > 0:
-                        yield return new TextDelta(text.Text);
-                        break;
-                }
+                var openingPrefix = string.IsNullOrWhiteSpace(request.SystemPrompt) ? null : request.SystemPrompt;
+                var started = await channel.StartPromptAsync(request.Model, PromptBlocks(request.Messages), ct, openingPrefix).ConfigureAwait(false);
+                Volatile.Write(ref activeGeneration, started);
             }
 
-            delivered = true;
-            yield return completed;
+            while (true)
+            {
+                var next = await channel.NextEventAsync(ct).ConfigureAwait(false);
+                if (next.Kind == AcpChannelEventKind.ThinkingDelta)
+                {
+                    if (next.DeltaText is { Length: > 0 } thinkingChunk)
+                    {
+                        streamedThinking = true;
+                        yield return new ThinkingDelta(thinkingChunk);
+                    }
+
+                    continue;
+                }
+
+                if (next.Kind == AcpChannelEventKind.TextDelta)
+                {
+                    if (next.DeltaText is { Length: > 0 } textChunk)
+                    {
+                        if (!string.IsNullOrWhiteSpace(textChunk))
+                        {
+                            streamedText = true;
+                        }
+
+                        yield return new TextDelta(textChunk);
+                    }
+
+                    continue;
+                }
+
+                var segment = next.Segment!;
+                var completed = CompleteSegment(segment, out promptEnded);
+                foreach (var block in completed.Message.Content)
+                {
+                    switch (block)
+                    {
+                        case ThinkingBlock thinking when !streamedThinking && thinking.Text.Length > 0:
+                            yield return new ThinkingDelta(thinking.Text);
+                            break;
+                        case TextBlock text when !streamedText && text.Text.Length > 0:
+                            yield return new TextDelta(text.Text);
+                            break;
+                    }
+                }
+
+                delivered = true;
+                yield return completed;
+                break;
+            }
         }
         finally
         {
-            // An abandoned enumerator (the consumer stopped before the message was delivered) ends the prompt like a failure:
-            // the gate is released and a cancelled turn still sends session/cancel to the agent.
+            // An abandoned or failed stream ends the prompt once, only if this provider actually started one and has not
+            // already delivered a segment (in which case EndTurnAsync handles any failure/cancellation during tool execution).
             if (!promptEnded && !delivered)
             {
-                if (ct.IsCancellationRequested)
+                var generation = Interlocked.Exchange(ref activeGeneration, 0);
+                if (generation != 0)
                 {
-                    await channel.CancelAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (ct.IsCancellationRequested)
+                        {
+                            await channel.CancelAsync(generation).ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        channel.EndPrompt(generation);
+                    }
                 }
-
-                channel.EndPrompt();
             }
         }
     }
 
-    private async Task<(MessageCompleted Completed, bool PromptEnded)> NextMessageAsync(ChatRequest request, CancellationToken ct)
+    private MessageCompleted CompleteSegment(AcpSegment segment, out bool promptEnded)
     {
-        if (!channel.HasActivePrompt)
-        {
-            await channel.StartPromptAsync(request.Model, LastUserText(request.Messages), ct).ConfigureAwait(false);
-        }
-
-        var segment = await channel.NextSegmentAsync(ct).ConfigureAwait(false);
         var calls = 0;
         foreach (var block in segment.Content)
         {
@@ -130,12 +211,17 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
         var stop = calls > 0 ? StopReason.ToolUse : MapStop(channel.LastPromptStopReason);
         var usage = segment.IsFinal ? channel.LastPromptUsage.ToTokenUsage() : TokenUsage.Empty;
         var message = new ChatMessage(MessageRole.Assistant, segment.Content);
+        promptEnded = segment.IsFinal;
         if (segment.IsFinal)
         {
-            channel.EndPrompt();
+            var generation = Interlocked.Exchange(ref activeGeneration, 0);
+            if (generation != 0)
+            {
+                channel.EndPrompt(generation);
+            }
         }
 
-        return (new MessageCompleted(message, usage, stop), segment.IsFinal);
+        return new MessageCompleted(message, usage, stop);
     }
 
     private static StopReason MapStop(string? stopReason) => stopReason switch
@@ -146,29 +232,84 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
         _ => StopReason.EndTurn,
     };
 
-    /// <summary>The text of the turn's opening user message - the prompt the agent receives.</summary>
-    private static string LastUserText(IReadOnlyList<ChatMessage> messages)
+    /// <summary>
+    /// The content blocks of the turn's trailing user message(s) — preserving text, images and file attachments in order.
+    /// Adjacent text blocks are joined with newlines so plain text turns still cross the wire as a single text block.
+    /// </summary>
+    internal static IReadOnlyList<ContentBlock> PromptBlocks(IReadOnlyList<ChatMessage> messages)
     {
-        for (var index = messages.Count - 1; index >= 0; index--)
+        var last = messages.Count - 1;
+        while (last >= 0 && messages[last].Role != MessageRole.User)
         {
-            var message = messages[index];
-            if (message.Role != MessageRole.User)
-            {
-                continue;
-            }
-
-            var text = new StringBuilder();
-            foreach (var block in message.Content)
-            {
-                if (block is TextBlock value)
-                {
-                    text.Append(value.Text);
-                }
-            }
-
-            return text.ToString();
+            last--;
         }
 
-        return string.Empty;
+        if (last < 0)
+        {
+            return [new TextBlock(string.Empty)];
+        }
+
+        var first = last;
+        while (first > 0 && messages[first - 1].Role == MessageRole.User)
+        {
+            first--;
+        }
+
+        var result = new List<ContentBlock>(4);
+        StringBuilder? text = null;
+        for (var messageIndex = first; messageIndex <= last; messageIndex++)
+        {
+            foreach (var block in messages[messageIndex].Content)
+            {
+                switch (block)
+                {
+                    case TextBlock { Text.Length: > 0 } part:
+                        text ??= new StringBuilder();
+                        if (text.Length > 0)
+                        {
+                            text.Append('\n');
+                        }
+
+                        text.Append(part.Text);
+                        break;
+                    case ImageBlock image:
+                        FlushText(result, ref text);
+                        result.Add(image);
+                        break;
+                    case FileBlock file:
+                        FlushText(result, ref text);
+                        result.Add(file);
+                        break;
+                }
+            }
+        }
+
+        FlushText(result, ref text);
+        if (result.Count == 0)
+        {
+            result.Add(new TextBlock(string.Empty));
+        }
+
+        return result;
+    }
+
+    private static void FlushText(List<ContentBlock> result, ref StringBuilder? text)
+    {
+        if (text is { Length: > 0 })
+        {
+            result.Add(new TextBlock(text.ToString()));
+            text.Clear();
+        }
     }
 }
+
+/// <summary>The discriminated delivery emitted by <see cref="AcpChannel.NextEventAsync"/> during an active prompt.</summary>
+internal enum AcpChannelEventKind
+{
+    TextDelta,
+    ThinkingDelta,
+    Segment,
+}
+
+/// <summary>One live event from an in-flight ACP prompt: a text/thinking delta or a committed segment.</summary>
+internal readonly record struct AcpChannelEvent(AcpChannelEventKind Kind, string? DeltaText = null, AcpSegment? Segment = null);

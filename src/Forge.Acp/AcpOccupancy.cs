@@ -11,31 +11,45 @@ namespace Forge.Acp;
 public static class AcpOccupancy
 {
     private static readonly Lock Gate = new();
-    private static readonly Dictionary<string, string> Claimed = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, ClaimEntry> Claimed = new(StringComparer.Ordinal);
 
-    /// <summary>Takes the provider for <paramref name="sessionId"/>; false when another session holds it.</summary>
-    public static bool TryClaim(string providerId, string sessionId)
+    /// <summary>
+    /// Takes the provider for <paramref name="sessionId"/> on behalf of <paramref name="owner"/>; false when another session
+    /// holds it. Tracking individual owners keeps an asynchronous shutdown or an ephemeral title channel of the same session
+    /// from releasing a live channel's claim.
+    /// </summary>
+    public static bool TryClaim(string providerId, string sessionId, object owner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentNullException.ThrowIfNull(owner);
         lock (Gate)
         {
-            if (Claimed.TryGetValue(providerId, out var holder) && !string.Equals(holder, sessionId, StringComparison.Ordinal))
+            if (Claimed.TryGetValue(providerId, out var entry))
             {
-                return false;
+                if (!string.Equals(entry.SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                entry.Owners.Add(owner);
+                return true;
             }
 
-            Claimed[providerId] = sessionId;
+            Claimed[providerId] = new ClaimEntry(sessionId, owner);
             return true;
         }
     }
 
-    /// <summary>Releases the provider when <paramref name="sessionId"/> is the holder.</summary>
-    public static void Release(string providerId, string sessionId)
+    /// <summary>Releases <paramref name="owner"/>'s hold on the provider; drops the session claim once no owner remains.</summary>
+    public static void Release(string providerId, object owner)
     {
+        ArgumentNullException.ThrowIfNull(owner);
         lock (Gate)
         {
-            if (Claimed.TryGetValue(providerId, out var holder) && string.Equals(holder, sessionId, StringComparison.Ordinal))
+            if (Claimed.TryGetValue(providerId, out var entry)
+                && entry.Owners.Remove(owner)
+                && entry.Owners.Count == 0)
             {
                 Claimed.Remove(providerId);
             }
@@ -47,7 +61,7 @@ public static class AcpOccupancy
     {
         lock (Gate)
         {
-            return Claimed.TryGetValue(providerId, out var holder) ? holder : null;
+            return Claimed.TryGetValue(providerId, out var entry) ? entry.SessionId : null;
         }
     }
 
@@ -58,6 +72,13 @@ public static class AcpOccupancy
         {
             Claimed.Clear();
         }
+    }
+
+    private sealed class ClaimEntry(string sessionId, object firstOwner)
+    {
+        public string SessionId { get; } = sessionId;
+
+        public HashSet<object> Owners { get; } = new(ReferenceEqualityComparer.Instance) { firstOwner };
     }
 }
 

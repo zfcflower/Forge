@@ -43,9 +43,9 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
         var providers = new List<ProviderModels>(live.Providers.Count);
         foreach (var provider in live.Providers)
         {
-            // An ACP provider is never a `spawn_agent` candidate (it only runs inside the root session's channel), so it is not
-            // listed here either: models and spawn_agent read the same provider set.
-            if (!live.SelectableOutsideRoot(provider.Id))
+            // Probed ACP providers are valid `spawn_agent` candidates (multiplexed over the session's ACP channel), so
+            // `models` and `spawn_agent` read the exact same provider set.
+            if (!live.SelectableForSubAgent(provider.Id))
             {
                 continue;
             }

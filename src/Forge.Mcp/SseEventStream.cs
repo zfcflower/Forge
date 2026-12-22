@@ -23,22 +23,26 @@ internal sealed class SseEventStream : IDisposable
         string? singleData = null;
         string? id = null;
         string? name = null;
+        var sawData = false;
         while (true)
         {
             var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
             if (line is null)
             {
-                return BuildEvent(id, name, singleData, data);
+                return BuildEvent(id, name, singleData, data, sawData);
             }
 
             if (line.Length == 0)
             {
-                var finished = BuildEvent(id, name, singleData, data);
+                var finished = BuildEvent(id, name, singleData, data, sawData);
                 if (finished is not null)
                 {
                     return finished;
                 }
 
+                id = null;
+                name = null;
+                sawData = false;
                 continue;
             }
 
@@ -70,6 +74,7 @@ internal sealed class SseEventStream : IDisposable
             // bypasses StringBuilder copying on single-data JSON-RPC SSE events.
             if (field.SequenceEqual("data"))
             {
+                sawData = true;
                 if (data is not null && data.Length > 0)
                 {
                     data.Append('\n').Append(value);
@@ -96,14 +101,19 @@ internal sealed class SseEventStream : IDisposable
         }
     }
 
-    private static SseEvent? BuildEvent(string? id, string? name, string? singleData, StringBuilder? multiData)
+    private static SseEvent? BuildEvent(string? id, string? name, string? singleData, StringBuilder? multiData, bool sawData)
     {
         if (multiData is not null && multiData.Length > 0)
         {
             return new SseEvent(id, name, multiData.ToString());
         }
 
-        return singleData is not null ? new SseEvent(id, name, singleData) : null;
+        if (singleData is not null)
+        {
+            return new SseEvent(id, name, singleData);
+        }
+
+        return sawData || id is not null ? new SseEvent(id, name, string.Empty) : null;
     }
 
     public void Dispose() => reader.Dispose();

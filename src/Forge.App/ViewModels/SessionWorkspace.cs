@@ -131,6 +131,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private CancellationTokenSource? stopTimeout;
     private TurnCardViewModel? stoppingCard;
 
+    /// <summary>Set by an explicit Stop when the stopped turn may be handed back to the composer.</summary>
+    private bool takeBackRequested;
+
+    /// <summary>Set on the event thread when the root's stopped turn produced a tool call, reply text, compaction or interjection.</summary>
+    private volatile bool turnSawAnswer;
+
+    /// <summary>The seq the root's turn-opening user message was stored under, written on the event thread.</summary>
+    private long turnUserMessageSeq;
+
     /// <summary>How long a pressed Stop waits for the running turn to confirm its end before the run shows again.</summary>
     internal TimeSpan StopConfirmTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -647,6 +656,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal void FillFromHistory(ComposerHistoryEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        Composer.ClearSlotSession();
         Draft = ComposerDraft.Append(Draft, entry.Text);
     }
 
@@ -767,6 +777,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         };
         queued.Clear();
         reviewWithdrawn.Clear();
+        Composer.ClearSlotSession();
         Draft = string.Empty;
         OnQueueChanged();
         return taken;
@@ -780,6 +791,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal void RestoreComposerState(ComposerCarry state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        Composer.ClearSlotSession();
         if (!string.IsNullOrWhiteSpace(state.Draft))
         {
             Draft = state.Draft;
@@ -836,6 +848,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // popup this lands in are all UI-owned collections.
         runtime.TitleNamed += OnTitleNamed;
         runtime.TitleUsageRecorded += OnTitleUsageRecorded;
+        runtime.AcpContextMeasured += OnAcpContextMeasured;
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
         runtime.CompactionChanged += OnRuntimeCompactionChanged;
         // A host picked up after its files already changed (a tab reopened onto a runtime that outlived it) is stale before
@@ -854,6 +867,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.ClearDynamicContext(this);
         runtime.TitleNamed -= OnTitleNamed;
         runtime.TitleUsageRecorded -= OnTitleUsageRecorded;
+        runtime.AcpContextMeasured -= OnAcpContextMeasured;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
         runtime.CompactionChanged -= OnRuntimeCompactionChanged;
         // The funnel this tab registered from its runs: closed, read-only or taken over means no view to deliver to, and a
@@ -1290,6 +1304,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         restoringDraft = true;
         try
         {
+            Composer.ClearSlotSession();
             if (value.Text.Length > 0)
             {
                 Draft = value.Text;
@@ -1577,6 +1592,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 if (!disposed && string.Equals(sessionId, SessionId, StringComparison.Ordinal))
                 {
                     Instruments.AddTurn("root", usage);
+                }
+            });
+
+    private void OnAcpContextMeasured(int usedTokens, int? sizeTokens) =>
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (!disposed)
+                {
+                    Instruments.NoteContext("root", usedTokens, sizeTokens, triggerTokens: null);
                 }
             });
 
@@ -2281,11 +2306,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// the run back and says so. On a root tab the stop reaches the whole tree: the user sessions opened under this root
     /// stop with it, and an interjection they never saw is not delivered later.
     /// </summary>
-    public void Cancel()
+    public void Cancel() => Cancel(allowTakeBack: true);
+
+    internal void Cancel(bool allowTakeBack)
     {
         redirectText = null;
+        if (!allowTakeBack)
+        {
+            takeBackRequested = false;
+        }
+
         if (turnExecuting && !stopPending && !disposed)
         {
+            takeBackRequested = allowTakeBack && CanTakeBackStoppedTurn();
             BeginOptimisticStop();
         }
 
@@ -2300,6 +2333,20 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         RefreshCanSend();
     }
+
+    /// <summary>
+    /// Whether the running turn can be taken back on an explicit Stop (the OpenCode TUI interrupt behavior): the user has
+    /// not typed or attached a new draft, no prompt is waiting in the queue or inbox, and the turn is a person's own root
+    /// prompt rather than an automation, receipt or synthetic delivery. Whether the model actually answered is checked when
+    /// the interrupted run settles.
+    /// </summary>
+    private bool CanTakeBackStoppedTurn() =>
+        !disposed && !isReadOnlyView && !automationTurn && Info.ParentSessionId is null
+        && historyStore is not null && !HasDraft() && queued.Count == 0
+        && runtime?.HasUndeliveredInterjections != true
+        && !revertInProgress && !revertSettling && pendingRevert is null
+        && turnCard is { Prompt: { SyntheticSource: null, Receipt: false } prompt, UserMessage: not null }
+        && !prompt.IsEmpty;
 
     /// <summary>
     /// Stop lands on the press: the tab leaves running at once, Stop turns back into Send, the turn's working row and live
@@ -2342,6 +2389,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         stopPending = false;
+        takeBackRequested = false;
         if (ReferenceEquals(stopTimeout, timeout))
         {
             stopTimeout = null;
@@ -2404,6 +2452,111 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         catch (ObjectDisposedException)
         {
+        }
+    }
+
+    /// <summary>
+    /// Takes an interrupted turn that never answered back: removes its prompt and any partial tail from the store and
+    /// transcript, puts the prompt back into the composer, and reloads the root context so the next turn does not see it.
+    /// The worktree is left alone because the check that called this requires the model to have called no tool.
+    /// </summary>
+    private async Task<bool> TryTakeBackStoppedPromptAsync(TurnCardViewModel card, ComposerPrompt prompt, long userSeq, int turnNo)
+    {
+        if (disposed || isReadOnlyView || historyStore is not { } history || card.UserMessage is not { } userMessage
+            || queued.Count > 0 || runtime?.HasUndeliveredInterjections == true)
+        {
+            return false;
+        }
+
+        revertInProgress = true;
+        try
+        {
+            if (Transcript.TakeRoundsFrom(userMessage) is not { } removed)
+            {
+                return false;
+            }
+
+            if (userSeq > 0)
+            {
+                try
+                {
+                    var deleted = await BackgroundRead
+                        .RunAsync(token => history.DeleteTurnAsync(SessionId, userSeq, turnNo, token), CancellationToken.None)
+                        .ConfigureAwait(true);
+                    if (!deleted)
+                    {
+                        if (!disposed)
+                        {
+                            Transcript.RestoreRounds(removed);
+                        }
+
+                        AppLogs.Session.ZLogWarning($"stopped turn of '{SessionId}' could not be taken back: the session no longer exists");
+                        return false;
+                    }
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    if (!disposed)
+                    {
+                        Transcript.RestoreRounds(removed);
+                    }
+
+                    AppLogs.Session.ZLogWarning($"stopped turn of '{SessionId}' could not be taken back: {exception.Message}");
+                    return false;
+                }
+            }
+
+            if (disposed)
+            {
+                // The store tail is already removed; the closing tab has no composer to restore.
+                return true;
+            }
+
+            mentionDelivery = null;
+            Composer.ClearSlotSession();
+            if (!string.IsNullOrWhiteSpace(prompt.Text))
+            {
+                var before = Draft;
+                Draft = ComposerDraft.Append(Draft, prompt.Text);
+                if (prompt.MentionBlocks.Count > 0)
+                {
+                    var offset = string.IsNullOrWhiteSpace(before) ? 0 : Draft.Length - prompt.Text.Length;
+                    Composer.AppendMentionBlocks(prompt.MentionBlocks, Draft, offset);
+                }
+            }
+            else if (prompt.MentionBlocks.Count > 0)
+            {
+                Composer.AppendMentionBlocks(prompt.MentionBlocks, Draft, 0);
+            }
+
+            Composer.RestoreAttachments(prompt.Attachments);
+            if (prompt.Orchestration.Mode != OrchestrationMode.Auto
+                && Composer.Orchestrations.FirstOrDefault(option => option.Choice == prompt.Orchestration) is { } orchestration)
+            {
+                Composer.SelectedOrchestration = orchestration;
+            }
+
+            if (runtime is not null)
+            {
+                if (!runtime.ReloadRootFromStore())
+                {
+                    AppLogs.Session.ZLogWarning($"stopped turn of '{SessionId}' was taken back but the root context could not be reloaded");
+                }
+                else
+                {
+                    rootRebuilt = true;
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            revertInProgress = false;
+            if (!disposed)
+            {
+                RefreshCanSend();
+            }
         }
     }
 
@@ -2529,9 +2682,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         var raw = draft;
-        var text = raw.Trim();
+        var finalized = Composer.FinalizeSlotText(raw);
+        var text = finalized.Trim();
         var skill = Composer.HasAttachments ? null : Composer.MatchSkillInvocation(text);
         var expanded = skill is null ? Composer.ExpandCommand(text) : text;
+        if (string.IsNullOrWhiteSpace(expanded) && !Composer.HasAttachments)
+        {
+            // The template's untouched markers stripped to nothing: keep the draft and its slot session as ThinkRail does.
+            return null;
+        }
+
         // Mention materialization happens here, once, before the message enters the queue: a file read failure keeps the
         // draft and its picked state so the user can fix it; a success carries the materialized blocks through every path.
         // Ranges are tracked against the raw draft and remapped into the trimmed/expanded text.
@@ -2541,6 +2701,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return null;
         }
 
+        Composer.EndSlotSession(finalized);
         Draft = string.Empty;
         return new ComposerPrompt(expanded, Composer.TakeAttachments(), Composer.TakeOrchestration())
         {
@@ -2708,6 +2869,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 }
             }
 
+            Composer.ClearSlotSession();
             Draft = string.Empty;
             queuePaused = false;
             await CompactNowAsync().ConfigureAwait(true);
@@ -2881,6 +3043,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return false;
         }
 
+        Composer.ClearSlotSession();
         Draft = string.Empty;
         queuePaused = false;
         _ = CompactNowAsync();
@@ -2933,6 +3096,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var cancellation = new CancellationTokenSource();
         localCommandCancellation = cancellation;
         localCommandRunning = true;
+        Composer.ClearSlotSession();
         Draft = string.Empty;
         queuePaused = false;
         RefreshCanSend();
@@ -3193,7 +3357,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>Queues a handed-over message after the user's draft instead of replacing it.</summary>
-    private void QueueHandOff(string message) => Draft = ComposerDraft.Append(Draft, message);
+    private void QueueHandOff(string message)
+    {
+        Composer.ClearSlotSession();
+        Draft = ComposerDraft.Append(Draft, message);
+    }
 
     /// <summary>
     /// Runs <paramref name="text"/> as a turn on behalf of an automation; the caller checked <see cref="IsAutomationIdle"/>.
@@ -3407,6 +3575,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (!string.IsNullOrWhiteSpace(message.Text))
         {
+            Composer.ClearSlotSession();
             var before = Draft;
             Draft = ComposerDraft.Append(Draft, message.Text);
             var offset = string.IsNullOrWhiteSpace(before) ? 0 : Draft.Length - message.Text.Length;
@@ -3766,6 +3935,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         TurnStarted?.Invoke(this, automationTurn);
         turnStartedAt = DateTimeOffset.Now;
+        takeBackRequested = false;
+        turnSawAnswer = false;
+        Interlocked.Exchange(ref turnUserMessageSeq, 0);
         Interlocked.Exchange(ref lastActivityTicks, turnStartedAt.UtcTicks);
         Interlocked.Exchange(ref runningTools, 0);
         turnToolCalls = 0;
@@ -3869,6 +4041,19 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         {
             try
             {
+                var takeBack = takeBackRequested
+                    && stopPending
+                    && token.IsCancellationRequested
+                    && (error is null || error.Equals(SessionStrings.SessionStoppedText()))
+                    && !turnSawAnswer
+                    && queued.Count == 0
+                    && runtime?.HasUndeliveredInterjections != true
+                    && card.UserMessage is not null
+                    && Transcript.ContainsUserMessage(card.UserMessage);
+                takeBackRequested = false;
+                var tookBack = takeBack
+                    && await TryTakeBackStoppedPromptAsync(card, prompt, Interlocked.Read(ref turnUserMessageSeq), turnNo).ConfigureAwait(true);
+
                 // A turn that ended by itself is worth interrupting the user for; the transcript line alone is missed
                 // as soon as another session (or another window) has the focus. A cancellation is the user's own doing.
                 if (error is { IsEmpty: false } failure && !failure.Equals(SessionStrings.SessionStoppedText()))
@@ -3876,45 +4061,49 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     notifications.Notify(NotificationLevel.Error, NotificationsStrings.NotificationsTitleTurnFailedText(), failure, "turn-failed:" + SessionId);
                 }
 
-                lastTurnError = error;
+                lastTurnError = tookBack ? SessionStrings.SessionStoppedText() : error;
                 var turnElapsed = DateTimeOffset.Now - turnStartedAt;
 
-                // A root failure arrives as an event, not as an exception (the run wrapper turns every throw into
-                // AgentFailed), so without this the turn would close as *completed* and the one sentence the user needs
-                // would be a red line above a green checkmark. The metrics row keeps reading `error` itself, so what is
-                // stored stays the provider's own text.
-                var footnote = error ?? TurnFailureFootnote();
-                // A turn that ended without its completion event (failed, stopped) has no event to carry its spend: hand the
-                // card the counter difference before closing it, so the divider shows what the turn actually cost.
-                if (!footnote.IsEmpty)
+                if (!tookBack)
                 {
-                    NoteUncompletedTurnUsage(live);
-                }
-
-                Transcript.EndTurn(turnElapsed, footnote);
-                FinishMentionDelivery();
-
-                // The turn's own numbers, handed over as one struct channel write: no await, no query, no formatting, and a
-                // recorder that is missing or has no table costs nothing. The denominator of the strip counts every turn,
-                // so it is told here (a failed or unreported turn is still a turn the averages are spread over) - with the
-                // turn's own clock, so the summary's duration grows with the window instead of waiting for a reopen.
-                Instruments.NoteTurnEnded(turnNo, turnElapsed);
-                RecordTurnMetrics(turnNo, error);
-                if (checkpoints is not null)
-                {
-                    try
+                    // A root failure arrives as an event, not as an exception (the run wrapper turns every throw into
+                    // AgentFailed), so without this the turn would close as *completed* and the one sentence the user needs
+                    // would be a red line above a green checkmark. The metrics row keeps reading `error` itself, so what is
+                    // stored stays the provider's own text.
+                    var footnote = error ?? TurnFailureFootnote();
+                    // A turn that ended without its completion event (failed, stopped) has no event to carry its spend: hand the
+                    // card the counter difference before closing it, so the divider shows what the turn actually cost.
+                    if (!footnote.IsEmpty)
                     {
-                        await Task.Run(() => checkpoints.CompleteAsync(SessionId, turnNo, WorkDir, CancellationToken.None), CancellationToken.None)
-                            .ConfigureAwait(true);
+                        NoteUncompletedTurnUsage(live);
                     }
-                    catch (Exception exception) when (IsCheckpointFailure(exception))
+
+                    Transcript.EndTurn(turnElapsed, footnote);
+                    FinishMentionDelivery();
+
+                    // The turn's own numbers, handed over as one struct channel write: no await, no query, no formatting, and a
+                    // recorder that is missing or has no table costs nothing. The denominator of the strip counts every turn,
+                    // so it is told here (a failed or unreported turn is still a turn the averages are spread over) - with the
+                    // turn's own clock, so the summary's duration grows with the window instead of waiting for a reopen.
+                    Instruments.NoteTurnEnded(turnNo, turnElapsed);
+                    RecordTurnMetrics(turnNo, error);
+                    if (checkpoints is not null)
                     {
-                        NoteCheckpointFailure(SessionId, exception);
+                        try
+                        {
+                            await Task.Run(() => checkpoints.CompleteAsync(SessionId, turnNo, WorkDir, CancellationToken.None), CancellationToken.None)
+                                .ConfigureAwait(true);
+                        }
+                        catch (Exception exception) when (IsCheckpointFailure(exception))
+                        {
+                            NoteCheckpointFailure(SessionId, exception);
+                        }
                     }
                 }
             }
             finally
             {
+                takeBackRequested = false;
                 ConfirmStop();
                 turnExecuting = false;
                 IsRunning = false;
@@ -4044,6 +4233,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         if (!HasDraft() && rejected.Skill is null)
         {
+            Composer.ClearSlotSession();
             Draft = rejected.Text;
             Composer.RestoreAttachments(rejected.Attachments);
             Composer.RestoreMentionBlocks(rejected.MentionBlocks, rejected.Text);
@@ -4323,6 +4513,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // Counted here — on the event thread — rather than in TrackTool, so a deferred Background flush cannot
                 // make the turn's finally miss a call.
                 Interlocked.Increment(ref turnToolCalls);
+                turnSawAnswer = true;
             }
         }
         else if (value is AgentToolFinished finished)
@@ -4361,6 +4552,28 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             }
         }
 
+        if (value is AgentTextDelta rootText && IsRootAgent(rootText.AgentId))
+        {
+            if (!string.IsNullOrWhiteSpace(rootText.Text))
+            {
+                turnSawAnswer = true;
+            }
+        }
+        else if (value is AgentCompactionStarted or AgentCompactionDelta or AgentCompactionEnded or AgentCompactionFailed
+                 or AgentCompactionInterrupted && IsRootAgent(value.AgentId))
+        {
+            turnSawAnswer = true;
+        }
+        else if (value is AgentInterjected rootInterjection && IsRootAgent(rootInterjection.AgentId))
+        {
+            turnSawAnswer = true;
+        }
+        else if (value is AgentToolPersisted rootToolPersisted && IsRootAgent(rootToolPersisted.AgentId))
+        {
+            // A tool result persisted without a started event (an unknown or script-only call) is still an answer.
+            turnSawAnswer = true;
+        }
+
         switch (value)
         {
             case AgentRetryWait retry:
@@ -4375,7 +4588,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
                 coalescer.Enqueue(new StampedEvent(value, at));
                 break;
-            case AgentUserMessagePersisted persisted when string.Equals(persisted.AgentId, "root", StringComparison.Ordinal):
+            case AgentUserMessagePersisted persisted when IsRootAgent(persisted.AgentId):
+                Volatile.Write(ref turnUserMessageSeq, persisted.Seq);
                 coalescer.Enqueue(new StampedUserPersisted(persisted, Volatile.Read(ref turnCard)?.UserMessage));
                 break;
             case AgentFailed failed when string.Equals(failed.AgentId, "root", StringComparison.Ordinal):
@@ -4489,8 +4703,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
+    private static bool IsRootAgent(string agentId) => string.Equals(agentId, "root", StringComparison.Ordinal);
+
     private TranscriptViewModel? Target(string agentId) =>
-        string.Equals(agentId, "root", StringComparison.Ordinal)
+        IsRootAgent(agentId)
             ? Transcript
             : subAgentById.TryGetValue(agentId, out var agent) ? agent.Transcript : null;
 
@@ -5714,7 +5930,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         coalescer.Dispose();
         Transcript.ReleaseImages();
-        Cancel();
+        Cancel(allowTakeBack: false);
         CancelStopTimeout();
         turn?.Dispose();
         turn = null;

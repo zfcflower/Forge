@@ -247,11 +247,14 @@ internal sealed class AgentDefaultsStore
         // No entry anywhere: the model comes from the first connected provider, which only differs from the default one when
         // the user picked another provider as default. An ACP provider only serves the root session:
         // only the root kind (main) may resolve to one; every other kind skips it.
+        var isCompaction = string.Equals(agentId, AgentIds.Compaction, StringComparison.Ordinal);
         var isRootKind = string.Equals(agentId, AgentIds.Main, StringComparison.Ordinal);
+        bool IsAllowed(string id) =>
+            isRootKind || (isCompaction ? catalog.SelectableOutsideRoot(id) : catalog.SelectableForSubAgent(id));
         ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
-            candidate is not null && (isRootKind || catalog.SelectableOutsideRoot(candidate.Id)) ? candidate : null;
+            candidate is not null && IsAllowed(candidate.Id) ? candidate : null;
         ConnectedProvider? FirstEligible() =>
-            catalog.Providers.FirstOrDefault(provider => isRootKind || catalog.SelectableOutsideRoot(provider.Id));
+            catalog.Providers.FirstOrDefault(provider => IsAllowed(provider.Id));
         var target = entry is null
             ? FirstEligible()
             : Eligible(catalog.Find(entry.ProviderId)) ?? Eligible(catalog.Default) ?? FirstEligible();
@@ -330,12 +333,11 @@ internal sealed class AgentDefaultsStore
         var own = Get(agentId);
         var entry = own ?? (string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) ? null : Get(AgentIds.Worker));
 
-        // Every kind this resolves is a sub-agent or a review: an ACP provider serves the root session alone
-        // so none is a candidate here.
+        // Sub-agents and reviews may run on any HTTP provider or probed ACP provider (multiplexed on the session's channel).
         ConnectedProvider? Eligible(ConnectedProvider? candidate) =>
-            candidate is not null && catalog.SelectableOutsideRoot(candidate.Id) ? candidate : null;
+            candidate is not null && catalog.SelectableForSubAgent(candidate.Id) ? candidate : null;
         ConnectedProvider? FirstEligible() =>
-            catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
+            catalog.Providers.FirstOrDefault(provider => catalog.SelectableForSubAgent(provider.Id));
         var target = entry is null
             ? FirstEligible()
             : Eligible(catalog.Find(entry.ProviderId)) ?? Eligible(catalog.Default) ?? FirstEligible();
@@ -354,7 +356,7 @@ internal sealed class AgentDefaultsStore
         // request-time fallback is the chance left). A list without the configured model picks the replacement.
         if (target.Models.Count > 0
             && !target.Models.Contains(model, StringComparer.Ordinal)
-            && FallbackChoice(catalog, target, target.Id, model) is { } pick)
+            && FallbackChoice(catalog, target, target.Id, model, allowAcp: true) is { } pick)
         {
             target = pick.Provider;
             model = pick.Model;
@@ -390,7 +392,7 @@ internal sealed class AgentDefaultsStore
         var target = Eligible(failingProvider)
                      ?? Eligible(catalog.Default)
                      ?? catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
-        if (target is null || FallbackChoice(catalog, target, failingIdentity, failing.Model) is not { } pick)
+        if (target is null || FallbackChoice(catalog, target, failingIdentity, failing.Model, allowAcp: false) is not { } pick)
         {
             return null;
         }
@@ -411,7 +413,8 @@ internal sealed class AgentDefaultsStore
         ProviderCatalog catalog,
         ConnectedProvider target,
         string? failingProviderId,
-        string failing)
+        string failing,
+        bool allowAcp)
     {
         var defaultModel = target.DefaultModel;
         if (!string.IsNullOrWhiteSpace(defaultModel)
@@ -421,7 +424,8 @@ internal sealed class AgentDefaultsStore
             return (target, defaultModel);
         }
 
-        var first = catalog.Providers.FirstOrDefault(provider => catalog.SelectableOutsideRoot(provider.Id));
+        var first = catalog.Providers.FirstOrDefault(provider =>
+            allowAcp ? catalog.SelectableForSubAgent(provider.Id) : catalog.SelectableOutsideRoot(provider.Id));
         if (first is null)
         {
             return null;

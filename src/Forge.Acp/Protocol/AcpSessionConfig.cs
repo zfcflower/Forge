@@ -297,6 +297,28 @@ public static class AcpThinking
     };
 
     /// <summary>
+    /// Finds the exact wire value the agent advertised for <paramref name="effort"/> (so aliases like <c>x-high</c>,
+    /// <c>extra-high</c>, <c>maximum</c>, or mixed-case names round-trip cleanly), or null when not offered or Off.
+    /// </summary>
+    public static string? ResolveValue(AcpConfigOption? option, ThinkingEffort effort)
+    {
+        if (option is null || effort == ThinkingEffort.Off)
+        {
+            return null;
+        }
+
+        foreach (var candidate in option.Values)
+        {
+            if (Map(candidate.Value) == effort)
+            {
+                return candidate.Value;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// The steps an option offers, in the agent's own order with <see cref="ThinkingEffort.Off"/> leading; plus the values it
     /// offered that this enum cannot express (unselectable, with the reason the caller shows).
     /// </summary>

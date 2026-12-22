@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 namespace Forge.App.Views;
 
@@ -6,4 +8,10 @@ namespace Forge.App.Views;
 public partial class McpSettingsView : UserControl
 {
     public McpSettingsView() => InitializeComponent();
+
+    private void OnPresetPicked(object? sender, RoutedEventArgs e)
+    {
+        PresetsButton.Flyout?.Hide();
+        Dispatcher.UIThread.Post(() => EditorCard?.BringIntoView(), DispatcherPriority.Loaded);
+    }
 }

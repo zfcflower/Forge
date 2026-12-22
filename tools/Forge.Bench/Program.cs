@@ -194,10 +194,6 @@ internal static class Program
             yield return scenario;
         }
 
-        foreach (var scenario in SubAgentScenarios.Create(fixtures))
-        {
-            yield return scenario;
-        }
 
         foreach (var scenario in CodeModeScenarios.Create(fixtures))
         {

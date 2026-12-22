@@ -1,0 +1,170 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Forge.App.Localization"
+             xmlns:settings="using:Forge.App.Settings"
+             x:Class="Forge.App.Views.SpeechSettingsSectionView"
+             x:DataType="settings:SpeechSettingsSectionViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
+  </UserControl.Styles>
+
+  <StackPanel Classes="settings-page">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="settings-page-title"
+                 Text="{Binding [speech.settings.title], Source={x:Static loc:Loc.Instance}}" />
+      <TextBlock Classes="settings-page-subtitle"
+                 Text="{Binding [speech.settings.intro], Source={x:Static loc:Loc.Instance}}" />
+    </StackPanel>
+
+    <!-- Provider: the one endpoint every speech input request goes to, whichever protocol it speaks. -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [speech.settings.provider], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [speech.settings.protocol], Source={x:Static loc:Loc.Instance}}" />
+              <RadioButton GroupName="speech-protocol"
+                           IsChecked="{Binding IsTranscriptionsProtocol, Mode=TwoWay}"
+                           Content="{Binding [speech.settings.protocol.transcriptions], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="speech-protocol-transcriptions"
+                           AutomationProperties.Name="{Binding [speech.settings.protocol.transcriptions], Source={x:Static loc:Loc.Instance}}" />
+              <RadioButton GroupName="speech-protocol"
+                           IsChecked="{Binding IsChatAudioProtocol, Mode=TwoWay}"
+                           Content="{Binding [speech.settings.protocol.chatAudio], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="speech-protocol-chat-audio"
+                           AutomationProperties.Name="{Binding [speech.settings.protocol.chatAudio], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [speech.settings.baseUrl], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Classes="mono"
+                       Text="{Binding BaseUrl, Mode=TwoWay}"
+                       PlaceholderText="{Binding [speech.settings.baseUrl.placeholder], Source={x:Static loc:Loc.Instance}}"
+                       AutomationProperties.AutomationId="speech-base-url"
+                       AutomationProperties.Name="{Binding [speech.settings.baseUrl], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [speech.settings.apiKey], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Text="{Binding ApiKeyText, Mode=TwoWay}"
+                       PasswordChar="•"
+                       PlaceholderText="{Binding [speech.settings.apiKey.placeholder], Source={x:Static loc:Loc.Instance}}"
+                       AutomationProperties.AutomationId="speech-api-key"
+                       AutomationProperties.Name="{Binding [speech.settings.apiKey], Source={x:Static loc:Loc.Instance}}" />
+              <TextBlock Classes="settings-row-desc"
+                         IsVisible="{Binding HasStoredKey}"
+                         Text="{Binding [speech.settings.apiKey.stored], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="speech-api-key-stored" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [speech.settings.model], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Text="{Binding Model, Mode=TwoWay}"
+                       PlaceholderText="{Binding [speech.settings.model.placeholder], Source={x:Static loc:Loc.Instance}}"
+                       AutomationProperties.AutomationId="speech-model"
+                       AutomationProperties.Name="{Binding [speech.settings.model], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="settings-row-title"
+                         Text="{Binding [speech.settings.language], Source={x:Static loc:Loc.Instance}}" />
+              <TextBox Text="{Binding Language, Mode=TwoWay}"
+                       PlaceholderText="{Binding [speech.settings.language.placeholder], Source={x:Static loc:Loc.Instance}}"
+                       AutomationProperties.AutomationId="speech-language"
+                       AutomationProperties.Name="{Binding [speech.settings.language], Source={x:Static loc:Loc.Instance}}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Microphone: what the shell's speech input records from, and a level test on the same device. -->
+    <StackPanel>
+      <TextBlock Classes="group-title"
+                 Text="{Binding [speech.settings.microphone], Source={x:Static loc:Loc.Instance}}" />
+      <Border Classes="group-card">
+        <StackPanel>
+          <Border Classes="group-row">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="settings-row-title"
+                           Text="{Binding [speech.settings.microphone], Source={x:Static loc:Loc.Instance}}" />
+                <TextBlock Classes="settings-row-desc"
+                           Text="{Binding [speech.settings.microphone.hint], Source={x:Static loc:Loc.Instance}}" />
+              </StackPanel>
+              <ComboBox Grid.Column="1" Classes="settings-combo"
+                        ItemsSource="{Binding Microphones}"
+                        SelectedItem="{Binding SelectedMicrophone, Mode=TwoWay}"
+                        AutomationProperties.AutomationId="speech-microphone"
+                        AutomationProperties.Name="{Binding [speech.settings.microphone], Source={x:Static loc:Loc.Instance}}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="settings:SpeechMicrophoneOption">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </Grid>
+          </Border>
+          <Border Classes="group-divider" />
+          <Border Classes="group-row">
+            <StackPanel Spacing="8">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="outline"
+                        Content="{Binding TestButtonText}"
+                        Command="{Binding ToggleTestCommand}"
+                        AutomationProperties.AutomationId="speech-test"
+                        AutomationProperties.Name="{Binding TestButtonText}" />
+                <ProgressBar Width="160"
+                             Minimum="0"
+                             Maximum="1"
+                             Value="{Binding TestLevel}"
+                             IsVisible="{Binding IsTesting}"
+                             VerticalAlignment="Center"
+                             AutomationProperties.AutomationId="speech-test-level" />
+              </StackPanel>
+              <TextBlock Classes="settings-row-desc"
+                         IsVisible="{Binding HasTestError}"
+                         Foreground="{DynamicResource StatusErrorBrush}"
+                         Text="{Binding TestErrorText}"
+                         AutomationProperties.AutomationId="speech-test-error" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Every field of the page is written by this one command: a half-typed endpoint never reaches settings.json. -->
+    <Border Classes="group-card">
+      <Border Classes="group-row">
+        <StackPanel Spacing="6">
+          <Button Classes="primary"
+                  HorizontalAlignment="Left"
+                  Content="{Binding [speech.settings.save], Source={x:Static loc:Loc.Instance}}"
+                  Command="{Binding SaveCommand}"
+                  AutomationProperties.AutomationId="speech-save"
+                  AutomationProperties.Name="{Binding [speech.settings.save], Source={x:Static loc:Loc.Instance}}" />
+          <TextBlock Classes="settings-row-desc"
+                     IsVisible="{Binding HasProblem}"
+                     Foreground="{DynamicResource StatusErrorBrush}"
+                     Text="{Binding Problem}"
+                     AutomationProperties.AutomationId="speech-problem" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </StackPanel>
+</UserControl>

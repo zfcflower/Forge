@@ -152,7 +152,8 @@ public sealed record ToolGuardRequest(
     string WorkingDirectory,
     string? SessionId = null,
     int AgentDepth = 0,
-    bool ProviderOwned = false);
+    bool ProviderOwned = false,
+    IReadOnlyList<string>? TargetPaths = null);
 
 /// <summary>The guard's verdict for one call; a denial carries the explanation the model reads.</summary>
 public sealed record ToolGuardDecision(bool Allow, string? Reason = null)

@@ -30,6 +30,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         ApplyLogo();
         ActualThemeVariantChanged += OnActualThemeVariantChanged;
+        // Speech input is matched in the tunnel: a focused terminal turns Alt+letter into an ESC-prefixed input on its
+        // own key handler and marks it handled, so a bubble key binding would never see the press there.
+        AddHandler(InputElement.KeyDownEvent, OnSpeechKeyTunnel, RoutingStrategies.Tunnel);
         ClampToScreen();
     }
 
@@ -150,6 +153,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        viewModel.AttachSpeechWindow(this);
         viewModel.AttachDialogs(new ShellDialogs(this, viewModel.GitClient));
         KeymapApplier.Changed += OnKeymapChanged;
         ApplyKeymap();
@@ -158,13 +162,51 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        RemoveHandler(InputElement.KeyDownEvent, OnSpeechKeyTunnel);
         KeymapApplier.Changed -= OnKeymapChanged;
         base.OnClosed(e);
     }
 
+    /// <summary>
+    /// The speech input keys, matched on the tunnel so a focused terminal (which turns Alt+letter into ESC-prefixed input
+    /// on its own bubble handler) cannot swallow them. The current gestures are read on every press, so a rebind applies
+    /// without rebuilding the window; a press that is not the exact gesture falls through untouched.
+    /// </summary>
+    private void OnSpeechKeyTunnel(object? sender, KeyEventArgs e)
+    {
+        if (viewModel is not { } model || e.Handled)
+        {
+            return;
+        }
+
+        if (MatchesKey(KeymapApplier.Gesture(KeymapActionIds.ToggleSpeech), e))
+        {
+            e.Handled = true;
+            if (model.ToggleSpeechCommand.CanExecute(null))
+            {
+                model.ToggleSpeechCommand.Execute(null);
+            }
+
+            return;
+        }
+
+        if (MatchesKey(KeymapApplier.Gesture(KeymapActionIds.CancelSpeech), e))
+        {
+            e.Handled = true;
+            if (model.CancelSpeechCommand.CanExecute(null))
+            {
+                model.CancelSpeechCommand.Execute(null);
+            }
+        }
+    }
+
+    /// <summary>Exact match: both the key and every modifier have to be what the action is bound to.</summary>
+    internal static bool MatchesKey(KeyGesture gesture, KeyEventArgs e) =>
+        e.Key == gesture.Key && e.KeyModifiers == gesture.KeyModifiers;
+
     /// <summary>The maximize button's tip is owned by the code-behind (it follows the window state), so a language
     /// switch re-applies it here; every other caption text is a binding in the XAML.</summary>
-    /// <summary>Rebuilds the window's four key bindings from the catalog and the live overrides; cheap, idempotent.</summary>
+    /// <summary>Rebuilds the window's key bindings from the catalog and the live overrides; cheap, idempotent.</summary>
     private void ApplyKeymap()
     {
         KeyBindings.Clear();

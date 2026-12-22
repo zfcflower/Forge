@@ -5,10 +5,11 @@ using Forge.Mcp;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// An MCP server in memory: answers <c>initialize</c> (tools only) and <c>tools/list</c> with the given tools on the call
-/// that sends the request, and any other request with an empty result. No process, no timing.
+/// An MCP server in memory: answers <c>initialize</c> (tools, plus <paramref name="instructions"/> when given) and
+/// <c>tools/list</c> with the given tools on the call that sends the request, and any other request with an empty result.
+/// No process, no timing.
 /// </summary>
-internal sealed class FakeMcpServer(string toolsJson) : IMcpTransport
+internal sealed class FakeMcpServer(string toolsJson, string? instructions = null) : IMcpTransport
 {
     public string Name => "fake";
 
@@ -34,7 +35,11 @@ internal sealed class FakeMcpServer(string toolsJson) : IMcpTransport
 
         var result = request.RootElement.GetProperty("method").GetString() switch
         {
-            "initialize" => """{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}""",
+            "initialize" => instructions is null
+                ? """{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"1"}}"""
+                : """{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"instructions":"""
+                    + JsonSerializer.Serialize(instructions)
+                    + ""","serverInfo":{"name":"fake","version":"1"}}""",
             "tools/list" => $$"""{"tools":{{toolsJson}}}""",
             _ => "{}",
         };

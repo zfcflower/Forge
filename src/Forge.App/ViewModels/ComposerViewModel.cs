@@ -808,6 +808,11 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         ? string.Empty
         : SessionStrings.ComposerSlotHint(SlotIndex + 1, SlotCount);
 
+    /// <summary>The draft split into plain, unfilled, filled and active runs for the highlight backdrop; empty without a session.</summary>
+    public IReadOnlyList<TemplateSlotSegment> SlotSegments => slotSession is null
+        ? []
+        : TemplateSlots.Highlight(lastText, slotSession.Slots, slotSession.ActiveIndex);
+
     /// <summary>Ends the placeholder session, leaving the draft text exactly as it is.</summary>
     public void ClearSlotSession()
     {
@@ -832,10 +837,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             return;
         }
 
+        var hadSlotSession = slotSession is not null;
         if (slotSession is not null)
         {
             slotSession = TemplateSlots.ApplyEdit(lastText, incoming, caret, slotSession);
-            NotifySlotChanged();
         }
 
         var before = pickedMentions.Count;
@@ -847,6 +852,10 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
         lastText = incoming;
         lastCaret = caret;
+        if (hadSlotSession)
+        {
+            NotifySlotChanged();
+        }
     }
 
     /// <summary>
@@ -907,6 +916,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(SlotIndex));
         OnPropertyChanged(nameof(SlotCount));
         OnPropertyChanged(nameof(SlotHintText));
+        OnPropertyChanged(nameof(SlotSegments));
     }
 
     /// <summary>Re-reads the token under the caret and refills the picker; called on every text or caret change.</summary>

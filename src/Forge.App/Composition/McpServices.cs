@@ -102,7 +102,7 @@ internal sealed class McpServices : IAsyncDisposable
         // connection without restarting a server or rebuilding the manager.
         var manager = new McpServerManager(
             LoadInitial(store),
-            () => ServerOptions(preferences.Current, http, transportFactory, tokenStore, oauthUi));
+            () => ServerOptions(preferences.Current, store.WorkspaceDirectory, http, transportFactory, tokenStore, oauthUi));
         return new McpServices(manager, store, preferences, notifications, http);
     }
 
@@ -324,6 +324,7 @@ internal sealed class McpServices : IAsyncDisposable
     /// <summary>The manager's options from the live preferences; everything else keeps the library defaults.</summary>
     private static McpServerManagerOptions ServerOptions(
         AppPreferences preferences,
+        string? workspaceDirectory,
         HttpClient? http,
         Func<McpServerConfig, IMcpTransport>? transportFactory,
         IMcpTokenStore? tokenStore,
@@ -333,9 +334,23 @@ internal sealed class McpServices : IAsyncDisposable
         TransportFactory = transportFactory,
         TokenStore = tokenStore,
         OAuthUi = oauthUi,
+        Roots = WorkspaceRoots(workspaceDirectory),
+        DefaultWorkingDirectory = workspaceDirectory,
         RequestTimeout = TimeSpan.FromSeconds(preferences.McpRequestTimeoutSeconds),
         InitialReconnectDelay = TimeSpan.FromSeconds(preferences.McpReconnectInitialDelaySeconds),
     };
+
+    private static IReadOnlyList<McpRoot> WorkspaceRoots(string? workspaceDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(workspaceDirectory))
+        {
+            return [];
+        }
+
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspaceDirectory));
+        var name = Path.GetFileName(full);
+        return [new McpRoot(new Uri(full).AbsoluteUri, string.IsNullOrEmpty(name) ? null : name)];
+    }
 
     /// <param name="write">Writes the file; false means the file did not change, so there is nothing to apply.</param>
     private Task WriteThenApplyAsync(Func<bool> write, CancellationToken ct) =>

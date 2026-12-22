@@ -29,10 +29,12 @@ public sealed class McpHttpOptions
     public string? BearerToken { get; init; }
 
     /// <summary>
-    /// Called when a request is answered 401 with an RFC 9728 challenge. Returning a token retries the request once with it;
-    /// returning null means "no usable token" and raises <see cref="McpOAuthRequiredException"/> instead of a generic 401.
+    /// Called when a request is answered 401 with an RFC 9728 challenge. The second argument is true when the rejected
+    /// request already carried a bearer token (so the provider should refresh instead of handing back the same token).
+    /// Returning a token retries the request once with it; returning null means "no usable token" and raises
+    /// <see cref="McpOAuthRequiredException"/> instead of a generic 401.
     /// </summary>
-    public Func<McpOAuthChallenge, CancellationToken, ValueTask<string?>>? OAuthTokenProvider { get; init; }
+    public Func<McpOAuthChallenge, bool, CancellationToken, ValueTask<string?>>? OAuthTokenProvider { get; init; }
 }
 
 /// <summary>Streamable HTTP transport: JSON-RPC over POST, optional SSE responses and an optional GET stream.</summary>
@@ -43,7 +45,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
 
     private readonly Uri endpoint;
     private readonly IReadOnlyDictionary<string, string>? headers;
-    private readonly Func<McpOAuthChallenge, CancellationToken, ValueTask<string?>>? oauthTokenProvider;
+    private readonly Func<McpOAuthChallenge, bool, CancellationToken, ValueTask<string?>>? oauthTokenProvider;
     private readonly HttpClient http;
     private readonly bool openServerStream;
     private readonly TimeSpan serverStreamRetryDelay;
@@ -168,6 +170,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
         bool allowOAuthRetry,
         CancellationToken ct)
     {
+        var hadBearer = !string.IsNullOrEmpty(Volatile.Read(ref bearerToken));
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new ReadOnlyMemoryContent(payload),
@@ -210,7 +213,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
                 string? token;
                 try
                 {
-                    token = await oauthTokenProvider(challenge, ct).ConfigureAwait(false);
+                    token = await oauthTokenProvider(challenge, hadBearer, ct).ConfigureAwait(false);
                 }
                 catch (McpOAuthRequiredException)
                 {
@@ -220,9 +223,11 @@ public sealed class StreamableHttpTransport : IMcpTransport
 
                 if (token is { Length: > 0 })
                 {
-                    bearerToken = token;
+                    Volatile.Write(ref bearerToken, token);
                     response.Dispose();
-                    await SendOnceAsync(payload, requestId, generationAtSend, allowOAuthRetry: false, ct).ConfigureAwait(false);
+                    // Cold-start (hadBearer == false) loaded a stored token without refreshing; allow one follow-up
+                    // forceRefresh retry if the server rejects that stored token (max 1 load + 1 refresh).
+                    await SendOnceAsync(payload, requestId, generationAtSend, allowOAuthRetry: !hadBearer, ct).ConfigureAwait(false);
                     return;
                 }
             }
@@ -395,13 +400,28 @@ public sealed class StreamableHttpTransport : IMcpTransport
 
             if (stream.RequestId is { } id && IsCurrentGeneration(stream.Generation) && inFlight.ContainsKey(id))
             {
-                var resumed = stream.LastEventId is null ? string.Empty : $" (last event '{stream.LastEventId}')";
-                RaiseClosed(stream.Generation, new McpTransportException($"MCP endpoint '{endpoint}' closed the stream before answering request {id}{resumed}."));
+                if (stream.LastEventId is { Length: > 0 })
+                {
+                    await ResumePostStreamAsync(stream, id, token).ConfigureAwait(false);
+                }
+
+                if (IsCurrentGeneration(stream.Generation) && inFlight.ContainsKey(id))
+                {
+                    var resumed = stream.LastEventId is null ? string.Empty : $" (last event '{stream.LastEventId}')";
+                    RaiseClosed(stream.Generation, new McpTransportException($"MCP endpoint '{endpoint}' closed the stream before answering request {id}{resumed}."));
+                }
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
             // The SSE read ends when the stream is disposed or the session cancelled; the close is raised from the path that caused it.
+        }
+        catch (McpOAuthRequiredException ex)
+        {
+            if (!stream.CancellationRequested && IsCurrentGeneration(stream.Generation))
+            {
+                RaiseClosed(stream.Generation, ex);
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
@@ -416,6 +436,88 @@ public sealed class StreamableHttpTransport : IMcpTransport
             stream.CancelAndDispose();
             stream.Complete();
             response.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Resumes a POST SSE stream that ended after delivering a resumable event id (MCP 2025-06-18): reconnects via GET with
+    /// <c>Last-Event-ID</c> until the in-flight request settles or retries are exhausted.
+    /// </summary>
+    private async Task ResumePostStreamAsync(PostStream stream, long requestId, CancellationToken ct)
+    {
+        var maxAttempts = Math.Max(1, maxServerStreamRetries);
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            if (ct.IsCancellationRequested || !IsCurrentGeneration(stream.Generation) || !inFlight.ContainsKey(requestId))
+            {
+                return;
+            }
+
+            if (attempt > 0)
+            {
+                await Task.Delay(serverStreamRetryDelay, ct).ConfigureAwait(false);
+            }
+
+            try
+            {
+                var opened = await OpenServerStreamAsync(ct, stream.LastEventId).ConfigureAwait(false);
+                using var resumedResponse = opened.Response;
+                if (resumedResponse.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    var challenge = OAuthChallengeOf(resumedResponse);
+                    if (challenge is { IsEmpty: false })
+                    {
+                        throw new McpOAuthRequiredException($"MCP endpoint '{endpoint}' requires OAuth sign-in.", challenge);
+                    }
+
+                    return;
+                }
+
+                if (!resumedResponse.IsSuccessStatusCode ||
+                    !string.Equals(resumedResponse.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                await using var content = await resumedResponse.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var reader = new SseEventStream(content);
+                while (true)
+                {
+                    var next = await reader.ReadAsync(ct).ConfigureAwait(false);
+                    if (next is null)
+                    {
+                        break;
+                    }
+
+                    var message = next.Value;
+                    if (!string.IsNullOrEmpty(message.Id))
+                    {
+                        stream.LastEventId = message.Id;
+                        lock (gate)
+                        {
+                            postStreamLastEventId = message.Id;
+                        }
+                    }
+
+                    if (message.Data.Length == 0 || !IsCurrentGeneration(stream.Generation))
+                    {
+                        continue;
+                    }
+
+                    DispatchPayload(Encoding.UTF8.GetBytes(message.Data), stream.Generation);
+                    if (!inFlight.ContainsKey(requestId))
+                    {
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException)
+            {
+                if (attempt + 1 >= maxAttempts)
+                {
+                    throw;
+                }
+            }
         }
     }
 
@@ -526,17 +628,22 @@ public sealed class StreamableHttpTransport : IMcpTransport
     /// keeps answering the stream with 401 while the manager keeps handing back its cached token turns this loop into an
     /// unbounded request storm (the defect this method was split out for).
     /// </summary>
-    private async ValueTask<(HttpResponseMessage Response, bool Retried)> OpenServerStreamAsync(CancellationToken ct)
+    private async ValueTask<(HttpResponseMessage Response, bool Retried)> OpenServerStreamAsync(CancellationToken ct, string? explicitResumeId = null)
     {
         var retried = false;
+        var forceRefreshed = false;
         while (true)
         {
+            var hadBearer = !string.IsNullOrEmpty(Volatile.Read(ref bearerToken));
             using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
             ApplyHeaders(request, eventStreamOnly: true);
-            string? resume;
-            lock (gate)
+            string? resume = explicitResumeId;
+            if (resume is null)
             {
-                resume = serverStreamLastEventId ?? postStreamLastEventId;
+                lock (gate)
+                {
+                    resume = serverStreamLastEventId ?? postStreamLastEventId;
+                }
             }
 
             if (resume is not null)
@@ -546,7 +653,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
 
             var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             CaptureSession(response);
-            if (retried || response.StatusCode != HttpStatusCode.Unauthorized || oauthTokenProvider is null)
+            if ((retried && (!hadBearer || forceRefreshed)) || response.StatusCode != HttpStatusCode.Unauthorized || oauthTokenProvider is null)
             {
                 return (response, retried);
             }
@@ -557,7 +664,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
             {
                 try
                 {
-                    token = await oauthTokenProvider(challenge, ct).ConfigureAwait(false);
+                    token = await oauthTokenProvider(challenge, hadBearer, ct).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -571,9 +678,10 @@ public sealed class StreamableHttpTransport : IMcpTransport
                 return (response, retried);
             }
 
-            bearerToken = token;
+            Volatile.Write(ref bearerToken, token);
             response.Dispose();
             retried = true;
+            forceRefreshed |= hadBearer;
         }
     }
 
@@ -654,7 +762,7 @@ public sealed class StreamableHttpTransport : IMcpTransport
             }
         }
 
-        if (bearerToken is { Length: > 0 } token)
+        if (Volatile.Read(ref bearerToken) is { Length: > 0 } token)
         {
             request.Headers.Remove("Authorization");
             request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);

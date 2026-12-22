@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.Core.Prompts;
+using Forge.Core.Tools;
 
 namespace Forge.App.ViewModels;
 
@@ -22,11 +24,18 @@ internal sealed class SyntheticNoticeContent(
     LocText heading,
     string detail,
     string body,
-    SyntheticNoticeTone tone)
+    SyntheticNoticeTone tone,
+    ReviewVerdict? reviewVerdict = null)
 {
     public LocText HeadingText { get; } = heading;
 
-    public string Detail { get; } = detail;
+    /// <summary>What the row prints after its heading: a review's verdict status, or the detail a report carries (a
+    /// command, a reply's first line). The reviewer's own report has no separate detail, so its verdict takes the slot.</summary>
+    public string Detail => ReviewStatus.Length > 0 ? ReviewStatus : detail;
+
+    public ReviewVerdict? ReviewVerdict { get; } = reviewVerdict;
+
+    private string ReviewStatus => ReviewVerdict is { } verdict ? PlanStrings.ReviewLine(verdict, 0) : string.Empty;
 
     public bool HasDetail => Detail.Length > 0;
 
@@ -162,7 +171,32 @@ internal static class SyntheticNotice
             _ => description ?? string.Empty,
         };
         var body = element > 0 ? ResultBody(text, element) : text;
-        return new SyntheticNoticeContent(heading, detail, body, tone);
+        var reviewVerdict = IsReviewerReport(kind, description, attributes)
+            ? ParseReviewVerdict(body) ?? (state == "running" ? null : ReviewVerdict.Unstructured)
+            : (ReviewVerdict?)null;
+        return new SyntheticNoticeContent(heading, detail, body, tone, reviewVerdict);
+    }
+
+    private static bool IsReviewerReport(string? kind, string? description, Dictionary<string, string> attributes) =>
+        string.Equals(kind, SyntheticSources.Subagent, StringComparison.Ordinal)
+        && (string.Equals(description, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(attributes.GetValueOrDefault("description"), BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase));
+
+    private static ReviewVerdict? ParseReviewVerdict(string body)
+    {
+        var end = body.IndexOf('\n');
+        var first = (end < 0 ? body : body[..end]).Trim();
+        if (first == ReviewReportText.VerdictLine(ReviewVerdict.Approve))
+        {
+            return ReviewVerdict.Approve;
+        }
+
+        if (first == ReviewReportText.VerdictLine(ReviewVerdict.RequestChanges))
+        {
+            return ReviewVerdict.RequestChanges;
+        }
+
+        return first == ReviewReportText.VerdictLine(ReviewVerdict.Unstructured) ? ReviewVerdict.Unstructured : null;
     }
 
     private static SyntheticNoticeContent SessionReply(string text, string? description = null)
@@ -396,7 +430,12 @@ internal sealed class SyntheticNoticeViewModel(SyntheticNoticeContent content) :
 
     public bool IsWarning => Content.IsWarning;
 
-    public override void RefreshText() => OnPropertyChanged(nameof(Heading));
+    public override void RefreshText()
+    {
+        OnPropertyChanged(nameof(Heading));
+        OnPropertyChanged(nameof(Detail));
+        OnPropertyChanged(nameof(Tooltip));
+    }
 }
 
 /// <summary>A synthetic completion notice delivered into a running turn at a tool-batch boundary.</summary>
@@ -418,5 +457,10 @@ internal sealed class TurnSyntheticNoticeViewModel(SyntheticNoticeContent conten
 
     public bool IsWarning => Content.IsWarning;
 
-    public override void RefreshText() => OnPropertyChanged(nameof(Heading));
+    public override void RefreshText()
+    {
+        OnPropertyChanged(nameof(Heading));
+        OnPropertyChanged(nameof(Detail));
+        OnPropertyChanged(nameof(Tooltip));
+    }
 }

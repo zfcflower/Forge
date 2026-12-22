@@ -55,6 +55,7 @@ internal sealed class ProviderServices
         // arrive instead of blocking the window on a JSON parse.
         Cache = new ProviderModelCache(Path.Combine(dataDirectory, ProviderModelsFile.FileName));
         ModelCatalog = new ModelCatalogStore(dataDirectory, time);
+        AcpModelSurface.Shared.Attach(Cache);
         // One memo for the whole process: the chain's inputs all live here, so the invalidation points do too.
         Memo = new ModelMetadataMemo();
         ModelCatalog.Changed += (_, _) => Memo.Invalidate();

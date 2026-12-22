@@ -41,7 +41,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
     private readonly AppPreferences preferences;
     private readonly McpServices? services;
     private readonly LocText problem;
-    private readonly string workspaceDirectory;
+    private readonly Func<string?> workspaceDirectory;
 
     /// <summary>The thread the section was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -77,7 +77,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
             composition?.Preferences ?? throw new ArgumentNullException(nameof(composition)),
             composition.Mcp,
             composition.McpProblem,
-            composition.WorkspaceDirectory)
+            () => composition.ActiveSessionWorkspace() is { Length: > 0 } active ? active : composition.WorkspaceDirectory)
     {
     }
 
@@ -90,8 +90,18 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
         McpServices? services,
         LocText problem,
         string workspaceDirectory)
+        : this(preferences, services, problem, () => workspaceDirectory)
+    {
+    }
+
+    internal McpSettingsSectionViewModel(
+        AppPreferences preferences,
+        McpServices? services,
+        LocText problem,
+        Func<string?> workspaceDirectory)
     {
         ArgumentNullException.ThrowIfNull(preferences);
+        ArgumentNullException.ThrowIfNull(workspaceDirectory);
         this.preferences = preferences;
         this.services = services;
         this.problem = problem;
@@ -668,6 +678,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
             return;
         }
 
+        CloseImport();
         editor = new McpServerEditorViewModel(
             entry,
             services.Store.GlobalPath,
@@ -675,6 +686,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
             isNew,
             globalNames,
             projectNames);
+        editor.RefreshIssues();
         OnPropertyChanged(nameof(Editor));
         OnPropertyChanged(nameof(IsEditing));
         ClearStatus();
@@ -804,11 +816,11 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
             return;
         }
 
-        // A preset that needs a directory starts from the workspace in front; the editor is the place to change it.
+        // A preset that needs a directory starts from the active workspace in front; the editor is the place to change it.
         var entry = McpPresets.ToEntry(
             option.Preset,
             UniqueName(option.Preset.Id),
-            option.Preset.NeedsPath ? workspaceDirectory : null);
+            option.Preset.NeedsPath ? workspaceDirectory() : null);
         OpenEditor(entry, isNew: true);
     }
 
@@ -878,6 +890,7 @@ internal sealed class McpSettingsSectionViewModel : NotifyingObject, IDisposable
             : scan.Problem is { Length: > 0 } problem
                 ? McpSettingsStrings.SettingsMcpImportSourceError(problem)
                 : null;
+        CloseEditor();
         importToProject = false;
         importOpen = true;
         OnPropertyChanged(nameof(IsImportOpen));

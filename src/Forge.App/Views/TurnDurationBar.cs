@@ -469,26 +469,183 @@ internal sealed class TurnDurationBar : Control
             return;
         }
 
-        if (!step.IsRunning
-            && stepIndex < labels.Length
-            && labels[stepIndex] is { Closed: true, Full: { } cachedFull } cached
-            && ReferenceEquals(cached.Step, step)
-            && ReferenceEquals(cached.Palette, activePalette)
-            && Fits(rect, cachedFull))
-        {
-            context.DrawText(cachedFull, new Point(rect.X + ((rect.Width - cachedFull.Width) / 2), (BarHeight - cachedFull.Height) / 2));
-            return;
-        }
-
-        var shortText = activePalette.ShortText(step.Family, step.Label, face.Ink);
-        if (!Fits(rect, shortText))
-        {
-            return;
-        }
-
         var fullText = GetOrBuildFullLabel(activePalette, face, stepIndex, step);
-        var drawn = Fits(rect, fullText) ? fullText! : shortText;
-        context.DrawText(drawn, new Point(rect.X + ((rect.Width - drawn.Width) / 2), (BarHeight - drawn.Height) / 2));
+        if (Fits(rect, fullText))
+        {
+            DrawCenteredText(context, fullText, rect);
+            return;
+        }
+
+        // When the full "name duration" overflows (common for verbose ACP tool titles like "Read D:\...\File.cs"),
+        // fit a compact "name duration" / "prefix… duration" cached per width bucket so both tool name and elapsed time
+        // stay visible on the bar without per-frame allocations.
+        var fitted = GetOrBuildFittedLabel(activePalette, face, stepIndex, step, rect);
+        if (fitted is not null)
+        {
+            DrawCenteredText(context, fitted, rect);
+        }
+    }
+
+    private static void DrawCenteredText(DrawingContext context, FormattedText text, Rect rect) =>
+        context.DrawText(text, new Point(rect.X + ((rect.Width - text.Width) / 2), (BarHeight - text.Height) / 2));
+
+    private FormattedText? GetOrBuildFittedLabel(
+        Palette activePalette,
+        Face face,
+        int stepIndex,
+        TurnStepViewModel step,
+        Rect rect)
+    {
+        var widthBucket = (int)Math.Floor(rect.Width);
+        ref var cache = ref labels[stepIndex];
+        var frozen = !step.IsRunning;
+        var stamp = frozen ? default : TextFormat.DurationStampOf(step.Duration);
+        if (cache.FittedWidthBucket == widthBucket
+            && ReferenceEquals(cache.Step, step)
+            && ReferenceEquals(cache.Palette, activePalette)
+            && cache.Closed == frozen
+            && (frozen || cache.Stamp == stamp))
+        {
+            return cache.Fitted;
+        }
+
+        var built = FitNarrowLabel(activePalette, face, step, rect);
+        cache.FittedWidthBucket = widthBucket;
+        cache.Fitted = built;
+        return built;
+    }
+
+    private static FormattedText? FitNarrowLabel(
+        Palette activePalette,
+        Face face,
+        TurnStepViewModel step,
+        Rect rect)
+    {
+        var label = step.Label;
+        var duration = step.DurationText;
+        var compact = CompactSegmentLabel(label);
+
+        if (!string.Equals(compact, label, StringComparison.Ordinal))
+        {
+            var compactWithDuration = Text(string.Concat(compact, " ", duration), face.Ink, activePalette.Culture);
+            if (Fits(rect, compactWithDuration))
+            {
+                return compactWithDuration;
+            }
+        }
+
+        // Binary-search the longest trimmed prefix that still keeps the elapsed duration visible beside it.
+        var source = compact.Length > 0 ? compact : label;
+        if (source.Length > 2)
+        {
+            var durationOnly = Text(string.Concat("… ", duration), face.Ink, activePalette.Culture);
+            if (Fits(rect, durationOnly))
+            {
+                var low = 1;
+                var high = source.Length - 1;
+                FormattedText? best = null;
+                while (low <= high)
+                {
+                    var mid = low + ((high - low) / 2);
+                    var sliceEnd = mid > 1 && char.IsHighSurrogate(source[mid - 1]) ? mid - 1 : mid;
+                    var candidate = Text(string.Concat(source.AsSpan(0, sliceEnd).TrimEnd(), "… ", duration), face.Ink, activePalette.Culture);
+                    if (Fits(rect, candidate))
+                    {
+                        best = candidate;
+                        low = mid + 1;
+                    }
+                    else
+                    {
+                        high = mid - 1;
+                    }
+                }
+
+                if (best is not null)
+                {
+                    return best;
+                }
+            }
+        }
+
+        var shortText = activePalette.ShortText(step.Family, label, face.Ink);
+        if (Fits(rect, shortText))
+        {
+            return shortText;
+        }
+
+        if (!string.Equals(compact, label, StringComparison.Ordinal))
+        {
+            var compactText = Text(compact, face.Ink, activePalette.Culture);
+            if (Fits(rect, compactText))
+            {
+                return compactText;
+            }
+        }
+
+        var firstToken = FirstTokenOf(source);
+        if (firstToken.Length > 0 && !string.Equals(firstToken, source, StringComparison.Ordinal))
+        {
+            var tokenWithDuration = Text(string.Concat(firstToken, " ", duration), face.Ink, activePalette.Culture);
+            if (Fits(rect, tokenWithDuration))
+            {
+                return tokenWithDuration;
+            }
+
+            var tokenText = activePalette.ShortText(step.Family, firstToken, face.Ink);
+            if (Fits(rect, tokenText))
+            {
+                return tokenText;
+            }
+        }
+
+        var elapsedOnly = Text(duration, face.Ink, activePalette.Culture);
+        return Fits(rect, elapsedOnly) ? elapsedOnly : null;
+    }
+
+    /// <summary>
+    /// Shortens verbose tool titles (such as ACP <c>tool_call.title</c> carrying a full file path like
+    /// <c>Read D:\repo\src\File.cs</c>) to <c>Read File.cs</c> while leaving short built-in names untouched.
+    /// </summary>
+    internal static string CompactSegmentLabel(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = label.Trim();
+        var sep = trimmed.IndexOfAny([' ', '\t']);
+        if (sep <= 0)
+        {
+            var lastSlash = trimmed.LastIndexOfAny(['/', '\\']);
+            return lastSlash >= 0 && lastSlash + 1 < trimmed.Length ? trimmed[(lastSlash + 1)..] : trimmed;
+        }
+
+        var verb = trimmed[..sep];
+        var rest = trimmed[(sep + 1)..].Trim();
+        if (rest.Length == 0)
+        {
+            return verb;
+        }
+
+        // Collapse a single path argument ("Read D:\a\b\File.cs" -> "Read File.cs") for compact bar display.
+        if (rest.IndexOfAny([' ', '\t']) < 0)
+        {
+            var clean = rest.TrimEnd('/', '\\');
+            var slash = clean.LastIndexOfAny(['/', '\\']);
+            if (slash >= 0 && slash + 1 < clean.Length)
+            {
+                return string.Concat(verb, " ", clean[(slash + 1)..]);
+            }
+        }
+
+        return trimmed;
+    }
+
+    private static string FirstTokenOf(string text)
+    {
+        var sep = text.IndexOfAny([' ', '\t', ':']);
+        return sep > 0 ? text[..sep] : text;
     }
 
     private static bool Fits(Rect rect, FormattedText? text) =>
@@ -548,6 +705,8 @@ internal sealed class TurnDurationBar : Control
         cache.Closed = frozen;
         cache.Stamp = stamp;
         cache.Full = full;
+        cache.FittedWidthBucket = -1;
+        cache.Fitted = null;
         return full;
     }
 
@@ -579,6 +738,8 @@ internal sealed class TurnDurationBar : Control
         public bool Closed;
         public TextFormat.DurationStamp Stamp;
         public FormattedText? Full;
+        public int FittedWidthBucket;
+        public FormattedText? Fitted;
     }
 
     /// <summary>Shared theme palette, pens, pulse brushes, and invariant label text for one theme and UI culture.</summary>
