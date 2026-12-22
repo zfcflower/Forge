@@ -2,6 +2,7 @@ using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Services;
 using Forge.App.Skills;
+using Forge.Core.Prompts.Templates;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -88,6 +89,18 @@ public sealed class OrchestrationSkillsTests : IDisposable
 
         Assert.Contains("question, explanation, read-only lookup", text, StringComparison.Ordinal);
         Assert.Contains("## No route", text, StringComparison.Ordinal);
+        Assert.Contains("test-only edits that keep product behavior unchanged", text, StringComparison.Ordinal);
+        Assert.Contains("Test-only work — adding, hardening or auditing tests — is handled directly as a no-route task", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("hardening-tests", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_tests_command_follows_repository_test_conventions_directly()
+    {
+        var body = BuiltInCommands.Tests.Body;
+
+        Assert.Contains("Follow the repository's test conventions directly.", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("hardening-tests", body, StringComparison.Ordinal);
     }
 
     [Fact]
