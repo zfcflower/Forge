@@ -686,6 +686,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
                         lastFinishedAt[id] = finishedAt;
                     }
 
+                    if (previous.lastTask.TryGetValue(id, out var task))
+                    {
+                        lastTask[id] = task;
+                    }
+
                     if (previous.notReusable.Contains(id))
                     {
                         notReusable.Add(id);
@@ -721,6 +726,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     previous.instances.Remove(id);
                     previous.finished.Remove(id);
                     previous.lastFinishedAt.Remove(id);
+                    previous.lastTask.Remove(id);
                     previous.notReusable.Remove(id);
                 }
             }
@@ -899,7 +905,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         if (!ct.IsCancellationRequested)
         {
-            return new BackgroundSpawn(instance, Refusal: null, prepared.Reused);
+            return new BackgroundSpawn(instance, Refusal: null, prepared.Reused) { Restored = prepared.Restored };
         }
 
         // The cancellation landed after the run was registered but before this call answers: the model will never learn the child's
@@ -928,6 +934,9 @@ public sealed class SubAgentScheduler : ISubAgentControl
         public string AgentId => Instance?.Id ?? Refusal?.AgentId ?? string.Empty;
 
         public string ChildSessionId => Instance?.SessionId ?? string.Empty;
+
+        /// <summary>The reused child was rebuilt from its stored conversation because its idle instance had left memory.</summary>
+        public bool Restored { get; init; }
     }
 
     /// <summary>
@@ -2142,7 +2151,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>Whether two model settings name the same sub-agent reuse identity.</summary>
-    private bool SameModel(ModelSettings left, ModelSettings right) => left.Equals(right);
+    private static bool SameModel(ModelSettings left, ModelSettings right) => left.Equals(right);
 
     /// <summary>
     /// The idle child a spawn of <paramref name="definition"/> continues when the in-memory roster holds none: idle children
@@ -2360,13 +2369,21 @@ public sealed class SubAgentScheduler : ISubAgentControl
                         lastFinishedAt[instance.Id] = finishedAt;
                     }
 
+                    lastTask[instance.Id] = task;
                     reusable = registered && !notReusable.Contains(instance.Id);
                     PruneExpiredModelSubAgentsLocked(finishedAt);
                 }
 
                 // Written as the run ends, not at shutdown: a graceful close that follows already has the row, and it is the
                 // only thing the next process needs to continue this child.
-                await SaveStateAsync(instance, reusable, finishedAt, CancellationToken.None).ConfigureAwait(false);
+                await SaveStateAsync(instance, reusable, finishedAt, task, CancellationToken.None).ConfigureAwait(false);
+
+                // The idle pool keeps only the most recently finished children per owning session; older idle histories are
+                // released here and stay continuable from the state just stored.
+                lock (gate)
+                {
+                    EvictIdleOverLimitLocked(options.SubAgentIdleLimit, finishedAt, includeNotReusable: false);
+                }
             }
         }
     }
@@ -2406,6 +2423,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             finished[instance.SessionId] = instance.OwningSession;
             instances.Remove(instance.Id);
             lastFinishedAt.Remove(instance.Id);
+            lastTask.Remove(instance.Id);
             notReusable.Remove(instance.Id);
         }
     }
@@ -2429,47 +2447,94 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
-    /// Drops every idle model-owned child kept for reuse (memory pressure): its conversation history is the bulk of what
-    /// the scheduler holds for a finished child. The ids stay in <see cref="finished"/> so control calls still answer
-    /// <see cref="SubAgentControlResult.AlreadyFinished"/> and ids are never handed out again; the persisted state is
-    /// marked not reusable so a restart does not restore the same histories. Running children and user-driven sessions
-    /// are untouched.
+    /// Drops idle model-owned children beyond <paramref name="keepPerSession"/> most recently finished per owning session
+    /// (memory pressure): their conversation history is the bulk of what the scheduler holds for a finished child. A
+    /// dropped child stays continuable - nothing is written to its stored state, which still names it as reusable while its
+    /// reuse window lasts, and a later spawn or an explicit <c>resumeId</c> rebuilds the chosen one from the store. The
+    /// ids stay in <see cref="finished"/> so control calls still answer
+    /// <see cref="SubAgentControlResult.AlreadyFinished"/> to their own tree. Running children are untouched; an idle
+    /// child a <c>reuse: false</c> spawn created is never continued anyway, so it is always dropped.
     /// </summary>
-    public int TrimIdleModelSubAgents()
+    public int TrimIdleModelSubAgents(int keepPerSession = 0)
     {
-        List<(AgentInstance Instance, DateTimeOffset FinishedAt)>? dropped = null;
+        var now = options.SubAgentReuseClock.GetUtcNow();
         lock (gate)
         {
-            foreach (var (id, instance) in instances)
+            PruneExpiredModelSubAgentsLocked(now);
+            return EvictIdleOverLimitLocked(Math.Max(0, keepPerSession), now, includeNotReusable: true);
+        }
+    }
+
+    /// <summary>
+    /// Evicts idle instances from memory, keeping the <paramref name="keepPerSession"/> most recently finished reusable
+    /// children of each owning session. The dropped histories are released and their ids move into
+    /// <see cref="finished"/>, but nothing is written to the store: the row a child ended with still names it, so it stays
+    /// continuable at the cost of rebuilding its history when a spawn picks it again. Called under <see cref="gate"/>.
+    /// </summary>
+    private int EvictIdleOverLimitLocked(int keepPerSession, DateTimeOffset now, bool includeNotReusable)
+    {
+        List<(AgentInstance Instance, DateTimeOffset FinishedAt)>? dropped = null;
+        Dictionary<string, List<(AgentInstance Instance, DateTimeOffset FinishedAt)>>? bySession = null;
+        foreach (var (id, instance) in instances)
+        {
+            if (instance.IsAcquired
+                || reporting.Contains(id)
+                || !lastFinishedAt.TryGetValue(id, out var finishedAt))
             {
-                if (instance.IsAcquired
-                    || !lastFinishedAt.TryGetValue(id, out var finishedAt))
+                continue;
+            }
+
+            if (notReusable.Contains(id))
+            {
+                if (includeNotReusable)
+                {
+                    (dropped ??= []).Add((instance, finishedAt));
+                }
+
+                continue;
+            }
+
+            bySession ??= new Dictionary<string, List<(AgentInstance Instance, DateTimeOffset FinishedAt)>>(StringComparer.Ordinal);
+            if (!bySession.TryGetValue(instance.OwningSession, out var list))
+            {
+                list = [];
+                bySession[instance.OwningSession] = list;
+            }
+
+            list.Add((instance, finishedAt));
+        }
+
+        if (bySession is not null)
+        {
+            foreach (var (_, list) in bySession)
+            {
+                if (list.Count <= keepPerSession)
                 {
                     continue;
                 }
 
-                (dropped ??= []).Add((instance, finishedAt));
-            }
-
-            if (dropped is null)
-            {
-                return 0;
-            }
-
-            foreach (var (instance, _) in dropped)
-            {
-                var id = instance.Id;
-                instances.Remove(id);
-                lastFinishedAt.Remove(id);
-                notReusable.Remove(id);
-                finished[id] = instance.OwningSession;
-                finished[instance.SessionId] = instance.OwningSession;
+                list.Sort(static (left, right) => right.FinishedAt.CompareTo(left.FinishedAt));
+                for (var index = keepPerSession; index < list.Count; index++)
+                {
+                    (dropped ??= []).Add(list[index]);
+                }
             }
         }
 
-        foreach (var (instance, finishedAt) in dropped)
+        if (dropped is null)
         {
-            _ = SaveStateAsync(instance, reusable: false, finishedAt, CancellationToken.None);
+            return 0;
+        }
+
+        foreach (var (instance, _) in dropped)
+        {
+            var id = instance.Id;
+            instances.Remove(id);
+            lastFinishedAt.Remove(id);
+            lastTask.Remove(id);
+            notReusable.Remove(id);
+            finished[id] = instance.OwningSession;
+            finished[instance.SessionId] = instance.OwningSession;
         }
 
         return dropped.Count;
@@ -2690,6 +2755,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         AgentInstance instance,
         bool reusable,
         DateTimeOffset? finishedAt,
+        string? task,
         CancellationToken ct)
     {
         if (stateStore is null)
@@ -2703,6 +2769,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 new SubAgentState(instance.SessionId, instance.Id, instance.Definition.Name, instance.Definition.Model, finishedAt)
                 {
                     Reusable = reusable,
+                    Task = task,
                 },
                 ct).ConfigureAwait(false);
         }
@@ -2716,8 +2783,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// Rebuilds the children a previous process left continuable: the same agent id and conversation, the model the child
     /// started with, and a window counted from the run end the store recorded. Only what
     /// <see cref="AgentOptions.SubAgentReuseWindow"/> still covers is restored; a kind that no longer exists, a child marked
-    /// not reusable, and an id this scheduler already holds are skipped. Nothing is announced here: the app places its rows
-    /// from the store itself, and a run announces itself when it starts.
+    /// not reusable, and an id this scheduler already holds are skipped. Per owning session only the
+    /// <see cref="AgentOptions.SubAgentIdleLimit"/> most recently finished children are rebuilt into the in-memory roster:
+    /// the remaining rows keep their stored reuse state and are rebuilt on demand when a spawn or a resume picks them.
+    /// Nothing is announced here: the app places its rows from the store itself, and a run announces itself when it starts.
     /// </summary>
     public async Task RestoreAsync(string rootSessionId, CancellationToken ct)
     {
@@ -2739,6 +2808,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
 
         var now = options.SubAgentReuseClock.GetUtcNow();
+        var eligible = new List<(RestorableSubAgent Candidate, DateTimeOffset FinishedAt)>();
         foreach (var candidate in restorable)
         {
             var state = candidate.State;
@@ -2750,10 +2820,34 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 continue;
             }
 
+            eligible.Add((candidate, finishedAt));
+        }
+
+        if (eligible.Count == 0)
+        {
+            return;
+        }
+
+        eligible.Sort(static (left, right) => right.FinishedAt.CompareTo(left.FinishedAt));
+        var loadedBySession = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (candidate, finishedAt) in eligible)
+        {
+            var state = candidate.State;
             lock (gate)
             {
                 if (instances.ContainsKey(state.AgentId))
                 {
+                    continue;
+                }
+
+                if (loadedBySession.GetValueOrDefault(candidate.OwningSession) >= options.SubAgentIdleLimit)
+                {
+                    // Beyond the idle cap for this owning session: the row stays reusable in the store and is rebuilt
+                    // lazily when a spawn or an explicit resume picks it. Seed the finished marker a restored child gets,
+                    // so control calls still answer AlreadyFinished for its own tree.
+                    finished[state.AgentId] = candidate.OwningSession;
+                    finished[state.SessionId] = candidate.OwningSession;
+                    BumpCounterLocked(state.Kind, state.AgentId);
                     continue;
                 }
             }
@@ -2771,7 +2865,13 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     continue;
                 }
 
+                loadedBySession[candidate.OwningSession] = loadedBySession.GetValueOrDefault(candidate.OwningSession) + 1;
                 lastFinishedAt[state.AgentId] = finishedAt;
+                if (state.Task is { Length: > 0 } task)
+                {
+                    lastTask[state.AgentId] = task;
+                }
+
                 // A restored child has not run in this process, so Detach never wrote its finished entry: seed it here the
                 // way Detach would, so its own tree keeps hearing AlreadyFinished (and everyone else keeps hearing unknown)
                 // before and after the idle instance is evicted again.
@@ -2967,8 +3067,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
     /// <summary>
     /// Brings a restored instance's scheduling state in line with its stored row: the row's own end decides what a later
-    /// plain spawn may pick up - a child dropped under memory pressure or spawned not reusable stays out of the automatic
-    /// pick, one inside its window keeps its place in it - and the id counter moves past the restored id. Called under
+    /// plain spawn may pick up - a child a <c>reuse: false</c> spawn created stays out of the automatic pick, one the store
+    /// marks reusable keeps its place in it - and the id counter moves past the restored id. Called under
     /// <see cref="gate"/>.
     /// </summary>
     private void Account(SubAgentState state, AgentInstance instance)
@@ -2980,6 +3080,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
             // seed it the way Detach would, so the model's own tree hears AlreadyFinished for it too.
             finished[instance.Id] = instance.OwningSession;
             finished[instance.SessionId] = instance.OwningSession;
+        }
+
+        if (state.Task is { Length: > 0 } task)
+        {
+            lastTask[state.AgentId] = task;
         }
 
         if (!state.Reusable)
