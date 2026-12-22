@@ -3307,7 +3307,7 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
     /// <summary>"草稿 1 · 未解决 1 · 已解决 2": the file's rows by subsection, so the collapsed heading still says what is inside.</summary>
     public string CountsText => InspectorStrings.ReviewPanelFileCounts(DraftCount, OpenCount, ResolvedCount);
 
-    /// <summary>Whether the subsections are shown; folded by the reader and remembered across refreshes by path.</summary>
+    /// <summary>Whether the subsections are shown; unfolded by the reader and remembered across refreshes by path.</summary>
     public bool IsExpanded
     {
         get => isExpanded;
@@ -3432,8 +3432,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>The closed comments the user ticked, by id; kept apart from the drafts so one batch never mixes them.</summary>
     private readonly HashSet<long> selectedClosed = [];
 
-    /// <summary>The files the reader folded, by path; an untouched file starts expanded and the fold survives a refresh.</summary>
-    private readonly HashSet<string> collapsedPaths = new(StringComparer.Ordinal);
+    /// <summary>The files the reader unfolded, by path; an untouched file starts collapsed and the choice survives a refresh.</summary>
+    private readonly HashSet<string> expandedPaths = new(StringComparer.Ordinal);
 
     private PanelContext context = PanelContext.Empty;
     private LocText? receipt;
@@ -3501,6 +3501,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             () => !busy && selectedClosed.Count > 0 && context.HasSession,
             Report);
         ReviewAllCommand = new AsyncRelayCommand(ReviewAllAsync, () => CanReviewAll, Report);
+        ToggleGuideCommand = new RelayCommand(() => IsGuideExpanded = !IsGuideExpanded);
         OpenOverallCommentCommand = new RelayCommand(OpenOverallComment, () => CanWriteOverallComment && !writingOverall);
         SaveOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: false, ct), () => CanWriteOverallComment && HasOverallText, Report);
         SendOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: true, ct), () => CanWriteOverallComment && HasOverallText, Report);
@@ -3536,6 +3537,9 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// </summary>
     public AsyncRelayCommand ReviewAllCommand { get; }
 
+    /// <summary>Folds or unfolds the reviewer's guide section.</summary>
+    public RelayCommand ToggleGuideCommand { get; }
+
     /// <summary>True when this panel was given the step-review seam at all: without it there is no button to draw.</summary>
     public bool ShowReviewAll => stepReviews is not null;
 
@@ -3557,6 +3561,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     /// <summary>Whether anything at all is shown of the guide, so the section can fold away when it is not.</summary>
     public bool HasGuide => HasGuideSummary || HasGuideSteps;
 
+    /// <summary>Whether the guide header row is drawn: it carries the guide toggle, "Review all", or both.</summary>
+    public bool ShowGuideHeader => HasGuide || ShowReviewAll;
+
+    /// <summary>Whether the expanded guide body, drawn as a card, is on screen.</summary>
+    public bool ShowGuideContent => HasGuide && guideExpanded;
+
     /// <summary>Whether the guide section is expanded; collapsed by default, because it is guidance and not the work.</summary>
     public bool IsGuideExpanded
     {
@@ -3565,14 +3575,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         {
             if (Set(ref guideExpanded, value))
             {
-                OnPropertyChanged(nameof(GuideChevron));
+                OnPropertyChanged(nameof(ShowGuideContent));
             }
         }
     }
-
-    public string GuideChevron => isGuideExpandedGlyph(guideExpanded);
-
-    private static string isGuideExpandedGlyph(bool expanded) => expanded ? "" : "";
 
     private bool CanReviewAll => !busy && stepReviews is not null && context.HasSession;
 
@@ -4069,17 +4075,17 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         NotifyActions();
     }
 
-    /// <summary>Remembers which files the reader folded, so a refresh (or another overlay's write) does not open them again.</summary>
+    /// <summary>Remembers which files the reader unfolded, so a refresh (or another overlay's write) keeps the reader's choice.</summary>
     internal void GroupExpansionChanged(ReviewFileGroupViewModel group)
     {
         ArgumentNullException.ThrowIfNull(group);
         if (group.IsExpanded)
         {
-            collapsedPaths.Remove(group.Path);
+            expandedPaths.Add(group.Path);
         }
         else
         {
-            collapsedPaths.Add(group.Path);
+            expandedPaths.Remove(group.Path);
         }
     }
 
@@ -4166,7 +4172,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 drafts,
                 open,
                 closed,
-                !collapsedPaths.Contains(group.Key),
+                expandedPaths.Contains(group.Key),
                 fileReview is null ? null : rowGroup => _ = FinishFileAsync(rowGroup)));
         }
 
@@ -4250,7 +4256,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         isLoading = false;
         selectedDrafts.Clear();
         selectedClosed.Clear();
-        collapsedPaths.Clear();
+        expandedPaths.Clear();
         Files.Clear();
         SetGuide(null);
         draftCount = 0;
@@ -4284,6 +4290,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(GuideSteps));
         OnPropertyChanged(nameof(HasGuideSteps));
         OnPropertyChanged(nameof(HasGuide));
+        OnPropertyChanged(nameof(ShowGuideHeader));
+        OnPropertyChanged(nameof(ShowGuideContent));
     }
 
     /// <summary>The drafts currently listed, across every file group; the send-all batch works on this set.</summary>

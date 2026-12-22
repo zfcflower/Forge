@@ -76,80 +76,92 @@
       </Border>
     </DataTemplate>
 
-    <!-- One file of the review: its heading (fold toggle, the path which opens the file, the open-findings badge, the counts and
-         the file's own "done") over its expanded subsections (drafts, unresolved, closed), each shown only when it has rows. -->
+    <!-- One file of the review as one card: its heading (fold toggle, the path which opens the file, the open-findings badge, the
+         counts and the file's own "done") over its expanded subsections (drafts, unresolved, closed), each shown only when it has
+         rows. Every card starts collapsed; the reader unfolds the file to read its comments. -->
     <DataTemplate x:Key="ReviewFileTemplate" x:DataType="vm:ReviewFileGroupViewModel">
-      <StackPanel Spacing="2">
-        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4" Margin="0,6,0,0">
-          <Button Grid.Column="0"
-                  Classes="ghost icon"
-                  Command="{Binding ToggleCommand}"
-                  ToolTip.Tip="{Binding Title}"
-                  AutomationProperties.AutomationId="review-file-toggle"
-                  AutomationProperties.Name="{Binding Title}">
-            <Panel>
-              <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" IsVisible="{Binding IsExpanded}" />
-              <wc:FluentIcon Data="{StaticResource IconChevronRight}" Width="12" Height="12" IsVisible="{Binding !IsExpanded}" />
-            </Panel>
-          </Button>
-          <Button Grid.Column="1"
-                  Classes="link"
-                  HorizontalAlignment="Stretch"
-                  HorizontalContentAlignment="Left"
-                  Padding="0"
-                  MinHeight="18"
-                  Command="{Binding OpenCommand}"
-                  IsVisible="{Binding CanOpen}"
-                  ToolTip.Tip="{Binding Title}"
-                  AutomationProperties.AutomationId="review-file-open"
-                  AutomationProperties.Name="{Binding Title}">
-            <TextBlock Classes="mono" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-          </Button>
-          <TextBlock Grid.Column="1"
-                     Classes="mono"
-                     VerticalAlignment="Center"
-                     IsVisible="{Binding !CanOpen}"
-                     Text="{Binding Title}" />
-          <Border Grid.Column="2"
-                  Classes="count-badge"
-                  VerticalAlignment="Center"
-                  IsVisible="{Binding HasBlocking}"
-                  ToolTip.Tip="{Binding BlockingLabel}"
-                  AutomationProperties.AutomationId="review-file-blocking"
-                  AutomationProperties.Name="{Binding BlockingLabel}">
-            <TextBlock Text="{Binding BlockingCount}" />
-          </Border>
-          <Button Grid.Column="3"
-                  Classes="link"
-                  Command="{Binding FinishCommand}"
-                  IsVisible="{Binding CanFinish}"
-                  Content="{Binding [review.panel.finish], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="review-file-finish"
-                  AutomationProperties.Name="{Binding [review.panel.finish], Source={x:Static loc:Loc.Instance}}" />
-        </Grid>
-        <TextBlock Classes="caption"
-                   Margin="26,0,0,0"
-                   Text="{Binding CountsText}"
-                   Foreground="{DynamicResource TextSecondaryBrush}" />
-        <StackPanel Spacing="2" Margin="14,2,0,4" IsVisible="{Binding IsExpanded}">
-          <StackPanel Spacing="2" IsVisible="{Binding HasDrafts}" AutomationProperties.AutomationId="review-drafts">
-            <TextBlock Classes="review-subhead" Text="{Binding [review.draft], Source={x:Static loc:Loc.Instance}}" />
-            <ItemsControl ItemsSource="{Binding Drafts}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
-          </StackPanel>
-          <StackPanel Spacing="2" IsVisible="{Binding HasOpen}" AutomationProperties.AutomationId="review-open">
-            <TextBlock Classes="review-subhead" Text="{Binding [review.unresolved], Source={x:Static loc:Loc.Instance}}" />
-            <ItemsControl ItemsSource="{Binding Open}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
-          </StackPanel>
-          <StackPanel Spacing="2" IsVisible="{Binding HasResolved}" AutomationProperties.AutomationId="review-resolved">
-            <TextBlock Classes="review-subhead" Text="{Binding [review.resolved], Source={x:Static loc:Loc.Instance}}" />
-            <ItemsControl ItemsSource="{Binding Resolved}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
+      <Border Classes="card" Margin="0,0,0,8">
+        <StackPanel Spacing="2">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
+            <Button Grid.Column="0"
+                    Classes="ghost icon"
+                    Command="{Binding ToggleCommand}"
+                    ToolTip.Tip="{Binding Title}"
+                    AutomationProperties.AutomationId="review-file-toggle"
+                    AutomationProperties.Name="{Binding Title}">
+              <Panel>
+                <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" IsVisible="{Binding IsExpanded}" />
+                <wc:FluentIcon Data="{StaticResource IconChevronRight}" Width="12" Height="12" IsVisible="{Binding !IsExpanded}" />
+              </Panel>
+            </Button>
+            <Button Grid.Column="1"
+                    Classes="link"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Padding="0"
+                    Command="{Binding OpenCommand}"
+                    IsVisible="{Binding CanOpen}"
+                    ToolTip.Tip="{Binding Title}"
+                    AutomationProperties.AutomationId="review-file-open"
+                    AutomationProperties.Name="{Binding Title}">
+              <TextBlock Classes="mono" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+            </Button>
+            <TextBlock Grid.Column="1"
+                       Classes="mono"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding !CanOpen}"
+                       Text="{Binding Title}" />
+            <Border Grid.Column="2"
+                    Classes="count-badge"
+                    VerticalAlignment="Center"
+                    IsVisible="{Binding HasBlocking}"
+                    ToolTip.Tip="{Binding BlockingLabel}"
+                    AutomationProperties.AutomationId="review-file-blocking"
+                    AutomationProperties.Name="{Binding BlockingLabel}">
+              <TextBlock Text="{Binding BlockingCount}" />
+            </Border>
+            <Button Grid.Column="3"
+                    Classes="link"
+                    Command="{Binding FinishCommand}"
+                    IsVisible="{Binding CanFinish}"
+                    Content="{Binding [review.panel.finish], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="review-file-finish"
+                    AutomationProperties.Name="{Binding [review.panel.finish], Source={x:Static loc:Loc.Instance}}" />
+          </Grid>
+          <TextBlock Classes="caption"
+                     Margin="26,0,0,0"
+                     Text="{Binding CountsText}"
+                     Foreground="{DynamicResource TextSecondaryBrush}" />
+          <StackPanel Spacing="2" Margin="14,2,0,0" IsVisible="{Binding IsExpanded}">
+            <StackPanel Spacing="2" IsVisible="{Binding HasDrafts}" AutomationProperties.AutomationId="review-drafts">
+              <TextBlock Classes="review-subhead" Text="{Binding [review.draft], Source={x:Static loc:Loc.Instance}}" />
+              <ItemsControl ItemsSource="{Binding Drafts}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
+            </StackPanel>
+            <StackPanel Spacing="2" IsVisible="{Binding HasOpen}" AutomationProperties.AutomationId="review-open">
+              <TextBlock Classes="review-subhead" Text="{Binding [review.unresolved], Source={x:Static loc:Loc.Instance}}" />
+              <ItemsControl ItemsSource="{Binding Open}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
+            </StackPanel>
+            <StackPanel Spacing="2" IsVisible="{Binding HasResolved}" AutomationProperties.AutomationId="review-resolved">
+              <TextBlock Classes="review-subhead" Text="{Binding [review.resolved], Source={x:Static loc:Loc.Instance}}" />
+              <ItemsControl ItemsSource="{Binding Resolved}" ItemTemplate="{StaticResource ReviewRowTemplate}" />
+            </StackPanel>
           </StackPanel>
         </StackPanel>
-      </StackPanel>
+      </Border>
     </DataTemplate>
   </UserControl.Resources>
 
   <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <!-- Every button in this panel is 28 px high except the icon buttons, which already are 28 px through their own theme.
+         A link keeps its quiet brand-text look but takes the small button's height, so every action lines up on one rhythm. -->
+    <Style Selector="Button.link">
+      <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
+    </Style>
+    <Style Selector="TextBlock.review-section-title">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
     <!-- A row lights up as a whole on hover, so the thing a reader aims at is the row and not the words in it. -->
     <Style Selector="Border.review-row">
       <Setter Property="Padding" Value="0,3" />
@@ -179,29 +191,16 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8" Background="Transparent">
-    <!-- The panel's one action that reaches a reviewer rather than the agent: every step of this session's plan that has a
-         change set, reviewed one at a time. Nothing here starts a turn, so the button is quiet and its answer arrives in the
-         status line below. -->
-    <WrapPanel Orientation="Horizontal" ItemSpacing="12" Margin="0,0,0,4">
-      <Button Classes="link"
-              IsVisible="{Binding ShowReviewAll}"
-              Command="{Binding ReviewAllCommand}"
-              Content="{Binding [review.panel.reviewAll], Source={x:Static loc:Loc.Instance}}"
-              ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
-              AutomationProperties.AutomationId="review-all-steps"
-              AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
-    </WrapPanel>
-
+  <Grid RowDefinitions="Auto,*,Auto" Margin="8" Background="Transparent">
     <!-- The status line: what the last batch did ("已发送 2 个文件 · 1 个文件未发出：…"), the store's failure, or why there is
          nothing to show. -->
-    <TextBlock Grid.Row="1"
+    <TextBlock Grid.Row="0"
                Classes="caption"
                Text="{Binding Summary}"
                IsVisible="{Binding HasSummary}"
                TextWrapping="Wrap" />
 
-    <ScrollViewer Grid.Row="2" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Grid.Row="1" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="10">
         <!-- The state layer only speaks while the list has no rows: loading, or the failure link that retries the same read. -->
         <TextBlock Classes="caption"
@@ -224,63 +223,79 @@
         </Button>
 
         <!-- The reviewer's guide: what the change does and the order that makes it readable. Guidance, not findings, so it sits
-             above the work and folds away; a review that named neither leaves the section out entirely. -->
-        <StackPanel Spacing="2" IsVisible="{Binding HasGuide}" AutomationProperties.AutomationId="review-guide">
-          <Border Classes="review-section-head">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-              <ToggleButton Classes="link"
-                            IsChecked="{Binding IsGuideExpanded, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="review-guide-toggle"
-                            AutomationProperties.Name="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}">
-                <TextBlock Text="{Binding GuideChevron}" />
-              </ToggleButton>
-              <TextBlock Grid.Column="1"
-                         Classes="review-section-title"
-                         Text="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}" />
-            </Grid>
+             above the work and folds away; "全部评审" shares this row on the right. A review that named neither leaves the
+             guide's own controls out entirely while "全部评审" stays reachable. -->
+        <StackPanel Spacing="4" IsVisible="{Binding ShowGuideHeader}" AutomationProperties.AutomationId="review-guide">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+            <Button Grid.Column="0"
+                    Classes="ghost icon"
+                    IsVisible="{Binding HasGuide}"
+                    Command="{Binding ToggleGuideCommand}"
+                    ToolTip.Tip="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="review-guide-toggle"
+                    AutomationProperties.Name="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}">
+              <Panel>
+                <wc:FluentIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" IsVisible="{Binding IsGuideExpanded}" />
+                <wc:FluentIcon Data="{StaticResource IconChevronRight}" Width="12" Height="12" IsVisible="{Binding !IsGuideExpanded}" />
+              </Panel>
+            </Button>
+            <TextBlock Grid.Column="1"
+                       Classes="review-section-title"
+                       IsVisible="{Binding HasGuide}"
+                       Text="{Binding [review.guide.title], Source={x:Static loc:Loc.Instance}}" />
+            <Button Grid.Column="2"
+                    Classes="tinted"
+                    IsVisible="{Binding ShowReviewAll}"
+                    Command="{Binding ReviewAllCommand}"
+                    Content="{Binding [review.panel.reviewAll], Source={x:Static loc:Loc.Instance}}"
+                    ToolTip.Tip="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="review-all-steps"
+                    AutomationProperties.Name="{Binding [review.panel.reviewAll.tip], Source={x:Static loc:Loc.Instance}}" />
+          </Grid>
+          <Border Classes="card" IsVisible="{Binding ShowGuideContent}">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="caption"
+                         Text="{Binding GuideSummary}"
+                         IsVisible="{Binding HasGuideSummary}"
+                         TextWrapping="Wrap" />
+              <ItemsControl ItemsSource="{Binding GuideSteps}" IsVisible="{Binding HasGuideSteps}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ReviewGuideStepViewModel">
+                    <StackPanel Spacing="1" Margin="0,2,0,0">
+                      <Button Classes="link"
+                              HorizontalAlignment="Left"
+                              Command="{Binding OpenCommand}"
+                              AutomationProperties.AutomationId="review-guide-step"
+                              AutomationProperties.Name="{Binding Path}">
+                        <TextBlock Classes="mono" TextTrimming="CharacterEllipsis">
+                          <Run Text="{Binding Position}" />
+                          <Run Text=". " />
+                          <Run Text="{Binding Path}" />
+                        </TextBlock>
+                      </Button>
+                      <TextBlock Classes="caption"
+                                 Text="{Binding Why}"
+                                 TextWrapping="Wrap"
+                                 Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
           </Border>
-          <StackPanel Spacing="4" Margin="0,4,0,0" IsVisible="{Binding IsGuideExpanded}">
-            <TextBlock Classes="caption"
-                       Text="{Binding GuideSummary}"
-                       IsVisible="{Binding HasGuideSummary}"
-                       TextWrapping="Wrap" />
-            <ItemsControl ItemsSource="{Binding GuideSteps}" IsVisible="{Binding HasGuideSteps}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:ReviewGuideStepViewModel">
-                  <StackPanel Spacing="1" Margin="0,2,0,0">
-                    <Button Classes="link"
-                            HorizontalAlignment="Left"
-                            Command="{Binding OpenCommand}"
-                            AutomationProperties.AutomationId="review-guide-step"
-                            AutomationProperties.Name="{Binding Path}">
-                      <TextBlock Classes="mono" TextTrimming="CharacterEllipsis">
-                        <Run Text="{Binding Position}" />
-                        <Run Text=". " />
-                        <Run Text="{Binding Path}" />
-                      </TextBlock>
-                    </Button>
-                    <TextBlock Classes="caption"
-                               Text="{Binding Why}"
-                               TextWrapping="Wrap"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
         </StackPanel>
 
-        <!-- Above the file list: the one row that is about no file at all. Its editor writes nothing until one of its two
-             write buttons is pressed. -->
-        <Button Classes="link"
-                HorizontalAlignment="Left"
+        <!-- Above the file list: the one row that is about no file at all, its button on the right. Its editor writes nothing
+             until one of its write buttons is pressed. -->
+        <Button Classes="tinted"
+                HorizontalAlignment="Right"
                 IsVisible="{Binding CanWriteOverallComment}"
                 Command="{Binding OpenOverallCommentCommand}"
                 Content="{Binding [review.panel.overallComment], Source={x:Static loc:Loc.Instance}}"
                 ToolTip.Tip="{Binding [review.panel.overallComment.tip], Source={x:Static loc:Loc.Instance}}"
                 AutomationProperties.AutomationId="review-overall-comment"
                 AutomationProperties.Name="{Binding [review.panel.overallComment.tip], Source={x:Static loc:Loc.Instance}}" />
-        <Border Classes="review-row"
+        <Border Classes="card"
                 IsVisible="{Binding IsOverallCommentOpen}"
                 AutomationProperties.AutomationId="review-overall-editor">
           <StackPanel Spacing="4">
@@ -292,17 +307,17 @@
                      AutomationProperties.AutomationId="review-overall-body"
                      AutomationProperties.Name="{Binding [review.panel.overallComment.placeholder], Source={x:Static loc:Loc.Instance}}" />
             <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" HorizontalAlignment="Right">
-              <Button Classes="ghost"
+              <Button Classes="outline"
                       Command="{Binding CancelOverallCommentCommand}"
                       Content="{Binding [review.panel.overallComment.cancel], Source={x:Static loc:Loc.Instance}}"
                       AutomationProperties.AutomationId="review-overall-cancel"
                       AutomationProperties.Name="{Binding [review.panel.overallComment.cancel], Source={x:Static loc:Loc.Instance}}" />
-              <Button Classes="ghost"
+              <Button Classes="outline"
                       Command="{Binding SaveOverallCommentCommand}"
                       Content="{Binding [review.panel.overallComment.save], Source={x:Static loc:Loc.Instance}}"
                       AutomationProperties.AutomationId="review-overall-save"
                       AutomationProperties.Name="{Binding [review.panel.overallComment.save], Source={x:Static loc:Loc.Instance}}" />
-              <Button Classes="primary"
+              <Button Classes="primary small"
                       Command="{Binding SendOverallCommentCommand}"
                       Content="{Binding [review.panel.send], Source={x:Static loc:Loc.Instance}}"
                       AutomationProperties.AutomationId="review-overall-send"
@@ -311,7 +326,7 @@
           </StackPanel>
         </Border>
 
-        <!-- The file-grouped list: every file has its head and, expanded, its drafts, unresolved and closed rows. -->
+        <!-- The file-grouped list: every file is one card, collapsed until the reader unfolds it. -->
         <ItemsControl ItemsSource="{Binding Files}"
                       ItemTemplate="{StaticResource ReviewFileTemplate}"
                       IsVisible="{Binding !IsEmpty}"
@@ -331,25 +346,25 @@
 
     <!-- The batch strip: only while there is a draft to send or a row ticked. It names what the tick would do so the buttons
          never read as "everything". -->
-    <Border Grid.Row="3" Classes="review-action-bar" IsVisible="{Binding ShowActionBar}">
+    <Border Grid.Row="2" Classes="review-action-bar" IsVisible="{Binding ShowActionBar}">
       <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
         <TextBlock Classes="caption"
                    VerticalAlignment="Center"
                    Text="{Binding SelectionLabel}"
                    IsVisible="{Binding HasSelection}" />
-        <Button Classes="primary"
+        <Button Classes="primary small"
                 Command="{Binding SendSelectedCommand}"
                 Content="{Binding SendSelectedLabel}"
                 IsVisible="{Binding HasSelectedDrafts}"
                 AutomationProperties.AutomationId="review-send-selected"
                 AutomationProperties.Name="{Binding SendSelectedLabel}" />
-        <Button Classes="ghost"
+        <Button Classes="outline"
                 Command="{Binding DeleteSelectedCommand}"
                 Content="{Binding DeleteSelectedLabel}"
                 IsVisible="{Binding HasSelectedDrafts}"
                 AutomationProperties.AutomationId="review-delete-selected"
                 AutomationProperties.Name="{Binding DeleteSelectedLabel}" />
-        <Button Classes="ghost"
+        <Button Classes="outline"
                 Command="{Binding ArchiveSelectedCommand}"
                 Content="{Binding ArchiveSelectedLabel}"
                 IsVisible="{Binding HasSelectedClosed}"
