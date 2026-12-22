@@ -27,7 +27,6 @@
     <Project Path="tests/Forge.App.Tests/Forge.App.Tests.csproj" />
     <Project Path="tests/Forge.Verification.E2ETests/Forge.Verification.E2ETests.csproj" />
     <Project Path="tests/Forge.Verification.FormalTests/Forge.Verification.FormalTests.csproj" />
-    <Project Path="tests/Forge.Verification.Specs/Forge.Verification.Specs.csproj" />
     <Project Path="tests/Forge.Verification.UnitTests/Forge.Verification.UnitTests.csproj" />
   </Folder>
   <Folder Name="/tools/">

@@ -2,17 +2,6 @@
   "version": 1,
   "dependencies": {
     "net11.0": {
-      "Microsoft.Data.Sqlite": {
-        "type": "Direct",
-        "requested": "[11.0.1, 11.0.1]",
-        "resolved": "11.0.1",
-        "contentHash": "c5wvzCbCL/1rG0CwWsRxiEyNbOvhWo6SuYbnvXvmjqctxzfQdVeXHhG9Oy0w7Fj2pqZ5nq8qmb/EONffm4lBRg==",
-        "dependencies": {
-          "Microsoft.Data.Sqlite.Core": "[11.0.1, 12.0.0-a)",
-          "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
-          "SQLitePCLRaw.core": "3.0.5"
-        }
-      },
       "Microsoft.Net.Compilers.Toolset": {
         "type": "Direct",
         "requested": "[5.13.0, )",
@@ -37,6 +26,16 @@
         "type": "Transitive",
         "resolved": "6.0.0",
         "contentHash": "UcSjPsst+DfAdJGVDsu346FX0ci0ah+lw3WRtn18NUwEqRt70HaOQ7lI72vy3+1LxtqI3T5GWwV39rQSrCzAeg=="
+      },
+      "Microsoft.Data.Sqlite": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "c5wvzCbCL/1rG0CwWsRxiEyNbOvhWo6SuYbnvXvmjqctxzfQdVeXHhG9Oy0w7Fj2pqZ5nq8qmb/EONffm4lBRg==",
+        "dependencies": {
+          "Microsoft.Data.Sqlite.Core": "[11.0.1, 12.0.0-a)",
+          "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
+          "SQLitePCLRaw.core": "3.0.5"
+        }
       },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
@@ -228,8 +227,8 @@
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "System.IO.Hashing": "[11.0.1, )"
         }
       },
@@ -243,25 +242,18 @@
       "forge.verification": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.IO": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
-          "Forge.Workspace": "[0.0.3, )"
-        }
-      },
-      "forge.verification.specs": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Verification": "[0.0.3, )"
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.IO": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
+          "Forge.Workspace": "[0.1.0, )"
         }
       },
       "forge.workspace": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.IO": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.IO": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }

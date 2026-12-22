@@ -42,12 +42,17 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 
 For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per independent question, all spawned in the same response; for a second design opinion on large changes, use `Plan`.
 
-## Interview rules (`ask_user`)
+## Interview rules (`ask_user_question`)
+
+Load `skill {"name": "asking-user-questions"}` for the shared interview norms: rounds over the open
+frontier, facts looked up instead of asked, decidable options, previews, and degradation.
 
 - Separate rounds: **product round first**, then **design round** — never mix "what should it do" with "which class owns it" in one call.
-- Batch related questions (1–4 per call); recommend the first option.
+- One call = one round, holding every question answerable now; dependent questions wait for a later round. Ask follow-up rounds until no material decision is left assumed.
+- Options: 2–4 choices (a single "Looks right" only to confirm an inference); recommended option first with "(Recommended)" in its label and a short `recommendedReason`; `header` ≤ 16 characters.
+- Use `questions[].preview` for what the question is about and `options[].preview` (or `previewFile` for a workspace artifact such as a mockup under `.forge/context/mockups/`) for visual alternatives; single-select only.
 - Already-stated requirements, edge cases, or design choices are pre-approved: record them in the task spec without re-asking. If the request settles both product and design, write the task spec and ask nothing.
-- If the questions are dismissed, proceed on best judgment and state assumed choices.
+- If a question or the whole round is skipped or declined, proceed on best judgment, record the assumption in `## Unconfirmed assumptions`, and continue. A composer message sent while the card is open supersedes the round; treat it as the user's reply.
 
 ## Task spec (`.forge/context/_work/TASK-<slug>.md`)
 

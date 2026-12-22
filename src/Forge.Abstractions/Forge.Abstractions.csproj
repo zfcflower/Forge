@@ -3,6 +3,8 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Forge.App" />
     <InternalsVisibleTo Include="Forge.App.Tests" />
+    <InternalsVisibleTo Include="Forge.Core" />
   </ItemGroup>
 </Project>

@@ -415,18 +415,16 @@ public sealed class FormControlGeometryTests
     });
 
     /// <summary>
-    /// A question card is a popup whose rows are the small tier: the chip strip (one button per question) and the discuss
-    /// toggle beside the prompt are the same 26 px, and the chip's face carries no padding of its own - the frame, the fill and
-    /// the radius are the chip Border's. The footer keeps the medium tier, since it is
-    /// the card's own action line.
+    /// The docked question sheet keeps its question tabs in the header beside the collapse toggle, with the prompt's discuss
+    /// toggle in the body and the primary Next action in the pinned footer.
     /// </summary>
     [Fact]
-    public Task A_question_card_stands_its_chips_level_with_the_discuss_button() => SharedUi.RunAsync(() =>
+    public Task A_question_sheet_shows_tabs_discuss_and_next_in_their_own_zones() => SharedUi.RunAsync(() =>
     {
         var request = new UserQuestionRequest("session", null, "main",
         [
-            new UserQuestion("first", "问题一", "要哪种做法？", "这题决定实现方式。", [new UserQuestionOption("甲"), new UserQuestionOption("乙")]),
-            new UserQuestion("second", "问题二", "还要别的吗？", "这题决定要不要顺手补上。", [new UserQuestionOption("丙")]),
+            new UserQuestion("问题一", "要哪种做法？", [new UserQuestionOption("甲", ""), new UserQuestionOption("乙", "")]),
+            new UserQuestion("问题二", "还要别的吗？", [new UserQuestionOption("丙", "")]),
         ]);
         var view = new QuestionPanelView { DataContext = new UserQuestionCardViewModel(request, "会话") };
         var window = Pane(view);
@@ -435,20 +433,29 @@ public sealed class FormControlGeometryTests
         var chips = buttons.Where(button => AutomationProperties.GetAutomationId(button) == "question-chip").ToArray();
         var discuss = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-discuss" && button.IsEffectivelyVisible);
         var next = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-next");
+        var skip = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-dismiss");
+        var collapse = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-collapse");
 
         Assert.Equal(2, chips.Length);
-        Assert.All(chips, chip => Assert.Contains("flat", chip.Classes));
-        Assert.All(chips, chip => Assert.Equal(new Thickness(8, 2), chip.Padding));
-        Assert.All(chips, chip => Assert.Equal(28, chip.Bounds.Height));
+        Assert.All(chips, chip => Assert.Equal(new Thickness(8, 3), chip.Padding));
         Assert.Equal(28, discuss.Bounds.Height);
-
-        // The footer is its own zone, so it keeps the medium tier rather than following the chip strip down.
-        Assert.Contains("ghost", next.Classes);
         Assert.Equal(32, next.Bounds.Height);
+        Assert.InRange(Math.Abs(CentreY(window, chips[0]) - CentreY(window, collapse)), 0, 1);
+        Assert.True(CentreY(window, chips[0]) < CentreY(window, discuss));
+        Assert.True(CentreY(window, discuss) < CentreY(window, next));
+        Assert.InRange(Math.Abs(CentreY(window, skip) - CentreY(window, next)), 0, 1);
+        Assert.InRange(Math.Abs(window.Height - 8 - BottomY(window, next)), 0, 1);
 
         window.Close();
         return Task.CompletedTask;
     });
+
+    private static double CentreY(Window window, Control control) => TopY(window, control) + control.Bounds.Height / 2;
+
+    private static double BottomY(Window window, Control control) => TopY(window, control) + control.Bounds.Height;
+
+    private static double TopY(Window window, Control control) =>
+        control.TranslatePoint(new Point(0, 0), window)?.Y ?? throw new InvalidOperationException("control is not in the window");
 
     /// <summary>A shown window carrying the same chrome sheet a settings page gets. The field sheet itself is application-wide
     /// sheet, so a window in this suite already has it.</summary>

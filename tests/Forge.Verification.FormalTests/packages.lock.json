@@ -8,17 +8,6 @@
         "resolved": "5.0.2",
         "contentHash": "CJoisq+jUWxiApcGww/SPVVvjnfEqY6M3VPeIrQWWHfd8LDPHsW/OiP+XvdVSzkIK1QLxPlSA7o9uhKXXzzGiw=="
       },
-      "Microsoft.Coyote": {
-        "type": "Direct",
-        "requested": "[1.8.0, )",
-        "resolved": "1.8.0",
-        "contentHash": "wV571cDj6wGAGH0qeaNdp+/uvHIFRR2ES7i/GTxaVERTKoDAifD88zD5Q5SgFAsOLypvehNkOIagJaxRtHwH3Q==",
-        "dependencies": {
-          "Microsoft.Coyote.Actors": "1.8.0",
-          "Microsoft.Coyote.Core": "1.8.0",
-          "Microsoft.Coyote.Test": "1.8.0"
-        }
-      },
       "Microsoft.Net.Compilers.Toolset": {
         "type": "Direct",
         "requested": "[5.13.0, )",
@@ -45,50 +34,10 @@
         "resolved": "2.23.0",
         "contentHash": "nWArUZTdU7iqZLycLKWe0TDms48KKGE6pONH2terYNa8REXiqixrMOkf1sk5DHGMaUTqONU2YkS4SAXBhLStgw=="
       },
-      "Microsoft.AspNetCore.Http.Abstractions": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "Nxs7Z1q3f1STfLYKJSVXCs1iBl+Ya6E8o4Oy1bCxJ/rNI44E/0f6tbsrVqAWfB7jlnJfyaAtIalBVxPKUPQb4Q==",
-        "dependencies": {
-          "Microsoft.AspNetCore.Http.Features": "2.2.0"
-        }
-      },
-      "Microsoft.AspNetCore.Http.Features": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "ziFz5zH8f33En4dX81LW84I6XrYXKf9jg6aM39cM+LffN9KJahViKZ61dGMSO2gd3e+qe5yBRwsesvyqlZaSMg=="
-      },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Transitive",
         "resolved": "6.0.0",
         "contentHash": "UcSjPsst+DfAdJGVDsu346FX0ci0ah+lw3WRtn18NUwEqRt70HaOQ7lI72vy3+1LxtqI3T5GWwV39rQSrCzAeg=="
-      },
-      "Microsoft.Coyote.Actors": {
-        "type": "Transitive",
-        "resolved": "1.8.0",
-        "contentHash": "lJjSY12e10B/eLC2yvyXy2DYoOrRzp2lM9BQJmv8JVdxsDNeLxMQtRhvs4J/z4hUY3T0PVucW6TgQibvCmSHPQ==",
-        "dependencies": {
-          "Microsoft.Coyote.Core": "1.8.0"
-        }
-      },
-      "Microsoft.Coyote.Core": {
-        "type": "Transitive",
-        "resolved": "1.8.0",
-        "contentHash": "0TUxeLATls01DAShJhTOL7V+HgI2uL+rNHZHeaGtAjjOexZPwwMdhNMsOgJv/U6FtNpac3JhkX9CvkQrnojK0A=="
-      },
-      "Microsoft.Coyote.Test": {
-        "type": "Transitive",
-        "resolved": "1.8.0",
-        "contentHash": "9Qg86FsPuG/Pg/91YkVdwZj6RkXPBM7rcW5tkj28EbIxjflGv2z7U8xy7ak6E/r9DkIy9D0whlQzEUstCU2zsQ==",
-        "dependencies": {
-          "Microsoft.ApplicationInsights": "2.20.0",
-          "Microsoft.AspNetCore.Http.Abstractions": "2.2.0",
-          "Microsoft.Coyote.Actors": "1.8.0",
-          "Microsoft.Coyote.Core": "1.8.0",
-          "Microsoft.Extensions.DependencyModel": "11.0.0",
-          "Mono.Cecil": "0.11.4",
-          "xunit.abstractions": "2.0.3"
-        }
       },
       "Microsoft.Data.Sqlite": {
         "type": "Transitive",
@@ -112,11 +61,6 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "jP60yZEsYAVbGHSGHF8oi/QBdDo+X1D0iH21/19Wv5BcUxhCILwjNS3qMAn+IDLiAceN9wXCvBx1VWUaT6Z4YQ=="
-      },
-      "Microsoft.Extensions.DependencyModel": {
-        "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "K6M9zulTQ3OU0myKAcBb/Gbfw/aTKa3wlxyDhwfOmT7Wavoxe0lzAkeDjS5+/1dqcgGDUZtIykJIo3T4W7zKbQ=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "Transitive",
@@ -160,11 +104,6 @@
         "type": "Transitive",
         "resolved": "5.0.0",
         "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
-      },
-      "Mono.Cecil": {
-        "type": "Transitive",
-        "resolved": "0.11.4",
-        "contentHash": "IC1h5g0NeJGHIUgzM1P82ld57knhP0IcQfrYITDPXlNpMYGUrsG5TxuaWTjaeqDNQMBDNZkB8L0rBnwsY6JHuQ=="
       },
       "SQLite": {
         "type": "Transitive",
@@ -215,11 +154,6 @@
         "type": "Transitive",
         "resolved": "1.3.1",
         "contentHash": "VIo1LtpoFvp5LlCDkTiQsKrjX+GMA7N37OEJoqHMhCOdIeNoi8uFocnwi8h3TklSySB3U4Y1+gThB00fJTnfGA=="
-      },
-      "xunit.abstractions": {
-        "type": "Transitive",
-        "resolved": "2.0.3",
-        "contentHash": "pot1I4YOxlWjIb5jmwvvQNbTrZ3lJQ+jUGkGjWE3hEFM0l5gOnBWS+H3qsex68s5cO52g+44vpGzhAt+42vwKg=="
       },
       "xunit.analyzers": {
         "type": "Transitive",
@@ -305,8 +239,8 @@
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "System.IO.Hashing": "[11.0.1, )"
         }
       },
@@ -320,25 +254,18 @@
       "forge.verification": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.IO": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
-          "Forge.Workspace": "[0.0.3, )"
-        }
-      },
-      "forge.verification.specs": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Verification": "[0.0.3, )"
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.IO": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
+          "Forge.Workspace": "[0.1.0, )"
         }
       },
       "forge.workspace": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.IO": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.IO": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }

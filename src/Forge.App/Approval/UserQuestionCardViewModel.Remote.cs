@@ -2,7 +2,7 @@ using Forge.Abstractions;
 
 namespace Forge.App.Approval;
 
-/// <summary>Remote reply path of the question card: applies validated answers through the same state and rules the UI uses.</summary>
+/// <summary>Remote reply path of the question card: applies validated ThinkRail-shaped answers through the same state and rules the UI uses.</summary>
 internal sealed partial class UserQuestionCardViewModel
 {
     internal bool TrySubmitAnswers(IReadOnlyList<UserQuestionAnswer> answers, out string error)
@@ -15,150 +15,43 @@ internal sealed partial class UserQuestionCardViewModel
             return false;
         }
 
-        if (answers.Count != Questions.Count)
+        if (answers.Count == 0)
         {
-            error = $"Expected {Questions.Count} answer(s), got {answers.Count}.";
+            error = "No answers were provided.";
             return false;
         }
 
         // Validate everything before touching the card, so an invalid request leaves the desktop state unchanged.
-        var byId = new Dictionary<string, UserQuestionAnswer>(StringComparer.Ordinal);
+        var byIndex = new Dictionary<int, UserQuestionAnswer>();
         foreach (var answer in answers)
         {
-            if (string.IsNullOrWhiteSpace(answer.QuestionId) || !byId.TryAdd(answer.QuestionId, answer))
+            if (answer.QuestionIndex < 0 || answer.QuestionIndex >= Questions.Count)
             {
-                error = "Each answer must name a distinct question id.";
+                error = $"Question index {answer.QuestionIndex} is out of range.";
+                return false;
+            }
+
+            if (!byIndex.TryAdd(answer.QuestionIndex, answer))
+            {
+                error = $"Question index {answer.QuestionIndex} was answered more than once.";
+                return false;
+            }
+
+            var question = Questions[answer.QuestionIndex];
+            if (!ValidateAnswer(question, answer, out error))
+            {
                 return false;
             }
         }
 
         foreach (var question in Questions)
         {
-            if (!byId.TryGetValue(question.Id, out var answer))
-            {
-                error = $"Missing answer for question '{question.Id}'.";
-                return false;
-            }
-
-            if (answer.Discussion is { } discussion)
-            {
-                if (discussion.Reason is null && string.IsNullOrWhiteSpace(discussion.Note))
-                {
-                    error = $"Question '{question.Id}' needs a discussion reason or note.";
-                    return false;
-                }
-
-                if (answer.Selected.Count > 0 || !string.IsNullOrWhiteSpace(answer.FreeText))
-                {
-                    error = $"Question '{question.Id}' cannot carry picks and a discussion request together.";
-                    return false;
-                }
-
-                continue;
-            }
-
-            if (!question.AllowFreeText && !string.IsNullOrWhiteSpace(answer.FreeText))
-            {
-                error = $"Question '{question.Id}' does not accept free text.";
-                return false;
-            }
-
-            var optionLabels = question.Options.Select(static option => option.Label).ToHashSet(StringComparer.Ordinal);
-            var picks = 0;
-            foreach (var label in answer.Selected)
-            {
-                if (!optionLabels.Contains(label))
-                {
-                    error = $"Question '{question.Id}' has no option '{label}'.";
-                    return false;
-                }
-
-                if (answer.Selected.Count(selected => string.Equals(selected, label, StringComparison.Ordinal)) > 1)
-                {
-                    error = $"Question '{question.Id}' repeats option '{label}'.";
-                    return false;
-                }
-
-                picks++;
-            }
-
-            var free = !string.IsNullOrWhiteSpace(answer.FreeText);
-            if (free)
-            {
-                picks++;
-            }
-
-            if (picks < question.MinSelect || picks > question.MaxSelect)
-            {
-                error = $"Question '{question.Id}' needs between {question.MinSelect} and {question.MaxSelect} pick(s).";
-                return false;
-            }
-
-            if (answer.Notes is { Count: > 0 } notes)
-            {
-                foreach (var note in notes)
-                {
-                    if (!answer.Selected.Contains(note.Label, StringComparer.Ordinal))
-                    {
-                        error = $"Question '{question.Id}' has a note for unchosen option '{note.Label}'.";
-                        return false;
-                    }
-                }
-            }
+            question.ResetState();
         }
 
-        foreach (var question in Questions)
+        foreach (var (index, answer) in byIndex)
         {
-            var answer = byId[question.Id];
-            foreach (var option in question.Options)
-            {
-                option.IsSelected = false;
-                option.Note = string.Empty;
-            }
-
-            question.IsDiscussing = false;
-            question.IsOtherSelected = false;
-            question.FreeText = string.Empty;
-            question.DiscussNote = string.Empty;
-            foreach (var reason in question.Reasons)
-            {
-                reason.IsSelected = false;
-            }
-
-            if (answer.Discussion is { } discussion)
-            {
-                foreach (var reason in question.Reasons)
-                {
-                    reason.IsSelected = reason.Reason == discussion.Reason;
-                }
-
-                question.DiscussNote = discussion.Note ?? string.Empty;
-                question.IsDiscussing = true;
-                continue;
-            }
-
-            foreach (var label in answer.Selected)
-            {
-                var option = question.Options.First(candidate => string.Equals(candidate.Label, label, StringComparison.Ordinal));
-                option.IsSelected = true;
-            }
-
-            if (!string.IsNullOrWhiteSpace(answer.FreeText))
-            {
-                question.FreeText = answer.FreeText;
-            }
-
-            if (answer.Notes is { Count: > 0 } notes)
-            {
-                foreach (var note in notes)
-                {
-                    var option = question.Options.FirstOrDefault(candidate => string.Equals(candidate.Label, note.Label, StringComparison.Ordinal));
-                    if (option is not null)
-                    {
-                        option.Note = note.Text;
-                    }
-                }
-            }
+            Questions[index].ApplyAnswer(answer);
         }
 
         if (!CanSubmit)
@@ -169,5 +62,101 @@ internal sealed partial class UserQuestionCardViewModel
 
         Submit();
         return IsDecided;
+    }
+
+    private static bool ValidateAnswer(QuestionItemViewModel question, UserQuestionAnswer answer, out string error)
+    {
+        error = string.Empty;
+        var id = answer.QuestionIndex;
+        switch (answer.Kind)
+        {
+            case UserQuestionAnswerKind.Discuss:
+                if (answer.Selected is { Count: > 0 } || !string.IsNullOrWhiteSpace(answer.Answer))
+                {
+                    error = $"Question {id} cannot carry picks and a discussion request together.";
+                    return false;
+                }
+
+                return true;
+
+            case UserQuestionAnswerKind.Option:
+                if (question.MultiSelect)
+                {
+                    error = $"Question {id} is multi-select; use kind 'multi'.";
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(answer.Answer)
+                    || !question.Options.Any(option => string.Equals(option.Label, answer.Answer, StringComparison.Ordinal)))
+                {
+                    error = $"Question {id} has no option '{answer.Answer}'.";
+                    return false;
+                }
+
+                if (answer.Selected is { Count: > 0 })
+                {
+                    error = $"Question {id} option answer cannot carry 'selected'.";
+                    return false;
+                }
+
+                return true;
+
+            case UserQuestionAnswerKind.Custom:
+                if (question.MultiSelect)
+                {
+                    error = $"Question {id} is multi-select; use kind 'multi'.";
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(answer.Answer))
+                {
+                    error = $"Question {id} custom answer needs non-empty text.";
+                    return false;
+                }
+
+                if (answer.Selected is { Count: > 0 })
+                {
+                    error = $"Question {id} custom answer cannot carry 'selected'.";
+                    return false;
+                }
+
+                return true;
+
+            case UserQuestionAnswerKind.Multi:
+                if (!question.MultiSelect)
+                {
+                    error = $"Question {id} is single-select; use kind 'option' or 'custom'.";
+                    return false;
+                }
+
+                var selected = answer.Selected ?? [];
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var label in selected)
+                {
+                    if (!question.Options.Any(option => string.Equals(option.Label, label, StringComparison.Ordinal)))
+                    {
+                        error = $"Question {id} has no option '{label}'.";
+                        return false;
+                    }
+
+                    if (!seen.Add(label))
+                    {
+                        error = $"Question {id} repeats option '{label}'.";
+                        return false;
+                    }
+                }
+
+                if (selected.Count == 0 && string.IsNullOrWhiteSpace(answer.Answer))
+                {
+                    error = $"Question {id} needs at least one selected option or an own answer.";
+                    return false;
+                }
+
+                return true;
+
+            default:
+                error = $"Question {id} has an unknown answer kind.";
+                return false;
+        }
     }
 }

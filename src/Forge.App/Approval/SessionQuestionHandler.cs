@@ -7,9 +7,10 @@ namespace Forge.App.Approval;
 /// <summary>
 /// One main session's <see cref="IUserQuestionHandler"/>. The question becomes a card in the shared
 /// <see cref="ApprovalQueue"/> (so it shares the pending count and the notification with tool approvals) and the tool
-/// waits for the user. Cancelling the wait withdraws the card and reports <see cref="UserQuestionOutcome.Cancelled"/>;
-/// releasing the session withdraws it through the queue (the approval handler's session release covers every card of the
-/// session, this handler's own <see cref="Dispose"/> does the same for a session built without one).
+/// waits for the user. Cancelling the wait withdraws the card and reports <see cref="UserQuestionOutcome.Abandoned"/>;
+/// a composer message supersedes it as <see cref="UserQuestionOutcome.Deferred"/>; releasing the session withdraws it
+/// through the queue (the approval handler's session release covers every card of the session, this handler's own
+/// <see cref="Dispose"/> does the same for a session built without one).
 /// <para>A card belongs to the main session that asked; sub-agent calls share that session's host.</para>
 /// </summary>
 internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
@@ -48,7 +49,7 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         ArgumentNullException.ThrowIfNull(request);
         if (disposed || ct.IsCancellationRequested)
         {
-            return UserQuestionResponse.Cancelled;
+            return UserQuestionResponse.Abandoned;
         }
 
         var (cardSessionId, cardTitle) = (SessionId, SessionTitle);
@@ -60,7 +61,11 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
             return UserQuestionResponse.Declined;
         }
 
-        var card = new UserQuestionCardViewModel(request with { SessionId = cardSessionId }, cardTitle);
+        // The card binds localized text and is only ever driven on the UI thread; build it there so its language-changed
+        // subscription names the UI thread instead of the agent loop's pool thread.
+        var card = await queue.Dispatcher
+            .InvokeAsync(() => new UserQuestionCardViewModel(request with { SessionId = cardSessionId }, cardTitle))
+            .ConfigureAwait(false);
         try
         {
             await queue.EnqueueAsync(card, ct).ConfigureAwait(false);
@@ -68,33 +73,50 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         catch (OperationCanceledException)
         {
             card.Dispose();
-            return UserQuestionResponse.Cancelled;
+            return UserQuestionResponse.Abandoned;
         }
 
         notifications.Notify(
             NotificationLevel.Warning,
             QuestionsStrings.QuestionsNotifyTitleText(),
-            QuestionsStrings.QuestionsNotifyBodyText(cardTitle, request.Questions.Count > 0 ? request.Questions[0].Prompt : string.Empty),
+            QuestionsStrings.QuestionsNotifyBodyText(cardTitle, request.Questions.Count > 0 ? request.Questions[0].Question : string.Empty),
             "question:" + card.Id);
         try
         {
             var outcome = await card.Decision.WaitAsync(ct).ConfigureAwait(false);
-            return outcome.Decision switch
-            {
-                ApprovalCardDecision.Allow when card.Response is { } answered => answered,
-                ApprovalCardDecision.Deny => UserQuestionResponse.Declined,
-                _ => UserQuestionResponse.Cancelled,
-            };
+            return Map(card, outcome);
         }
         catch (OperationCanceledException)
         {
-            return UserQuestionResponse.Cancelled;
+            // A Submit accepted before Stop wins over the cancellation (ThinkRail: the response persists, then Stop ends only
+            // the continuation). The decision task is already complete in that case, even when WaitAsync observed the token.
+            if (card.Decision.IsCompletedSuccessfully)
+            {
+                return Map(card, card.Decision.Result);
+            }
+
+            return UserQuestionResponse.Abandoned;
         }
         finally
         {
             await queue.WithdrawAsync(card).ConfigureAwait(false);
         }
     }
+
+    private static UserQuestionResponse Map(UserQuestionCardViewModel card, ApprovalCardOutcome outcome) =>
+        outcome.Decision switch
+        {
+            ApprovalCardDecision.Allow when card.Response is { } answered => answered,
+            ApprovalCardDecision.Deny => UserQuestionResponse.Declined,
+            ApprovalCardDecision.Superseded => UserQuestionResponse.Deferred,
+            _ => UserQuestionResponse.Abandoned,
+        };
+
+    /// <summary>
+    /// Supersedes this session's waiting question cards on the UI thread: the tool returns the deferred acknowledgement and
+    /// the turn ends so the user's own composer message starts the next turn. Returns how many cards were superseded.
+    /// </summary>
+    internal int SupersedeOnUiThread() => queue.SupersedeQuestionsOnUiThread(SessionId);
 
     /// <summary>Withdraws this session's cards; the waiting tool calls then report "cancelled".</summary>
     public void Dispose()

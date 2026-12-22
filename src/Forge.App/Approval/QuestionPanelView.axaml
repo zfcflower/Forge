@@ -2,41 +2,47 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ap="using:Forge.App.Approval"
              xmlns:loc="using:Forge.App.Localization"
+             xmlns:views="using:Forge.App.Views"
              xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Approval.QuestionPanelView"
              x:DataType="ap:UserQuestionCardViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <Style Selector="Border.chip">
+    <Style Selector="Border.question-sheet">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="BorderThickness" Value="0,2,0,0" />
+    </Style>
+    <Style Selector="Button.question-tab">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="MinHeight" Value="0" />
       <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="Margin" Value="0,0,6,6" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
     </Style>
-    <Style Selector="Border.chip.current">
-      <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-    </Style>
-    <!-- The chip's face is the quiet tier: it paints no fill of its own, so the chip's tint, frame and radius are the whole
-         shape. The ink goes back to primary on the current chip, which is the one the reader is looking at. -->
-    <Style Selector="Border.chip Button">
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-    </Style>
-    <Style Selector="Border.chip.current Button">
+    <Style Selector="Button.question-tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <!-- The question's own title above its text: the same quiet chip look as the strip, sitting still in the body. -->
-    <Style Selector="Border.qtitle">
+    <Style Selector="Button.question-tab.current /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
-      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <!-- An option is one click target: the bullet and the two text lines sit in one toggle card, so the row is picked by
-         clicking anywhere on it. Fluent's CheckBox/RadioButton pin the bullet to the top of a fixed 32 px box, which no
-         amount of VerticalContentAlignment moves, so the bullet is drawn here: a ring for single select, a rounded square
-         for multi select, both on the card's centre line. -->
+    <Style Selector="Border.tab-mark">
+      <Setter Property="Width" Value="14" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Style>
+    <Style Selector="Border.tab-mark.answered">
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
+    </Style>
+    <Style Selector="Border.tab-mark.discuss">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentWarmBrush}" />
+    </Style>
     <Style Selector="ToggleButton.choice-card">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -47,7 +53,6 @@
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="Margin" Value="0,0,0,6" />
     </Style>
     <Style Selector="ToggleButton.choice-card:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
@@ -62,13 +67,27 @@
       <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <Style Selector="ToggleButton.choice-card:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Opacity" Value="0.5" />
+    <Style Selector="Border.other-row">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+      <Setter Property="Padding" Value="8,6" />
     </Style>
-    <Style Selector="StackPanel.dim">
-      <Setter Property="Opacity" Value="0.5" />
+    <Style Selector="Border.other-row.selected">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
     </Style>
-    <!-- The discussion request: a quiet white card; the reason chips are a light neutral until picked, then brand ink. -->
+    <Style Selector="Border.recommended-pill">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="5,1" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.recommended-pill TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    </Style>
     <Style Selector="Border.discuss">
       <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -96,138 +115,385 @@
       <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
     </Style>
     <Style Selector="ToggleButton.reason:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="Background" Value="{DynamicResource BrandActionBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+    </Style>
+    <Style Selector="Border.preview-frame">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="StackPanel.dim">
+      <Setter Property="Opacity" Value="0.55" />
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource WindowBackgroundBrush}">
-    <!-- One line: which session this is, and that the agent is waiting on an answer. -->
-    <TextBlock x:Name="HeaderPart"
-               Grid.Row="0"
-               Margin="12,8,12,4"
-               Classes="caption"
-               Text="{Binding HeaderText}"
-               TextTrimming="CharacterEllipsis"
-               ToolTip.Tip="{Binding HeaderText}"
-               AutomationProperties.AutomationId="question-panel-title" />
+  <Border Classes="question-sheet">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <!-- Header: waiting state, question tabs/header and the collapse toggle stay pinned. -->
+      <Border Grid.Row="0" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderBrush}" Padding="10,4">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <wc:FluentIcon Data="{StaticResource IconQuestionCircle}"
+                           Width="14"
+                           Height="14"
+                           Foreground="{DynamicResource BrandActionBrush}" />
+            <TextBlock Classes="caption"
+                       VerticalAlignment="Center"
+                       Text="{Binding [questions.dock.waiting], Source={x:Static loc:Loc.Instance}}" />
+            <TextBlock Classes="caption"
+                       VerticalAlignment="Center"
+                       Text="{Binding WaitingText}"
+                       IsVisible="{Binding HasWaiting}" />
+          </StackPanel>
 
-    <ItemsControl x:Name="ChipsPart"
-                  Grid.Row="1"
-                  Margin="12,2,12,0"
-                  IsVisible="{Binding HasMultipleQuestions}"
-                  ItemsSource="{Binding Questions}">
-      <ItemsControl.ItemsPanel>
-        <ItemsPanelTemplate>
-          <WrapPanel />
-        </ItemsPanelTemplate>
-      </ItemsControl.ItemsPanel>
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="ap:QuestionItemViewModel">
-          <!-- The chip's frame is the Border's, so the button inside it is the quiet tier: a transparent 26 px face lets the
-               selected chip's own tint show through, and it stands level with the 26 px discuss button beside it. -->
-          <Border Classes="chip" Classes.current="{Binding IsCurrent}">
-            <Button Classes="flat"
-                    Command="{Binding SelectCommand}"
-                    Content="{Binding ChipText}"
-                    AutomationProperties.AutomationId="question-chip" />
-          </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-
-    <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-      <ItemsControl x:Name="BodyPart" Margin="12,4,12,4" ItemsSource="{Binding Questions}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="ap:QuestionItemViewModel">
-            <StackPanel Spacing="6" IsVisible="{Binding IsCurrent}">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Spacing="4">
-                  <Border Classes="qtitle" HorizontalAlignment="Left">
-                    <TextBlock Classes="caption" Text="{Binding Header}" TextWrapping="Wrap" />
-                  </Border>
-                  <TextBlock Text="{Binding Prompt}"
-                             FontWeight="Bold"
-                             TextWrapping="Wrap" />
-                  <!-- What the question is about and why it is asked: one plain sentence from the agent, never cut. -->
-                  <TextBlock Classes="caption"
-                             Text="{Binding AboutText}"
-                             TextWrapping="Wrap" />
-                </StackPanel>
-                <Button Grid.Column="1"
-                        Classes="tinted"
-                        Margin="8,0,0,0"
-                        VerticalAlignment="Top"
-                        Command="{Binding ToggleDiscussCommand}"
-                        ToolTip.Tip="{Binding [questions.discuss.hint], Source={x:Static loc:Loc.Instance}}"
-                        AutomationProperties.AutomationId="question-discuss">
-                  <Panel>
-                    <TextBlock IsVisible="{Binding !IsDiscussing}"
-                               Text="{Binding [questions.discuss.button], Source={x:Static loc:Loc.Instance}}" />
-                    <TextBlock IsVisible="{Binding IsDiscussing}"
-                               Text="{Binding [questions.discuss.active], Source={x:Static loc:Loc.Instance}}" />
-                  </Panel>
+          <ItemsControl Grid.Column="1"
+                        Margin="12,0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        ItemsSource="{Binding Questions}"
+                        IsVisible="{Binding HasMultipleQuestions}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" Spacing="4" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="ap:QuestionItemViewModel">
+                <Button Classes="question-tab"
+                        Classes.current="{Binding IsCurrent}"
+                        Command="{Binding SelectCommand}"
+                        AutomationProperties.AutomationId="question-chip">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <Border Classes="tab-mark"
+                            Classes.answered="{Binding ChipAnswered}"
+                            Classes.discuss="{Binding ChipDiscuss}"
+                            VerticalAlignment="Center">
+                      <Panel>
+                        <wc:FluentIcon Data="{StaticResource IconCheck}"
+                                       Width="9"
+                                       Height="9"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource BrandActionBrush}"
+                                       IsVisible="{Binding ChipAnswered}" />
+                        <wc:FluentIcon Data="{StaticResource IconChat}"
+                                       Width="9"
+                                       Height="9"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource AccentWarmBrush}"
+                                       IsVisible="{Binding ChipDiscuss}" />
+                      </Panel>
+                    </Border>
+                    <TextBlock Text="{Binding TabLabel}" VerticalAlignment="Center" />
+                  </StackPanel>
                 </Button>
-              </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
 
-              <TextBlock Classes="caption"
-                         IsVisible="{Binding MultiSelect}"
-                         Text="{Binding BoundsHint}" />
+          <TextBlock Grid.Column="1"
+                     Margin="12,0"
+                     HorizontalAlignment="Right"
+                     VerticalAlignment="Center"
+                     Classes="caption"
+                     TextTrimming="CharacterEllipsis"
+                     Text="{Binding Current.TabLabel}"
+                     IsVisible="{Binding !HasMultipleQuestions}" />
 
-              <!-- The discussion request: why, and what the agent should explain. A reason or a note is required, so the
-                   agent always has something to answer before it asks again. -->
-              <Border Classes="discuss" IsVisible="{Binding IsDiscussing}">
-                <StackPanel Spacing="6">
-                  <TextBlock Text="{Binding [questions.discuss.banner], Source={x:Static loc:Loc.Instance}}"
-                             TextWrapping="Wrap" />
-                  <TextBlock Classes="caption"
-                             Text="{Binding [questions.discuss.reasonLabel], Source={x:Static loc:Loc.Instance}}" />
-                  <ItemsControl ItemsSource="{Binding Reasons}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <WrapPanel />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="ap:DiscussReasonViewModel">
-                        <ToggleButton Classes="reason"
-                                      Margin="0,0,6,6"
-                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                      Content="{Binding Label}"
-                                      AutomationProperties.AutomationId="question-discuss-reason" />
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                  <TextBox Text="{Binding DiscussNote, Mode=TwoWay}"
-                           AcceptsReturn="False"
-                           PlaceholderText="{Binding [questions.discuss.note], Source={x:Static loc:Loc.Instance}}"
-                           AutomationProperties.AutomationId="question-discuss-note" />
-                  <TextBlock Classes="caption"
-                             IsVisible="{Binding NeedsDiscussionInput}"
-                             Text="{Binding [questions.discuss.required], Source={x:Static loc:Loc.Instance}}"
-                             TextWrapping="Wrap" />
+          <Button Grid.Column="2"
+                  Classes="ghost icon"
+                  Command="{Binding ToggleCollapseCommand}"
+                  ToolTip.Tip="{Binding CollapseLabel}"
+                  AutomationProperties.AutomationId="question-collapse">
+            <Panel>
+              <wc:FluentIcon Data="{StaticResource IconChevronDown}"
+                             Width="12"
+                             Height="12"
+                             IsVisible="{Binding IsCollapsed}" />
+              <wc:FluentIcon Data="{StaticResource IconChevronUp}"
+                             Width="12"
+                             Height="12"
+                             IsVisible="{Binding !IsCollapsed}" />
+            </Panel>
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- Body: only the current question is visible; the sheet caps its height and scrolls inside. -->
+      <ScrollViewer Grid.Row="1"
+                    IsVisible="{Binding !IsCollapsed}"
+                    MaxHeight="440"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+        <ItemsControl Margin="12,8,12,4" ItemsSource="{Binding Questions}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="ap:QuestionItemViewModel">
+              <StackPanel Spacing="8" IsVisible="{Binding IsCurrent}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding Prompt}"
+                             FontWeight="SemiBold"
+                             TextWrapping="Wrap"
+                             VerticalAlignment="Top" />
+                  <Button Grid.Column="1"
+                          Classes="tinted"
+                          Margin="8,0,0,0"
+                          VerticalAlignment="Top"
+                          Command="{Binding ToggleDiscussCommand}"
+                          ToolTip.Tip="{Binding [questions.discuss.hint], Source={x:Static loc:Loc.Instance}}"
+                          AutomationProperties.AutomationId="question-discuss">
+                    <Panel>
+                      <TextBlock IsVisible="{Binding !IsDiscussing}"
+                                 Text="{Binding [questions.discuss], Source={x:Static loc:Loc.Instance}}" />
+                      <TextBlock IsVisible="{Binding IsDiscussing}"
+                                 Text="{Binding [questions.discussing], Source={x:Static loc:Loc.Instance}}" />
+                    </Panel>
+                  </Button>
+                </Grid>
+
+                <Border Classes="discuss"
+                        IsVisible="{Binding IsDiscussing}"
+                        Focusable="True"
+                        IsTabStop="False"
+                        AutomationProperties.AutomationId="question-discuss-panel">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding [questions.discuss.lead], Source={x:Static loc:Loc.Instance}}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Classes="caption"
+                                 VerticalAlignment="Center"
+                                 Text="{Binding [questions.discuss.why], Source={x:Static loc:Loc.Instance}}" />
+                      <ItemsControl ItemsSource="{Binding Reasons}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <WrapPanel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="ap:DiscussReasonViewModel">
+                            <ToggleButton Classes="reason"
+                                          Margin="0,0,4,0"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          Content="{Binding Label}"
+                                          AutomationProperties.AutomationId="question-discuss-reason" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                    <TextBox Text="{Binding DiscussNote, Mode=TwoWay}"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             MinHeight="36"
+                             MaxHeight="120"
+                             PlaceholderText="{Binding [questions.discuss.placeholder], Source={x:Static loc:Loc.Instance}}"
+                             AutomationProperties.AutomationId="question-discuss-note" />
+                    <TextBlock Classes="caption"
+                               Text="{Binding [questions.discuss.hint], Source={x:Static loc:Loc.Instance}}"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+
+                <!-- Question preview: markdown (folded at 240 px) or a file with Open. -->
+                <StackPanel Spacing="4" IsVisible="{Binding HasPreview}">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <wc:FluentIcon Data="{StaticResource IconDocument}"
+                                   Width="14"
+                                   Height="14"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock Classes="caption"
+                               VerticalAlignment="Center"
+                               Text="{Binding [questions.preview.question], Source={x:Static loc:Loc.Instance}}" />
+                    <TextBlock Classes="caption"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Text="{Binding Preview.Title}"
+                               IsVisible="{Binding Preview.IsFile}" />
+                  </StackPanel>
+                  <Border Classes="preview-frame">
+                    <StackPanel>
+                      <StackPanel Margin="10,8,10,0"
+                                  Spacing="6"
+                                  IsVisible="{Binding Preview.IsFile}">
+                        <TextBlock Classes="caption"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding Preview.Title}" />
+                        <Button Classes="ghost"
+                                HorizontalAlignment="Left"
+                                Content="{Binding [questions.preview.openFile], Source={x:Static loc:Loc.Instance}}"
+                                Command="{Binding Preview.OpenCommand}"
+                                AutomationProperties.AutomationId="question-preview-open" />
+                      </StackPanel>
+                      <ScrollViewer IsVisible="{Binding Preview.HasRenderableMarkdown}"
+                                    MaxHeight="{Binding PreviewMaxHeight}"
+                                    HorizontalScrollBarVisibility="Disabled"
+                                    VerticalScrollBarVisibility="Auto">
+                        <views:MarkdownTextView Margin="10,8" Text="{Binding Preview.MarkdownText}" />
+                      </ScrollViewer>
+                    </StackPanel>
+                  </Border>
+                  <Button Classes="link"
+                          HorizontalAlignment="Left"
+                          IsVisible="{Binding CanExpandPreview}"
+                          Command="{Binding TogglePreviewCommand}"
+                          Content="{Binding PreviewToggleText}"
+                          AutomationProperties.AutomationId="question-preview-toggle" />
                 </StackPanel>
-              </Border>
 
-              <StackPanel Classes.dim="{Binding IsDiscussing}">
-                <ItemsControl ItemsSource="{Binding Options}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="ap:QuestionOptionViewModel">
-                      <StackPanel>
-                        <ToggleButton Classes="choice-card"
-                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                      IsEnabled="{Binding IsEnabled}">
-                        <Grid ColumnDefinitions="Auto,*">
-                          <Panel Grid.Column="0" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
-                            <Panel IsVisible="{Binding IsSingle}">
-                              <Ellipse Width="16" Height="16"
-                                       Stroke="{DynamicResource TextMutedBrush}"
-                                       StrokeThickness="1.5" />
-                              <Ellipse Width="8" Height="8"
-                                       Fill="{DynamicResource BrandActionBrush}"
-                                       IsVisible="{Binding IsSelected}" />
-                            </Panel>
-                            <Panel IsVisible="{Binding IsMulti}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="0" Classes.dim="{Binding IsDiscussing}">
+                    <ItemsControl ItemsSource="{Binding Options}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="ap:QuestionOptionViewModel">
+                          <StackPanel>
+                            <ToggleButton Classes="choice-card"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          GotFocus="OnOptionGotFocus"
+                                          AutomationProperties.AutomationId="question-option">
+                              <Grid ColumnDefinitions="Auto,*">
+                                <Panel Grid.Column="0" Width="16" Height="16" Margin="0,1,10,0" VerticalAlignment="Top">
+                                  <Panel IsVisible="{Binding IsSingle}">
+                                    <Ellipse Width="16" Height="16"
+                                             Stroke="{DynamicResource TextMutedBrush}"
+                                             StrokeThickness="1.5" />
+                                    <Ellipse Width="8" Height="8"
+                                             Fill="{DynamicResource BrandActionBrush}"
+                                             IsVisible="{Binding IsSelected}" />
+                                  </Panel>
+                                  <Panel IsVisible="{Binding IsMulti}">
+                                    <Border Width="16" Height="16"
+                                            CornerRadius="4"
+                                            BorderBrush="{DynamicResource TextMutedBrush}"
+                                            BorderThickness="1.5" />
+                                    <Border Width="16" Height="16"
+                                            CornerRadius="4"
+                                            Background="{DynamicResource BrandActionBrush}"
+                                            BorderBrush="{DynamicResource BrandActionBrush}"
+                                            BorderThickness="1.5"
+                                            IsVisible="{Binding IsSelected}" />
+                                    <wc:FluentIcon Data="{StaticResource IconCheck}"
+                                                   Width="10"
+                                                   Height="10"
+                                                   Foreground="{DynamicResource TextOnBrandBrush}"
+                                                   IsVisible="{Binding IsSelected}" />
+                                  </Panel>
+                                </Panel>
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                  <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="{Binding DisplayLabel}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                    <Border Classes="recommended-pill" IsVisible="{Binding IsRecommended}">
+                                      <TextBlock Text="{Binding [questions.recommended], Source={x:Static loc:Loc.Instance}}" />
+                                    </Border>
+                                    <wc:FluentIcon Data="{StaticResource IconDocument}"
+                                                   Width="13"
+                                                   Height="13"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                   IsVisible="{Binding HasPreview}" />
+                                  </StackPanel>
+                                  <TextBlock Classes="caption"
+                                             IsVisible="{Binding HasDescription}"
+                                             Text="{Binding Description}"
+                                             TextWrapping="Wrap" />
+                                  <StackPanel Orientation="Horizontal"
+                                              Spacing="4"
+                                              IsVisible="{Binding HasRecommendedReason}">
+                                    <TextBlock Classes="caption"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource BrandActionBrush}"
+                                               Text="{Binding [questions.why], Source={x:Static loc:Loc.Instance}}" />
+                                    <TextBlock Classes="caption"
+                                               TextWrapping="Wrap"
+                                               Text="{Binding RecommendedReason}" />
+                                  </StackPanel>
+                                </StackPanel>
+                              </Grid>
+                            </ToggleButton>
+
+                            <!-- Reserved note slot under every option: Add note, the saved note (click to edit), or the editor. -->
+                            <Grid MinHeight="24" Margin="34,2,4,6">
+                              <Button Classes="ghost"
+                                      HorizontalAlignment="Left"
+                                      Padding="6,2"
+                                      IsVisible="{Binding ShowNoteAdd}"
+                                      Command="{Binding OpenNoteCommand}"
+                                      Click="OnNoteOpenClick"
+                                      AutomationProperties.Name="{Binding NoteButtonLabel}"
+                                      AutomationProperties.AutomationId="question-note-add">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                  <wc:FluentIcon Data="{StaticResource IconEdit}" Width="12" Height="12" VerticalAlignment="Center" />
+                                  <TextBlock Text="{Binding [questions.note.add], Source={x:Static loc:Loc.Instance}}" />
+                                </StackPanel>
+                              </Button>
+                              <Button Classes="ghost"
+                                      HorizontalAlignment="Left"
+                                      HorizontalContentAlignment="Left"
+                                      Padding="6,2"
+                                      IsVisible="{Binding ShowNoteSaved}"
+                                      Command="{Binding EditNoteCommand}"
+                                      Click="OnNoteOpenClick"
+                                      AutomationProperties.Name="{Binding NoteEditLabel}"
+                                      AutomationProperties.AutomationId="question-note-saved">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                  <wc:FluentIcon Data="{StaticResource IconEdit}"
+                                                 Width="12"
+                                                 Height="12"
+                                                 VerticalAlignment="Top"
+                                                 Margin="0,2,0,0" />
+                                  <TextBlock Text="{Binding Note}" TextWrapping="Wrap" />
+                                </StackPanel>
+                              </Button>
+                              <TextBox IsVisible="{Binding ShowNoteEditor}"
+                                       Text="{Binding Note, Mode=TwoWay}"
+                                       AcceptsReturn="True"
+                                       TextWrapping="Wrap"
+                                       MinHeight="36"
+                                       MaxHeight="140"
+                                       PlaceholderText="{Binding [questions.card.note], Source={x:Static loc:Loc.Instance}}"
+                                       AutomationProperties.Name="{Binding NoteEditorLabel}"
+                                       AutomationProperties.AutomationId="question-option-note" />
+                            </Grid>
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Other: a real field in its own row, titled, with the indicator or multi include checkbox. -->
+                    <Border Classes="other-row"
+                            Classes.selected="{Binding IsOtherSelected}"
+                            Focusable="True"
+                            IsTabStop="False"
+                            GotFocus="OnOtherGotFocus"
+                            AutomationProperties.AutomationId="question-other">
+                      <Grid ColumnDefinitions="Auto,Auto,*">
+                        <Panel Grid.Column="0" Width="16" Height="16" Margin="0,3,10,0" VerticalAlignment="Top">
+                          <Panel IsVisible="{Binding IsSingleSelect}">
+                            <Ellipse Width="16" Height="16"
+                                     Stroke="{DynamicResource TextMutedBrush}"
+                                     StrokeThickness="1.5" />
+                            <Ellipse Width="8" Height="8"
+                                     Fill="{DynamicResource BrandActionBrush}"
+                                     IsVisible="{Binding IsOtherSelected}" />
+                          </Panel>
+                          <Button Classes="flat"
+                                  IsVisible="{Binding MultiSelect}"
+                                  Command="{Binding ToggleOtherCommand}"
+                                  Width="16"
+                                  Height="16"
+                                  Padding="0"
+                                  MinWidth="0"
+                                  MinHeight="0"
+                                  Background="Transparent"
+                                  BorderThickness="0"
+                                  ToolTip.Tip="{Binding OtherToggleLabel}"
+                                  AutomationProperties.Name="{Binding OtherToggleLabel}"
+                                  AutomationProperties.AutomationId="question-other-toggle">
+                            <Panel>
                               <Border Width="16" Height="16"
                                       CornerRadius="4"
                                       BorderBrush="{DynamicResource TextMutedBrush}"
@@ -237,121 +503,123 @@
                                       Background="{DynamicResource BrandActionBrush}"
                                       BorderBrush="{DynamicResource BrandActionBrush}"
                                       BorderThickness="1.5"
-                                      IsVisible="{Binding IsSelected}" />
+                                      IsVisible="{Binding IsOtherSelected}" />
                               <wc:FluentIcon Data="{StaticResource IconCheck}"
                                              Width="10"
                                              Height="10"
                                              Foreground="{DynamicResource TextOnBrandBrush}"
-                                             IsVisible="{Binding IsSelected}" />
+                                             IsVisible="{Binding IsOtherSelected}" />
                             </Panel>
-                          </Panel>
-                          <StackPanel Grid.Column="1">
-                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                          </Button>
+                        </Panel>
+                        <TextBlock Grid.Column="1"
+                                   Margin="0,0,8,0"
+                                   VerticalAlignment="Top"
+                                   TextTrimming="CharacterEllipsis"
+                                   Text="{Binding [questions.own.title], Source={x:Static loc:Loc.Instance}}" />
+                        <TextBox Grid.Column="2"
+                                 Text="{Binding FreeText, Mode=TwoWay}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="32"
+                                 MaxHeight="120"
+                                 PlaceholderText="{Binding [questions.own.placeholder], Source={x:Static loc:Loc.Instance}}"
+                                 AutomationProperties.Name="{Binding [questions.own.title], Source={x:Static loc:Loc.Instance}}"
+                                 AutomationProperties.AutomationId="question-other-text" />
+                      </Grid>
+                    </Border>
+                  </StackPanel>
+
+                  <!-- Option preview pane (single-select only): fixed height, follows the cursor option. -->
+                  <Border Grid.Column="1"
+                          Width="360"
+                          Margin="10,0,0,0"
+                          VerticalAlignment="Stretch"
+                          Classes="preview-frame"
+                          IsVisible="{Binding HasOptionPreviews}">
+                    <Grid RowDefinitions="Auto,*">
+                      <TextBlock Grid.Row="0"
+                                 Margin="10,6,10,2"
+                                 Classes="caption"
+                                 TextTrimming="CharacterEllipsis"
+                                 Text="{Binding PreviewPaneTitle}" />
+                      <Panel Grid.Row="1" MinHeight="140" MaxHeight="360">
+                        <TextBlock Margin="12"
+                                   Classes="caption"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding [questions.preview.none], Source={x:Static loc:Loc.Instance}}"
+                                   IsVisible="{Binding !HasPreviewPaneContent}" />
+                        <ScrollViewer IsVisible="{Binding HasPreviewPaneContent}"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto">
+                          <StackPanel Margin="10,4,10,8" Spacing="6">
                             <TextBlock Classes="caption"
-                                       IsVisible="{Binding HasDescription}"
-                                       Text="{Binding Description}"
-                                       TextWrapping="Wrap" />
+                                       TextWrapping="Wrap"
+                                       Text="{Binding PreviewPaneSource.Title}"
+                                       IsVisible="{Binding PreviewPaneSource.IsFile}" />
+                            <views:MarkdownTextView Text="{Binding PreviewPaneSource.MarkdownText}"
+                                                    IsVisible="{Binding PreviewPaneSource.HasRenderableMarkdown}" />
+                            <Button Classes="ghost"
+                                    HorizontalAlignment="Left"
+                                    Content="{Binding [questions.preview.openFile], Source={x:Static loc:Loc.Instance}}"
+                                    Command="{Binding PreviewPaneSource.OpenCommand}"
+                                    IsVisible="{Binding PreviewPaneSource.IsFile}" />
                           </StackPanel>
-                        </Grid>
-                        </ToggleButton>
-                        <!-- The note belongs to the pick, so it opens under a picked option and rides along with it. It sits
-                             outside the toggle card on purpose: typing into a box that the card itself would toggle on click
-                             is how a selection gets lost. -->
-                        <TextBox Margin="34,2,4,8"
-                                 IsVisible="{Binding ShowsNote}"
-                                 Text="{Binding Note, Mode=TwoWay}"
-                                 AcceptsReturn="False"
-                                 PlaceholderText="{Binding [questions.card.note], Source={x:Static loc:Loc.Instance}}"
-                                 AutomationProperties.AutomationId="question-option-note" />
-                      </StackPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- "Other": the label and its own text box share one line, and the box starts right after the label. -->
-                <ToggleButton Classes="choice-card"
-                              IsChecked="{Binding IsOtherSelected, Mode=TwoWay}"
-                              IsEnabled="{Binding IsFreeTextEnabled}"
-                              IsVisible="{Binding AllowFreeText}"
-                              AutomationProperties.AutomationId="question-other">
-                  <Grid ColumnDefinitions="Auto,Auto,*">
-                    <Panel Grid.Column="0" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
-                      <Panel IsVisible="{Binding IsSingleSelect}">
-                        <Ellipse Width="16" Height="16"
-                                 Stroke="{DynamicResource TextMutedBrush}"
-                                 StrokeThickness="1.5" />
-                        <Ellipse Width="8" Height="8"
-                                 Fill="{DynamicResource BrandActionBrush}"
-                                 IsVisible="{Binding IsOtherSelected}" />
+                        </ScrollViewer>
                       </Panel>
-                      <Panel IsVisible="{Binding MultiSelect}">
-                        <Border Width="16" Height="16"
-                                CornerRadius="4"
-                                BorderBrush="{DynamicResource TextMutedBrush}"
-                                BorderThickness="1.5" />
-                        <Border Width="16" Height="16"
-                                CornerRadius="4"
-                                Background="{DynamicResource BrandActionBrush}"
-                                BorderBrush="{DynamicResource BrandActionBrush}"
-                                BorderThickness="1.5"
-                                IsVisible="{Binding IsOtherSelected}" />
-                        <wc:FluentIcon Data="{StaticResource IconCheck}"
-                                       Width="10"
-                                       Height="10"
-                                       Foreground="{DynamicResource TextOnBrandBrush}"
-                                       IsVisible="{Binding IsOtherSelected}" />
-                      </Panel>
-                    </Panel>
-                    <TextBlock Grid.Column="1"
-                               Margin="0,0,8,0"
-                               VerticalAlignment="Center"
-                               Text="{Binding [questions.card.otherLabel], Source={x:Static loc:Loc.Instance}}" />
-                    <TextBox Grid.Column="2"
-                             VerticalAlignment="Center"
-                             Text="{Binding FreeText, Mode=TwoWay}"
-                             AcceptsReturn="False"
-                             PlaceholderText="{Binding [questions.card.freeText], Source={x:Static loc:Loc.Instance}}"
-                             AutomationProperties.AutomationId="question-other-text" />
-                  </Grid>
-                </ToggleButton>
+                    </Grid>
+                  </Border>
+                </Grid>
               </StackPanel>
-            </StackPanel>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
 
-    <!-- Dismiss on the left, the step buttons on the right: the last question trades "next" for the submit. -->
-    <StackPanel x:Name="FooterPart" Grid.Row="3" Margin="12,4,12,10" Spacing="4">
-      <TextBlock Classes="caption"
-                 IsVisible="{Binding HasWaiting}"
-                 Text="{Binding WaitingText}"
-                 AutomationProperties.AutomationId="question-waiting" />
-      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2,0,0">
-        <Button Grid.Column="0"
-                Classes="ghost"
-                Command="{Binding DismissCommand}"
-                Content="{Binding [questions.card.dismiss], Source={x:Static loc:Loc.Instance}}"
-                AutomationProperties.AutomationId="question-dismiss" />
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-          <Button Classes="ghost"
-                  IsVisible="{Binding HasPrevious}"
-                  Command="{Binding PreviousCommand}"
-                  Content="{Binding [questions.panel.previous], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="question-previous" />
-          <Button Classes="ghost"
-                  IsVisible="{Binding HasNext}"
-                  Command="{Binding NextCommand}"
-                  Content="{Binding [questions.panel.next], Source={x:Static loc:Loc.Instance}}"
-                  AutomationProperties.AutomationId="question-next" />
-          <Button Classes="primary"
-                  IsVisible="{Binding ShowsSubmit}"
-                  Command="{Binding SubmitCommand}"
-                  Content="{Binding SubmitText}"
-                  AutomationProperties.AutomationId="question-submit"
-                  AutomationProperties.Name="{Binding SubmitText}" />
+      <!-- Footer: keyboard legend, the no-choice nudge, Skip, and Next/Submit stay pinned. -->
+      <Border Grid.Row="2"
+              IsVisible="{Binding !IsCollapsed}"
+              BorderThickness="0,1,0,0"
+              BorderBrush="{DynamicResource BorderBrush}"
+              Padding="12,6,12,8">
+        <StackPanel Spacing="4">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0"
+                       Classes="caption"
+                       TextWrapping="Wrap"
+                       Text="{Binding HintText}" />
+            <TextBlock Grid.Column="1"
+                       Margin="10,0,0,0"
+                       Classes="caption"
+                       Foreground="{DynamicResource AccentWarmBrush}"
+                       Text="{Binding NudgeText}"
+                       IsVisible="{Binding NudgeVisible}"
+                       AutomationProperties.AutomationId="question-needs-choice" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Button Grid.Column="0"
+                    Classes="ghost"
+                    Command="{Binding DismissCommand}"
+                    Content="{Binding [questions.card.skip], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="question-dismiss" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+              <Button Classes="primary"
+                      IsVisible="{Binding ShowsNext}"
+                      Command="{Binding NextCommand}"
+                      Content="{Binding [questions.panel.next], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="question-next" />
+              <Button Classes="primary"
+                      IsVisible="{Binding ShowsSubmit}"
+                      Command="{Binding SubmitCommand}"
+                      Content="{Binding [questions.card.submit], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="question-submit" />
+            </StackPanel>
+          </Grid>
         </StackPanel>
-      </Grid>
-    </StackPanel>
-  </Grid>
+      </Border>
+    </Grid>
+  </Border>
 </UserControl>

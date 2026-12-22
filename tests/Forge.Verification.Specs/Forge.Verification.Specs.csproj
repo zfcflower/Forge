@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\..\src\Forge.Abstractions\Forge.Abstractions.csproj" />
-    <ProjectReference Include="..\..\src\Forge.Verification\Forge.Verification.csproj" />
-  </ItemGroup>
-</Project>

@@ -12,6 +12,7 @@ using System.Text.Json;
 using Avalonia.Threading;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Approval;
 using Forge.App.Automations;
 using Forge.App.Composition;
 using Forge.App.Localization;
@@ -650,6 +651,42 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     public string BranchText => string.IsNullOrEmpty(Info.Branch) ? string.Empty : Info.Branch;
 
     public TranscriptViewModel Transcript { get; }
+
+    private UserQuestionCardViewModel? pendingQuestion;
+
+    /// <summary>The question card docked above this session's composer, or null when no question awaits this session.</summary>
+    public UserQuestionCardViewModel? PendingQuestion => pendingQuestion;
+
+    public bool HasPendingQuestion => pendingQuestion is not null;
+
+    /// <summary>Raised when the question card asks the composer to take the keyboard back.</summary>
+    public event Action? FocusComposerRequested;
+
+    /// <summary>Raised when the transcript stub of a pending question is clicked: expand and focus the docked card.</summary>
+    public event Action? FocusQuestionRequested;
+
+    internal void RequestFocusComposer() => FocusComposerRequested?.Invoke();
+
+    internal void RequestFocusQuestion() => FocusQuestionRequested?.Invoke();
+
+    internal void SetPendingQuestion(UserQuestionCardViewModel? card)
+    {
+        if (ReferenceEquals(pendingQuestion, card))
+        {
+            return;
+        }
+
+        pendingQuestion = card;
+        if (card is not null)
+        {
+            card.CanClaimFocus = () => !HasDraft();
+            card.FocusComposer = RequestFocusComposer;
+            card.FocusQuestion = RequestFocusQuestion;
+        }
+
+        OnPropertyChanged(nameof(PendingQuestion));
+        OnPropertyChanged(nameof(HasPendingQuestion));
+    }
 
     /// <summary>
     /// The composer's Chat History: the session's messages as one searchable list. It reads the transcript when the flyout
@@ -3540,6 +3577,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
+        // Typing instead of answering supersedes the live question card (ThinkRail): the tool returns its pending marker
+        // and ends the turn, and this message waits at the front of the queue to start the next turn as the user's reply.
+        if (pendingQuestion is not null && isRunning && runtime is { } questioning && questioning.TrySupersedeQuestion())
+        {
+            _ = PersistAttachmentsAsync(prompt);
+            var reply = new QueuedMessageViewModel(prompt, isInterjection: false, WithdrawQueued, workspace: WorkDir);
+            AddQueued(reply, 0);
+            TrackNewInboxMessage(reply, prompt, SessionInboxDelivery.Queue);
+            return;
+        }
+
         // Attachments travel with the interjection: the loop delivers text and attachments together at the next tool-batch
         // boundary. When no turn takes it, the message is queued normally. The chip keeps the instance, so the message can be
         // withdrawn (back into the composer) right up to the moment the loop hands it to the model. The inbox is the running
@@ -5207,6 +5255,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     else if (TrackTool(started.AgentId, started.Call) is { } activity)
                     {
                         row.AttachLive(activity);
+                    }
+
+                    if (string.Equals(started.Call.Name, AskUserTool.Name, StringComparison.Ordinal))
+                    {
+                        row.OpenQuestionDock = RequestFocusQuestion;
                     }
                 }
 

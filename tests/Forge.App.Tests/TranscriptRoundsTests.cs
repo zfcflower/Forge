@@ -8,7 +8,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 // Regressions from the round-container redesign: what a reopened session must still show (the reasoning of every turn), how a
-// sub-agent round hosts its task row, and how the ask_user card and the tool card grid present themselves.
+// sub-agent round hosts its task row, and how the ask_user_question card and the tool card grid present themselves.
 public sealed class TranscriptRoundsTests
 {
     private static readonly DateTimeOffset At = new(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
@@ -454,33 +454,35 @@ public sealed class TranscriptRoundsTests
     }
 
     [Fact]
-    public void A_question_card_offers_every_option_and_marks_the_chosen_one()
+    public void A_question_receipt_offers_every_option_and_marks_the_chosen_one()
     {
         const string arguments = """
             {"questions":[{"header":"Scope","question":"Which files?","options":[
               {"label":"Only the diff","description":"Review what changed"},
               {"label":"The whole file","description":"Read every line"}]}]}
             """;
-        var row = new ToolRowViewModel("ask_user", arguments);
-        row.Complete(new ToolResult([new TextBlock("Scope: Only the diff")]));
+        var row = new ToolRowViewModel("ask_user_question", arguments);
+        row.Complete(new ToolResult([new TextBlock("User has answered your questions: \"Which files?\"=\"Only the diff\". You can now continue with the user's answers in mind.")]));
 
         Assert.True(row.IsQuestionCard);
-        var question = Assert.Single(row.QuestionItems);
+        var question = Assert.Single(row.QuestionPairs);
         Assert.Equal("Which files?", question.Prompt);
-        Assert.Equal(2, question.Options.Count);
-        Assert.True(question.Options[0].IsChosen);
-        Assert.False(question.Options[1].IsChosen);
+        var options = question.Options;
+        Assert.Equal(2, options.Count);
+        Assert.True(options[0].IsChosen);
+        Assert.False(options[1].IsChosen);
+        Assert.Equal("Only the diff", question.SelectedText);
+        Assert.Equal("Read every line", options[1].Description);
 
         // The tool joins the picked labels with ", ", so a comma-separated answer must mark every pick.
         var multi = new ToolRowViewModel(
-            "ask_user",
-            """{"questions":[{"header":"Files","question":"Which?","multiSelect":true,"options":[{"label":"a.cs"},{"label":"b.cs"},{"label":"c.cs"}]}]}""");
-        multi.Complete(new ToolResult([new TextBlock("Files: a.cs, c.cs")]));
-        var picks = Assert.Single(multi.QuestionItems).Options;
+            "ask_user_question",
+            """{"questions":[{"header":"Files","question":"Which?","multiSelect":true,"options":[{"label":"a.cs","description":""},{"label":"b.cs","description":""},{"label":"c.cs","description":""}]}]}""");
+        multi.Complete(new ToolResult([new TextBlock("User has answered your questions: \"Which?\"=\"a.cs, c.cs\". You can now continue with the user's answers in mind.")]));
+        var picks = Assert.Single(multi.QuestionPairs).Options;
         Assert.True(picks[0].IsChosen);
         Assert.False(picks[1].IsChosen);
         Assert.True(picks[2].IsChosen);
-        Assert.Equal("Read every line", question.Options[1].Description);
     }
 
     /// <summary>
@@ -574,53 +576,103 @@ public sealed class TranscriptRoundsTests
     }
 
     [Fact]
-    public void A_typed_answer_gets_an_option_card_of_its_own()
+    public void A_typed_answer_is_the_custom_own_answer_of_the_pair()
     {
         var row = new ToolRowViewModel(
-            "ask_user",
-            """{"questions":[{"header":"Scope","question":"Which files?","options":[{"label":"Only the diff"},{"label":"Everything"}]}]}""");
-        row.Complete(new ToolResult([new TextBlock("Scope: the new parser only")]));
+            "ask_user_question",
+            """{"questions":[{"header":"Scope","question":"Which files?","options":[{"label":"Only the diff","description":""},{"label":"Everything","description":""}]}]}""");
+        row.Complete(new ToolResult([new TextBlock("User has answered your questions: \"Which files?\"=\"the new parser only\". You can now continue with the user's answers in mind.")]));
 
-        var question = Assert.Single(row.QuestionItems);
-        Assert.Equal(3, question.Options.Count);
+        var question = Assert.Single(row.QuestionPairs);
+        Assert.Equal("the new parser only", question.OwnAnswer);
+        Assert.Equal(string.Empty, question.SelectedText);
+        var custom = Assert.Single(question.Options, option => option.IsCustom);
+        Assert.Equal("the new parser only", custom.Label);
         Assert.False(question.Options[0].IsChosen);
-        Assert.True(question.Options[2].IsChosen);
-        Assert.Equal("the new parser only", question.Options[2].Label);
+    }
+
+    private const string QuestionArguments = """
+        {"questions":[
+          {"header":"Scope","question":"Which files?","options":[{"label":"Only the diff","description":""},{"label":"Everything","description":""}]},
+          {"header":"Style","question":"Which style?","options":[{"label":"Concise","description":""},{"label":"Detailed","description":""}]}]}
+        """;
+
+    [Fact]
+    public void A_still_waiting_question_shows_the_stub_not_a_receipt()
+    {
+        var pending = new ToolRowViewModel("ask_user_question", QuestionArguments);
+
+        Assert.True(pending.IsQuestionStub);
+        Assert.Empty(pending.QuestionPairs);
     }
 
     [Fact]
-    public void The_question_card_keeps_only_the_questions_the_user_answered_or_wants_to_discuss()
+    public void A_partial_answer_marks_the_missing_question_skipped()
     {
-        const string arguments = """
-            {"questions":[
-              {"header":"Scope","question":"Which files?","options":[{"label":"Only the diff"},{"label":"Everything"}]},
-              {"header":"Style","question":"Which style?","options":[{"label":"Concise"},{"label":"Detailed"}]}]}
-            """;
+        var row = new ToolRowViewModel("ask_user_question", QuestionArguments);
+        row.Complete(new ToolResult([new TextBlock("User has answered your questions: \"Which files?\"=\"Only the diff\". The user declined to answer: \"Which style?\". You can now continue with the user's answers in mind.")]));
 
-        // Still waiting: nothing is hidden yet, because nothing has been decided.
-        var pending = new ToolRowViewModel("ask_user", arguments);
-        Assert.Equal(2, pending.QuestionItems.Count);
+        Assert.Equal("已回答 1/2 个问题", row.QuestionReceiptHeadline);
+        Assert.True(row.QuestionPairs[0].Options[0].IsChosen);
+        Assert.True(row.QuestionPairs[1].IsSkipped);
+    }
 
-        // Answered: the second question got no answer, which does not belong in the record.
-        var row = new ToolRowViewModel("ask_user", arguments);
-        row.Complete(new ToolResult([new TextBlock("Scope: Only the diff\nStyle: (no answer)")]));
-        var answered = Assert.Single(row.QuestionItems);
-        Assert.Equal("Scope", answered.Header);
-        Assert.True(answered.Options[0].IsChosen);
+    [Fact]
+    public void A_discussed_question_keeps_its_reason_and_note()
+    {
+        var discussed = new ToolRowViewModel("ask_user_question", QuestionArguments);
+        discussed.Complete(new ToolResult([new TextBlock("User has answered your questions: \"Which files?\"=\"Only the diff\". \"Which style?\"=(the user wants to discuss this question first: the question is unclear to them). user notes: pick the tone with me. Do not guess answers to the questions the user wants to discuss first: explain each in plain words (what is being decided and why it matters), then ask it again in a later round. You can now continue with the user's answers in mind.")]));
 
-        // Asked to discuss: the question stays and reads as still to be discussed, the note riding along.
-        var discussed = new ToolRowViewModel("ask_user", arguments);
-        discussed.Complete(new ToolResult([new TextBlock("Scope: Only the diff\nStyle: (discussion requested) pick the tone with me")]));
-        Assert.Equal(2, discussed.QuestionItems.Count);
-        var question = discussed.QuestionItems[1];
-        Assert.StartsWith(QuestionsStrings.QuestionsTranscriptDiscussing, question.Answer, StringComparison.Ordinal);
-        Assert.Contains("pick the tone with me", question.Answer, StringComparison.Ordinal);
+        Assert.Equal(2, discussed.QuestionPairs.Count);
+        var question = discussed.QuestionPairs[1];
+        Assert.True(question.IsDiscuss);
+        Assert.Equal("pick the tone with me", question.Note);
+        Assert.Equal("不清楚", question.ReasonText);
+    }
 
-        // Dismissed: no question was answered at all, so the card keeps only its status.
-        var dismissed = new ToolRowViewModel("ask_user", arguments);
-        dismissed.Complete(new ToolResult([new TextBlock("The user dismissed the questions without answering.")]));
-        Assert.Empty(dismissed.QuestionItems);
-        Assert.Equal(QuestionsStrings.QuestionsTranscriptDismissed, dismissed.QuestionStatusText);
+    [Fact]
+    public void A_skipped_round_is_one_record_line()
+    {
+        var skipped = new ToolRowViewModel("ask_user_question", QuestionArguments);
+        skipped.Complete(new ToolResult([new TextBlock("User declined to answer questions")]));
+
+        Assert.Empty(skipped.QuestionPairs);
+        Assert.Equal("已跳过问题", skipped.QuestionRecordText);
+    }
+
+    [Fact]
+    public void A_late_ask_user_result_still_creates_the_question_block_once()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("need input", At);
+        var card = transcript.BeginTurn(At);
+        var call = new ToolCall("q1", AskUserTool.Name, QuestionArguments);
+
+        card.CompleteTool(call, new ToolResult(AskUserTool.DeclinedText), At);
+        var row = card.AddTool(call, At);
+
+        var question = Assert.Single(card.Blocks.OfType<TurnQuestionViewModel>());
+        Assert.Same(row, question.Row);
+        Assert.Equal(1, card.ToolCount);
+    }
+
+    [Fact]
+    public void An_ask_user_block_seals_the_previous_bar_before_the_next_tool()
+    {
+        var transcript = MainTranscript();
+        transcript.AddUserMessage("need input", At);
+        var card = transcript.BeginTurn(At);
+        card.AddTool(new ToolCall("t1", "read", "{}"), At);
+        card.AddTool(new ToolCall("q1", AskUserTool.Name, QuestionArguments), At);
+        card.AddTool(new ToolCall("t2", "read", "{}"), At);
+
+        var blocks = card.Blocks.Where(static block => block is TurnBarViewModel or TurnQuestionViewModel).ToList();
+        Assert.Collection(
+            blocks,
+            block => Assert.IsType<TurnBarViewModel>(block),
+            block => Assert.IsType<TurnQuestionViewModel>(block),
+            block => Assert.IsType<TurnBarViewModel>(block));
+        Assert.Equal(2, card.BarCount);
     }
 
     /// <summary>
@@ -754,7 +806,7 @@ public sealed class TranscriptRoundsTests
         var call = new ToolCall(
             "q1",
             AskUserTool.Name,
-            """{"questions":[{"header":"Scope","question":"Which?","about":"test","options":[{"label":"A"}]}]}""");
+            """{"questions":[{"header":"Scope","question":"Which?","options":[{"label":"A","description":""}]}]}""");
 
         card.AddTool(call, At);
         var bar = Assert.IsType<TurnBarViewModel>(Assert.Single(card.Blocks.OfType<TurnBarViewModel>()));
@@ -766,7 +818,7 @@ public sealed class TranscriptRoundsTests
         Assert.Equal(TimeSpan.Zero, bar.Elapsed);
 
         // Even after a 3-minute user wait, completing with RunElapsed records only active run time (35ms).
-        var result = new ToolResult([new TextBlock("Scope: A")]) { RunElapsed = TimeSpan.FromMilliseconds(35) };
+        var result = new ToolResult([new TextBlock("User has answered your questions: \"Which?\"=\"A\". You can now continue with the user's answers in mind.")]) { RunElapsed = TimeSpan.FromMilliseconds(35) };
         card.CompleteTool(call, result, At.AddMinutes(3));
         card.AppendText("done", At.AddMinutes(3));
         card.Finish(TimeSpan.FromMinutes(3), null);
@@ -784,7 +836,7 @@ public sealed class TranscriptRoundsTests
         {
             new StoredMessage(0, ChatMessage.User("need input"), null, At),
             Assistant(1, new ToolCallBlock("q1", AskUserTool.Name, call.ArgumentsJson)),
-            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", [new TextBlock("Scope: A")])]), null, At.AddMinutes(3)),
+            new StoredMessage(2, new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", [new TextBlock("User has answered your questions: \"Which?\"=\"A\". You can now continue with the user's answers in mind.")])]), null, At.AddMinutes(3)),
             Assistant(3, new TextBlock("done")),
         };
         var metric = new TurnMetric(
@@ -804,7 +856,7 @@ public sealed class TranscriptRoundsTests
         var transcript = MainTranscript();
         transcript.AddUserMessage("need input", At);
         var card = transcript.BeginTurn(At);
-        var call = new ToolCall("q1", AskUserTool.Name, """{"questions":[{"header":"S","question":"Q?","about":"a","options":[{"label":"A"}]}]}""");
+        var call = new ToolCall("q1", AskUserTool.Name, """{"questions":[{"header":"S","question":"Q?","options":[{"label":"A","description":""}]}]}""");
         card.AddTool(call, At);
 
         card.CompleteTool(call, new ToolResult("cancelled"), At.AddMinutes(4));

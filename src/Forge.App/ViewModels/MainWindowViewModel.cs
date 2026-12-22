@@ -164,7 +164,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private readonly DispatcherTimer layoutSaveTimer;
     private int memoryCheckTick;
     private readonly TerminalWorkbench terminals;
-    private readonly QuestionWorkbench? questionPanels;
 
     /// <summary>The queue this window mirrors into the trees; null when the shell runs without an approval layer.</summary>
     private readonly ApprovalQueue? questionQueue;
@@ -361,9 +360,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         composition.Providers.RunInTerminal = RunInNewTerminal;
         if (ApprovalServices.Current is { } questionServices)
         {
-            questionPanels = new QuestionWorkbench(Workbench, questionServices.Queue, () => RevealBottomGroup(activeSession));
             // A pending question is a state of the session that asked it, not only of the tab it is docked in: the trees mark
-            // that session's row, so a question waiting behind another tab is still findable from the left column.
+            // that session's row, and the active session's own view docks the card above its composer.
             questionQueue = questionServices.Queue;
             questionQueue.Questions.CollectionChanged += OnQuestionsChanged;
             Projects.IsSessionQuestion = IsSessionQuestion;
@@ -536,7 +534,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 SyncProblemsWorkspace();
                 Status.Verification.Refresh();
                 terminals.OnActiveSessionChanged(activeSession?.SessionId, activeSession?.WorkDir);
-                questionPanels?.OnActiveSessionChanged(activeSession?.SessionId);
                 SyncBackgroundJobsTab();
                 if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
                 {
@@ -826,6 +823,35 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         askingSessions.Clear();
         askingSessions.UnionWith(asking);
+
+        foreach (var session in sessions.Values)
+        {
+            SyncPendingQuestion(session);
+        }
+    }
+
+    /// <summary>Docks the shown question card of one session above its composer (or clears it when answered or withdrawn).</summary>
+    private void SyncPendingQuestion(SessionWorkspaceViewModel session)
+    {
+        UserQuestionCardViewModel? card = null;
+        if (questionQueue is { } queue)
+        {
+            foreach (var candidate in queue.Questions)
+            {
+                if (string.Equals(candidate.SessionId, session.SessionId, StringComparison.Ordinal))
+                {
+                    card = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (card is not null)
+        {
+            card.OpenFile ??= path => OpenFile(path, newTab: false);
+        }
+
+        session.SetPendingQuestion(card);
     }
 
     private void SetTreeQuestion(string sessionId, bool isAsking)
@@ -1363,6 +1389,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         session.BackgroundJobsChanged += OnSessionBackgroundJobsChanged;
         session.OpenForkedSession = OpenForkedSessionAsync;
         sessions[info.Id] = session;
+        SyncPendingQuestion(session);
         if (!readOnly)
         {
             // The live view now owns the runtime and its event sink is installed; drop the closed-tab release hook only
@@ -3872,7 +3899,6 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
             queue.Questions.CollectionChanged -= OnQuestionsChanged;
         }
 
-        questionPanels?.Dispose();
         try
         {
             if (!terminals.DisposeAsync().AsTask().Wait(TerminalShutdownBudget))

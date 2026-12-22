@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -15,23 +16,54 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-// The ask_user card's own content: the about line the agent must write, and the note the user adds to one picked option.
-// The note has to survive three trips - panel view model to the tool result, the result text to the transcript card, and
-// the option it belongs to - so each trip is pinned here.
+// The ask_user_question contract, the ThinkRail-shaped model-facing envelope, the docked card's answer model and the
+// transcript receipt parser.
 public sealed class QuestionCardTests
 {
     private const string Arguments = """
-        {"questions":[{"header":"Scope","question":"Which files?","about":"Decides how much of the change the review reads.","options":[
+        {"questions":[{"header":"Scope","question":"Which files?","options":[
           {"label":"Only the diff","description":"Review what changed"},
           {"label":"The whole file","description":"Read every line"}]}]}
         """;
 
     [Fact]
-    public async Task The_tool_reports_a_note_on_its_own_line_under_the_option_it_explains()
+    public void The_tool_definition_carries_the_thinkrail_questionnaire_schema()
+    {
+        var tool = new AskUserTool(new StubQuestionHandler(UserQuestionResponse.Declined));
+
+        using var document = JsonDocument.Parse(tool.Definition.InputSchemaJson);
+        var questions = document.RootElement.GetProperty("properties").GetProperty("questions");
+        Assert.Equal(1, questions.GetProperty("minItems").GetInt32());
+        Assert.False(questions.TryGetProperty("maxItems", out _));
+
+        var item = questions.GetProperty("items");
+        var itemProperties = item.GetProperty("properties");
+        Assert.Equal(["question", "header", "options"], item.GetProperty("required").EnumerateArray().Select(value => value.GetString()));
+        foreach (var field in new[] { "question", "header", "preview", "previewFile", "previewBefore", "multiSelect", "options" })
+        {
+            Assert.True(itemProperties.TryGetProperty(field, out _), "missing item field " + field);
+        }
+
+        var options = itemProperties.GetProperty("options");
+        Assert.Equal(1, options.GetProperty("minItems").GetInt32());
+        Assert.Equal(4, options.GetProperty("maxItems").GetInt32());
+        var optionProperties = options.GetProperty("items").GetProperty("properties");
+        foreach (var field in new[] { "label", "description", "preview", "previewFile", "previewBefore", "recommendedReason" })
+        {
+            Assert.True(optionProperties.TryGetProperty(field, out _), "missing option field " + field);
+        }
+
+        Assert.Contains("(Recommended)", tool.Definition.Description, StringComparison.Ordinal);
+        Assert.Contains("ask_user_question", tool.Definition.Description, StringComparison.Ordinal);
+        Assert.Contains(".forge/context/mockups/", tool.Definition.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_tool_reports_the_thinkrail_envelope_with_notes_and_answers()
     {
         var handler = new StubQuestionHandler(new UserQuestionResponse(
             UserQuestionOutcome.Answered,
-            [new UserQuestionAnswer("q1", ["Only the diff"], Notes: [new UserQuestionOptionNote("Only the diff", "also read\nthe tests")])]));
+            [new UserQuestionAnswer(0, "Which files?", UserQuestionAnswerKind.Option, Answer: "Only the diff", Notes: "also read\nthe tests")]));
         var tool = new AskUserTool(handler);
 
         var result = await tool.InvokeAsync(
@@ -40,61 +72,237 @@ public sealed class QuestionCardTests
             CancellationToken.None);
 
         Assert.False(result.IsError);
-        // The note is one line of its own, so it never reads as another pick; its line break folds into a space.
-        Assert.Equal("Scope: Only the diff\n  note Only the diff: also read the tests", result.Content);
-        Assert.Equal("Decides how much of the change the review reads.", handler.Request?.Questions[0].About);
+        Assert.Equal(
+            "User has answered your questions: \"Which files?\"=\"Only the diff\". user notes: also read\nthe tests. You can now continue with the user's answers in mind.",
+            result.Content);
+        Assert.Equal("Which files?", handler.Request?.Questions[0].Question);
+        Assert.Equal("Scope", handler.Request?.Questions[0].Header);
+        Assert.Equal(Path.GetTempPath(), handler.Request?.WorkingDirectory);
     }
 
     [Fact]
-    public async Task A_question_without_its_about_is_refused_before_a_card_is_shown()
+    public async Task A_reserved_option_label_is_refused_before_a_card_is_shown()
     {
         var handler = new StubQuestionHandler(UserQuestionResponse.Declined);
         var tool = new AskUserTool(handler);
 
         var result = await tool.InvokeAsync(
             new ToolCall("call", AskUserTool.Name, """
-                {"questions":[{"header":"Scope","question":"Which files?","options":[{"label":"a"},{"label":"b"}]}]}
+                {"questions":[{"header":"Scope","question":"Which files?","options":[
+                  {"label":"Other","description":"escape"},{"label":"b","description":"b"}]}]}
                 """),
             new ToolContext("session", Path.GetTempPath()),
             CancellationToken.None);
 
         Assert.True(result.IsError);
-        Assert.Equal("ask_user: question 1: requires a non-empty 'about'.", result.Content);
+        Assert.Equal("Error: Option label is reserved (Other, Type something., Chat about this, Discuss this…, Next →)", result.Content);
         Assert.Equal(0, handler.Calls);
     }
 
     [Fact]
-    public void The_transcript_card_keeps_the_about_line_and_puts_each_note_under_its_option()
+    public async Task A_missing_file_preview_is_refused_before_a_card_is_shown()
     {
-        var row = new ToolRowViewModel(
-            "ask_user",
-            """
-            {"questions":[{"header":"Files","question":"Which?","about":"Decides the review's reach.","multiSelect":true,"options":[
-              {"label":"a.cs"},{"label":"b.cs"},{"label":"c.cs"}]}]}
-            """);
-        row.Complete(new ToolResult(
-            [new TextBlock("Files: a.cs, c.cs\n  note a.cs: keep the parser\n  note c.cs: rename only")]));
+        var handler = new StubQuestionHandler(UserQuestionResponse.Declined);
+        var tool = new AskUserTool(handler);
+        var workspace = TempDirectories.Create("forge-question-preview-");
+        try
+        {
+            var result = await tool.InvokeAsync(
+                new ToolCall("call", AskUserTool.Name, """
+                    {"questions":[{"header":"Design","question":"Which look?","previewFile":"missing.html","options":[
+                      {"label":"A","description":"first"},{"label":"B","description":"second"}]}]}
+                    """),
+                new ToolContext("session", workspace),
+                CancellationToken.None);
 
-        var question = Assert.Single(row.QuestionItems);
-        Assert.Equal("Decides the review's reach.", question.About);
-        var notes = question.Options.Select(option => (option.Label, option.Note)).ToArray();
-        Assert.Equal([("a.cs", "keep the parser"), ("b.cs", string.Empty), ("c.cs", "rename only")], notes);
+            Assert.True(result.IsError);
+            Assert.Contains("Error: cannot show questions[0].previewFile (missing.html)", result.Content, StringComparison.Ordinal);
+            Assert.EndsWith("Write the file first, then ask again.", result.Content, StringComparison.Ordinal);
+            Assert.Equal(0, handler.Calls);
+        }
+        finally
+        {
+            Directory.Delete(workspace, recursive: true);
+        }
     }
 
     [Fact]
-    public void A_note_stays_on_the_picked_label_even_when_the_note_text_starts_with_another_label()
+    public void The_transcript_receipt_keeps_answers_notes_skipped_questions_and_options()
     {
-        // "A: B" is offered but not picked, and the note on "A" happens to start with "B: ": the note rides on the pick
-        // the user made, never on the longer label its line could also be read as.
         var row = new ToolRowViewModel(
-            "ask_user",
-            """{"questions":[{"header":"Scope","question":"Which?","about":"Decides the reach.","options":[{"label":"A"},{"label":"A: B"}]}]}""");
-        row.Complete(new ToolResult([new TextBlock("Scope: A\n  note A: B: keep the parser")]));
+            "ask_user_question",
+            """
+            {"questions":[
+              {"header":"Files","question":"Which?","multiSelect":true,"options":[
+                {"label":"a.cs","description":"alpha"},{"label":"b.cs","description":"beta"},{"label":"c.cs","description":"gamma"}]},
+              {"header":"Tone","question":"Which tone?","options":[
+                {"label":"Concise (Recommended)","description":"short","recommendedReason":"fast"},{"label":"Detailed","description":"long"}]}]}
+            """);
+        row.Complete(new ToolResult(
+            [new TextBlock(
+                "User has answered your questions: \"Which?\"=\"a.cs, c.cs\". user's own answer: \"also d.cs\". user notes: a.cs: keep the parser\nc.cs: rename only. The user declined to answer: \"Which tone?\". You can now continue with the user's answers in mind.")]));
 
-        var question = Assert.Single(row.QuestionItems);
-        Assert.Equal(["A"], question.Options.Where(option => option.IsChosen).Select(option => option.Label));
-        Assert.Equal("B: keep the parser", question.Options[0].Note);
-        Assert.Equal(string.Empty, question.Options[1].Note);
+        Assert.True(row.IsQuestionCard);
+        Assert.True(row.IsQuestionAnsweredReceipt);
+        Assert.Equal("已回答 1/2 个问题", row.QuestionReceiptHeadline);
+        Assert.Equal("· a.cs, c.cs, also d.cs · 已跳过", row.QuestionReceiptSummary);
+
+        var first = row.QuestionPairs[0];
+        Assert.Equal("Which?", first.Prompt);
+        Assert.Equal("a.cs, c.cs", first.SelectedText);
+        Assert.Equal("also d.cs", first.OwnAnswer);
+        Assert.Equal("a.cs: keep the parser\nc.cs: rename only", first.Note);
+        Assert.Equal(["a.cs", "b.cs", "c.cs"], first.Options.Where(option => !option.IsCustom).Select(option => option.Label));
+        Assert.True(first.Options[0].IsChosen);
+        Assert.False(first.Options[1].IsChosen);
+        Assert.True(first.Options[2].IsChosen);
+        var custom = Assert.Single(first.Options, option => option.IsCustom);
+        Assert.Equal("also d.cs", custom.Label);
+
+        var second = row.QuestionPairs[1];
+        Assert.True(second.IsSkipped);
+        Assert.Equal("已跳过", second.SkippedText);
+    }
+
+    [Fact]
+    public void The_transcript_receipt_reads_quotes_commas_and_markers_inside_answers()
+    {
+        var row = new ToolRowViewModel(
+            "ask_user_question",
+            """
+            {"questions":[
+              {"header":"Quote","question":"Which quote?","options":[{"label":"A","description":"a"}]},
+              {"header":"Files","question":"Which files?","multiSelect":true,"options":[
+                {"label":"Use A, B","description":"ab"},{"label":"C","description":"c"}]}]}
+            """);
+        row.Complete(new ToolResult(
+            [new TextBlock(
+                "User has answered your questions: \"Which quote?\"=\"He said \"hi\". Done\". \"Which files?\"=\"Use A, B, C\". user's own answer: \"user notes: keep \"hmm\"\". You can now continue with the user's answers in mind.")]));
+
+        Assert.Equal("He said \"hi\". Done", row.QuestionPairs[0].OwnAnswer);
+        var multi = row.QuestionPairs[1];
+        Assert.Equal("Use A, B, C", multi.SelectedText);
+        Assert.Equal("user notes: keep \"hmm\"", multi.OwnAnswer);
+        Assert.Equal(string.Empty, multi.Note);
+        Assert.All(multi.Options.Where(option => !option.IsCustom), option => Assert.True(option.IsChosen));
+    }
+
+    [Fact]
+    public void The_transcript_receipt_keeps_suffix_words_inside_answers_and_notes()
+    {
+        var row = new ToolRowViewModel("ask_user_question", Arguments);
+        row.Complete(new ToolResult(
+            [new TextBlock(
+                "User has answered your questions: \"Which files?\"=\"Only the diff\". user notes: mentions You can now continue with the user's answers in mind. Do not guess answers to the questions the user wants to discuss first: explain each in plain words (what is being decided and why it matters), then ask it again in a later round.. You can now continue with the user's answers in mind.")]));
+
+        var pair = Assert.Single(row.QuestionPairs);
+        Assert.Equal("Only the diff", pair.SelectedText);
+        Assert.Contains("Do not guess answers to the questions the user wants to discuss first", pair.Note, StringComparison.Ordinal);
+        Assert.EndsWith("later round.", pair.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_rolled_back_discussion_clears_the_mark_but_keeps_the_reason_for_re_marking()
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("Scope", "Which files?", [new UserQuestionOption("A", "alpha"), new UserQuestionOption("B", "beta")]),
+        ]);
+        var card = new UserQuestionCardViewModel(request, "session");
+        var question = card.Questions[0];
+        question.Options[0].IsSelected = true;
+        question.IsDiscussing = true;
+        question.Reasons[0].IsSelected = true;
+
+        // Clicking the already-selected option (or opening its note) ends the discuss mark without losing the typed reason.
+        question.Options[0].IsSelected = true;
+        Assert.False(question.IsDiscussing);
+        Assert.True(question.Reasons[0].IsSelected);
+        Assert.Equal(UserQuestionAnswerKind.Option, question.ToAnswer()!.Kind);
+
+        question.IsDiscussing = true;
+        question.OpenNote(question.Options[0]);
+        Assert.False(question.IsDiscussing);
+        Assert.True(question.Options[0].IsNoteEditing);
+    }
+
+    [Fact]
+    public void Typing_other_hides_the_option_preview_pane()
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("Scope", "Which files?", [new UserQuestionOption("A", "alpha", Preview: "```\nA\n```")]),
+        ]);
+        var card = new UserQuestionCardViewModel(request, "session");
+        var question = card.Questions[0];
+        Assert.Same(question.Options[0], question.PreviewPaneOption);
+        question.FreeText = "my own answer";
+        Assert.Null(question.PreviewPaneOption);
+        Assert.False(question.HasPreviewPaneContent);
+    }
+
+    [Fact]
+    public async Task A_preview_file_outside_the_workspace_is_refused_before_a_card_is_shown()
+    {
+        var handler = new StubQuestionHandler(UserQuestionResponse.Declined);
+        var tool = new AskUserTool(handler);
+        var root = TempDirectories.Create("forge-question-preview-outside-");
+        try
+        {
+            var workspace = Path.Combine(root, "workspace");
+            Directory.CreateDirectory(workspace);
+            await File.WriteAllTextAsync(Path.Combine(root, "outside.md"), "hidden", TestContext.Current.CancellationToken);
+            var result = await tool.InvokeAsync(
+                new ToolCall("call", AskUserTool.Name, """
+                    {"questions":[{"header":"Design","question":"Which look?","previewFile":"../outside.md","options":[
+                      {"label":"A","description":"first"}]}]}
+                    """),
+                new ToolContext("session", workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.True(result.IsError);
+            Assert.Equal(
+                "Error: cannot show questions[0].previewFile (../outside.md): path is outside the workspace. Write the file first, then ask again.",
+                result.Content);
+            Assert.Equal(0, handler.Calls);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(
+        """{"questions":[{"header":"Design","question":"Which look?","preview":"x","previewFile":"a.md","options":[{"label":"A","description":"first"}]}]}""",
+        "Error: set either preview or previewFile on questions[0], not both")]
+    [InlineData(
+        """{"questions":[{"header":"Design","question":"Which look?","previewBefore":"before.md","options":[{"label":"A","description":"first"}]}]}""",
+        "Error: questions[0].previewBefore needs previewFile (the after file)")]
+    public void Preview_arguments_keep_their_mutual_exclusion_errors(string arguments, string expected)
+    {
+        var problem = AskUserTool.Parse(arguments, out _);
+
+        Assert.Equal(expected, problem);
+    }
+
+    [Fact]
+    public void The_transcript_card_marks_superseded_and_skipped_records()
+    {
+        var superseded = new ToolRowViewModel("ask_user_question", Arguments);
+        superseded.Complete(new ToolResult([new TextBlock(AskUserTool.ChatText)]));
+        Assert.True(superseded.IsQuestionRecord);
+        Assert.True(superseded.IsQuestionSuperseded);
+        Assert.Equal("已取代——你在聊天中回复而没有回答这些问题。", superseded.QuestionRecordText);
+
+        var skipped = new ToolRowViewModel("ask_user_question", Arguments);
+        skipped.Complete(new ToolResult([new TextBlock(AskUserTool.DeclinedText)]));
+        Assert.True(skipped.IsQuestionRecord);
+        Assert.Equal("已跳过问题", skipped.QuestionRecordText);
+
+        var pending = new ToolRowViewModel("ask_user_question", Arguments);
+        Assert.True(pending.IsQuestionStub);
+        Assert.Equal("Agent 提问 · 1 个问题", pending.QuestionStubText);
     }
 
     [Fact]
@@ -105,7 +313,7 @@ public sealed class QuestionCardTests
             () => clock.Advance(TimeSpan.FromMinutes(5)),
             _ => new UserQuestionResponse(
                 UserQuestionOutcome.Answered,
-                [new UserQuestionAnswer("q1", ["Only the diff"])]));
+                [new UserQuestionAnswer(0, "Which files?", UserQuestionAnswerKind.Option, Answer: "Only the diff")]));
         var tool = new AskUserTool(handler, clock);
 
         var result = await tool.InvokeAsync(
@@ -116,6 +324,7 @@ public sealed class QuestionCardTests
         Assert.False(result.IsError);
         // Pre-wait parse step (5ms) + post-wait format step (5ms) count; the 5-minute user wait does not.
         Assert.Equal(TimeSpan.FromMilliseconds(10), result.RunElapsed);
+        Assert.Equal("User has answered your questions: \"Which files?\"=\"Only the diff\". You can now continue with the user's answers in mind.", result.Content);
     }
 
     [Fact]
@@ -132,7 +341,8 @@ public sealed class QuestionCardTests
             new ToolContext("session", Path.GetTempPath()),
             TestContext.Current.CancellationToken);
         Assert.False(cancelled.IsError);
-        Assert.Equal("cancelled", cancelled.Content);
+        Assert.Equal(AskUserTool.AskStoppedError, cancelled.Content);
+        Assert.True(cancelled.TerminateTurn);
         Assert.Equal(TimeSpan.FromMilliseconds(5), cancelled.RunElapsed);
 
         var errorClock = new SteppingClock(TimeSpan.FromMilliseconds(5));
@@ -148,6 +358,77 @@ public sealed class QuestionCardTests
         Assert.True(failed.IsError);
         Assert.Contains("dialog closed", failed.Content, StringComparison.Ordinal);
         Assert.Equal(TimeSpan.FromMilliseconds(5), failed.RunElapsed);
+    }
+
+    [Fact]
+    public void A_partial_answer_submits_only_the_answered_questions_and_discuss_needs_no_text()
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("First", "Which files?", [new UserQuestionOption("A", "alpha"), new UserQuestionOption("B", "beta")]),
+            new UserQuestion("Second", "Which tone?", [new UserQuestionOption("Concise", "short"), new UserQuestionOption("Detailed", "long")]),
+        ]);
+        var card = new UserQuestionCardViewModel(request, "session");
+        Assert.False(card.CanSubmit);
+        card.Questions[0].Options[0].IsSelected = true;
+        Assert.True(card.CanSubmit);
+        Assert.True(card.AttemptSubmit());
+        Assert.NotNull(card.Response);
+        var answer = Assert.Single(card.Response!.Answers);
+        Assert.Equal(0, answer.QuestionIndex);
+        Assert.Equal(UserQuestionAnswerKind.Option, answer.Kind);
+        Assert.Equal("A", answer.Answer);
+
+        var discussing = new UserQuestionCardViewModel(request, "session");
+        discussing.Questions[1].IsDiscussing = true;
+        Assert.True(discussing.CanSubmit);
+        discussing.AttemptSubmit();
+        var discuss = Assert.Single(discussing.Response!.Answers);
+        Assert.Equal(UserQuestionAnswerKind.Discuss, discuss.Kind);
+        Assert.Null(discuss.Reason);
+        Assert.Null(discuss.Notes);
+    }
+
+    [Fact]
+    public void A_single_select_note_follows_the_new_pick()
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("Scope", "Which files?", [new UserQuestionOption("A", "alpha"), new UserQuestionOption("B", "beta")]),
+        ]);
+        var card = new UserQuestionCardViewModel(request, "session");
+        var question = card.Questions[0];
+        question.Options[0].IsSelected = true;
+        question.Options[0].Note = "keep the parser";
+        question.Options[1].IsSelected = true;
+        Assert.Equal(string.Empty, question.Options[0].Note);
+        Assert.Equal("keep the parser", question.Options[1].Note);
+        var answer = question.ToAnswer();
+        Assert.NotNull(answer);
+        Assert.Equal("B", answer!.Answer);
+        Assert.Equal("keep the parser", answer.Notes);
+    }
+
+    [Fact]
+    public void Typing_other_text_claims_the_single_select_answer_and_unchecks_the_radio()
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("Scope", "Which files?", [new UserQuestionOption("A", "alpha"), new UserQuestionOption("B", "beta")]),
+        ]);
+        var card = new UserQuestionCardViewModel(request, "session");
+        var question = card.Questions[0];
+        question.Options[0].IsSelected = true;
+        question.FreeText = "my own answer";
+        Assert.False(question.Options[0].IsSelected);
+        Assert.True(question.IsOtherSelected);
+        var answer = question.ToAnswer();
+        Assert.NotNull(answer);
+        Assert.Equal(UserQuestionAnswerKind.Custom, answer!.Kind);
+        Assert.Equal("my own answer", answer.Answer);
+        question.FreeText = string.Empty;
+        Assert.False(question.IsOtherSelected);
+        Assert.Null(question.ToAnswer());
     }
 
     private sealed class WaitingQuestionHandler(Action onWait, Func<UserQuestionRequest, UserQuestionResponse> respond)
@@ -197,47 +478,46 @@ public sealed class QuestionCardTests
 }
 
 /// <summary>
-/// The note box belongs to a pick: it opens under a picked option only, clicking it never unpicks, and what it holds
-/// travels with that option alone.
+/// The note slot belongs to a pick: Add note opens the editor under the picked option, clicking it never unpicks, and what
+/// it holds travels with that option alone.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class QuestionPanelNoteTests
 {
     [Fact]
-    public Task The_note_box_opens_only_under_a_picked_option_and_clicking_it_keeps_the_pick() => SharedUi.RunAsync(() =>
+    public Task The_note_slot_opens_an_editor_under_a_picked_option_and_clicking_it_keeps_the_pick() => SharedUi.RunAsync(() =>
     {
         var card = Card(out var view, out var window);
-        var boxes = NoteBoxes(view);
-        Assert.Equal(2, boxes.Length);
-        Assert.All(boxes, box => Assert.False(box.IsEffectivelyVisible));
+        Assert.Empty(NoteBoxes(view));
+        Assert.False(AddNoteButton(view, 0).IsEffectivelyVisible);
 
         var option = card.Questions[0].Options[0];
         option.IsSelected = true;
         SharedUi.Settle(window);
-        Assert.True(boxes[0].IsEffectivelyVisible);
-        Assert.False(boxes[1].IsEffectivelyVisible);
+        Assert.True(AddNoteButton(view, 0).IsEffectivelyVisible);
 
-        // The box sits outside the option's toggle card: clicking it types into it and never unpicks the answer it explains.
-        var centre = Centre(window, boxes[0]);
+        var add = AddNoteButton(view, 0);
+        var centre = Centre(window, add);
         window.MouseDown(centre, MouseButton.Left);
         window.MouseUp(centre, MouseButton.Left);
         SharedUi.Settle(window);
-        Assert.True(option.IsSelected);
+        var boxes = NoteBoxes(view);
+        Assert.Single(boxes);
         Assert.True(boxes[0].IsFocused);
+        Assert.True(option.IsSelected);
 
-        // Only a picked option's note reaches the agent, and the padding the user typed is not part of it.
-        option.Note = "  only the parser  ";
+        boxes[0].Text = "  only the parser  ";
+        option.FinishNote();
         var answer = card.Questions[0].ToAnswer();
-        Assert.Equal(["Only the diff"], answer.Selected);
-        Assert.Equal("only the parser", Assert.Single(answer.Notes!).Text);
-        Assert.Equal("Only the diff", answer.Notes![0].Label);
+        Assert.Equal("Only the diff", answer!.Answer);
+        Assert.Equal("only the parser", answer.Notes);
 
         window.Close();
         return Task.CompletedTask;
     });
 
     [Fact]
-    public Task A_new_pick_unpicks_the_old_one_on_screen_and_leaves_its_note_behind() => SharedUi.RunAsync(() =>
+    public Task A_new_pick_unpicks_the_old_one_on_screen_and_carries_its_note() => SharedUi.RunAsync(() =>
     {
         var card = Card(out var view, out var window);
         var toggles = view.GetVisualDescendants()
@@ -253,30 +533,180 @@ public sealed class QuestionPanelNoteTests
         SharedUi.Settle(window);
         Assert.True(toggles[0].IsChecked);
 
-        // Single select: the second pick clears the first in the view as well as in the answer.
+        // Single select: the second pick clears the first in the view as well as in the answer, and its note follows.
         card.Questions[0].Options[1].IsSelected = true;
         SharedUi.Settle(window);
         Assert.False(toggles[0].IsChecked);
         Assert.True(toggles[1].IsChecked);
 
         var answer = card.Questions[0].ToAnswer();
-        Assert.Equal(["The whole file"], answer.Selected);
-        Assert.Null(answer.Notes);
+        Assert.Equal("The whole file", answer!.Answer);
+        Assert.Equal("only the parser", answer.Notes);
 
         window.Close();
         return Task.CompletedTask;
     });
+
+    [Fact]
+    public Task Keyboard_arrows_move_and_enter_picks() => SharedUi.RunAsync(() =>
+    {
+        var card = Card(out var view, out var window);
+        var options = OptionToggles(view);
+        options[0].Focus();
+        SharedUi.Settle(window);
+
+        Press(window, Key.Down, RawInputModifiers.None);
+        Assert.True(options[1].IsFocused);
+        Press(window, Key.Enter, RawInputModifiers.None);
+        Assert.True(card.Questions[0].Options[1].IsSelected);
+        Assert.True(card.CanSubmit);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Space_opens_the_note_and_escape_parks_and_enter_reopens() => SharedUi.RunAsync(() =>
+    {
+        var card = Card(out var view, out var window);
+        var options = OptionToggles(view);
+        options[1].Focus();
+        SharedUi.Settle(window);
+
+        Press(window, Key.Space, RawInputModifiers.None);
+        var boxes = NoteBoxes(view);
+        Assert.Single(boxes);
+        Assert.True(boxes[0].IsFocused);
+        boxes[0].Text = "keep the tests";
+        Press(window, Key.Escape, RawInputModifiers.None);
+        Assert.Empty(NoteBoxes(view));
+        var savedNote = SavedNoteButton(view);
+        Assert.True(savedNote.IsFocused);
+
+        Press(window, Key.Enter, RawInputModifiers.None);
+        Assert.Single(NoteBoxes(view));
+        Press(window, Key.Escape, RawInputModifiers.None);
+        Assert.True(SavedNoteButton(view).IsFocused);
+        Assert.Equal("keep the tests", card.Questions[0].ToAnswer()!.Notes);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Arrows_from_a_saved_note_move_to_the_next_choice() => SharedUi.RunAsync(() =>
+    {
+        var card = Card(out var view, out var window);
+        var options = OptionToggles(view);
+        options[0].Focus();
+        SharedUi.Settle(window);
+        Press(window, Key.Enter, RawInputModifiers.None);
+        Press(window, Key.Space, RawInputModifiers.None);
+        NoteBoxes(view)[0].Text = "note";
+        Press(window, Key.Escape, RawInputModifiers.None);
+
+        Press(window, Key.Down, RawInputModifiers.None);
+
+        Assert.True(options[1].IsFocused);
+        Assert.True(card.Questions[0].Options[0].IsSelected);
+        Assert.False(card.Questions[0].Options[1].IsSelected);
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Escape_in_other_parks_on_the_other_row_and_enter_reopens_the_field() => SharedUi.RunAsync(() =>
+    {
+        Card(out var view, out var window);
+        var field = view.GetVisualDescendants()
+            .OfType<TextBox>()
+            .Single(box => AutomationProperties.GetAutomationId(box) == "question-other-text");
+        var row = view.GetVisualDescendants()
+            .OfType<Border>()
+            .Single(border => AutomationProperties.GetAutomationId(border) == "question-other");
+        field.Focus();
+        SharedUi.Settle(window);
+
+        Press(window, Key.Escape, RawInputModifiers.None);
+        Assert.True(row.IsFocused);
+        Press(window, Key.Enter, RawInputModifiers.None);
+        Assert.True(field.IsFocused);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task An_arrow_the_other_field_cannot_use_lifts_to_the_choice_order() => SharedUi.RunAsync(() =>
+    {
+        Card(out var view, out var window);
+        var field = view.GetVisualDescendants()
+            .OfType<TextBox>()
+            .Single(box => AutomationProperties.GetAutomationId(box) == "question-other-text");
+        field.Focus();
+        SharedUi.Settle(window);
+
+        Press(window, Key.Up, RawInputModifiers.None);
+
+        var options = OptionToggles(view);
+        Assert.True(options[^1].IsFocused);
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Ctrl_enter_submits_from_a_focused_option() => SharedUi.RunAsync(() =>
+    {
+        var card = Card(out var view, out var window);
+        var options = OptionToggles(view);
+        options[1].Focus();
+        SharedUi.Settle(window);
+        Press(window, Key.Enter, RawInputModifiers.None);
+
+        Press(window, Key.Enter, RawInputModifiers.Control);
+
+        Assert.True(card.IsDecided);
+        var answer = Assert.Single(card.Response!.Answers);
+        Assert.Equal("The whole file", answer.Answer);
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    private static ToggleButton[] OptionToggles(QuestionPanelView view) =>
+        [.. view.GetVisualDescendants()
+            .OfType<ToggleButton>()
+            .Where(toggle => AutomationProperties.GetAutomationId(toggle) == "question-option")];
+
+    private static Button SavedNoteButton(QuestionPanelView view) =>
+        view.GetVisualDescendants()
+            .OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "question-note-saved" && button.IsEffectivelyVisible);
+
+    private static void Press(Window window, Key key, RawInputModifiers modifiers)
+    {
+        var physical = key switch
+        {
+            Key.Enter => PhysicalKey.Enter,
+            Key.Escape => PhysicalKey.Escape,
+            Key.Space => PhysicalKey.Space,
+            Key.Up => PhysicalKey.ArrowUp,
+            Key.Down => PhysicalKey.ArrowDown,
+            Key.Left => PhysicalKey.ArrowLeft,
+            Key.Right => PhysicalKey.ArrowRight,
+            _ => PhysicalKey.None,
+        };
+        window.KeyPress(key, modifiers, physical, null);
+        SharedUi.Settle(window);
+    }
 
     private static UserQuestionCardViewModel Card(out QuestionPanelView view, out Window window)
     {
         var request = new UserQuestionRequest("session", null, "main",
         [
             new UserQuestion(
-                "q",
                 "Scope",
                 "Which files?",
-                "Decides how much of the change the review reads.",
-                [new UserQuestionOption("Only the diff", "Review what changed"), new UserQuestionOption("The whole file")]),
+                [new UserQuestionOption("Only the diff", "Review what changed"), new UserQuestionOption("The whole file", "")]),
         ]);
         var card = new UserQuestionCardViewModel(request, "会话");
         view = new QuestionPanelView { DataContext = card };
@@ -293,7 +723,13 @@ public sealed class QuestionPanelNoteTests
     private static TextBox[] NoteBoxes(QuestionPanelView view) =>
         [.. view.GetVisualDescendants()
             .OfType<TextBox>()
-            .Where(box => AutomationProperties.GetAutomationId(box) == "question-option-note")];
+            .Where(box => box.IsEffectivelyVisible && AutomationProperties.GetAutomationId(box) == "question-option-note")];
+
+    private static Button AddNoteButton(QuestionPanelView view, int index) =>
+        view.GetVisualDescendants()
+            .OfType<Button>()
+            .Where(button => AutomationProperties.GetAutomationId(button) == "question-note-add")
+            .ElementAt(index);
 
     /// <summary>The control's centre in window coordinates, the space the headless input helpers navigate in.</summary>
     private static Point Centre(Window window, Control control)
@@ -302,4 +738,4 @@ public sealed class QuestionPanelNoteTests
         Assert.NotNull(centre);
         return centre!.Value;
     }
-}
+}

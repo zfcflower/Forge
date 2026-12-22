@@ -7,13 +7,11 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <PackageReference Include="CsCheck" Version="5.0.2" />
-    <PackageReference Include="Microsoft.Coyote" Version="1.8.0" />
     <PackageReference Include="Microsoft.Z3" Version="4.12.2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Forge.Abstractions\Forge.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Forge.Verification\Forge.Verification.csproj" />
     <ProjectReference Include="..\..\src\Forge.Workspace\Forge.Workspace.csproj" />
-    <ProjectReference Include="..\Forge.Verification.Specs\Forge.Verification.Specs.csproj" />
   </ItemGroup>
 </Project>
