@@ -3117,6 +3117,10 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 {
                     try
                     {
+                        // Tools only, deliberately not PublishExternalTools: a match pinned here was just named to the
+                        // model and must be callable on its very next step, while its instructions block stays frozen
+                        // with the rest of the cached prefix until the next turn start (see ApplyMcpInstructions). This
+                        // is the one place the two halves of the advertised surface are allowed to differ.
                         live.ReplaceExternalTools(CollectExternalTools());
                     }
                     catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -3350,6 +3354,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         gitToolsOn = !IsGeneralSession();
         var agentReview = gitToolsOn && services.Reviews is not null && (services.AgentReviewEnabled?.Invoke() ?? false);
         appliedAgentReview = agentReview;
+        // Seeded here with the tool surface Build hands the host: a first run that holds the host busy before the turn
+        // refreshes run (an outside-turn child) never reaches RefreshMcpTools, and must not run with the server's tools
+        // but without the block that describes them.
+        Volatile.Write(
+            ref appliedMcpInstructions,
+            services.Mcp is { } liveMcp ? BuildMcpInstructionsBlock(liveMcp.Manager.ServerInstructions) : null);
         var compaction = services.CurrentCompaction();
         var inlineOutputBytes = services.OutputInlineBytes?.Invoke() ?? OutputBudget.DefaultInlineBytes;
         string[] disabledTools = services.DisabledTools is { } storedDisabledTools
