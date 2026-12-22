@@ -89,7 +89,7 @@ dotnet run --project src/Forge.App
 - 不得为了通过测试而削弱断言或迁就错误实现。
 - 删除测试必须确认其不再保护重要契约，并说明理由。
 - 测试命令固定为 xUnit v3 的 native MTP 形态（`global.json` 的 `test.runner`，测试项目 `tests/Forge.App.Tests`）：`dotnet test --project tests/Forge.App.Tests --filter-class "<命名空间.类>"`；单个方法用 `--filter-method "<类.方法>"`，已构建过加 `--no-build`。
-- 本仓库验证层项目：`tests/Forge.Verification.UnitTests`（Hybrid `[unit]` 覆盖）与 `tests/Forge.Verification.E2ETests`（E2E 覆盖）。
+- 本仓库验证相关测试工程：`tests/Forge.Verification.GoldenChecks`、`tests/Forge.Verification.FormalChecks`、`tests/Forge.Verification.EndToEndChecks`（普通 xUnit 测试，不绑定 Spec 规则）。
 - 测试质量评审遵循 `.github/skills/test-anti-patterns/SKILL.md`，严重度口径不在本文件重复维护。
 
 ## 5. 性能要求

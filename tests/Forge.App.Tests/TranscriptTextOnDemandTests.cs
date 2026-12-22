@@ -258,7 +258,7 @@ public sealed class TranscriptTextOnDemandTests : IDisposable
         await using var store = await OpenStoreAsync();
         var session = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "question"), CancellationToken.None);
         await store.AppendAsync(session.Id, ChatMessage.User("ask"), null, CancellationToken.None);
-        var arguments = """{"questions":[{"header":"Scope","question":"Which?","about":"Decides the reach.","options":[{"label":"A"}]}]}""";
+        var arguments = """{"questions":[{"header":"Scope","question":"Which?","options":[{"label":"A","description":"Decides the reach."}]}]}""";
         await store.AppendAsync(
             session.Id,
             new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("q1", AskUserTool.Name, arguments)]),
@@ -266,7 +266,7 @@ public sealed class TranscriptTextOnDemandTests : IDisposable
             CancellationToken.None);
         await store.AppendAsync(
             session.Id,
-            new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", "Scope: A")]),
+            new ChatMessage(MessageRole.Tool, [new ToolResultBlock("q1", "User has answered your questions: \"Which?\"=\"A\". You can now continue with the user's answers in mind.")]),
             null,
             CancellationToken.None);
 
@@ -281,11 +281,14 @@ public sealed class TranscriptTextOnDemandTests : IDisposable
 
         // The question card rebuilds its texts on a language switch, so the row keeps them inline.
         Assert.Equal(arguments, row.Arguments);
-        Assert.Equal("Scope: A", row.Result);
+        Assert.Equal(
+            "User has answered your questions: \"Which?\"=\"A\". You can now continue with the user's answers in mind.",
+            row.Result);
         Assert.False(row.NeedsDrawerText);
-        var question = Assert.Single(row.QuestionItems);
-        Assert.Equal("Decides the reach.", question.About);
+        var question = Assert.Single(row.QuestionPairs);
+        Assert.Equal("Which?", question.Prompt);
         Assert.True(question.Options[0].IsChosen);
+        Assert.Equal("Decides the reach.", question.Options[0].Description);
     }
 
     [Fact]

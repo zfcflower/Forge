@@ -227,8 +227,8 @@
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "System.IO.Hashing": "[11.0.1, )"
         }
       },
@@ -239,21 +239,12 @@
           "ZLogger": "[2.6.2, )"
         }
       },
-      "forge.verification": {
-        "type": "Project",
-        "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.IO": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
-          "Forge.Workspace": "[0.0.3, )"
-        }
-      },
       "forge.workspace": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.IO": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.IO": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
         }
       }

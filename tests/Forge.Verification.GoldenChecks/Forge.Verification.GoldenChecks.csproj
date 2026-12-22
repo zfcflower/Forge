@@ -9,7 +9,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Forge.Abstractions\Forge.Abstractions.csproj" />
-    <ProjectReference Include="..\..\src\Forge.Verification\Forge.Verification.csproj" />
     <ProjectReference Include="..\..\src\Forge.Workspace\Forge.Workspace.csproj" />
   </ItemGroup>
 </Project>

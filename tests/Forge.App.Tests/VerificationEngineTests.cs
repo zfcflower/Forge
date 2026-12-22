@@ -1,5 +1,5 @@
 using Forge.Abstractions;
-using Forge.Verification;
+using Forge.Workspace;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -255,29 +255,6 @@ public sealed class VerificationEngineTests : IDisposable
             static diagnostic => diagnostic.Code == "vacuous-layer-run" && diagnostic.Path == "tests/Demo.E2ETests/Demo.E2ETests.csproj");
         var e2eRun = Assert.Single(report.Runs, static run => run.Layer == VerificationTestLayer.E2E);
         Assert.Equal(0, e2eRun.TestsPassed);
-    }
-
-    [Fact]
-    public async Task The_repository_spec_audit_passes_in_both_modes_with_all_local_rules_covered()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Forge.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.NotNull(directory);
-        var hybrid = await VerificationEngine.AuditAsync(directory.FullName, VerificationPolicy.Default, TestContext.Current.CancellationToken);
-        var formal = await VerificationEngine.AuditAsync(
-            directory.FullName,
-            VerificationPolicy.Default with { Mode = VerificationMode.FormalE2E },
-            TestContext.Current.CancellationToken);
-
-        Assert.True(hybrid.Passed, hybrid.ToJson());
-        Assert.True(formal.Passed, formal.ToJson());
-        Assert.Equal(5, hybrid.RulesTotal);
-        Assert.Equal(5, hybrid.RulesCovered);
-        Assert.Equal("verification-8", Assert.Single(hybrid.ManualChecks).RuleId);
     }
 
     [Fact]

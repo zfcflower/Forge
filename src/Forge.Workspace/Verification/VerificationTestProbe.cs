@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>
 /// Binds one test class or method to a numbered Spec rule. The rule id must exist in an active Spec; the project the

@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Forge.Logging;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>One external command the verifier runs (the layer test projects).</summary>
 public sealed record VerificationProcessRequest(

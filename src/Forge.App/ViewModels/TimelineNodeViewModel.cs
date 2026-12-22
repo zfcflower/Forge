@@ -212,7 +212,7 @@ internal static class TimelineNodeMap
 
     /// <summary>
     /// The kind whose icon a row shows: a notice that failed wears the error triangle, every other kind keeps its own icon.
-    /// Only a failure swaps the icon: a notice that is merely running (a pending <c>ask_user</c> question) stays a note.
+    /// Only a failure swaps the icon: a notice that is merely running (a pending <c>ask_user_question</c> card) stays a note.
     /// </summary>
     public static TimelineNodeKind EffectiveKind(TimelineNodeKind kind, TimelineNodeState state) =>
         kind == TimelineNodeKind.Notice && state == TimelineNodeState.Failed ? TimelineNodeKind.Error : kind;

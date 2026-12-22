@@ -6,7 +6,7 @@ using Forge.Abstractions;
 using Forge.IO;
 using Forge.Logging;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>One structured <c>[SpecRule("id")]</c> binding found in a verification layer project.</summary>
 public sealed record RuleBinding(string RuleId, VerificationTestLayer Layer, string Path);
@@ -332,7 +332,7 @@ public static partial class StaticAudit
 
     private static void CheckFormalProject(
         WorkspaceScan scan,
-        ProjectInfo project,
+        VerificationProjectInfo project,
         IReadOnlyList<(string Relative, string FullPath)> files,
         Dictionary<string, string?> fileTextCache,
         Dictionary<string, IReadOnlyList<TestMethod>> testMethodsCache,
@@ -369,7 +369,7 @@ public static partial class StaticAudit
 
     private static void CheckE2eProject(
         WorkspaceScan scan,
-        ProjectInfo project,
+        VerificationProjectInfo project,
         IReadOnlyList<(string Relative, string FullPath)> files,
         Dictionary<string, string?> fileTextCache,
         List<VerificationDiagnostic> diagnostics)

@@ -3,7 +3,7 @@ using System.Xml.Linq;
 using Forge.IO;
 using Forge.IO.Tools;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>Well-known verification paths shared by the audit and the workspace file walk.</summary>
 public static class VerificationPaths
@@ -70,7 +70,7 @@ public static class WorkspaceFiles
     {
         var root = WorkspacePath.Normalize(workspaceRoot);
         var files = Enumerate(root);
-        var projects = new List<ProjectInfo>();
+        var projects = new List<VerificationProjectInfo>();
         var allFiles = new string[files.Count];
         for (var i = 0; i < files.Count; i++)
         {
@@ -88,7 +88,7 @@ public static class WorkspaceFiles
 
     public static IReadOnlyList<(string Relative, string FullPath)> ProjectFiles(
         WorkspaceScan scan,
-        ProjectInfo project,
+        VerificationProjectInfo project,
         IReadOnlyList<(string Relative, string FullPath)>? allFiles = null)
     {
         allFiles ??= Enumerate(scan.Root);
@@ -117,7 +117,7 @@ public static class WorkspaceFiles
 
     public static bool IsForbiddenMockPackage(string packageName) => MockPackages.Contains(packageName);
 
-    private static ProjectInfo ReadProject(string root, string relative, string fullPath)
+    private static VerificationProjectInfo ReadProject(string root, string relative, string fullPath)
     {
         var name = Path.GetFileNameWithoutExtension(fullPath);
         var directory = Path.GetRelativePath(root, Path.GetDirectoryName(fullPath) ?? root).Replace('\\', '/');
@@ -176,7 +176,7 @@ public static class WorkspaceFiles
         }
 
         var kind = ClassifyProject(name, packages);
-        return new ProjectInfo(
+        return new VerificationProjectInfo(
             name,
             relative,
             fullPath,

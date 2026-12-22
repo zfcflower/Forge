@@ -29,7 +29,6 @@ using Forge.App.Settings;
 using Forge.App.Terminal;
 using Forge.App.Verification;
 using Forge.Core.Agents;
-using Forge.Verification;
 using Forge.Core.Net;
 using Forge.Core.Prompts.Templates;
 using Forge.Core.Providers;
@@ -874,12 +873,9 @@ internal sealed class AppComposition : IAsyncDisposable
         // next call without rebuilding the tool surface.
         var toolOptions = new Func<ToolOptions>(() => ToolPreferences.From(preferences.Current));
         var fileTools = new FileTools(toolOptions);
-        runtimeServices.FileTools = fileTools.All
-            .Select(tool => tool.Definition.Name is "write" or "edit"
-                ? (ITool)new SpecModeNoticeTool(tool, workspace => verificationPolicies.EffectiveFor(workspace))
-                : tool)
-            .ToArray();
-        runtimeServices.SpecTools = new SpecTools(workspace => verificationPolicies.EffectiveFor(workspace));
+        Func<string, VerificationPolicy?> specModePolicy = workspace => verificationPolicies.EffectiveFor(workspace);
+        runtimeServices.FileTools = SpecModeWiring.WrapFileTools(fileTools.All, specModePolicy);
+        runtimeServices.SpecTools = SpecModeWiring.CreateSpecTools(specModePolicy);
         // The repository map needs no language server, so every session that has file tools gets it.
         runtimeServices.RepoMap = fileTools.RepoMap;
         // The code-intelligence tools ask the editor's own language-server pool, so they exist exactly while that layer does
@@ -922,7 +918,6 @@ internal sealed class AppComposition : IAsyncDisposable
             commitScopes,
             () => preferences.Current.GitStepCommits,
             notifications,
-            StepReviewSettings.Live(preferences.Current),
             // The host's own re-review of a committed fix: no turn, no message, the same runner a person's press starts.
             new StepReviewHostStarter(
                 (sessionId, stepId, ct) => created?.StepReviewStarter(sessionId, stepId, ct) ?? Task.FromResult(false),
@@ -934,8 +929,8 @@ internal sealed class AppComposition : IAsyncDisposable
         // What a command changed on disk, for the turn's evidence (a build, a one-file app): the same git layer, read around
         // each call that runs a command.
         runtimeServices.WorkingTreeChanges = new GitWorkingTreeChanges(git);
-        runtimeServices.ReviewToolEnabled = () => preferences.Current.ReviewToolEnabled;
-        runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixMaxRounds);
+        runtimeServices.AgentReviewEnabled = () => preferences.Current.AgentReviewEnabled;
+        runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixRounds);
 
         runtimeServices.ReviewLimits = () => GitToolPreferences.ReviewLimits(preferences.Current);
         // Each finished review is recorded into reviews.db (wave W17b), so a verdict outlives the turn that produced it. The

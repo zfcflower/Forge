@@ -19,7 +19,6 @@ using Forge.App.Logging;
 using Forge.App.Localization;
 using Forge.App.Providers;
 using Forge.App.Verification;
-using Forge.Verification;
 using ZLogger;
 
 namespace Forge.App.Agents;
@@ -139,13 +138,13 @@ internal sealed record AgentRuntimeServices(
     public Func<ModelSettings, ModelSettings?>? SummaryModel { get; set; }
 
     /// <summary>
-    /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (<c>preferences.reviewToolEnabled</c>). Read when
-    /// a host is built, like the other tool-set decisions: the tool definition is bytes of the cached prefix. Without them the
-    /// review pipeline stays: the Reviewer kind still reviews the branch and the panel still reviews a step. Null = on.
+    /// Whether the agent may trigger step reviews itself (<c>preferences.agentReviewEnabled</c>). Gates the model-side review
+    /// entry and its system-prompt guidance live; the review pipeline, auto-fix, automatic re-review and the review panel stay
+    /// independent. Null = off (matching the settings default).
     /// </summary>
-    public Func<bool>? ReviewToolEnabled { get; set; }
+    public Func<bool>? AgentReviewEnabled { get; set; }
 
-    /// <summary>The auto-fix loop settings (<c>preferences.reviewAutoFix</c>, <c>reviewAutoFixMaxRounds</c>), read on every review result. Null = defaults.</summary>
+    /// <summary>The auto-fix loop settings (<c>preferences.reviewAutoFix</c>, <c>reviewAutoFixRounds</c>), read on every review result. Null = defaults.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; set; }
 
     /// <summary>
@@ -560,6 +559,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>The sub-agent cap last handed to the host; an unchanged value never touches it. Guarded by <see cref="gate"/>.</summary>
     private int appliedMaxParallel = SubAgentLimits.DefaultParallel;
+
+    /// <summary>The agent-review value last applied to the host and the model system prompt. Guarded by <see cref="gate"/>.</summary>
+    private volatile bool appliedAgentReview;
+
+    /// <summary>Whether the currently applied disabled-tool set still offers <c>spawn_agent</c>.</summary>
+    private volatile bool spawnAgentOffered = true;
     private bool disposed;
 
     // Sub-agent sessions aliased to this runtime in the router, by child agent id. Guarded by gate.
@@ -801,11 +806,28 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return parts.Count == 0 ? null : string.Join("\n", parts);
     }
 
-    /// <summary>The stable suffix appended to an agent's prompt prefix: the MCP server instructions, when a server supplies any.</summary>
+    /// <summary>
+    /// The stable suffix appended to an agent's prompt prefix: ThinkRail-aligned step-review guidance while the model-side
+    /// review entry is enabled for a root holding the todo tools, followed by the MCP server instructions when present.
+    /// </summary>
     internal string? StableContext(AgentInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        return BuildMcpInstructionsBlock();
+        return StableContextFor(instance.Definition, instance.Depth);
+    }
+
+    private string? StableContextFor(AgentDefinition? definition, int depth)
+    {
+        var review = appliedAgentReview && spawnAgentOffered && depth == 0 && OrchestrationPrompt.CanReviewSteps(definition)
+            ? BuiltInPrompts.ReviewGuidance
+            : null;
+        var mcp = BuildMcpInstructionsBlock();
+        if (review is null)
+        {
+            return mcp;
+        }
+
+        return mcp is { Length: > 0 } ? review + "\n\n" + mcp : review;
     }
 
     private string? BuildMcpInstructionsBlock()
@@ -1615,7 +1637,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// than throwing into a button's click handler.</para>
     /// </summary>
     /// <summary>
-    /// The host's own re-review of a step whose fix was just committed (<c>reviewAutoRereview</c>): the same runner a person's
+    /// The host's own re-review of a step whose fix was just committed: the same runner a person's
     /// press starts, no turn, and the host decides whether a review is owed. False when this session cannot review at all or
     /// nothing needed one.
     /// </summary>
@@ -2562,6 +2584,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         agent = await built.ResumeRootAsync(SessionId, WorkingDirectory, CancellationToken.None, WithOrchestration(definition)).ConfigureAwait(false);
+        built.RefreshStableContext();
         lock (gate)
         {
             host = built;
@@ -2575,6 +2598,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             RefreshMcpTools(host);
             ApplyCompaction(host);
             ApplyCodeModeVisibility(host);
+            ApplyAgentReview(host);
             rootStale = !SameDefinition(rootDefinition, definition);
             rootReloadPending = false;
 
@@ -2617,6 +2641,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             RefreshMcpTools(host);
             ApplyCompaction(host);
             ApplyCodeModeVisibility(host);
+            ApplyAgentReview(host);
             if (subAgentsRestore is null)
             {
                 return (host, root);
@@ -2701,7 +2726,50 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             return;
         }
 
-        target.SetDisabledTools(services.DisabledTools is { } disabled ? ToolCatalog.EffectiveDisabled(disabled()) : []);
+        string[] disabled = services.DisabledTools is { } stored ? [.. ToolCatalog.EffectiveDisabled(stored())] : [];
+        target.SetDisabledTools(disabled);
+        spawnAgentOffered = Array.IndexOf(disabled, SpawnAgentTool.Name) < 0;
+    }
+
+    /// <summary>
+    /// Re-applies the agent-review switch to the live host: an idle session updates now and its next turn gets the new tool
+    /// definition and system-prompt guidance; a session with a running turn or child defers the change to the next turn start.
+    /// </summary>
+    internal void RefreshAgentReview()
+    {
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            if (host is { } live)
+            {
+                ApplyAgentReview(live);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies the agent-review switch to the host and the prompt suffix when the effective value moved and the host is idle;
+    /// a busy host keeps its current turn snapshot and retries at the next turn start. Caller holds <see cref="gate"/>.
+    /// </summary>
+    private void ApplyAgentReview(AgentHost target)
+    {
+        var enabled = gitToolsOn && services.Reviews is not null && (services.AgentReviewEnabled?.Invoke() ?? false);
+        if (appliedAgentReview == enabled)
+        {
+            return;
+        }
+
+        if (ToolSurfaceBusy(target))
+        {
+            return;
+        }
+
+        appliedAgentReview = enabled;
+        target.SetAgentReview(enabled);
     }
 
     /// <summary>
@@ -3179,8 +3247,14 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
         specToolsOn = WorkspaceHasSpecs(workingDirectory);
         gitToolsOn = !IsGeneralSession();
+        var agentReview = gitToolsOn && services.Reviews is not null && (services.AgentReviewEnabled?.Invoke() ?? false);
+        appliedAgentReview = agentReview;
         var compaction = services.CurrentCompaction();
         var inlineOutputBytes = services.OutputInlineBytes?.Invoke() ?? OutputBudget.DefaultInlineBytes;
+        string[] disabledTools = services.DisabledTools is { } storedDisabledTools
+            ? [.. ToolCatalog.EffectiveDisabled(storedDisabledTools())]
+            : [];
+        spawnAgentOffered = Array.IndexOf(disabledTools, SpawnAgentTool.Name) < 0;
         var toolSegments = BuildTools();
         var agentDefinitions = DecorateAgents(ResolveAgentDefaults(templates), skills);
         var built = new AgentHost(
@@ -3190,7 +3264,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 InstanceProviders = ResolveInstanceProvider,
                 Tools = toolSegments.All,
                 ToolSegments = toolSegments,
-                DisabledTools = services.DisabledTools is { } disabledTools ? ToolCatalog.EffectiveDisabled(disabledTools()) : null,
+                DisabledTools = disabledTools,
                 Layers = layers,
                 Policy = Policy,
                 ApprovalHandler = handler,
@@ -3201,9 +3275,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 // A General session has no git tools and its repository is shared by every General session, so a review there
                 // would diff other sessions' changes.
                 Reviews = gitToolsOn ? services.Reviews : null,
-                // Whether the agent gets the review arguments is a separate decision: with them off the panel can still review a
-                // step, and the Reviewer kind still reviews the branch.
-                AgentReview = gitToolsOn ? services.ReviewToolEnabled : null,
+                // Whether the agent gets the review arguments is a separate decision from the review pipeline: with them off the
+                // panel can still review a step, and the Reviewer kind still reviews the branch. The live switch refreshes it.
+                AgentReview = () => agentReview,
                 WorkingTree = services.WorkingTreeChanges,
                 SessionWrites = services.SessionWrites,
                 SubAgentCheckpoint = gitToolsOn ? services.SubAgentCheckpoint : null,
@@ -3550,7 +3624,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // them to the running prompt.
         var rolePrompt = RolePromptForUsage(
             own?.Prompt,
-            BuildMcpInstructionsBlock(),
+            StableContextFor(definition, scope.Depth),
             scope.Depth == 0 && OrchestrationPrompt.CanUseTodos(definition));
 
         var role = rolePrompt.Length > 0

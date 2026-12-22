@@ -5,61 +5,193 @@
              xmlns:wc="using:Forge.App.Workbench.Controls"
              x:Class="Forge.App.Views.QuestionCardView"
              x:DataType="vm:ToolRowViewModel">
-  <!-- An ask_user call, as the user saw it: the questions, every option the model offered (the picked one marked), and the
-       answer. It replaces the plain tool body, whose raw JSON is for the model, not for the person answering. -->
+  <UserControl.Styles>
+    <Style Selector="Border.question-receipt">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="8,6" />
+    </Style>
+    <Style Selector="Border.question-option">
+      <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="6,4" />
+    </Style>
+    <Style Selector="Border.question-option.chosen">
+      <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+    </Style>
+    <Style Selector="Button.receipt-toggle">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="2,1" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.receipt-toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.question-stub">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+      <Setter Property="Padding" Value="8,5" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.question-stub:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+  </UserControl.Styles>
+
   <StackPanel Spacing="6">
-    <Grid ColumnDefinitions="*,Auto">
-      <TextBlock Classes="label" Text="{Binding [questions.card.title], Source={x:Static loc:Loc.Instance}}" />
-      <TextBlock Grid.Column="1" Classes="caption" Text="{Binding QuestionStatusText}" />
-    </Grid>
-    <ItemsControl ItemsSource="{Binding QuestionItems}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="vm:QuestionCardItem">
-          <StackPanel Spacing="4" Margin="0,2,0,0">
-            <Border Classes="notice" HorizontalAlignment="Left" Padding="6,1">
-              <TextBlock Classes="caption" Text="{Binding Header}" />
-            </Border>
-            <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
+    <!-- Live stub at the call's place in the transcript while the docked sheet waits for an answer. -->
+    <Button Classes="question-stub"
+            IsVisible="{Binding IsQuestionStub}"
+            Command="{Binding OpenQuestionCommand}"
+            AutomationProperties.AutomationId="question-stub">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <wc:FluentIcon Data="{StaticResource IconQuestionCircle}"
+                       Width="14"
+                       Height="14"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource BrandActionBrush}" />
+        <TextBlock Classes="caption"
+                   VerticalAlignment="Center"
+                   Text="{Binding QuestionStubText}" />
+      </StackPanel>
+    </Button>
+
+    <!-- Closed record: skipped / superseded / stopped / closed. -->
+    <StackPanel IsVisible="{Binding IsQuestionRecord}" Orientation="Horizontal" Spacing="6">
+      <wc:FluentIcon Data="{StaticResource IconInfo}"
+                     Width="13"
+                     Height="13"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource TextMutedBrush}" />
+      <TextBlock Classes="caption"
+                 VerticalAlignment="Center"
+                 TextWrapping="Wrap"
+                 Text="{Binding QuestionRecordText}" />
+    </StackPanel>
+
+    <!-- Answered receipt: foldable headline + question → answer pairs with Options toggles. -->
+    <Border Classes="question-receipt" IsVisible="{Binding IsQuestionAnsweredReceipt}">
+      <StackPanel Spacing="4">
+        <Button Classes="receipt-toggle" Command="{Binding ToggleQuestionReceiptCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <wc:FluentIcon Data="{StaticResource IconChevronDown}"
+                           Width="11"
+                           Height="11"
+                           VerticalAlignment="Center"
+                           IsVisible="{Binding IsQuestionReceiptExpanded}" />
+            <wc:FluentIcon Data="{StaticResource IconChevronRight}"
+                           Width="11"
+                           Height="11"
+                           VerticalAlignment="Center"
+                           IsVisible="{Binding !IsQuestionReceiptExpanded}" />
+            <TextBlock Text="{Binding QuestionReceiptHeadline}" FontWeight="SemiBold" VerticalAlignment="Center" />
             <TextBlock Classes="caption"
-                       TextWrapping="Wrap"
-                       Text="{Binding About}"
-                       IsVisible="{Binding HasAbout}" />
-            <ItemsControl ItemsSource="{Binding Options}" IsVisible="{Binding HasOptions}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:QuestionOptionItem">
-                  <Border Classes="question-option" Classes.chosen="{Binding IsChosen}" Margin="0,2,0,0">
-                    <Grid ColumnDefinitions="Auto,*">
-                      <wc:FluentIcon Data="{StaticResource IconCheck}"
-                                     Width="12"
-                                     Height="12"
-                                     Margin="0,1,6,0"
-                                     VerticalAlignment="Top"
-                                     IsVisible="{Binding IsChosen}"
-                                     Foreground="{DynamicResource BrandActionBrush}" />
-                      <StackPanel Grid.Column="1" Spacing="1">
-                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                        <TextBlock Classes="caption"
-                                   TextWrapping="Wrap"
-                                   Text="{Binding Description}"
-                                   IsVisible="{Binding HasDescription}" />
-                        <TextBlock Classes="caption"
-                                   TextWrapping="Wrap"
-                                   FontStyle="Italic"
-                                   Text="{Binding Note}"
-                                   IsVisible="{Binding HasNote}" />
-                      </StackPanel>
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <SelectableTextBlock Text="{Binding Answer}"
-                                 TextWrapping="Wrap"
-                                 FontWeight="SemiBold"
-                                 IsVisible="{Binding HasAnswer}" />
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource AccentWarmBrush}"
+                       Text="{Binding QuestionReceiptDiscussText}"
+                       IsVisible="{Binding HasQuestionReceiptDiscuss}" />
+            <TextBlock Classes="caption"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       Text="{Binding QuestionReceiptSummary}"
+                       IsVisible="{Binding !IsQuestionReceiptExpanded}" />
           </StackPanel>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
+        </Button>
+
+        <ItemsControl ItemsSource="{Binding QuestionPairs}" IsVisible="{Binding IsQuestionReceiptExpanded}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:QuestionReceiptPairViewModel">
+              <Border Margin="0,4,0,0"
+                      Padding="8,0,0,0"
+                      BorderThickness="2,0,0,0"
+                      BorderBrush="{DynamicResource BorderBrush}">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="caption"
+                             TextWrapping="Wrap"
+                             Text="{Binding Prompt}" />
+                  <TextBlock Classes="caption"
+                             FontStyle="Italic"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             Text="{Binding SkippedText}"
+                             IsVisible="{Binding IsSkipped}" />
+                  <TextBlock IsVisible="{Binding IsDiscuss}"
+                             Foreground="{DynamicResource AccentWarmBrush}"
+                             TextWrapping="Wrap"
+                             Text="{Binding DiscussText}" />
+                  <StackPanel Orientation="Horizontal"
+                              Spacing="4"
+                              IsVisible="{Binding IsAnswered}">
+                    <TextBlock TextWrapping="Wrap"
+                               Text="{Binding SelectedText}"
+                               IsVisible="{Binding HasSelectedText}" />
+                    <TextBlock Foreground="{DynamicResource TextMutedBrush}"
+                               Text="+"
+                               IsVisible="{Binding HasOwnAnswer}" />
+                    <TextBlock TextWrapping="Wrap"
+                               Text="{Binding OwnAnswer}"
+                               IsVisible="{Binding HasOwnAnswer}" />
+                  </StackPanel>
+                  <TextBlock Classes="caption"
+                             TextWrapping="Wrap"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding Note}"
+                             IsVisible="{Binding HasNote}" />
+                  <Button Classes="link"
+                          HorizontalAlignment="Left"
+                          Content="{Binding [questions.receipt.options], Source={x:Static loc:Loc.Instance}}"
+                          Command="{Binding ToggleOptionsCommand}"
+                          IsVisible="{Binding HasOptions}"
+                          AutomationProperties.AutomationId="question-receipt-options" />
+                  <ItemsControl ItemsSource="{Binding Options}" IsVisible="{Binding IsOptionsOpen}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:QuestionReceiptOption">
+                        <Border Classes="question-option"
+                                Classes.chosen="{Binding IsChosen}"
+                                Margin="0,2,0,0">
+                          <Grid ColumnDefinitions="Auto,*">
+                            <wc:FluentIcon Data="{StaticResource IconCheck}"
+                                           Width="12"
+                                           Height="12"
+                                           Margin="0,1,6,0"
+                                           VerticalAlignment="Top"
+                                           Foreground="{DynamicResource BrandActionBrush}"
+                                           IsVisible="{Binding IsChosen}" />
+                            <StackPanel Grid.Column="1" Spacing="1">
+                              <TextBlock TextWrapping="Wrap" Text="{Binding Label}" />
+                              <TextBlock Classes="caption"
+                                         TextWrapping="Wrap"
+                                         Text="{Binding Description}"
+                                         IsVisible="{Binding HasDescription}" />
+                            </StackPanel>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </Border>
   </StackPanel>
 </UserControl>

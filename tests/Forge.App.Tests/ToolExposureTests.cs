@@ -143,12 +143,12 @@ public sealed class ToolExposureTests
     [Fact]
     public void Subagent_tools_disappear_at_the_depth_limit_and_root_only_tools_stay_off_children()
     {
-        var registry = Registry("read", "spawn_agent", "subagent", "ask_user", "git_commit", "extension", "message_session");
+        var registry = Registry("read", "spawn_agent", "subagent", "ask_user_question", "git_commit", "extension", "message_session");
         var root = registry.Select(permissions: null, new ModelSettings("m"), canSpawn: true, isRoot: true);
         var child = registry.Select(permissions: null, new ModelSettings("m"), canSpawn: false, isRoot: false);
 
         Assert.Contains("spawn_agent", root.Definitions.Select(static tool => tool.Name));
-        Assert.Contains("ask_user", root.Definitions.Select(static tool => tool.Name));
+        Assert.Contains("ask_user_question", root.Definitions.Select(static tool => tool.Name));
         Assert.Contains("git_commit", root.Definitions.Select(static tool => tool.Name));
         Assert.DoesNotContain("spawn_agent", child.Definitions.Select(static tool => tool.Name));
         Assert.False(child.TryGet("subagent", out _));

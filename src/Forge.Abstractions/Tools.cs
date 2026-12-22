@@ -63,21 +63,28 @@ public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError
     public bool HasImages => ToolResultBlocks.HasImage(Blocks);
 
     /// <summary>
-    /// Active execution time reported by tools whose wall clock includes user waiting time (such as <c>ask_user</c>).
+    /// Active execution time reported by tools whose wall clock includes user waiting time (such as <c>ask_user_question</c>).
     /// Null for ordinary tools, whose duration is measured from start to finish events.
     /// </summary>
     public TimeSpan? RunElapsed { get; init; }
+
+    /// <summary>
+    /// True when this result ends the turn instead of asking the model to continue: a question deferred because the user
+    /// replied in chat, or abandoned by a stopped run. The loop persists the result and stops before the next model request.
+    /// </summary>
+    public bool TerminateTurn { get; init; }
 
     public bool Equals(ToolResult? other) =>
         other is not null
         && IsError == other.IsError
         && SelfBounded == other.SelfBounded
+        && TerminateTurn == other.TerminateTurn
         && RunElapsed == other.RunElapsed
         && string.Equals(Footer, other.Footer, StringComparison.Ordinal)
         && ToolResultBlocks.SequenceEqual(Blocks, other.Blocks);
 
     public override int GetHashCode() =>
-        HashCode.Combine(IsError, SelfBounded, RunElapsed, Footer, ToolResultBlocks.Hash(Blocks));
+        HashCode.Combine(IsError, SelfBounded, TerminateTurn, RunElapsed, Footer, ToolResultBlocks.Hash(Blocks));
 }
 
 /// <summary>Execution context handed to every tool; the workspace root bounds file access.</summary>

@@ -134,6 +134,56 @@ internal sealed class ApprovalQueue
             });
     }
 
+    /// <summary>
+    /// Supersedes this session's waiting question cards (the user replied in chat instead of answering): each completes as
+    /// <see cref="ApprovalCardDecision.Superseded"/> so its tool returns the deferred acknowledgement and ends the turn.
+    /// UI thread only, because the composer send that triggers it runs there.
+    /// </summary>
+    internal int SupersedeQuestionsOnUiThread(string sessionId)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            throw new InvalidOperationException("Superseding question cards must run on the UI thread.");
+        }
+
+        var removed = 0;
+        for (var index = waitingQuestions.Count - 1; index >= 0; index--)
+        {
+            var queued = waitingQuestions[index];
+            if (!string.Equals(queued.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            waitingQuestions.RemoveAt(index);
+            queued.TryComplete(new ApprovalCardOutcome(ApprovalCardDecision.Superseded));
+            queued.Dispose();
+            removed++;
+        }
+
+        for (var index = questions.Count - 1; index >= 0; index--)
+        {
+            var shown = questions[index];
+            if (!string.Equals(shown.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            questions.RemoveAt(index);
+            shown.TryComplete(new ApprovalCardOutcome(ApprovalCardDecision.Superseded));
+            shown.Dispose();
+            removed++;
+        }
+
+        if (removed > 0)
+        {
+            RefreshWaiting(sessionId);
+            RaiseChanged();
+        }
+
+        return removed;
+    }
+
     /// <summary>Withdraws every card of one session, as a denial; used when the session runtime is released.</summary>
     public Task<int> WithdrawSessionAsync(string sessionId)
     {

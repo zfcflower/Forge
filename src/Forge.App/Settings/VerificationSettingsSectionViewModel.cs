@@ -169,24 +169,24 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
 
     public bool HasReviewPreferences => preferences is not null;
 
-    public int MinReviewRounds => AppPreferences.MinReviewAutoFixMaxRounds;
+    public int MinReviewRounds => AppPreferences.MinReviewAutoFixRounds;
 
-    public int MaxReviewRounds => AppPreferences.MaxReviewAutoFixMaxRounds;
+    public int MaxReviewRounds => AppPreferences.MaxReviewAutoFixRounds;
 
-    public bool ReviewToolEnabled
+    public bool AgentReviewEnabled
     {
-        get => preferences?.ReviewToolEnabled ?? true;
+        get => preferences?.AgentReviewEnabled ?? AppPreferences.DefaultAgentReviewEnabled;
         set
         {
             if (preferences is null) return;
-            preferences.ReviewToolEnabled = value;
+            preferences.AgentReviewEnabled = value;
             OnPropertyChanged();
         }
     }
 
     public bool ReviewAutoFix
     {
-        get => preferences?.ReviewAutoFix ?? true;
+        get => preferences?.ReviewAutoFix ?? AppPreferences.DefaultReviewAutoFix;
         set
         {
             if (preferences is null) return;
@@ -195,24 +195,13 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         }
     }
 
-    public bool ReviewAutoRereview
+    public int ReviewAutoFixRounds
     {
-        get => preferences?.ReviewAutoRereview ?? true;
+        get => preferences?.ReviewAutoFixRounds ?? AppPreferences.DefaultReviewAutoFixRounds;
         set
         {
             if (preferences is null) return;
-            preferences.ReviewAutoRereview = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public int ReviewAutoFixMaxRounds
-    {
-        get => preferences?.ReviewAutoFixMaxRounds ?? 3;
-        set
-        {
-            if (preferences is null) return;
-            preferences.ReviewAutoFixMaxRounds = value;
+            preferences.ReviewAutoFixRounds = value;
             OnPropertyChanged();
         }
     }
@@ -272,10 +261,9 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         service.Refresh();
         workspaceDirectory = ResolveWorkspace();
         LoadState();
-        OnPropertyChanged(nameof(ReviewToolEnabled));
+        OnPropertyChanged(nameof(AgentReviewEnabled));
         OnPropertyChanged(nameof(ReviewAutoFix));
-        OnPropertyChanged(nameof(ReviewAutoRereview));
-        OnPropertyChanged(nameof(ReviewAutoFixMaxRounds));
+        OnPropertyChanged(nameof(ReviewAutoFixRounds));
         OnPropertyChanged(nameof(ReviewDiffMaxChars));
         OnPropertyChanged(nameof(ReviewMaxCommits));
         OnPropertyChanged(nameof(ReviewMaxFiles));

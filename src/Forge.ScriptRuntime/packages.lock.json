@@ -14,7 +14,7 @@
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "Forge.Script.Contracts": "[0.0.3, )"
+          "Forge.Script.Contracts": "[0.1.0, )"
         }
       },
       "forge.script.contracts": {

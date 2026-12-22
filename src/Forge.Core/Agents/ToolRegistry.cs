@@ -370,6 +370,15 @@ public sealed class ToolSurface
         }
     }
 
+    /// <summary>Republishes the current tool set after a built-in tool changed its definition (description or schema).</summary>
+    internal void RefreshDefinitions()
+    {
+        lock (publishGate)
+        {
+            Publish();
+        }
+    }
+
     // Caller holds publishGate.
     private void Publish()
     {

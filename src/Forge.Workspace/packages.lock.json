@@ -107,8 +107,8 @@
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.0.3, )",
-          "Forge.Logging": "[0.0.3, )",
+          "Forge.Abstractions": "[0.1.0, )",
+          "Forge.Logging": "[0.1.0, )",
           "System.IO.Hashing": "[11.0.1, )"
         }
       },

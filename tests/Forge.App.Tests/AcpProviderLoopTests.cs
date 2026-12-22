@@ -5,7 +5,7 @@ using Forge.Acp.Segments;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
-using Forge.Verification;
+using Forge.Workspace;
 using Xunit;
 
 namespace Forge.App.Tests;

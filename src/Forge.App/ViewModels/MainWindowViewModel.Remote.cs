@@ -52,18 +52,23 @@ internal sealed record RemotePendingApproval(
     bool CanAllowDirectories,
     string? PluginId);
 
-internal sealed record RemoteQuestionOption(string Label, string? Description);
+internal sealed record RemoteQuestionOption(
+    string Label,
+    string Description,
+    string? Preview,
+    string? PreviewFile,
+    string? PreviewBefore,
+    string? RecommendedReason);
 
 internal sealed record RemoteQuestionField(
-    string Id,
+    int Index,
     string Header,
-    string Prompt,
-    string About,
+    string Question,
+    string? Preview,
+    string? PreviewFile,
+    string? PreviewBefore,
     bool MultiSelect,
-    bool AllowFreeText,
-    IReadOnlyList<RemoteQuestionOption> Options,
-    int MinSelect,
-    int MaxSelect);
+    IReadOnlyList<RemoteQuestionOption> Options);
 
 internal sealed record RemotePendingQuestion(
     string Id,
@@ -786,15 +791,20 @@ internal sealed partial class MainWindowViewModel
                 foreach (var item in question.Questions)
                 {
                     fields.Add(new RemoteQuestionField(
-                        item.Id,
+                        item.Index,
                         item.Header,
                         item.Prompt,
-                        item.About,
+                        item.PreviewText,
+                        item.PreviewFile,
+                        item.PreviewBefore,
                         item.MultiSelect,
-                        item.AllowFreeText,
-                        [.. item.Options.Select(static option => new RemoteQuestionOption(option.Label, option.Description))],
-                        item.MinSelect,
-                        item.MaxSelect));
+                        item.Options.Select(static option => new RemoteQuestionOption(
+                            option.Label,
+                            option.Description,
+                            option.Option.Preview,
+                            option.Option.PreviewFile,
+                            option.Option.PreviewBefore,
+                            option.Option.RecommendedReason)).ToList()));
                 }
 
                 result.Add(new RemotePendingQuestion(

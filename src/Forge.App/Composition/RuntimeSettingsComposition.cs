@@ -31,6 +31,10 @@ internal static class RuntimeSettingsComposition
             {
                 composition.Runtimes.RefreshSubAgentLimits();
             }
+            else if (e.PropertyName == nameof(AppPreferences.AgentReviewEnabled))
+            {
+                composition.Runtimes.RefreshAgentReview();
+            }
         };
 
         // A saved agent default (its model or thinking step) reaches the next spawn or review of every open session now: the

@@ -2,7 +2,7 @@ using Forge.Abstractions;
 using Forge.IO;
 using Forge.Logging;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>
 /// The verification engine: Spec audit, static anti-cheat/traceability audit and layer test execution, run on demand.
@@ -63,7 +63,7 @@ public sealed class VerificationEngine
         }
 
         var neededLayers = NeededLayers(audit.Spec.Rules, policy, request.Rules);
-        var scheduled = new List<(VerificationTestLayer Layer, ProjectInfo Project)>();
+        var scheduled = new List<(VerificationTestLayer Layer, VerificationProjectInfo Project)>();
         foreach (var layer in new[] { VerificationTestLayer.Formal, VerificationTestLayer.E2E, VerificationTestLayer.Unit })
         {
             if (policy.Mode == VerificationMode.FormalE2E && layer == VerificationTestLayer.Unit)
@@ -76,7 +76,7 @@ public sealed class VerificationEngine
                 continue;
             }
 
-            IEnumerable<ProjectInfo> projects = layer switch
+            IEnumerable<VerificationProjectInfo> projects = layer switch
             {
                 VerificationTestLayer.Formal => audit.Scan.FormalProjects,
                 VerificationTestLayer.E2E => audit.Scan.E2EProjects,
@@ -211,7 +211,7 @@ public sealed class VerificationEngine
     private async Task<LayerRunResult> RunLayerAsync(
         string root,
         VerificationTestLayer layer,
-        ProjectInfo project,
+        VerificationProjectInfo project,
         VerificationPolicy policy,
         VerificationRequest request,
         CancellationToken ct)

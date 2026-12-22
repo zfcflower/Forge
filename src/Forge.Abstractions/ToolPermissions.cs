@@ -47,7 +47,7 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
             "find" or "glob" => "glob",
             "spawn_agent" or "subagent" => "subagent",
             "run_code" or "execute" => "execute",
-            "ask_user" or "question" => "question",
+            "ask_user_question" or "question" => "question",
             _ => toolName,
         };
 

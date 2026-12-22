@@ -19,7 +19,7 @@ internal static class CodeModeTools
         StringComparer.Ordinal,
         [
             "run_code", "session_read", "session_search",
-            "ask_user", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
+            "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
             "skill", "spawn_agent",
             "subagent", "message_session", "cancel",
             "mcp_tool_search", "git_diff", "git_commit", "extension",

@@ -155,14 +155,57 @@ public partial class SessionView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        DetachViewModel();
         viewModel = DataContext as SessionWorkspaceViewModel;
+        AttachViewModel();
     }
 
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (viewModel is null && DataContext is SessionWorkspaceViewModel model)
+        {
+            viewModel = model;
+            AttachViewModel();
+        }
+
         ScrollToEnd();
     }
+
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        DetachViewModel();
+    }
+
+    private void AttachViewModel()
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        viewModel.FocusComposerRequested += OnFocusComposerRequested;
+        viewModel.FocusQuestionRequested += OnFocusQuestionRequested;
+    }
+
+    private void DetachViewModel()
+    {
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        viewModel.FocusComposerRequested -= OnFocusComposerRequested;
+        viewModel.FocusQuestionRequested -= OnFocusQuestionRequested;
+        viewModel = null;
+    }
+
+    private void OnFocusComposerRequested() => Dispatcher.UIThread.Post(() => composerInput?.Focus(), DispatcherPriority.Input);
+
+    private void OnFocusQuestionRequested() => Dispatcher.UIThread.Post(
+        () => this.GetVisualDescendants().OfType<Forge.App.Approval.QuestionPanelView>().FirstOrDefault()?.FocusCard(),
+        DispatcherPriority.Input);
 
     private void AttachTextPresenter(TextBox input)
     {

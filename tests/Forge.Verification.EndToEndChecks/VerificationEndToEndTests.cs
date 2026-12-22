@@ -1,15 +1,13 @@
 using System.Text.Json;
 using Forge.Abstractions;
-using Forge.Verification;
 using Forge.Workspace;
 using Xunit;
 
-namespace Forge.Verification.E2ETests;
+namespace Forge.Verification.EndToEndChecks;
 
 public sealed class VerificationEndToEndTests
 {
     [Fact]
-    [SpecRule("verification-9")]
     public async Task Specs_without_a_valid_status_line_fail_the_audit_while_spec_edit_always_writes_one()
     {
         var root = TempWorkspace.Create("forge-verify-status-");
@@ -63,7 +61,6 @@ public sealed class VerificationEndToEndTests
     }
 
     [Fact]
-    [SpecRule("verification-10")]
     public async Task Spec_write_and_update_calls_report_the_verification_mode_and_follow_a_mode_change()
     {
         var root = TempWorkspace.Create("forge-verify-mode-");
@@ -138,7 +135,6 @@ public sealed class VerificationEndToEndTests
     }
 
     [Fact]
-    [SpecRule("verification-11")]
     public async Task Audit_reports_an_active_rule_without_a_required_layer_binding_as_a_gap()
     {
         var root = TempWorkspace.Create("forge-verify-gap-");

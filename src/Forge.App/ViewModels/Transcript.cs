@@ -409,6 +409,14 @@ internal sealed class TurnCompactionViewModel(CompactionViewModel content) : Tur
     public override void RefreshText() => Content.RefreshText();
 }
 
+/// <summary>The question stub/receipt row at an <c>ask_user_question</c> call's place in the transcript.</summary>
+internal sealed class TurnQuestionViewModel(ToolRowViewModel row) : TurnBlockViewModel
+{
+    public ToolRowViewModel Row { get; } = row;
+
+    public override void RefreshText() => Row.RefreshText();
+}
+
 /// <summary>Base of the blocks inside a turn card: reply text, tool rows and notes, in arrival order.</summary>
 internal abstract class TurnBlockViewModel : ObservableObject
 {
@@ -1848,6 +1856,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, messageSeq);
         (toolRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = row;
         toolCallsTotal++;
+        AddQuestionBlock(row);
 
         // Consecutive calls share one bar until a reply or a note takes the line; a call that arrives after one starts a new bar.
         var bar = OpenBar();
@@ -1872,6 +1881,25 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
         NotifyWorking();
         return row;
+    }
+
+    /// <summary>
+    /// Places the question stub/receipt at the call's place in the transcript (ThinkRail), while the live form is docked
+    /// above the composer. The block seals whatever process bar was open so later tools start their own bar after it, and
+    /// it is added once per row whichever event (start or result) created the row first.
+    /// </summary>
+    private void AddQuestionBlock(ToolRowViewModel row)
+    {
+        if (!string.Equals(row.Name, Forge.Core.Agents.AskUserTool.Name, StringComparison.Ordinal)
+            || blocks.OfType<TurnQuestionViewModel>().Any(block => ReferenceEquals(block.Row, row)))
+        {
+            return;
+        }
+
+        SealText();
+        SealThinking();
+        SealBar();
+        AddBlock(new TurnQuestionViewModel(row));
     }
 
     /// <summary>Closes the step a call owns; the row's own outcome decides a finished call, an explicit one overrides it.</summary>
@@ -1913,6 +1941,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         var late = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource);
         late.Complete(result, resultSeq);
         (finishedRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = late;
+        AddQuestionBlock(late);
         var lateBar = OpenBar();
         var lateStep = new TurnStepViewModel(steps.Count + 1, late, at ?? DateTimeOffset.Now);
         steps.Add(lateStep);

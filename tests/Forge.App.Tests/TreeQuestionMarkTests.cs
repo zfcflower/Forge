@@ -13,8 +13,8 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// A session whose agent called <c>ask_user</c> carries a question mark in front of its name, in the brand colour: the card is
-/// docked as a tab of the bottom group for the session on screen, so without the row a question waiting behind another tab is
+/// A session whose agent called <c>ask_user_question</c> carries a question mark in front of its name, in the brand colour: the
+/// card is docked above the composer of the session on screen, so without the row a question waiting behind another tab is
 /// invisible from the left column. The approval queue is the one owner of the fact; the row only draws it, and a rebuild must not
 /// lose it.
 /// </summary>

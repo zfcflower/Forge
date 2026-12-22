@@ -62,7 +62,6 @@ internal sealed class StepCommitter : IStepCommitter
     private readonly ISessionCommitScopeSource scopes;
     private readonly Func<bool> isEnabled;
     private readonly INotifications? notifications;
-    private readonly Func<StepReviewSettings>? reviewSettings;
     private readonly IStepReviewStarter? starter;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new(StringComparer.OrdinalIgnoreCase);
 
@@ -71,10 +70,6 @@ internal sealed class StepCommitter : IStepCommitter
     /// <param name="scopes">Session id to the worktree it may commit into and the paths of it that are its own.</param>
     /// <param name="isEnabled">Reads the <c>gitStepCommits</c> preference at the start of every commit.</param>
     /// <param name="notifications">Where a refused commit is announced.</param>
-    /// <param name="reviewSettings">
-    /// Reads the review preferences at each commit, so a change in the settings section applies to the next one; null
-    /// (or <see cref="StepReviewSettings.WantsAutoRereview"/> false) means no automatic re-review.
-    /// </param>
     /// <param name="starter">
     /// Starts the one delta re-review a committed fix is worth (the host's own review, no turn); null means a committed fix is
     /// not re-reviewed automatically.
@@ -85,7 +80,6 @@ internal sealed class StepCommitter : IStepCommitter
         ISessionCommitScopeSource scopes,
         Func<bool> isEnabled,
         INotifications? notifications = null,
-        Func<StepReviewSettings>? reviewSettings = null,
         IStepReviewStarter? starter = null)
     {
         ArgumentNullException.ThrowIfNull(git);
@@ -97,7 +91,6 @@ internal sealed class StepCommitter : IStepCommitter
         this.scopes = scopes;
         this.isEnabled = isEnabled;
         this.notifications = notifications;
-        this.reviewSettings = reviewSettings;
         this.starter = starter;
     }
 
@@ -186,9 +179,7 @@ internal sealed class StepCommitter : IStepCommitter
     {
         if (result.Outcome != StepCommitOutcome.Committed
             || starter is null
-            || reviewSettings is null
-            || string.IsNullOrWhiteSpace(item.SessionId)
-            || !reviewSettings().WantsAutoRereview)
+            || string.IsNullOrWhiteSpace(item.SessionId))
         {
             return result;
         }
@@ -523,28 +514,6 @@ internal sealed class StepCommitter : IStepCommitter
     /// <summary>Everything except cancellation and process-fatal errors is an expected failure of the environment.</summary>
     private static bool IsExpected(Exception exception) =>
         exception is not (OperationCanceledException or OutOfMemoryException);
-}
-
-/// <summary>
-/// Review preferences read at each step commit (the composition root hands in <see cref="Live"/>, so a change in settings
-/// applies to the next commit without a restart).
-/// </summary>
-/// <param name="AutoRereview">The <c>reviewAutoRereview</c> switch; on by default, and the only thing that decides whether a committed fix starts a delta re-review by itself.</param>
-internal readonly record struct StepReviewSettings(bool AutoRereview = false)
-{
-    /// <summary>
-    /// A committed fix is re-reviewed automatically (<c>reviewAutoRereview</c>, on by default): after the agent acted on a
-    /// request-changes verdict and committed, one delta review of what changed is what says whether the findings are answered.
-    /// It is the host's own review, not a hand-off asking the agent to start one, so it costs no turn.
-    /// </summary>
-    public bool WantsAutoRereview => AutoRereview;
-
-    /// <summary>The live reader the composition root hands to <see cref="StepCommitter"/>.</summary>
-    public static Func<StepReviewSettings> Live(Forge.App.Preferences.AppPreferences preferences)
-    {
-        ArgumentNullException.ThrowIfNull(preferences);
-        return () => new StepReviewSettings(preferences.ReviewAutoRereview);
-    }
 }
 
 /// <summary>

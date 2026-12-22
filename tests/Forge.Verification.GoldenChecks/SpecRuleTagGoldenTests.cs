@@ -1,14 +1,12 @@
 using Forge.Abstractions;
-using Forge.Verification;
 using Forge.Workspace;
 using Xunit;
 
-namespace Forge.Verification.UnitTests;
+namespace Forge.Verification.GoldenChecks;
 
 public sealed class SpecRuleTagGoldenTests
 {
     [Fact]
-    [SpecRule("verification-7")]
     public void Canonical_tags_invalid_tokens_and_legacy_manual_suffix_are_parsed_exactly()
     {
         var expected = new (string Token, SpecRuleTag Tag)[]

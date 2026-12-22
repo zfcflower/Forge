@@ -43,25 +43,19 @@
     <value>对话</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立：步骤评审开关决定 Agent 能否拿到 spawn_agent 的 review 参数，自动重评开关决定评审要求修改后的行为。评审不会阻止把步骤标记为完成。</value>
+    <value>评审是让一个独立的评审会话检查 Agent 做完的改动。下面几项互相独立：步骤评审开关决定 Agent 能否自行发起步骤评审，自动修复开关决定评审要求修改后的行为。评审不会阻止把步骤标记为完成。</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
-    <value>允许 Agent 发起步骤评审</value>
+    <value>Agent 发起的评审</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>开：Agent 拿到 spawn_agent 的 review 参数，可自行评审步骤。关（默认）：不提供该参数，但 Reviewer 仍可评审分支。评审面板仍可评审步骤。改后对新建会话生效，已开的会话保持原样。</value>
-  </data>
-  <data name="agents.review.autoRereview" feature="agentSettings" xml:space="preserve">
-    <value>修完提交后自动重评</value>
-  </data>
-  <data name="agents.review.autoRereviewHint" feature="agentSettings" xml:space="preserve">
-    <value>开（默认）：按评审意见修完并提交这一步后，自动发起一次针对“自上次以来改了什么”的评审——不起回合、不要求 Agent 做什么——修得好不好当场就有结论。关：修完的步骤要等人来评审。每个结论最多自动重评一次，已通过的步骤不会再评。</value>
+    <value>开：Agent 可以自行评审已完成的步骤，并在系统提示中看到步骤评审引导。关（默认）：不提供步骤评审参数和引导；评审面板仍可评审步骤，Reviewer 仍可评审分支。实时生效：空闲会话立即更新，正在运行的会话在下一轮生效。</value>
   </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>评审意见自动修复</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过或达到轮数上限。关（默认）：Agent 只向你汇报评审意见并等待你的指示，不自行修改。立即生效。</value>
+    <value>开：评审提出问题后，Agent 一次性修完所有问题并重新评审，直到通过或达到轮数上限。关（默认）：Agent 只向你汇报评审意见并等待你的指示，不自行修改。评审本身不会阻止把步骤标记为完成。立即生效。</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>自动修复轮数上限</value>

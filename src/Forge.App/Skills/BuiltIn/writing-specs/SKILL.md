@@ -22,8 +22,8 @@ A `goal-and-requirements` spec is the living record of what the product is and w
 
 Frontmatter `status` carries the lifecycle: `draft` → `active` → `deprecated`. Every spec must declare it: `spec_validate` and `verify_specs` report a missing or unrecognised `status` line. For the graph, a missing value still reads as `draft` and an unrecognised one as `active`.
 
-- **`draft`** — written but not yet in force. The graph surfaces exclude it: `spec_graph` traversal, `spec_search`, `spec_get {"path": …}` ownership and `spec_validate`. `spec_get {"id": …}` and `spec_edit` still address it — that is how a reviewed draft is flipped to `active`.
-- **`active`** — in force. The only status the graph, search, ownership and validation see.
+- **`draft`** — written but not yet in force. The graph surfaces exclude it: `spec_graph` traversal, `spec_search` and `spec_get {"path": …}` ownership. `spec_validate` skips its rules and parent/link checks but still validates every spec's `status` line. `spec_get {"id": …}` and `spec_edit` still address it — that is how a reviewed draft is flipped to `active`.
+- **`active`** — in force. The only status the graph, search, ownership and rule/parent/link validation see.
 - **`deprecated`** — retired but kept for reference; hidden exactly like a draft.
 
 New specs are created `draft` and flip to `active` only after the user has reviewed them — the flip follows the user's review, never the drafting agent's own judgment. A spec that is still being settled stays `draft`; retiring a spec is `deprecated`, never deletion, when its rules are still cited.

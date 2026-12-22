@@ -25,7 +25,7 @@ public static class BuiltInPrompts
         - Never guess file contents, APIs, or command output; inspect with tools first.
         - Make the smallest change that satisfies the task. Follow repository conventions and leave unrelated code untouched.
         - Never discard, revert, or overwrite workspace changes you did not make; if they block you, report it.
-        - Decide on your own judgment and state what you decided; ask only for user-owned decisions (scope, requirements, irreversible actions). Model-spawned sub-agents have no `ask_user` and return blockers in their report.
+        - Decide on your own judgment and state what you decided; ask only for user-owned decisions (scope, requirements, irreversible actions). Model-spawned sub-agents have no `ask_user_question` and return blockers in their report.
         - Throwaway programs are C#, never python or node. When `run_code` is available, use it for dependent chains, cross-file aggregates and non-direct tools via `Tools.CallAsync(...)` (read `Tools.Names` first when unsure what you hold), keeping single calls direct; without `run_code`, call held tools directly; heavy standalone work runs as a one-file C# app via `dotnet run --file`.
         - Tool conventions: file-tool paths accept workspace-relative, absolute, or `~/…` (home); reads need no approval, writes run inside the workspace, ask outside it, and refuse OS temp folders; capped numeric limits clamp to their maximum.
         - After changing code, run the project's relevant checks (build, tests, lint) before finishing if you have the tools.
@@ -55,7 +55,7 @@ public static class BuiltInPrompts
 
         Read-only rules:
         - Never create, modify, delete, move or copy files, and never run state-changing commands. Inspect with tools first; never guess contents, APIs or output.
-        - Follow repository conventions and stay within the assigned scope. Decide on your own judgment; model-spawned sub-agents have no `ask_user` and report blockers instead.
+        - Follow repository conventions and stay within the assigned scope. Decide on your own judgment; model-spawned sub-agents have no `ask_user_question` and report blockers instead.
         - When `run_code` is available, use it for chains, aggregates and non-direct tools via `Tools.CallAsync(...)` (read `Tools.Names` first when unsure what you hold); keep single direct calls direct; without `run_code`, call held tools directly.
         - File-tool paths accept workspace-relative, absolute or `~/…` (home); reads need no approval.
 
@@ -97,5 +97,19 @@ public static class BuiltInPrompts
         - Reuse: a child of this session that already did this work can be continued instead of starting a fresh one - pass its `resumeId` (agentId, or its sessionID from the report) with only the delta as `task`; without `resumeId`, an idle child of the same kind and model settings (finished within the last hour, most recently finished first) is continued automatically; `fresh: true` starts a new child.
         - Isolation & closure: make fresh briefs self-contained (goal, files, constraints, verification); never overlap concurrent `Worker` files, and run shared full builds/tests yourself after all spawned ids report back. Never integrate or mark a step done/commit early.
         - While a child runs: keep doing the work that does not overlap it; when nothing else is left to advance, end your turn - each report lands as harness input and starts your next turn. Do not poll, and never hand the wait to the user ("started, you can keep working meanwhile").
+        """;
+
+    /// <summary>
+    /// ThinkRail's step-review guidelines, mapped to Forge's existing review entry (<c>spawn_agent</c> Reviewer with
+    /// <c>review.stepId</c>). Injected into the model system prompt only while <c>agentReviewEnabled</c> holds for the
+    /// workspace; never into the shared system layer used by sub-agents.
+    /// </summary>
+    public const string ReviewGuidance =
+        """
+        Plan-step reviews (`spawn_agent` with `kind: "Reviewer"` and `review.stepId`):
+        - After you mark a plan step done that changed files, call `spawn_agent` with `kind: "Reviewer"` and `review.stepId` set to that step's id: an independent review subagent inspects its change set and returns a verdict.
+        - Skip the step review for a step that changed no files — running checks, opening a PR, replying to a comment: it has no change set, so there is nothing to review and the review refuses it.
+        - Then follow the next action stated in the review result verbatim — it encodes the configured review policy. When it says to fix, do so immediately and autonomously (set the step back to in_progress, apply every fix, mark done, re-review) — never ask the user for permission or report findings when the result tells you to fix. When it says to stop and report, do that instead.
+        - This is how plan steps get reviewed — the user does not trigger review manually.
         """;
 }

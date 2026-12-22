@@ -163,7 +163,7 @@
                            Text="{Binding [agents.review.toolHint], Source={x:Static loc:Loc.Instance}}" />
               </StackPanel>
               <ToggleSwitch Grid.Column="1" Classes="settings-switch"
-                            IsChecked="{Binding ReviewToolEnabled, Mode=TwoWay}"
+                            IsChecked="{Binding AgentReviewEnabled, Mode=TwoWay}"
                             AutomationProperties.AutomationId="agents-review-tool"
                             AutomationProperties.Name="{Binding [agents.review.tool], Source={x:Static loc:Loc.Instance}}" />
             </Grid>
@@ -188,21 +188,6 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
               <StackPanel Spacing="2" VerticalAlignment="Center">
                 <TextBlock Classes="settings-row-title"
-                           Text="{Binding [agents.review.autoRereview], Source={x:Static loc:Loc.Instance}}" />
-                <TextBlock Classes="settings-row-desc"
-                           Text="{Binding [agents.review.autoRereviewHint], Source={x:Static loc:Loc.Instance}}" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
-                            IsChecked="{Binding ReviewAutoRereview, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="agents-review-auto-rereview"
-                            AutomationProperties.Name="{Binding [agents.review.autoRereview], Source={x:Static loc:Loc.Instance}}" />
-            </Grid>
-          </Border>
-          <Border Classes="group-divider" />
-          <Border Classes="group-row">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Classes="settings-row-title"
                            Text="{Binding [agents.review.maxRounds], Source={x:Static loc:Loc.Instance}}" />
                 <TextBlock Classes="settings-row-desc"
                            Text="{Binding [agents.review.maxRoundsHint], Source={x:Static loc:Loc.Instance}}" />
@@ -211,7 +196,7 @@
                              Minimum="{Binding MinReviewRounds}"
                              Maximum="{Binding MaxReviewRounds}"
                              IsEnabled="{Binding ReviewAutoFix}"
-                             Value="{Binding ReviewAutoFixMaxRounds, Mode=TwoWay}"
+                             Value="{Binding ReviewAutoFixRounds, Mode=TwoWay}"
                              AutomationProperties.AutomationId="agents-review-max-rounds"
                              AutomationProperties.Name="{Binding [agents.review.maxRounds], Source={x:Static loc:Loc.Instance}}" />
             </Grid>

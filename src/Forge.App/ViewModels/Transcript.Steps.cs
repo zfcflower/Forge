@@ -220,7 +220,7 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>A step that failed or was refused: never merged into a cluster, so the failure stays clickable.</summary>
     public bool IsError => status is TurnStepStatus.Error or TurnStepStatus.Denied;
 
-    /// <summary>How long the step took, or has taken so far while it runs (<c>ask_user</c> excludes user wait time).</summary>
+    /// <summary>How long the step took, or has taken so far while it runs (<c>ask_user_question</c> excludes user wait time).</summary>
     public TimeSpan Duration => DurationAt(DateTimeOffset.Now);
 
     internal TimeSpan DurationAt(DateTimeOffset now)
@@ -1082,7 +1082,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     public bool IsRunningStep => Selected is { } step
         && (step.IsRunning || step.BackgroundJob is { IsRunning: true });
 
-    /// <summary>A replayed ask_user call draws its question card in place of arguments and output.</summary>
+    /// <summary>A replayed ask_user_question call draws its question receipt in place of arguments and output.</summary>
     public bool IsQuestion => Selected?.Tool is { IsQuestionCard: true };
 
     public bool HasImages => Selected?.Tool is { Images.Count: > 0 };

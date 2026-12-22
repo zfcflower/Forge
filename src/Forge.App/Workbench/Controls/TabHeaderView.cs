@@ -162,7 +162,6 @@ internal sealed partial class TabHeaderView : TemplatedControl
             { Kind: TabKind.Session or TabKind.SubAgent } =>
                 (WorkbenchIcons.Find(this, "IconChat"), WorkbenchIcons.Find(this, "IconChatFilled")),
             { Kind: TabKind.FilePreview } => (TreeIcons.File, null),
-            { Kind: TabKind.Question } => (WorkbenchIcons.Find(this, "IconInfo"), null),
             { Kind: TabKind.BackgroundJobs } => (WorkbenchIcons.Find(this, "IconBolt"), null),
             _ => (null, null),
         };

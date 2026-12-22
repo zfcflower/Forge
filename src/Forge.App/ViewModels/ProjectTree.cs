@@ -306,7 +306,7 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     }
 
     /// <summary>
-    /// The row's agent is waiting for the user's answer (`ask_user`): a mark in front of its name, so a question docked behind
+    /// The row's agent is waiting for the user's answer (`ask_user_question`): a mark in front of its name, so a question docked behind
     /// another tab is still visible from the tree. Written in place by the shell from the approval queue, and re-read from it on
     /// every rebuild.
     /// </summary>

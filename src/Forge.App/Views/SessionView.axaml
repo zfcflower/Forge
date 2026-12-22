@@ -8,7 +8,7 @@
              x:DataType="vm:SessionWorkspaceViewModel">
   <UserControl.DataTemplates>
   </UserControl.DataTemplates>
-  <Grid RowDefinitions="*,Auto,Auto" Background="{DynamicResource CardBackgroundBrush}">
+  <Grid RowDefinitions="*,Auto,Auto,Auto" Background="{DynamicResource CardBackgroundBrush}">
     <Panel Grid.Row="0">
       <Grid RowDefinitions="Auto,*">
       <!-- The page above is read ahead as the reader nears the top, so a healthy transcript says nothing here. The strip
@@ -99,9 +99,18 @@
       </Grid>
     </Border>
 
+    <!-- The active ask_user_question card docks as a sheet directly above the message box (ThinkRail); the transcript
+         carries its stub/receipt. -->
+    <ContentControl Grid.Row="2"
+                    Margin="12,0,12,8"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch"
+                    Content="{Binding PendingQuestion}"
+                    IsVisible="{Binding HasPendingQuestion}" />
+
     <!-- A session that is not the active one of its workspace is a read-only view: its input area (composer and the old
          read-only bar) is not shown at all - the tab is the transcript, and "restore session" lives in the tree's menu. -->
-    <Grid Grid.Row="2"
+    <Grid Grid.Row="3"
           Margin="{DynamicResource ChatComposerMargin}"
           IsVisible="{Binding !IsReadOnlyView}">
       <Grid.Styles>

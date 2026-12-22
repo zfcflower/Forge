@@ -1,33 +1,20 @@
 using System.Text;
 using Forge.Abstractions;
 using Forge.Approval;
-using Forge.Verification;
+using Forge.Workspace;
 
 namespace Forge.Bench;
 
 /// <summary>
-/// Benchmarks for <c>Forge.Verification</c> (workspace file enumeration, full-tree SHA-256 fingerprinting,
-/// static anti-cheat/traceability audit + path classification) and <c>Forge.Approval</c>
-/// (<see cref="ApprovalStore"/> evaluation/reload and <see cref="Hashing"/>).
+/// Benchmarks for the <c>Forge.Workspace</c> verification checks (workspace file enumeration and static
+/// anti-cheat/traceability audit) and <c>Forge.Approval</c> (<see cref="ApprovalStore"/> evaluation/reload and
+/// <see cref="Hashing"/>).
 /// </summary>
 internal static class VerificationApprovalScenarios
 {
-    private static readonly string[] SamplePaths =
-    [
-        "src/Sample.App/Service.cs",
-        "tests/Sample.FormalTests/CoreFormalTests.cs",
-        "tests/Sample.E2ETests/WorkflowE2ETests.cs",
-        "tests/Sample.UnitTests/HelperTests.cs",
-        "tests/Sample.Specs/Contracts.cs",
-        "Directory.Build.props",
-        ".forge/verification.json",
-        "src/Sample.App/SPEC.md",
-    ];
-
     public static IEnumerable<BenchScenario> Create(Fixtures fixtures)
     {
         yield return VerificationEnumerate(fixtures);
-        yield return VerificationFingerprint(fixtures);
         yield return VerificationStaticAudit(fixtures);
         yield return ApprovalEvaluate(fixtures);
         yield return ApprovalReload(fixtures);
@@ -52,29 +39,6 @@ internal static class VerificationApprovalScenarios
                             Items: files.Count,
                             Signature: files.Count,
                             Observation: $"files={files.Count}"));
-                    },
-                });
-            });
-
-    private static BenchScenario VerificationFingerprint(Fixtures fixtures) =>
-        new(
-            "verification.fingerprint",
-            "verification",
-            Heavy: false,
-            PrepareAsync: _ =>
-            {
-                var root = PrepareVerificationWorkspace(fixtures.Workspace.Root);
-                var fileCount = WorkspaceFiles.Enumerate(root).Count;
-                return Task.FromResult(new BenchCase
-                {
-                    Iterations = 15,
-                    Run = _ =>
-                    {
-                        var fp = WorkspaceFiles.Fingerprint(root);
-                        return Task.FromResult(new OpResult(
-                            Items: fileCount,
-                            Signature: StringComparer.Ordinal.GetHashCode(fp),
-                            Observation: $"files={fileCount} sha={fp[..12]}"));
                     },
                 });
             });
@@ -107,23 +71,11 @@ internal static class VerificationApprovalScenarios
                     Run = _ =>
                     {
                         var result = StaticAudit.Audit(root, policy, specAudit);
-                        var classified = 0;
-                        for (var r = 0; r < 125; r++)
-                        {
-                            for (var p = 0; p < SamplePaths.Length; p++)
-                            {
-                                if (VerificationPaths.Classify(SamplePaths[p]) != VerificationPathKind.Product)
-                                {
-                                    classified++;
-                                }
-                            }
-                        }
-
-                        var sig = (result.Bindings.Count * 1000L) + (result.RulesCovered * 100L) + result.Diagnostics.Count + classified;
+                        var sig = (result.Bindings.Count * 1000L) + (result.RulesCovered * 100L) + result.Diagnostics.Count;
                         return Task.FromResult(new OpResult(
-                            Items: result.Bindings.Count + classified,
+                            Items: result.Bindings.Count,
                             Signature: sig,
-                            Observation: $"bindings={result.Bindings.Count} cov={result.RulesCovered}/{result.RulesTotal} diag={result.Diagnostics.Count} cls={classified}"));
+                            Observation: $"bindings={result.Bindings.Count} cov={result.RulesCovered}/{result.RulesTotal} diag={result.Diagnostics.Count}"));
                     },
                 });
             });

@@ -1,7 +1,6 @@
 using Forge.Abstractions;
-using Forge.Workspace;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>The parsed active rule catalog and the structural Spec diagnostics.</summary>
 public sealed record SpecAuditResult(
@@ -12,7 +11,10 @@ public sealed record SpecAuditResult(
     int SpecsScanned,
     int ActiveSpecs);
 
-/// <summary>Runs the Spec parser and linter over a workspace's active specs.</summary>
+/// <summary>
+/// Runs the Spec parser and linter over a workspace's Specs: rule, parent and link checks over the active specs, plus
+/// every indexed Spec's status line.
+/// </summary>
 public static class SpecAuditor
 {
     public static async Task<SpecAuditResult> AuditAsync(string workspaceRoot, CancellationToken ct = default)
@@ -25,6 +27,7 @@ public static class SpecAuditor
             .Where(static summary => SpecTypes.IsKnown(summary.Type))
             .ToArray();
         var knownActive = active.Select(static summary => summary.Id).ToHashSet(StringComparer.Ordinal);
+        var allPaths = all.Select(static summary => summary.Path).ToHashSet(StringComparer.Ordinal);
         var validation = await graph.ValidateAsync(ct).ConfigureAwait(false);
         var rules = new List<SpecRuleInfo>();
         var manuals = new List<ManualCheckItem>();
@@ -32,9 +35,14 @@ public static class SpecAuditor
 
         foreach (var issue in validation.Issues)
         {
-            if (issue.Code is not (SpecIssueCode.MissingStatus or SpecIssueCode.InvalidStatus)
-                && issue.SpecId is { Length: > 0 } specId
-                && !knownActive.Contains(specId))
+            if (issue.Code is SpecIssueCode.MissingStatus or SpecIssueCode.InvalidStatus)
+            {
+                if (issue.Path is null || !allPaths.Contains(issue.Path))
+                {
+                    continue;
+                }
+            }
+            else if (issue.SpecId is { Length: > 0 } specId && !knownActive.Contains(specId))
             {
                 continue;
             }

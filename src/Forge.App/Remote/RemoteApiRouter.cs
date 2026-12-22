@@ -1182,21 +1182,61 @@ internal sealed partial class RemoteApiRouter : IDisposable
                 return false;
             }
 
-            if (!element.TryGetProperty("questionId", out var idElement) || idElement.ValueKind != JsonValueKind.String)
+            if (!element.TryGetProperty("questionIndex", out var indexElement) || indexElement.ValueKind != JsonValueKind.Number || !indexElement.TryGetInt32(out var questionIndex))
             {
-                error = "Every answer needs a 'questionId' string.";
+                error = "Every answer needs an integer 'questionIndex'.";
                 return false;
             }
 
-            var selected = new List<string>();
-            if (element.TryGetProperty("selected", out var selectedElement))
+            if (!element.TryGetProperty("kind", out var kindElement) || kindElement.ValueKind != JsonValueKind.String)
             {
-                if (selectedElement.ValueKind != JsonValueKind.Array && selectedElement.ValueKind != JsonValueKind.Null)
+                error = "Every answer needs a 'kind' string (option, custom, multi or discuss).";
+                return false;
+            }
+
+            var kindText = (kindElement.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+            UserQuestionAnswerKind kind;
+            switch (kindText)
+            {
+                case "option":
+                    kind = UserQuestionAnswerKind.Option;
+                    break;
+                case "custom":
+                    kind = UserQuestionAnswerKind.Custom;
+                    break;
+                case "multi":
+                    kind = UserQuestionAnswerKind.Multi;
+                    break;
+                case "discuss":
+                    kind = UserQuestionAnswerKind.Discuss;
+                    break;
+                default:
+                    error = "'kind' must be option, custom, multi or discuss.";
+                    return false;
+            }
+
+            string? answer = null;
+            if (element.TryGetProperty("answer", out var answerElement) && answerElement.ValueKind is not JsonValueKind.Null)
+            {
+                if (answerElement.ValueKind != JsonValueKind.String)
+                {
+                    error = "'answer' must be a string or null.";
+                    return false;
+                }
+
+                answer = answerElement.GetString();
+            }
+
+            List<string>? selected = null;
+            if (element.TryGetProperty("selected", out var selectedElement) && selectedElement.ValueKind is not JsonValueKind.Null)
+            {
+                if (selectedElement.ValueKind != JsonValueKind.Array)
                 {
                     error = "'selected' must be an array of option labels.";
                     return false;
                 }
 
+                selected = [];
                 foreach (var pick in selectedElement.EnumerateArray())
                 {
                     if (pick.ValueKind != JsonValueKind.String)
@@ -1209,84 +1249,46 @@ internal sealed partial class RemoteApiRouter : IDisposable
                 }
             }
 
-            string? freeText = null;
-            if (element.TryGetProperty("freeText", out var freeElement) && freeElement.ValueKind is not JsonValueKind.Null)
-            {
-                if (freeElement.ValueKind != JsonValueKind.String)
-                {
-                    error = "'freeText' must be a string.";
-                    return false;
-                }
-
-                freeText = freeElement.GetString();
-            }
-
-            UserQuestionDiscussion? discussion = null;
-            if (element.TryGetProperty("discussion", out var discussionElement) && discussionElement.ValueKind is not JsonValueKind.Null)
-            {
-                if (discussionElement.ValueKind != JsonValueKind.Object)
-                {
-                    error = "'discussion' must be an object.";
-                    return false;
-                }
-
-                UserQuestionDiscussReason? reason = null;
-                if (discussionElement.TryGetProperty("reason", out var reasonElement) && reasonElement.ValueKind is not JsonValueKind.Null)
-                {
-                    if (reasonElement.ValueKind != JsonValueKind.String)
-                    {
-                        error = "'discussion.reason' must be a string.";
-                        return false;
-                    }
-
-                    reason = (reasonElement.GetString() ?? string.Empty).Trim().ToLowerInvariant() switch
-                    {
-                        "unclear" => UserQuestionDiscussReason.Unclear,
-                        "unrelated" => UserQuestionDiscussReason.Unrelated,
-                        "needs-context" or "needscontext" or "needs_context" => UserQuestionDiscussReason.NeedsContext,
-                        var other => throw new ArgumentException($"Unknown discussion reason '{other}'."),
-                    };
-                }
-
-                string? note = null;
-                if (discussionElement.TryGetProperty("note", out var noteElement) && noteElement.ValueKind is not JsonValueKind.Null)
-                {
-                    if (noteElement.ValueKind != JsonValueKind.String)
-                    {
-                        error = "'discussion.note' must be a string.";
-                        return false;
-                    }
-
-                    note = noteElement.GetString();
-                }
-
-                discussion = new UserQuestionDiscussion(reason, note);
-            }
-
-            List<UserQuestionOptionNote>? notes = null;
+            string? notes = null;
             if (element.TryGetProperty("notes", out var notesElement) && notesElement.ValueKind is not JsonValueKind.Null)
             {
-                if (notesElement.ValueKind != JsonValueKind.Array)
+                if (notesElement.ValueKind != JsonValueKind.String)
                 {
-                    error = "'notes' must be an array.";
+                    error = "'notes' must be a string or null.";
                     return false;
                 }
 
-                foreach (var note in notesElement.EnumerateArray())
-                {
-                    if (note.ValueKind != JsonValueKind.Object
-                        || !note.TryGetProperty("label", out var labelElement) || labelElement.ValueKind != JsonValueKind.String
-                        || !note.TryGetProperty("text", out var textElement) || textElement.ValueKind != JsonValueKind.String)
-                    {
-                        error = "Every note needs 'label' and 'text' strings.";
-                        return false;
-                    }
+                notes = notesElement.GetString();
+            }
 
-                    (notes ??= []).Add(new UserQuestionOptionNote(labelElement.GetString()!, textElement.GetString()!));
+            UserQuestionDiscussReason? reason = null;
+            if (element.TryGetProperty("reason", out var reasonElement) && reasonElement.ValueKind is not JsonValueKind.Null)
+            {
+                if (reasonElement.ValueKind != JsonValueKind.String)
+                {
+                    error = "'reason' must be a string.";
+                    return false;
+                }
+
+                var reasonText = (reasonElement.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+                reason = reasonText switch
+                {
+                    "unclear" => UserQuestionDiscussReason.Unclear,
+                    "irrelevant" => UserQuestionDiscussReason.Irrelevant,
+                    "context" => UserQuestionDiscussReason.Context,
+                    _ => null,
+                };
+                if (reason is null)
+                {
+                    error = "'reason' must be unclear, irrelevant or context.";
+                    return false;
                 }
             }
 
-            list.Add(new UserQuestionAnswer(idElement.GetString()!, selected, freeText, Discussion: discussion, Notes: notes));
+            var question = element.TryGetProperty("question", out var questionElement) && questionElement.ValueKind == JsonValueKind.String
+                ? questionElement.GetString() ?? string.Empty
+                : string.Empty;
+            list.Add(new UserQuestionAnswer(questionIndex, question, kind, answer, selected, notes, Reason: reason));
         }
 
         answers = list;
@@ -1306,24 +1308,23 @@ internal sealed partial class RemoteApiRouter : IDisposable
         foreach (var field in card.Questions)
         {
             writer.WriteStartObject();
-            writer.WriteString("id", field.Id);
+            writer.WriteNumber("index", field.Index);
             writer.WriteString("header", field.Header);
-            writer.WriteString("prompt", field.Prompt);
-            writer.WriteString("about", field.About);
+            writer.WriteString("question", field.Question);
+            WriteOptionalString(writer, "preview", field.Preview);
+            WriteOptionalString(writer, "previewFile", field.PreviewFile);
+            WriteOptionalString(writer, "previewBefore", field.PreviewBefore);
             writer.WriteBoolean("multiSelect", field.MultiSelect);
-            writer.WriteBoolean("allowFreeText", field.AllowFreeText);
-            writer.WriteNumber("minSelect", field.MinSelect);
-            writer.WriteNumber("maxSelect", field.MaxSelect);
             writer.WriteStartArray("options");
             foreach (var option in field.Options)
             {
                 writer.WriteStartObject();
                 writer.WriteString("label", option.Label);
-                if (option.Description is not null)
-                {
-                    writer.WriteString("description", option.Description);
-                }
-
+                writer.WriteString("description", option.Description);
+                WriteOptionalString(writer, "preview", option.Preview);
+                WriteOptionalString(writer, "previewFile", option.PreviewFile);
+                WriteOptionalString(writer, "previewBefore", option.PreviewBefore);
+                WriteOptionalString(writer, "recommendedReason", option.RecommendedReason);
                 writer.WriteEndObject();
             }
 
@@ -1333,6 +1334,14 @@ internal sealed partial class RemoteApiRouter : IDisposable
 
         writer.WriteEndArray();
         writer.WriteEndObject();
+
+        static void WriteOptionalString(Utf8JsonWriter target, string name, string? value)
+        {
+            if (value is not null)
+            {
+                target.WriteString(name, value);
+            }
+        }
     }
 
     public void Dispose()

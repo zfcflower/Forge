@@ -4,7 +4,6 @@ using Forge.Core.Agents;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
 using Forge.Core.Tools;
-using Forge.Verification;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
 using Xunit;

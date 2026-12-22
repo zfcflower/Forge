@@ -67,7 +67,6 @@
     <ProjectReference Include="..\Forge.Approval\Forge.Approval.csproj" />
     <ProjectReference Include="..\Forge.Core\Forge.Core.csproj" />
     <ProjectReference Include="..\Forge.Workspace\Forge.Workspace.csproj" />
-    <ProjectReference Include="..\Forge.Verification\Forge.Verification.csproj" />
     <ProjectReference Include="..\Forge.Mcp\Forge.Mcp.csproj" />
     <ProjectReference Include="..\Forge.Editor\Forge.Editor.csproj" />
     <!-- Build-time only: generates the string tables and typed accessors. Nothing of it is loaded at run time. -->

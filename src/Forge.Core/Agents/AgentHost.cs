@@ -112,8 +112,9 @@ public sealed record AgentHostOptions
     public IReviewChangeSetSource? Reviews { get; init; }
 
     /// <summary>
-    /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (<c>preferences.reviewToolEnabled</c>), read once
-    /// when the host is built because the tool definition is bytes of the cached prefix. Null means on.
+    /// Initial value of whether the agent is offered the step-review arguments of <c>spawn_agent</c>
+    /// (<c>preferences.agentReviewEnabled</c>). Null means on for Core hosts; the app supplies the setting and updates it live
+    /// through <see cref="AgentHost.SetAgentReview"/>.
     /// </summary>
     public Func<bool>? AgentReview { get; init; }
 
@@ -233,6 +234,7 @@ public sealed class AgentHost : IDisposable
     private AgentCatalog catalog;
     private readonly PromptLayers layers;
     private readonly IPromptComposer composer;
+    private readonly Func<AgentInstance, string?>? stableContext;
     private readonly SubAgentScheduler scheduler;
     private readonly ToolSurface toolSurface;
     private readonly AgentLoop loop;
@@ -249,6 +251,8 @@ public sealed class AgentHost : IDisposable
     private readonly ReviewStarter? reviewStarter;
     private readonly Func<ReviewFixPolicy>? reviewFix;
     private readonly StepReviewLedger? stepLedger;
+    private readonly SpawnAgentTool? spawnAgentTool;
+    private readonly bool hasReviewPipeline;
 
     /// <summary>
     /// The root session this host belongs to, recorded when the root agent is created or resumed: user-driven sessions
@@ -302,6 +306,7 @@ public sealed class AgentHost : IDisposable
         catalog = new AgentCatalog(options.Agents);
         layers = options.Layers;
         composer = options.Composer;
+        stableContext = options.StableContext;
         store = options.Store;
 
         var builtIns = new List<ITool>();
@@ -363,7 +368,9 @@ public sealed class AgentHost : IDisposable
         // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare. The
         // review arguments (step reviews) are a second, independent capability: with them off the Reviewer still
         // reviews the branch, and the tool definition keeps the bytes of a host that never had them.
-        builtIns.Add(new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview));
+        hasReviewPipeline = runner is not null;
+        spawnAgentTool = new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview);
+        builtIns.Add(spawnAgentTool);
         builtIns.Add(new SubAgentControlTool(scheduler.ModelControl));
 
         // The one channel between the sessions of one workspace: its dispatch queues and its receipts. The tool is part of
@@ -615,7 +622,7 @@ public sealed class AgentHost : IDisposable
             : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review steps."));
 
     /// <summary>
-    /// The one automatic re-review a committed fix is worth (<c>preferences.reviewAutoRereview</c>): after a fix hand-off the
+    /// The one automatic re-review a committed fix is worth: after a fix hand-off the
     /// step is committed, and one delta review of what changed since the last one is what says whether the fix answered the
     /// findings. It starts only when the step's last recorded verdict was not an approve - an approved step has nothing to
     /// re-review - and only once per verdict (<see cref="StepReviewLedger.TryClaimAutoRereview"/>), so committing a fix twice
@@ -891,6 +898,41 @@ public sealed class AgentHost : IDisposable
     /// breaks when a switch really moved. Applies to the root and every sub-agent of this host from their next model request.
     /// </summary>
     public void SetDisabledTools(IEnumerable<string> names) => toolSurface.SetDisabled(names);
+
+    /// <summary>
+    /// Enables or disables the step-review arguments and description of <c>spawn_agent</c> on a live host. The tool surface
+    /// is republished only when the effective value changes, so the next model request receives the updated definition (and
+    /// the prompt fingerprint moves). A host without a review pipeline stays off.
+    /// </summary>
+    public void SetAgentReview(bool enabled)
+    {
+        if (spawnAgentTool is null || !hasReviewPipeline)
+        {
+            return;
+        }
+
+        var next = enabled && hasReviewPipeline;
+        if (spawnAgentTool.OffersReviewArguments == next)
+        {
+            return;
+        }
+
+        spawnAgentTool.SetReviewArguments(next);
+        toolSurface.RefreshDefinitions();
+        RefreshStableContext();
+    }
+
+    /// <summary>
+    /// Re-applies the host's stable prompt suffix (the current step-review guidance and MCP instructions) to the live root
+    /// instance, so an idle session sees a setting change immediately instead of waiting for its next request to recompose.
+    /// </summary>
+    public void RefreshStableContext()
+    {
+        if (rootInstance is { } root && stableContext is not null)
+        {
+            root.SetStableSuffix(stableContext(root));
+        }
+    }
 
     /// <summary>
     /// Replaces the cap on how many agents of this host run at once (the <c>agents</c> settings section, read before every

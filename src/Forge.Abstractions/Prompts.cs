@@ -78,9 +78,9 @@ public static class PromptProfiles
     }
 
     /// <summary>
-    /// The profile of one agent's actual selected tools: any write tool, verification contract tool or other external
-    /// effect is mutating. <c>shell</c> and <c>run_code</c> alone are containers whose write capability is gated by the
-    /// write tools the same selection holds, so a Reviewer or Scout holding them stays read-only.
+    /// The profile of one agent's actual selected tools: any write tool, verification tool or other external effect is
+    /// mutating. <c>shell</c> and <c>run_code</c> alone are containers whose write capability is gated by the write tools
+    /// the same selection holds, so a Reviewer or Scout holding them stays read-only.
     /// </summary>
     public static PromptProfile Of(IReadOnlyList<ITool> tools, IReadOnlyList<ITool> scripted)
     {
@@ -105,7 +105,7 @@ public static class PromptProfiles
         return PromptProfile.ReadOnly;
     }
 
-    /// <summary>Whether the agent can change the workspace or verify a contract, so it needs the verification contract.</summary>
+    /// <summary>Whether the agent can change the workspace or run the verification check.</summary>
     public static bool CanMutateWorkspace(AgentDefinition? definition) => Of(definition) == PromptProfile.Coding;
 
     private static bool IsMutating(ITool tool)

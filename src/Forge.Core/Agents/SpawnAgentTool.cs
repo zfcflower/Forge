@@ -44,7 +44,7 @@ public sealed class SpawnAgentTool : ITool
     /// still reviews the branch, so the caller can drop the object instead of losing the review entirely.
     /// </summary>
     private const string ReviewArgumentsOffText =
-        "spawn_agent cannot take 'review' on this host: step reviews are switched off (preferences.reviewToolEnabled). A Reviewer can still review the branch, so drop 'review'; ask the user to enable reviews for step reviews.";
+        "spawn_agent cannot take 'review' on this host: step reviews are switched off (agentReviewEnabled). A Reviewer can still review the branch, so drop 'review'; ask the user to enable reviews for step reviews.";
 
     /// <summary>The refusal of a <c>review</c> object on any kind but the Reviewer: a Worker must never run a review request.</summary>
     private const string ReviewKindOnlyText =
@@ -67,12 +67,15 @@ public sealed class SpawnAgentTool : ITool
     private const string ReviewHelp =
         "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child); without `review` it reviews the branch + uncommitted tree with `task` as intent. "
         + "`review.stepId` reviews that checklist step (narrowed to `paths` when given) and records its verdict in the step's review ledger; `review.base`/`review.paths`/`review.focus` narrow a branch review. "
+        + "Call this right after you mark a plan step done when that step changed files; a step that changed no files has no change set and the review refuses it. Then follow the next action stated in the review result. "
         + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
     private readonly ReviewRunner? reviewRunner;
-    private readonly bool reviewArguments;
+    private readonly IReadOnlyList<AgentDefinition> listedKinds;
+    private volatile bool reviewArguments;
+    private volatile ToolDefinition definition;
 
     /// <param name="scheduler">Runs the sub-agents, and the pipeline's Reviewer.</param>
     /// <param name="kinds">The agent kinds this host can start; the tool's description lists them.</param>
@@ -100,18 +103,43 @@ public sealed class SpawnAgentTool : ITool
         this.spawnModels = spawnModels;
         this.reviewRunner = reviewRunner;
         this.reviewArguments = reviewArguments;
-        AgentDefinition[] listed = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
-        Definition = new ToolDefinition(
-            Name,
-            Describe(listed)
-                + (spawnModels is null ? string.Empty : OverrideHelp)
-                + (reviewArguments ? ReviewHelp : string.Empty),
-            Schema(spawnModels is not null, reviewArguments));
+        listedKinds = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
+        definition = BuildDefinition();
     }
 
-    public ToolDefinition Definition { get; }
+    public ToolDefinition Definition => definition;
+
+    /// <summary>Whether the step-review arguments are currently offered.</summary>
+    public bool OffersReviewArguments => reviewArguments;
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+    /// <summary>
+    /// Switches the step-review arguments and their guidance in the tool definition while keeping the tool itself registered
+    /// (the host refreshes the published tool surface so the next model request sees the new schema/description).
+    /// </summary>
+    public void SetReviewArguments(bool enabled)
+    {
+        if (enabled && reviewRunner is null)
+        {
+            throw new InvalidOperationException("Review arguments need a review pipeline.");
+        }
+
+        if (reviewArguments == enabled)
+        {
+            return;
+        }
+
+        reviewArguments = enabled;
+        definition = BuildDefinition();
+    }
+
+    private ToolDefinition BuildDefinition() => new(
+        Name,
+        Describe(listedKinds)
+            + (spawnModels is null ? string.Empty : OverrideHelp)
+            + (reviewArguments ? ReviewHelp : string.Empty),
+        Schema(spawnModels is not null, reviewArguments));
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -552,7 +580,7 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user` or todo tools).\n")
+        builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user_question` or todo tools).\n")
             .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">`; a report that lands once your turn ended starts a new turn. Keep advancing work that does not overlap the child, and end your turn when nothing else is left instead of polling. Integrate only once all ids have reported; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
             .Append("- Reuse: an idle same-kind child of this session on the same model settings (finished within the last hour) is continued automatically, most recently finished first - send only the delta as `task`; pass `resumeId` (the child's agentId from your answer, or its sessionID from the report) to continue a specific child, even after that hour; `fresh: true` starts a new child instead. Continue the child that already did this work rather than starting another.\n\nKinds:\n");
         foreach (var kind in kinds)

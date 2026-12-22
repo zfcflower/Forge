@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Localization;
+using Forge.App.Preferences;
 using Forge.App.Settings;
 using Forge.App.Verification;
 using Forge.App.Views;
@@ -176,6 +177,37 @@ public sealed class VerificationSettingsUiTests : IDisposable
         Assert.Equal(
             VerificationStrings.VerificationBadgeTooltip(VerificationStrings.VerificationBadgeSourceGlobal, otherWorkspace),
             badge.Tooltip);
+
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Review_settings_entry_binds_the_agent_review_switch_and_rounds() => SharedUi.RunAsync(() =>
+    {
+        var preferences = new AppPreferences();
+        using var model = new VerificationSettingsSectionViewModel(service: new VerificationPolicyService(SettingsPath), () => workspace, workspace, preferences);
+        var view = new VerificationSettingsView { DataContext = model };
+        var window = Pane(view);
+        try
+        {
+            var toggle = Check(window, "agents-review-tool");
+            Assert.False(toggle.IsChecked);
+            Assert.False(preferences.AgentReviewEnabled);
+
+            model.AgentReviewEnabled = true;
+            SharedUi.Settle(window);
+            Assert.True(preferences.AgentReviewEnabled);
+            Assert.True(Check(window, "agents-review-tool").IsChecked);
+
+            Assert.Equal(3, model.ReviewAutoFixRounds);
+            model.ReviewAutoFixRounds = 5;
+            SharedUi.Settle(window);
+            Assert.Equal(5, preferences.ReviewAutoFixRounds);
+        }
+        finally
+        {
+            window.Close();
+        }
 
         return Task.CompletedTask;
     });

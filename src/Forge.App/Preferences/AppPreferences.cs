@@ -112,18 +112,11 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinAgentsMaxParallelSubAgents = 1;
     public const int MaxAgentsMaxParallelSubAgents = 16;
     public const int DefaultAgentsMaxParallelSubAgents = 4;
-    public const bool DefaultReviewToolEnabled = false;
+    public const bool DefaultAgentReviewEnabled = false;
     public const bool DefaultReviewAutoFix = false;
-
-    /// <summary>
-    /// Whether a fix that was just committed is re-reviewed automatically (<c>reviewAutoRereview</c>). On by default: a review
-    /// that asked for changes is not answered until somebody reads what changed since, and the host can read that delta without
-    /// costing a turn.
-    /// </summary>
-    public const bool DefaultReviewAutoRereview = true;
-    public const int MinReviewAutoFixMaxRounds = 1;
-    public const int MaxReviewAutoFixMaxRounds = 10;
-    public const int DefaultReviewAutoFixMaxRounds = 3;
+    public const int MinReviewAutoFixRounds = 1;
+    public const int MaxReviewAutoFixRounds = 10;
+    public const int DefaultReviewAutoFixRounds = 3;
 
     public const bool DefaultIdleArchiveEnabled = true;
     public const int MinIdleArchiveDays = 1;
@@ -251,10 +244,9 @@ internal sealed class AppPreferences : ObservableObject
     private bool editorTabsToSpaces = true;
     private string editorColumnRulers = string.Empty;
     private int agentsMaxParallelSubAgents = DefaultAgentsMaxParallelSubAgents;
-    private bool reviewToolEnabled = DefaultReviewToolEnabled;
+    private bool agentReviewEnabled = DefaultAgentReviewEnabled;
     private bool reviewAutoFix = DefaultReviewAutoFix;
-    private bool reviewAutoRereview = DefaultReviewAutoRereview;
-    private int reviewAutoFixMaxRounds = DefaultReviewAutoFixMaxRounds;
+    private int reviewAutoFixRounds = DefaultReviewAutoFixRounds;
     private bool idleArchiveEnabled = DefaultIdleArchiveEnabled;
     private int idleArchiveDays = DefaultIdleArchiveDays;
     private bool notificationPermissionReprompt = DefaultNotificationPermissionReprompt;
@@ -590,10 +582,11 @@ internal sealed class AppPreferences : ObservableObject
     /// is built, so a change applies to the next host and never rewrites a cached prefix mid-turn.
     /// </summary>
     /// <summary>
-    /// Whether the agent is offered the review arguments of <c>spawn_agent</c> (it may start an independent review on its
-    /// own). Read when a session's agent host is built.
+    /// Whether the agent may trigger step reviews itself (<c>agentReviewEnabled</c>, ThinkRail-aligned). Default off. Gates
+    /// the model-side review entry and its system-prompt guidance live; the review panel, auto-fix and automatic re-review
+    /// stay independent.
     /// </summary>
-    public bool ReviewToolEnabled { get => reviewToolEnabled; set => Set(ref reviewToolEnabled, value); }
+    public bool AgentReviewEnabled { get => agentReviewEnabled; set => Set(ref agentReviewEnabled, value); }
 
     /// <summary>
     /// Whether the agent fixes the findings of a "request changes" review itself and asks for another review; off, it
@@ -601,17 +594,11 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     public bool ReviewAutoFix { get => reviewAutoFix; set => Set(ref reviewAutoFix, value); }
 
-    /// <summary>
-    /// Whether committing a fix starts one delta re-review by itself. Read at each step commit, so a change applies to the next
-    /// one; it never asks the agent for anything and never costs a turn.
-    /// </summary>
-    public bool ReviewAutoRereview { get => reviewAutoRereview; set => Set(ref reviewAutoRereview, value); }
-
     /// <summary>Non-approving reviews of one step the auto-fix loop may spend before it stops and asks the user; clamped to [1, 10].</summary>
-    public int ReviewAutoFixMaxRounds
+    public int ReviewAutoFixRounds
     {
-        get => reviewAutoFixMaxRounds;
-        set => Set(ref reviewAutoFixMaxRounds, Math.Clamp(value, MinReviewAutoFixMaxRounds, MaxReviewAutoFixMaxRounds));
+        get => reviewAutoFixRounds;
+        set => Set(ref reviewAutoFixRounds, Math.Clamp(value, MinReviewAutoFixRounds, MaxReviewAutoFixRounds));
     }
 
     /// <summary>Whether idle workspaces are archived automatically (wave W1).</summary>
@@ -895,12 +882,11 @@ internal sealed class AppPreferences : ObservableObject
         agentsMaxParallelSubAgents = section.AgentsMaxParallelSubAgents is { } agentsMaxParallelSubAgentsLoaded
             ? Math.Clamp(agentsMaxParallelSubAgentsLoaded, MinAgentsMaxParallelSubAgents, MaxAgentsMaxParallelSubAgents)
             : DefaultAgentsMaxParallelSubAgents;
-        reviewToolEnabled = section.ReviewToolEnabled ?? DefaultReviewToolEnabled;
+        agentReviewEnabled = section.AgentReviewEnabled ?? DefaultAgentReviewEnabled;
         reviewAutoFix = section.ReviewAutoFix ?? DefaultReviewAutoFix;
-        reviewAutoRereview = section.ReviewAutoRereview ?? DefaultReviewAutoRereview;
-        reviewAutoFixMaxRounds = section.ReviewAutoFixMaxRounds is { } reviewRounds
-            ? Math.Clamp(reviewRounds, MinReviewAutoFixMaxRounds, MaxReviewAutoFixMaxRounds)
-            : DefaultReviewAutoFixMaxRounds;
+        reviewAutoFixRounds = section.ReviewAutoFixRounds is { } reviewRounds
+            ? Math.Clamp(reviewRounds, MinReviewAutoFixRounds, MaxReviewAutoFixRounds)
+            : DefaultReviewAutoFixRounds;
         idleArchiveEnabled = section.IdleArchiveEnabled ?? DefaultIdleArchiveEnabled;
         idleArchiveDays = section.IdleArchiveDays is { } idleArchiveDaysLoaded
             ? Math.Clamp(idleArchiveDaysLoaded, MinIdleArchiveDays, MaxIdleArchiveDays)
@@ -1019,10 +1005,9 @@ internal sealed class AppPreferences : ObservableObject
             EditorTabsToSpaces = editorTabsToSpaces,
             EditorColumnRulers = editorColumnRulers,
             AgentsMaxParallelSubAgents = agentsMaxParallelSubAgents,
-            ReviewToolEnabled = reviewToolEnabled,
+            AgentReviewEnabled = agentReviewEnabled,
             ReviewAutoFix = reviewAutoFix,
-            ReviewAutoRereview = reviewAutoRereview,
-            ReviewAutoFixMaxRounds = reviewAutoFixMaxRounds,
+            ReviewAutoFixRounds = reviewAutoFixRounds,
             IdleArchiveEnabled = idleArchiveEnabled,
             IdleArchiveDays = idleArchiveDays,
             NotificationPermissionReprompt = notificationPermissionReprompt,
@@ -1375,17 +1360,14 @@ internal sealed class PreferencesSection
     [JsonPropertyName("agentsMaxParallelSubAgents")]
     public int? AgentsMaxParallelSubAgents { get; set; }
 
-    [JsonPropertyName("reviewToolEnabled")]
-    public bool? ReviewToolEnabled { get; set; }
+    [JsonPropertyName("agentReviewEnabled")]
+    public bool? AgentReviewEnabled { get; set; }
 
     [JsonPropertyName("reviewAutoFix")]
     public bool? ReviewAutoFix { get; set; }
 
-    [JsonPropertyName("reviewAutoRereview")]
-    public bool? ReviewAutoRereview { get; set; }
-
-    [JsonPropertyName("reviewAutoFixMaxRounds")]
-    public int? ReviewAutoFixMaxRounds { get; set; }
+    [JsonPropertyName("reviewAutoFixRounds")]
+    public int? ReviewAutoFixRounds { get; set; }
 
     [JsonPropertyName("idleArchiveEnabled")]
     public bool? IdleArchiveEnabled { get; set; }

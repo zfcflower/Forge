@@ -300,7 +300,7 @@
                 </ItemsControl>
               </StackPanel>
 
-              <!-- A replayed ask_user call is the question card itself, not a tool body. -->
+              <!-- An ask_user_question call is the question receipt itself, not a tool body. -->
               <Panel IsVisible="{Binding IsQuestion}">
                 <views:QuestionCardView DataContext="{Binding Selected.Tool}" />
               </Panel>

@@ -12,7 +12,7 @@ namespace Forge.App.ViewModels;
 
 // ToolRowViewModel is split by owner: this file is the row itself (call, status, result text) and the live state a running
 // call shares with the resource inspector (wave W8); Transcript.ToolImages.cs holds the result image blocks and thumbnails
-// (wave W4). Transcript.Question.cs holds the ask_user card.
+// (wave W4). Transcript.Question.cs holds the ask_user_question stub/receipt.
 /// <summary>
 /// One tool call: "▸ name · argument summary · ✓" collapsed. The row keeps only its facts (summary, path, saved output, images,
 /// script ledger rows) - the arguments and result text themselves are dropped once the stored message they live in is known
@@ -429,7 +429,7 @@ internal sealed partial class ToolRowViewModel(
         hasOutputBody = bodyLength > 0;
 
         // The arguments JSON is dropped once the message it was persisted in is known; read the path out of it first so the
-        // drawer's file link and output language survive the drop. The ask_user card parses its arguments again on a language
+        // drawer's file link and output language survive the drop. The ask_user_question card parses its arguments again on a language
         // switch, so it keeps them. Text replayed out of the store is dropped at once; a live row lets the store hand the
         // arguments back once before dropping them, so a store that cannot serve them leaves the drawer with the inline text.
         if (source is not null && argumentsSeq > 0 && !IsAskUser)

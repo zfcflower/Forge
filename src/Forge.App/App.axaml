@@ -88,7 +88,7 @@
       <term:TerminalView />
     </DataTemplate>
 
-    <!-- ask_user question: the tab body of a question card in the bottom group. -->
+    <!-- ask_user_question: the live card docked above the session's composer. -->
     <DataTemplate DataType="ap:UserQuestionCardViewModel" x:DataType="ap:UserQuestionCardViewModel">
       <ap:QuestionPanelView />
     </DataTemplate>
@@ -406,6 +406,16 @@
                 Classes.current="{Binding IsCurrent}"
                 AutomationProperties.AutomationId="turn-rail-node" />
         <views:TurnBarView Margin="17,0,0,10" />
+      </Grid>
+    </DataTemplate>
+
+    <!-- The ask_user_question stub/receipt at the call's place in the transcript. -->
+    <DataTemplate DataType="vm:TurnQuestionViewModel" x:DataType="vm:TurnQuestionViewModel">
+      <Grid>
+        <Border Classes="rail" />
+        <Border Margin="17,2,0,6">
+          <views:QuestionCardView DataContext="{Binding Row}" />
+        </Border>
       </Grid>
     </DataTemplate>
 

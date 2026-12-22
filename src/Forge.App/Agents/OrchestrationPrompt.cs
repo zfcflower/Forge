@@ -169,4 +169,13 @@ internal static class OrchestrationPrompt
         CanLoadSkills(definition)
         && (definition?.Permissions is not { } permissions
             || !permissions.IsDenied(ToolPermissions.PermissionAction(TodoListTool.Name)));
+
+    /// <summary>
+    /// Whether <paramref name="definition"/> holds the model-side step-review entry: it can use the todo plan and
+    /// <c>spawn_agent</c> is not denied by its permission policy.
+    /// </summary>
+    public static bool CanReviewSteps(AgentDefinition? definition) =>
+        CanUseTodos(definition)
+        && (definition?.Permissions is not { } permissions
+            || !permissions.IsDenied(ToolPermissions.PermissionAction(SpawnAgentTool.Name)));
 }

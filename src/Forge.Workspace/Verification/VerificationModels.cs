@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
 
-namespace Forge.Verification;
+namespace Forge.Workspace;
 
 /// <summary>One blocking problem found by a verification step.</summary>
 public sealed record VerificationDiagnostic(string Code, string Message, string? RuleId = null, string? Path = null);
@@ -49,7 +49,7 @@ public sealed record LayerRunResult(
     IReadOnlyList<string> OutputTail,
     int TestsPassed);
 
-/// <summary>The compact result of one verification or contract-audit request.</summary>
+/// <summary>The compact result of one verification or audit request.</summary>
 public sealed record VerificationReport(
     VerificationMode Mode,
     bool Passed,
@@ -181,7 +181,7 @@ public enum VerificationProjectKind
 }
 
 /// <summary>One discovered MSBuild project and the declarations the static audit reads.</summary>
-public sealed record ProjectInfo(
+public sealed record VerificationProjectInfo(
     string Name,
     string RelativePath,
     string FullPath,
@@ -207,16 +207,16 @@ public sealed record ProjectInfo(
 /// <summary>The project scan of one workspace.</summary>
 public sealed record WorkspaceScan(
     string Root,
-    IReadOnlyList<ProjectInfo> Projects,
+    IReadOnlyList<VerificationProjectInfo> Projects,
     IReadOnlyList<string> Files)
 {
-    public IReadOnlyList<ProjectInfo> FormalProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.FormalTests)];
+    public IReadOnlyList<VerificationProjectInfo> FormalProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.FormalTests)];
 
-    public IReadOnlyList<ProjectInfo> E2EProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.E2ETests)];
+    public IReadOnlyList<VerificationProjectInfo> E2EProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.E2ETests)];
 
-    public IReadOnlyList<ProjectInfo> UnitProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.UnitTests)];
+    public IReadOnlyList<VerificationProjectInfo> UnitProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.UnitTests)];
 
-    public IReadOnlyList<ProjectInfo> LegacyTestProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.LegacyTest)];
+    public IReadOnlyList<VerificationProjectInfo> LegacyTestProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.LegacyTest)];
 
-    public IReadOnlyList<ProjectInfo> SpecsProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.Specs)];
+    public IReadOnlyList<VerificationProjectInfo> SpecsProjects => [.. Projects.Where(static p => p.Kind == VerificationProjectKind.Specs)];
 }

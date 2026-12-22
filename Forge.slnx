@@ -21,13 +21,12 @@
     <Project Path="src/Forge.Worker.Contracts/Forge.Worker.Contracts.csproj" />
     <Project Path="src/Forge.WorkerHost/Forge.WorkerHost.csproj" />
     <Project Path="src/Forge.Workspace/Forge.Workspace.csproj" />
-    <Project Path="src/Forge.Verification/Forge.Verification.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Forge.App.Tests/Forge.App.Tests.csproj" />
-    <Project Path="tests/Forge.Verification.E2ETests/Forge.Verification.E2ETests.csproj" />
-    <Project Path="tests/Forge.Verification.FormalTests/Forge.Verification.FormalTests.csproj" />
-    <Project Path="tests/Forge.Verification.UnitTests/Forge.Verification.UnitTests.csproj" />
+    <Project Path="tests/Forge.Verification.EndToEndChecks/Forge.Verification.EndToEndChecks.csproj" />
+    <Project Path="tests/Forge.Verification.FormalChecks/Forge.Verification.FormalChecks.csproj" />
+    <Project Path="tests/Forge.Verification.GoldenChecks/Forge.Verification.GoldenChecks.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Forge.Bench/Forge.Bench.csproj" />

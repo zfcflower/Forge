@@ -74,6 +74,21 @@ internal sealed class AgentRuntimeManager : IDisposable
         }
     }
 
+    /// <summary>Re-applies the agent-review switch to every live runtime: idle hosts update now, streaming turns defer until the next turn.</summary>
+    public void RefreshAgentReview()
+    {
+        SessionRuntime[] all;
+        lock (gate)
+        {
+            all = [.. runtimes.Values];
+        }
+
+        foreach (var runtime in all)
+        {
+            runtime.RefreshAgentReview();
+        }
+    }
+
     /// <summary>
     /// Re-applies the settings page's agent models and thinking steps to every live runtime's host, so the next spawn or review
     /// of an open session uses the saved value without a host rebuild; a runtime whose host is not built yet reads it on build.

@@ -86,7 +86,7 @@ public static class ReviewReportText
 
             if (round > 0 && round >= Math.Max(1, fix.MaxRounds))
             {
-                return $"This was review round {round}, the limit of {Math.Max(1, fix.MaxRounds)} automatic rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user how to proceed."
+                return $"This was review round {round}, the limit of {Math.Max(1, fix.MaxRounds)} automatic rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
                     + (stepReview ? " Do not report the step as done." : string.Empty);
             }
 

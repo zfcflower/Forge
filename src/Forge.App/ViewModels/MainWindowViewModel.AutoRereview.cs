@@ -8,7 +8,7 @@ namespace Forge.App.ViewModels;
 internal sealed partial class MainWindowViewModel
 {
     /// <summary>
-    /// Starts the host's own re-review of a step whose fix was just committed (<c>reviewAutoRereview</c>): the same runner a
+    /// Starts the host's own re-review of a step whose fix was just committed: the same runner a
     /// person's "review this step" starts, no turn and nothing asked of the agent, so a review that asked for changes is followed
     /// by a read of what changed since instead of waiting for somebody to notice.
     /// <para>The host decides whether a review is owed - it refuses when the step's last verdict was an approve and starts one

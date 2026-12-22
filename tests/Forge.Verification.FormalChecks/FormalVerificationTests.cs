@@ -1,16 +1,14 @@
 using CsCheck;
 using Forge.Abstractions;
-using Forge.Verification;
 using Forge.Workspace;
 using Microsoft.Z3;
 using Xunit;
 
-namespace Forge.Verification.FormalTests;
+namespace Forge.Verification.FormalChecks;
 
 public sealed class FormalVerificationTests
 {
     [Fact]
-    [SpecRule("verification-4")]
     public void Z3_proves_tag_routing_constraints_for_both_modes()
     {
         VerificationTestProbe.RecordEngine("z3");
@@ -37,7 +35,6 @@ public sealed class FormalVerificationTests
     }
 
     [Fact]
-    [SpecRule("verification-7")]
     public void Generated_tag_tokens_parse_to_canonical_verification_tags_and_invalid_tokens_are_flagged()
     {
         VerificationTestProbe.RecordEngine("cscheck");

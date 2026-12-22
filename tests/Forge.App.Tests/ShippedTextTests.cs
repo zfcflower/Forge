@@ -48,18 +48,32 @@ public sealed class ShippedTextTests
     {
         Loc.Instance.Apply("zh-Hans");
         Assert.Equal("3 行未改动", DiffStrings.ChangesDiffUnmodified(3));
-        Assert.Equal("问题", QuestionsStrings.QuestionsCardTitle);
+        Assert.Equal("等待你的回答", QuestionsStrings.QuestionsDockWaiting);
+        Assert.Equal("Agent 提问 · 1 个问题", QuestionsStrings.QuestionsReceiptStub(1));
+        Assert.Equal("已回答 2 个问题", QuestionsStrings.QuestionsReceiptAnswered(2));
+        Assert.Equal("已回答 1/2 个问题", QuestionsStrings.QuestionsReceiptAnsweredOf(1, 2));
+        Assert.Equal("2 个问题待讨论", QuestionsStrings.QuestionsReceiptAllDiscuss(2));
+        Assert.Equal("已跳过问题", QuestionsStrings.QuestionsReceiptSkippedAll);
+        Assert.Equal("已取代——你在聊天中回复而没有回答这些问题。", QuestionsStrings.QuestionsReceiptSuperseded);
+        Assert.Equal("不清楚", QuestionsStrings.QuestionsDiscussReasonUnclear);
 
         Loc.Instance.Apply("en");
         Assert.Equal("3 unmodified lines", DiffStrings.ChangesDiffUnmodified(3));
-        Assert.Equal("Questions", QuestionsStrings.QuestionsCardTitle);
+        Assert.Equal("Waiting for your answer", QuestionsStrings.QuestionsDockWaiting);
+        Assert.Equal("Question from agent · 1 question", QuestionsStrings.QuestionsReceiptStub(1));
+        Assert.Equal("Question from agent · 2 questions", QuestionsStrings.QuestionsReceiptStub(2));
+        Assert.Equal("Answered 1 question", QuestionsStrings.QuestionsReceiptAnswered(1));
+        Assert.Equal("Answered 2 questions", QuestionsStrings.QuestionsReceiptAnswered(2));
+        Assert.Equal("Answered 1 of 2 questions", QuestionsStrings.QuestionsReceiptAnsweredOf(1, 2));
+        Assert.Equal("1 question to discuss", QuestionsStrings.QuestionsReceiptAllDiscuss(1));
+        Assert.Equal("2 questions to discuss", QuestionsStrings.QuestionsReceiptAllDiscuss(2));
     });
 
     [Fact]
     public void A_key_kept_as_data_is_the_same_text_its_accessor_builds()
     {
         // Equal texts compare equal however they were built: a stored key and the generated accessor name one text.
-        Assert.Equal(QuestionsStrings.QuestionsCardTitleText(), new LocText(QuestionsStrings.Keys.QuestionsCardTitle));
+        Assert.Equal(QuestionsStrings.QuestionsDockWaitingText(), new LocText(QuestionsStrings.Keys.QuestionsDockWaiting));
     }
 
     [Fact]

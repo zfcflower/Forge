@@ -135,7 +135,7 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
         return new SessionApprovalHandler(Queue, session, Notifications, McpToolInfo, isUnattended);
     }
 
-    /// <summary>The <c>ask_user</c> handler of one session; its cards share the approval queue and its notifications.</summary>
+    /// <summary>The <c>ask_user_question</c> handler of one session; its cards share the approval queue and its notifications.</summary>
     public SessionQuestionHandler CreateQuestionHandler(
         SessionInfo session, Func<string, bool>? isUnattended = null)
     {
