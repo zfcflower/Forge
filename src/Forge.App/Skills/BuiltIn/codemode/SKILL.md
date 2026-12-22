@@ -4,7 +4,7 @@ description: >-
   Use `run_code` when one C# script replaces multi-step tool chains (loops, filtering, aggregation,
   parallel fan-out, edit-then-build) or calls script-only tools (`copy`, `move`, `delete`, `repo_map`,
   code-intelligence, `spec_*`, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`,
-  `review_comments*`, MCP, plugins). Keep single isolated calls to direct tools direct; use
+  `review_comments`, `review_comment_resolve`, MCP, plugins). Keep single isolated calls to direct tools direct; use
   `csharp-file-apps` for standalone programs. Requires `run_code`.
 ---
 
@@ -27,7 +27,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
 
 - **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `verify_specs`.
 - **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `repo_map`, code-intelligence (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), `spec_*` (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, MCP tools, and plugin tools.
-- **Direct-only — NEVER callable inside `run_code`**: harness tools (`run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_*`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`), `git_diff`, `git_commit`, `mcp_tool_search`, and `extension`.
+- **Direct-only — NEVER callable inside `run_code`**: harness tools (`run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`), `git_diff`, `git_commit`, `mcp_tool_search`, and `extension`.
 
 ## Script API
 
@@ -56,7 +56,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
 
 ## Built-in request reference
 
-Full set of compiled request structs (in tool-name order; constructor args match schema order, required parameters have no default). Because `patch` and `edit`/`write` are model-exclusive (`patch` on GPT-5-class models; `edit`/`write` on others), check `Tools.Names` before using one of those three.
+Full set of compiled request structs (in tool-name order; constructor args match schema order, required parameters have no default). Because `patch` and `edit`/`write` are model-alternative (`patch` on GPT-5-class models; `edit`/`write` on others), check `Tools.Names` before using one of those three.
 
 | tool | request | constructor (schema order) |
 |---|---|---|
