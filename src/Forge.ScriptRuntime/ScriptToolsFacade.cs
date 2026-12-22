@@ -180,9 +180,10 @@ internal static class ScriptJsonBuffer
 /// <see cref="ToolDeclaration"/> metadata only, and calls are bounded by a per-run concurrency limit and truncated to
 /// the configured UTF-8 byte size.
 /// <para>
-/// One verb covers every call — <see cref="CallAsync{TRequest}"/> for the strongly-typed built-in requests and
-/// <see cref="CallAsync(string, object?, CancellationToken)"/> for any other name — and both answer with a
-/// <see cref="ToolResult"/> instead of throwing. The same metadata is what a script may read about itself:
+/// Two call verbs, one per kind of tool — <see cref="CallAsync{TRequest}"/> for every built-in (its strongly-typed
+/// request object) and <see cref="CallExternalAsync(string, object?, CancellationToken)"/> for MCP server and plugin
+/// tools, which have no request object — and both answer with a <see cref="ToolResult"/> instead of throwing. The same
+/// metadata is what a script may read about itself:
 /// <see cref="Names"/> and <see cref="Describe"/> report the callable names and one tool's side effect, description and
 /// argument schema from this run's declarations. That is why the <c>run_code</c> tool definition in the model prompt
 /// carries no per-tool schema list: a script looks a tool up by name when it needs it, at no cost to every turn's prompt.
@@ -361,7 +362,7 @@ public sealed class ToolsFacade
     /// not a serializable JSON object, come back as a failed result. Omitting <paramref name="arguments"/> sends an empty
     /// object without touching the serializer.
     /// </summary>
-    public ValueTask<ToolResult> CallAsync(string toolName, object? arguments = null, CancellationToken ct = default)
+    public ValueTask<ToolResult> CallExternalAsync(string toolName, object? arguments = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(toolName);
         if (TryValidateToolName(toolName) is { } denied)

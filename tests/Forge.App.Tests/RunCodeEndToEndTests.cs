@@ -51,7 +51,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
         await using var host = new RunCodeTestHost(workspace);
 
         var result = await InvokeAsync(host, registry, registry, """
-            var answer = await Tools.CallAsync("echo", new { text = "hi" });
+            var answer = await Tools.CallExternalAsync("echo", new { text = "hi" });
             return "done";
             """);
 
@@ -73,7 +73,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             surface,
             held: new Registry(),
             """
-            var answer = await Tools.CallAsync("write", new { path = "a.txt" });
+            var answer = await Tools.CallExternalAsync("write", new { path = "a.txt" });
             return answer.Error;
             """);
 
@@ -101,8 +101,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
             registry,
             registry,
             """
-            await Tools.CallAsync("write", new { path = "a.txt" });
-            await Tools.CallAsync("write", new { path = "secret.txt" });
+            await Tools.CallExternalAsync("write", new { path = "a.txt" });
+            await Tools.CallExternalAsync("write", new { path = "secret.txt" });
             throw new InvalidOperationException("boom");
             """,
             inner: reported.Add);
@@ -132,7 +132,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             registry,
             registry,
             """
-            var text = (await Tools.CallAsync("echo", new { })).ValueOrThrow();
+            var text = (await Tools.CallExternalAsync("echo", new { })).ValueOrThrow();
             return text;
             """,
             options: new RunCodeProxyOptions
@@ -176,7 +176,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             new RunCodeProxyOptions { DefaultTimeout = TimeSpan.FromSeconds(5), MaxTimeout = TimeSpan.FromSeconds(10) });
         var context = new ToolContext("session", workspace) { Tools = registry };
         var pending = tool.InvokeAsync(
-            new ToolCall("call-1", "run_code", """{"code":"await Tools.CallAsync(\"probe\");"}"""),
+            new ToolCall("call-1", "run_code", """{"code":"await Tools.CallExternalAsync(\"probe\");"}"""),
             context,
             CancellationToken.None).AsTask();
 
@@ -214,11 +214,11 @@ public sealed class RunCodeEndToEndTests : IDisposable
             tools,
             tools,
             """
-            await Tools.CallAsync("write", new { path = "unread.txt", content = "lost" });
-            await Tools.CallAsync("read", new { path = "target.txt" });
-            await Tools.CallAsync("write", new { path = "target.txt", content = "after" });
-            await Tools.CallAsync("read", new { path = "peeked.txt" });
-            await Tools.CallAsync("write", new { path = "owned.txt", content = "rewritten" });
+            await Tools.CallExternalAsync("write", new { path = "unread.txt", content = "lost" });
+            await Tools.CallExternalAsync("read", new { path = "target.txt" });
+            await Tools.CallExternalAsync("write", new { path = "target.txt", content = "after" });
+            await Tools.CallExternalAsync("read", new { path = "peeked.txt" });
+            await Tools.CallExternalAsync("write", new { path = "owned.txt", content = "rewritten" });
             return "done";
             """,
             fileVersions: agentFiles);
@@ -268,8 +268,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
             registry,
             registry,
             """
-            await Tools.CallAsync("probe", new { mode = "read" });
-            await Tools.CallAsync("probe", new { mode = "run" });
+            await Tools.CallExternalAsync("probe", new { mode = "read" });
+            await Tools.CallExternalAsync("probe", new { mode = "run" });
             return "done";
             """);
 
@@ -295,7 +295,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             registry,
             registry,
             """
-            var answer = await Tools.CallAsync("echo", new { path = "src/a.cs" });
+            var answer = await Tools.CallExternalAsync("echo", new { path = "src/a.cs" });
             Log(answer);
             return "done";
             """);
@@ -317,7 +317,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
         var context = new ToolContext("session-real", workspace) { Tools = tools };
 
         var first = await runCode.InvokeAsync(
-            new ToolCall("c1", "run_code", """{"code":"await Tools.CallAsync(\"echo\", new { step = 1 })"}"""),
+            new ToolCall("c1", "run_code", """{"code":"await Tools.CallExternalAsync(\"echo\", new { step = 1 })"}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.False(first.IsError, first.Content);
@@ -328,7 +328,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
             new ToolCall(
                 "c2",
                 "run_code",
-                """{"code":"var names = string.Join(\",\", Tools.Names); var a = await Tools.CallAsync(\"echo\"); var b = await Tools.CallAsync(\"echo\", ParseJson(\"{\\\"step\\\":2}\")); var c = await Tools.CallAsync(\"echo\", (object?)null); return names + \"|\" + a + \"|\" + b + \"|\" + c;"}"""),
+                """{"code":"var names = string.Join(\",\", Tools.Names); var a = await Tools.CallExternalAsync(\"echo\"); var b = await Tools.CallExternalAsync(\"echo\", ParseJson(\"{\\\"step\\\":2}\")); var c = await Tools.CallExternalAsync(\"echo\", (object?)null); return names + \"|\" + a + \"|\" + b + \"|\" + c;"}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.False(second.IsError, second.Content);
@@ -336,7 +336,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
         Assert.Equal("[--- calls 3 total ---]\n#1 echo \u00b7 ok\n#2 echo \u00b7 ok\n#3 echo \u00b7 ok", second.Footer);
 
         var invalidArgs = await runCode.InvokeAsync(
-            new ToolCall("c3", "run_code", """{"code":"await Tools.CallAsync(\"echo\", 42)"}"""),
+            new ToolCall("c3", "run_code", """{"code":"await Tools.CallExternalAsync(\"echo\", 42)"}"""),
             context,
             TestContext.Current.CancellationToken);
         Assert.False(invalidArgs.IsError, invalidArgs.Content);
@@ -361,7 +361,7 @@ public sealed class RunCodeEndToEndTests : IDisposable
         var results = await Task.WhenAll(
             Enumerable.Range(1, 4).Select(index =>
                 runCode.InvokeAsync(
-                    new ToolCall($"b{index}", "run_code", $$"""{"code":"await Tools.CallAsync(\"echo\", new { n = {{index}} })"}"""),
+                    new ToolCall($"b{index}", "run_code", $$"""{"code":"await Tools.CallExternalAsync(\"echo\", new { n = {{index}} })"}"""),
                     context,
                     ct).AsTask()));
 

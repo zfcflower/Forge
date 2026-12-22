@@ -44,7 +44,7 @@ public sealed class WorkerHostTests
 
             var compiled = await new ScriptCodeCompiler().CompileAsync(
                 """
-                var answer = await Tools.CallAsync("echo", new { text = "hi" });
+                var answer = await Tools.CallExternalAsync("echo", new { text = "hi" });
                 return answer.Value;
                 """,
                 new CodeExecutionOptions(),
@@ -96,7 +96,7 @@ public sealed class WorkerHostTests
                 {
                     Code =
                         """
-                        var answer = await Tools.CallAsync("echo", new { text = "hi" });
+                        var answer = await Tools.CallExternalAsync("echo", new { text = "hi" });
                         return answer.Value;
                         """,
                     Context = new WorkerCallContext

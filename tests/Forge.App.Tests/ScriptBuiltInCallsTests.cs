@@ -112,7 +112,7 @@ public sealed class ScriptBuiltInCallsTests
         var result = await RunWithOptionsAsync(
             new ScriptCodeCompiler(),
             """
-            var text = (await Tools.CallAsync("echo", new { })).ValueOrThrow();
+            var text = (await Tools.CallExternalAsync("echo", new { })).ValueOrThrow();
             return text.Contains("kept 32000 of 40000 bytes") ? "cut at 32000" : "not cut at 32000";
             """,
             new LongAnswerHost(40_000),
@@ -134,7 +134,7 @@ public sealed class ScriptBuiltInCallsTests
         var result = await RunWithOptionsAsync(
             new ScriptCodeCompiler(),
             """
-            var text = (await Tools.CallAsync("echo", new { })).ValueOrThrow();
+            var text = (await Tools.CallExternalAsync("echo", new { })).ValueOrThrow();
             var head = text.Split('\n')[0];
             var hasSurrogate = false;
             foreach (var c in head)
@@ -545,14 +545,14 @@ public sealed class ScriptBuiltInCallsTests
     }
 
     [Fact]
-    public async Task Tools_WhenAll_and_dynamic_CallAsync_preserve_surviving_results_on_partial_failure()
+    public async Task Tools_WhenAll_and_dynamic_CallExternalAsync_preserve_surviving_results_on_partial_failure()
     {
         var result = await RunAsync(
             """
             var batch = await Tools.WhenAll(
                 Tools.CallAsync(new ReadRequest("ok.cs")),
                 Tools.CallAsync(new ReadRequest("fail.cs")),
-                Tools.CallAsync("unknown_dyn", new { x = 1 }));
+                Tools.CallExternalAsync("unknown_dyn", new { x = 1 }));
             return $"{batch[0].IsSuccess}:{batch[0].Value}|{batch[1].IsSuccess}:{batch[1].Error}|{batch[2].IsSuccess}:{batch[2].Error!.StartsWith("Unknown tool 'unknown_dyn'")}";
             """,
             new PartialFailHost(),
@@ -562,7 +562,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Equal("[--- result ---]\nTrue:read ok|False:file missing|False:True", result.Content);
     }
 
-    // both WhenAll overloads take the ValueTask<ToolResult> a CallAsync leaves behind, for
+    // both WhenAll overloads take the ValueTask<ToolResult> either call verb leaves behind, for
     // positional arguments and for a LINQ projection alike.
     [Fact]
     public async Task Tools_WhenAll_accepts_typed_calls_by_value_and_by_enumeration()
@@ -725,14 +725,14 @@ public sealed class ScriptBuiltInCallsTests
     }
 
     // a model that reached for a harness tool inside a script was using the tool it wanted in the
-    // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - CallAsync
+    // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - CallExternalAsync
     // and Describe - have to name that, so the script re-sent for the right reason is one the model already knows.
     [Fact]
     public async Task An_undeclared_name_says_the_harness_tools_are_called_directly()
     {
         var result = await RunAsync(
             """
-            var refused = await Tools.CallAsync("git_diff", new { });
+            var refused = await Tools.CallExternalAsync("git_diff", new { });
             var called = refused.IsSuccess ? "no refusal" : refused.Error!;
 
             string described;
@@ -932,9 +932,9 @@ public sealed class ScriptBuiltInCallsTests
     {
         var result = await RunAsync(
             """
-            var first = await Tools.CallAsync("read", new { path = "src/a.cs" });
+            var first = await Tools.CallExternalAsync("read", new { path = "src/a.cs" });
             Log(first);
-            var second = (await Tools.CallAsync("read", new { path = "src/b.cs" })).ValueOrThrow();
+            var second = (await Tools.CallExternalAsync("read", new { path = "src/b.cs" })).ValueOrThrow();
             Log(second + "!");
             Log("step done");
             return "ok";
@@ -1007,7 +1007,7 @@ public sealed class ScriptBuiltInCallsTests
         var host = new RecordingHost();
         var valueResult = await RunWithCompilerAsync(
             compiler,
-            """await Tools.CallAsync("echo", new { x = 7 });""",
+            """await Tools.CallExternalAsync("echo", new { x = 7 });""",
             host,
             [Declared("echo")]);
         Assert.False(valueResult.IsError, valueResult.Content);
@@ -1025,7 +1025,7 @@ public sealed class ScriptBuiltInCallsTests
     }
 
     [Fact]
-    public async Task Tools_CallAsync_with_JsonElement_survives_disposing_its_JsonDocument_while_queued_on_concurrency_limit()
+    public async Task Tools_CallExternalAsync_with_JsonElement_survives_disposing_its_JsonDocument_while_queued_on_concurrency_limit()
     {
         var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1038,7 +1038,7 @@ public sealed class ScriptBuiltInCallsTests
             Task<ToolResult> CallFromTransientDoc(string tag)
             {
                 using var doc = System.Text.Json.JsonDocument.Parse("{\"tag\":\"" + tag + "\"}");
-                return Tools.CallAsync("echo", doc.RootElement).AsTask();
+                return Tools.CallExternalAsync("echo", doc.RootElement).AsTask();
             }
 
             var first = CallFromTransientDoc("first");

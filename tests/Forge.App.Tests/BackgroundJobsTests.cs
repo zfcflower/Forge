@@ -139,7 +139,7 @@ public sealed class BackgroundJobsTests : IDisposable
             var endpoint = new ReceiptEndpoint();
             var provider = new ScriptedProvider(first: new ChatMessage(
                 MessageRole.Assistant,
-                [new ToolCallBlock("call-code", "run_code", """{"code":"var answer = await Tools.CallAsync(\"probe\"); return \"script result:\" + answer.Value;","background":true}""")]));
+                [new ToolCallBlock("call-code", "run_code", """{"code":"var answer = await Tools.CallExternalAsync(\"probe\"); return \"script result:\" + answer.Value;","background":true}""")]));
             var probe = new ProbeTool(entered, release);
             using var host = new AgentHost(new AgentHostOptions
             {

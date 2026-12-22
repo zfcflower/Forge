@@ -600,8 +600,8 @@ public sealed class ToolOutputRecoveryTests
             var outputs = new FileToolOutputStore(OutputDirectory(directory));
             var echo = new RunCodeEndToEndTests.RecordingTool("echo", ToolSideEffect.ReadOnly, arguments => "echo:" + arguments);
             var code = """
-                await Tools.CallAsync("echo", new { path = "src/secret.cs" });
-                await Tools.CallAsync("echo", new { path = "src/a.cs" });
+                await Tools.CallExternalAsync("echo", new { path = "src/secret.cs" });
+                await Tools.CallExternalAsync("echo", new { path = "src/a.cs" });
                 return string.Concat(System.Linq.Enumerable.Range(1, 6000).Select(index => $"row {index:D5}\n"));
                 """;
             await using var host = new RunCodeTestHost(

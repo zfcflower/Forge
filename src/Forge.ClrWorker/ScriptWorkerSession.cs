@@ -116,7 +116,7 @@ internal sealed class ScriptWorkerSession : IWorkerSession
             _ = await ScriptHarness.RunAsync(
                 static async (globals, ct) =>
                 {
-                    var result = await globals.Tools.CallAsync("warmup", new { n = 0 }, ct).ConfigureAwait(false);
+                    var result = await globals.Tools.CallExternalAsync("warmup", new { n = 0 }, ct).ConfigureAwait(false);
                     _ = await globals.Tools.CallAsync(new ReadRequest("a"), ct).ConfigureAwait(false);
                     return result;
                 },

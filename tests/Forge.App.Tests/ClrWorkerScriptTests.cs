@@ -85,7 +85,7 @@ public sealed class ClrWorkerScriptTests
         var response = await pair.Host.RequestAsync<ExecuteScriptRequest, ExecuteScriptResponse>(
             WorkerProtocol.OperationExecuteScript,
             await RequestAsync(
-                """var answer = await Tools.CallAsync("echo", new { text = "hi" }); return answer.Value;""",
+                """var answer = await Tools.CallExternalAsync("echo", new { text = "hi" }); return answer.Value;""",
                 ct,
                 tools: [new WorkerToolDeclaration { Name = "echo", Description = "echo", InputSchemaJson = "{}", SideEffect = 0 }]),
             WorkerJsonContext.Default.ExecuteScriptRequest,

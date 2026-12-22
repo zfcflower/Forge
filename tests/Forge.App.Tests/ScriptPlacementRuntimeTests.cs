@@ -463,7 +463,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var held = new ToolRegistry(external.All);
             var scriptCode =
                 "var names = string.Join(\",\", Tools.Names); "
-                + "var r = await Tools.CallAsync(\"git_diff\", new { }); "
+                + "var r = await Tools.CallExternalAsync(\"git_diff\", new { }); "
                 + "return names + \"|\" + (r.IsSuccess ? \"ok\" : r.Error);";
             var scriptResult = await runCode.InvokeAsync(
                 new ToolCall("c1", "run_code", JsonSerializer.Serialize(new { code = scriptCode })),
