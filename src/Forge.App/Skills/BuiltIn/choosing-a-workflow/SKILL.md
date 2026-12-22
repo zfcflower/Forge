@@ -1,8 +1,8 @@
 ---
 name: choosing-a-workflow
 description: >-
-  Routes a new task to one workflow (`brainstorming`, `hardening-tests`, `reviewing-a-pr`, `shipping-a-pr`) or records
-  that no workflow is needed.
+  Routes a new task to one workflow (`brainstorming`, `reviewing-a-pr`, `shipping-a-pr`) or records that no workflow
+  is needed.
 ---
 
 # Choosing a workflow
@@ -17,22 +17,21 @@ Judge by **what changes**, not by how the user phrased the request ("refactor", 
 |---|---|
 | Any product behavior change: feature, bug fix, default, validation, output, or user-visible string/UI change — however small | `brainstorming` |
 | Proposal only for a product change (plan, design, or options for the user to decide before building) | `brainstorming` (stop once design is accepted) |
-| The test suite itself: hardening a critical module's tests, pinning behavior for an important refactor (plus behavior-preserving edits), or a one-off/scheduled test audit | `hardening-tests` |
 | Reviewing someone else's pull request (judging diff against intent and producing a review brief) | `reviewing-a-pr` |
 | Creating or tending your own pull request (CI failures, review comments, syncing with base, PR description) | `shipping-a-pr` |
-| Nothing user-visible changes: question, explanation, read-only lookup, running tests once, self-review of uncommitted work, typo, prose-only doc edit, tool-description or prompt wording edit that keeps behavior and schema unchanged, or pure rename keeping all observable behavior | no route |
+| Nothing user-visible changes: question, explanation, read-only lookup, running tests once, self-review of uncommitted work, test-only edits that keep product behavior unchanged (adding, hardening or refactoring tests), typo, prose-only doc edit, tool-description or prompt wording edit that keeps behavior and schema unchanged, or pure rename keeping all observable behavior | no route |
 
 Boundary clarifications:
 - A proposal decides *what will be* (open choices belong to the user before writing it), unlike an investigation which reports *what is*.
 - Requirements or acceptance criteria already stated in the request stay inside `brainstorming`; they simply skip re-asking those parts.
 - A tool-description or prompt text edit that only shortens or corrects wording, leaving tool behavior, schema, and contracts unchanged, is no route when tests guard it; changing schema, contract, or behavior is `brainstorming`.
-- A reported bug goes to `brainstorming` (the failing repro test is its evidence), not `hardening-tests`. Checking one suspected hollow test is a direct look; sweeping a module's tests is `hardening-tests`.
+- A reported bug goes to `brainstorming` (the failing repro test is its evidence). Test-only work — adding, hardening or auditing tests — is handled directly as a no-route task following repository test conventions.
 - Reviewing someone else's PR goes to `reviewing-a-pr`; creating or tending your own PR goes to `shipping-a-pr`; reviewing your own uncommitted work/branch stays direct (`/review` / `git_diff`) or inside `brainstorming` (`spawn_agent` Reviewer).
 - Route the task as a whole, never step by step.
 
 ## How to route
 
-1. Load the workflow skill: `skill {"name": "brainstorming"}`, `skill {"name": "hardening-tests"}`, `skill {"name": "reviewing-a-pr"}`, or `skill {"name": "shipping-a-pr"}`.
+1. Load the workflow skill: `skill {"name": "brainstorming"}`, `skill {"name": "reviewing-a-pr"}`, or `skill {"name": "shipping-a-pr"}`.
 2. State the chosen route and reason in one line (e.g., "This changes tool output, so I will start with brainstorming.").
 3. Follow the loaded skill from step 1.
 
@@ -43,7 +42,7 @@ Handle directly — no task spec, plan entry, or workflow review round. Escalati
 ## Do not re-route
 
 - Active workflow work stays in its workflow: fixes, dropped requirements, and review findings during implementation stay in `brainstorming`.
-- Valid hand-offs belong to the active skill, not a second routing call: `hardening-tests` hands confirmed product defects to `brainstorming`; `brainstorming` hands finished work to `shipping-a-pr` (only when delivering a PR).
+- Valid hand-offs belong to the active skill, not a second routing call: `brainstorming` hands finished work to `shipping-a-pr` (only when delivering a PR).
 - If the user asks to open a PR for work already being implemented, finish the implementation and take `shipping-a-pr` for delivery only (never restart brainstorming).
 
 ## Ambiguity

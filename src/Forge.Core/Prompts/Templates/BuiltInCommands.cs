@@ -43,7 +43,7 @@ public static class BuiltInCommands
         """
         Write tests for: $ARGUMENTS
 
-        When workflow routing is active, route via `choosing-a-workflow` (typically `hardening-tests` for module test hardening, or direct for a single targeted test); otherwise follow repository test conventions directly. Cover main paths, edge cases, and failure/cancellation paths, run the narrowed test command, and report exact commands and results.
+        Follow the repository's test conventions directly. Cover main paths, edge cases, and failure/cancellation paths, run the narrowed test command, and report exact commands and results.
         """,
         [],
         ArgumentHint: "<file, symbol or behaviour>");
