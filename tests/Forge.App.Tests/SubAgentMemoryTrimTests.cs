@@ -134,7 +134,7 @@ public sealed class SubAgentMemoryTrimTests
     }
 
     [Fact]
-    public async Task Trimming_persists_not_reusable_so_a_restart_does_not_restore_the_child()
+    public async Task Trimming_keeps_the_row_reusable_so_a_restart_restores_the_child()
     {
         var directory = TempDirectories.Create("forge-subagent-trim-persist-");
         try
@@ -170,13 +170,189 @@ public sealed class SubAgentMemoryTrimTests
                 var states = await ((ISubAgentStateStore)reopened).LoadSubAgentStatesAsync(rootId, CancellationToken.None);
                 var state = Assert.Single(states).State;
                 Assert.Equal(agentId, state.AgentId);
-                Assert.False(state.Reusable);
+                // Dropping the idle history must not bar the child from reuse: the stored row still names it as reusable.
+                Assert.True(state.Reusable);
+                Assert.Equal(BadgeTask, state.Task);
                 var restored = PersistentScheduler(reopened);
                 await restored.RestoreAsync(rootId, CancellationToken.None);
-                Assert.Empty(restored.Instances);
-                Assert.False(restored.IsSubAgentResumable(agentId));
+                Assert.Single(restored.Instances);
+                Assert.True(restored.IsSubAgentResumable(agentId));
+
+                var second = await restored.SpawnAsync(
+                    "Worker",
+                    "Keep the badge centred.",
+                    resumeId: null,
+                    new ToolContext(rootId, directory, 0),
+                    new IgnoreSink(),
+                    "main",
+                    CancellationToken.None,
+                    reuse: true);
+                Assert.False(second.IsError, second.Text);
+                Assert.True(second.Resumed);
+                Assert.Equal(agentId, second.AgentId);
                 await reopened.DisposeAsync();
             }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public async Task A_plain_spawn_after_a_trim_continues_the_trimmed_child_from_its_stored_history()
+    {
+        var directory = TempDirectories.Create("forge-subagent-trim-restore-");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await using var store = new SqliteSessionStore(directory);
+            var root = await ((ISessionCatalog)store)
+                .CreateAsync(new SessionCreate(directory, "trim restore"), CancellationToken.None);
+            var scheduler = PersistentScheduler(store);
+            var first = await scheduler.SpawnAsync(
+                "Worker",
+                BadgeTask,
+                resumeId: null,
+                new ToolContext(root.Id, directory, 0),
+                new IgnoreSink(),
+                "main",
+                CancellationToken.None,
+                reuse: true);
+            Assert.False(first.IsError, first.Text);
+
+            // The idle history leaves memory; the store still holds the conversation.
+            Assert.Equal(1, scheduler.TrimIdleModelSubAgents());
+            Assert.False(scheduler.TryGetInstance(first.AgentId, out _));
+
+            // A plain spawn of the same kind and model identity rebuilds the child and continues its conversation.
+            var second = await scheduler.SpawnAsync(
+                "Worker",
+                "Keep the badge centred.",
+                resumeId: null,
+                new ToolContext(root.Id, directory, 0),
+                new IgnoreSink(),
+                "main",
+                CancellationToken.None,
+                reuse: true);
+            Assert.False(second.IsError, second.Text);
+            Assert.True(second.Resumed);
+            Assert.Equal(first.AgentId, second.AgentId);
+            Assert.True(scheduler.TryGetInstance(first.AgentId, out var continued));
+            Assert.Equal(
+                [BadgeTask, "done.", "Keep the badge centred.", "done."],
+                continued.History.Select(MessageText).ToArray());
+
+            // The finished run stays reusable: being trimmed once does not bar the child from the pool for good.
+            var state = Assert.Single(await ((ISubAgentStateStore)store).LoadSubAgentStatesAsync(root.Id, CancellationToken.None)).State;
+            Assert.True(state.Reusable);
+            Assert.Equal("Keep the badge centred.", state.Task);
+            Assert.True(scheduler.IsSubAgentResumable(first.AgentId));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public async Task The_idle_limit_evicts_the_oldest_child_and_a_plain_spawn_restores_it_from_the_store()
+    {
+        var directory = TempDirectories.Create("forge-subagent-idle-limit-");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await using var store = new SqliteSessionStore(directory);
+            var root = await ((ISessionCatalog)store)
+                .CreateAsync(new SessionCreate(directory, "idle limit"), CancellationToken.None);
+            var clock = new Clock();
+            var scheduler = PersistentScheduler(store, clock, idleLimit: 1);
+            var context = new ToolContext(root.Id, directory, 0);
+
+            var first = await scheduler.SpawnAsync(
+                "Worker", BadgeTask, resumeId: null, context, new IgnoreSink(), "main", CancellationToken.None, reuse: true);
+            Assert.False(first.IsError, first.Text);
+            clock.Now += TimeSpan.FromMinutes(5);
+
+            // A different model identity starts a second child; finishing it keeps only the newest idle child in memory.
+            var second = await scheduler.SpawnAsync(
+                "Worker",
+                "List printer queue jobs and summarize failed jobs.",
+                resumeId: null,
+                context,
+                new IgnoreSink(),
+                "main",
+                CancellationToken.None,
+                model: new ModelSettings("m2"),
+                reuse: true);
+            Assert.False(second.IsError, second.Text);
+            Assert.NotEqual(first.AgentId, second.AgentId);
+            Assert.False(scheduler.TryGetInstance(first.AgentId, out _));
+            Assert.True(scheduler.TryGetInstance(second.AgentId, out _));
+            clock.Now += TimeSpan.FromMinutes(5);
+
+            // The first child's stored state still answers a plain spawn of its model identity.
+            var third = await scheduler.SpawnAsync(
+                "Worker",
+                "Keep the badge centred.",
+                resumeId: null,
+                context,
+                new IgnoreSink(),
+                "main",
+                CancellationToken.None,
+                reuse: true);
+            Assert.False(third.IsError, third.Text);
+            Assert.True(third.Resumed);
+            Assert.Equal(first.AgentId, third.AgentId);
+            Assert.True(scheduler.TryGetInstance(first.AgentId, out var restored));
+            Assert.Equal(
+                [BadgeTask, "done.", "Keep the badge centred.", "done."],
+                restored.History.Select(MessageText).ToArray());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TempDirectories.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public async Task Trimming_keeps_the_most_recently_finished_children_up_to_the_keep_allowance()
+    {
+        var directory = TempDirectories.Create("forge-subagent-trim-keep-");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await using var store = new SqliteSessionStore(directory);
+            var root = await ((ISessionCatalog)store)
+                .CreateAsync(new SessionCreate(directory, "trim keep"), CancellationToken.None);
+            var clock = new Clock();
+            var scheduler = PersistentScheduler(store, clock);
+            var context = new ToolContext(root.Id, directory, 0);
+            var first = await scheduler.SpawnAsync(
+                "Worker", BadgeTask, resumeId: null, context, new IgnoreSink(), "main", CancellationToken.None, reuse: true);
+            Assert.False(first.IsError, first.Text);
+            clock.Now += TimeSpan.FromMinutes(5);
+            var second = await scheduler.SpawnAsync(
+                "Worker",
+                "List printer queue jobs and summarize failed jobs.",
+                resumeId: null,
+                context,
+                new IgnoreSink(),
+                "main",
+                CancellationToken.None,
+                model: new ModelSettings("m2"),
+                reuse: true);
+            Assert.False(second.IsError, second.Text);
+            clock.Now += TimeSpan.FromMinutes(5);
+
+            Assert.Equal(1, scheduler.TrimIdleModelSubAgents(keepPerSession: 1));
+            Assert.False(scheduler.TryGetInstance(first.AgentId, out _));
+            Assert.True(scheduler.TryGetInstance(second.AgentId, out _));
+            Assert.Equal(0, scheduler.TrimIdleModelSubAgents(keepPerSession: 1));
+            Assert.True(scheduler.TryGetInstance(second.AgentId, out _));
         }
         finally
         {
@@ -333,14 +509,22 @@ public sealed class SubAgentMemoryTrimTests
         }
     }
 
-    private static SubAgentScheduler PersistentScheduler(SqliteSessionStore store, TimeProvider? clock = null)
+    private static SubAgentScheduler PersistentScheduler(
+        SqliteSessionStore store,
+        TimeProvider? clock = null,
+        int idleLimit = AgentOptions.DefaultSubAgentIdleLimit)
     {
         var scheduler = new SubAgentScheduler(
             new AgentCatalog([new AgentDefinition("Worker", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
             new PromptLayers(string.Empty, null, null),
             new PromptComposer(),
             store,
-            new AgentOptions { MaxSubAgentDepth = 2, SubAgentReuseClock = clock ?? TimeProvider.System });
+            new AgentOptions
+            {
+                MaxSubAgentDepth = 2,
+                SubAgentReuseClock = clock ?? TimeProvider.System,
+                SubAgentIdleLimit = idleLimit,
+            });
         scheduler.Runner = async (instance, message, _, ct) =>
         {
             instance.Add(message, await store.AppendAsync(instance.SessionId, message, null, ct));
@@ -387,6 +571,9 @@ public sealed class SubAgentMemoryTrimTests
             "main",
             CancellationToken.None,
             reuse: true);
+
+    private static string MessageText(ChatMessage message) =>
+        string.Concat(message.Content.OfType<TextBlock>().Select(static block => block.Text));
 
     private sealed class IgnoreSink : IAgentEventSink
     {

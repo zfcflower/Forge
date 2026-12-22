@@ -920,7 +920,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 Stopped = true,
                 Reason = "the tool call that started it was cancelled",
             },
-            prepared.Reused);
+            prepared.Reused)
+        {
+            Restored = prepared.Restored,
+        };
     }
 
     /// <summary>
@@ -2005,7 +2008,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         {
             if (resumeId is not null)
             {
-                var (acquired, refusal) = await AcquireResumeAsync(resumeId, owningSession, definition.Name, ct)
+                var (acquired, refusal, rebuilt) = await AcquireResumeAsync(resumeId, owningSession, definition.Name, ct)
                     .ConfigureAwait(false);
                 if (refusal is not null)
                 {
@@ -2013,6 +2016,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
 
                 instance = acquired;
+                restored = rebuilt;
             }
 
             if (instance is null && resumeId is null && reuse && allowAutoReuse)
@@ -2390,10 +2394,17 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 await SaveStateAsync(instance, reusable, finishedAt, task, CancellationToken.None).ConfigureAwait(false);
 
                 // The idle pool keeps only the most recently finished children per owning session; older idle histories are
-                // released here and stay continuable from the state just stored.
-                lock (gate)
+                // released here and stay continuable from the state just stored. This run's own instance still holds its
+                // gate until its caller releases it, so it counts against the limit itself: the others may fill only what
+                // the limit leaves after it. A host without a store has nowhere to rebuild an evicted history from, so it
+                // keeps them until the reuse window closes.
+                if (stateStore is not null)
                 {
-                    EvictIdleOverLimitLocked(options.SubAgentIdleLimit, finishedAt, includeNotReusable: false);
+                    var keepOthers = Math.Max(0, options.SubAgentIdleLimit - (reusable ? 1 : 0));
+                    lock (gate)
+                    {
+                        EvictIdleOverLimitLocked(keepOthers, finishedAt, includeNotReusable: false);
+                    }
                 }
             }
         }
@@ -3005,7 +3016,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// the instance between the lookup and its run gate; a rebuilt instance is re-checked against the roster for the same
     /// reason and read again if it was trimmed while its history was loading.
     /// </summary>
-    private async Task<(AgentInstance? Instance, SubAgentOutcome? Refusal)> AcquireResumeAsync(
+    private async Task<(AgentInstance? Instance, SubAgentOutcome? Refusal, bool Restored)> AcquireResumeAsync(
         string resumeId,
         string owningSession,
         string kind,
@@ -3013,6 +3024,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     {
         AgentInstance? existing = null;
         var restores = 0;
+        var rebuilt = false;
         while (true)
         {
             AgentInstance? acquired = null;
@@ -3055,12 +3067,12 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
             if (refusal is not null)
             {
-                return (null, refusal);
+                return (null, refusal, rebuilt);
             }
 
             if (acquired is not null)
             {
-                return (acquired, null);
+                return (acquired, null, rebuilt);
             }
 
             if (restores >= 2)
@@ -3073,7 +3085,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             var restored = await RestoreInstanceAsync(owningSession, resumeId, kind, ct).ConfigureAwait(false);
             if (restored.Refusal is not null)
             {
-                return (null, restored.Refusal);
+                return (null, restored.Refusal, rebuilt);
             }
 
             if (restored.Instance is null)
@@ -3082,9 +3094,10 @@ public sealed class SubAgentScheduler : ISubAgentControl
             }
 
             existing = restored.Instance;
+            rebuilt = true;
         }
 
-        return (null, new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true));
+        return (null, new SubAgentOutcome(resumeId, $"No sub-agent with id '{resumeId}' exists.", IsError: true), rebuilt);
     }
 
     /// <summary>The refusals a resolved resume answers before its run gate is taken; null when the child may be run.</summary>

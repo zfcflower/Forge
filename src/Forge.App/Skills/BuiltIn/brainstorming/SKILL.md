@@ -17,7 +17,7 @@ Agree on product behavior and design before touching source files so requirement
 2. **Design** — owning module/spec, minimal approach, verification.
 3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
 4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
-5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available). In a verification workspace, run a full `verify_specs` when finishing the plan.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available). For follow-up work of the same kind (another review, another Scout question), continue the child that already did it (`subagent {"action":"list"}` shows this session's running and continuable children) instead of starting a fresh one. In a verification workspace, run a full `verify_specs` when finishing the plan.
 6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec with their verification tags and layer bindings, run `spec_validate` and `verify_specs`, delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
 
 For proposal-only requests, stop after step 3 (write the accepted design where requested and finish). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
@@ -40,7 +40,7 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 - **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change). When the workspace has active Spec rules, name each rule's tag and layer (`[invariant]`, `[formal:*]`, `[e2e]`, `[unit]`, `[manual]`), its `.FormalTests`/`.E2ETests`/`.UnitTests` `[SpecRule]` bindings, and the `verify_specs` run; in `FormalE2E` mode plan no unit-test edits or Mock frameworks.
 - **Repo constraints**: check AGENTS.md and specs for runtime targets, dependencies, layering, and naming.
 
-For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per independent question, all spawned in the same response; for a second design opinion on large changes, use `Plan`.
+For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per independent question, all spawned in the same response; a later question of an idle Scout you already ran continues that child (`resumeId`) rather than a new one. For a second design opinion on large changes, use `Plan`.
 
 ## Interview rules (`ask_user_question`)
 

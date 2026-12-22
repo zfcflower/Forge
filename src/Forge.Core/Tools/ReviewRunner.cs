@@ -31,7 +31,8 @@ public sealed record ReviewRunResult(
     ReviewChangeSet? ChangeSet = null,
     string? AgentId = null,
     string? ChildSessionId = null,
-    bool Resumed = false);
+    bool Resumed = false,
+    bool Restored = false);
 
 /// <summary>
 /// One review a caller has already settled: what it is about, which change set to read, whose report it is and where the
@@ -323,7 +324,9 @@ public sealed class ReviewRunner
             .Append(started.AgentId)
             .Append("' (session ")
             .Append(started.ChildSessionId)
-            .Append(started.Resumed ? ", keeping prior context) is reading " : ") is reading ");
+            .Append(started.Resumed
+                ? started.Restored ? ", keeping prior context, restored from saved history) is reading " : ", keeping prior context) is reading "
+                : ") is reading ");
         if (string.IsNullOrWhiteSpace(changeSet.HeadCommit))
         {
             builder.Append("the change set (HEAD is unknown)");
@@ -528,7 +531,8 @@ public sealed class ReviewRunner
                 changeSet,
                 started.AgentId,
                 started.ChildSessionId,
-                Resumed: !string.IsNullOrWhiteSpace(request.ResumeId) || started.Reused);
+                Resumed: !string.IsNullOrWhiteSpace(request.ResumeId) || started.Reused,
+                Restored: started.Restored);
         }
         finally
         {

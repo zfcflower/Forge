@@ -33,6 +33,11 @@ public sealed class SubAgentControlToolTests
             Calls.Add(("stop", agentId, reason));
             return Result;
         }
+
+        public List<SubAgentSummary> Listed { get; } = [];
+
+        public Task<IReadOnlyList<SubAgentSummary>> ListAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<SubAgentSummary>>(Listed);
     }
 
     [Fact]
@@ -91,6 +96,58 @@ public sealed class SubAgentControlToolTests
         Assert.True(unknown.IsError);
         Assert.Contains("'action' must be", unknown.Content);
         Assert.Equal(3, control.Calls.Count);
+    }
+
+    [Fact]
+    public async Task The_subagent_tool_lists_running_and_continuable_children_without_an_agent_id()
+    {
+        var control = new RecordingControl();
+        var tool = new SubAgentControlTool(control);
+        Assert.Contains("\"list\"", tool.Definition.InputSchemaJson, StringComparison.Ordinal);
+        Assert.Contains("action: \"list\"", tool.Definition.Description, StringComparison.Ordinal);
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        var context = new ToolContext("session", Directory.GetCurrentDirectory()) { AgentId = "main" };
+        var ct = TestContext.Current.CancellationToken;
+
+        var empty = await tool.InvokeAsync(new ToolCall("c0", SubAgentControlTool.Name, """{"action":"list"}"""), context, ct);
+        Assert.False(empty.IsError, empty.Content);
+        Assert.Equal("No sub-agents of this session are running or reusable right now.", empty.Content);
+        Assert.Empty(control.Calls);
+
+        control.Listed.Add(new SubAgentSummary(
+            "Worker-1",
+            "child-1",
+            "Worker",
+            new ModelSettings("deepseek-v4.1-flash", ThinkingEffort.Max, 65536, "opencode-go"),
+            Running: false,
+            InMemory: false,
+            FinishedAt: DateTimeOffset.UtcNow.AddMinutes(-12).AddSeconds(-30),
+            Task: "Locate the review panel UI"));
+        control.Listed.Add(new SubAgentSummary(
+            "Reviewer-2",
+            "child-2",
+            "Reviewer",
+            new ModelSettings("muse-ember-1.1", ThinkingEffort.Max, null, "opencode-go"),
+            Running: true,
+            InMemory: true,
+            FinishedAt: null,
+            Task: null));
+
+        var listed = await tool.InvokeAsync(new ToolCall("c1", SubAgentControlTool.Name, """{"action":"list"}"""), context, ct);
+        Assert.False(listed.IsError, listed.Content);
+        var lines = listed.Content.Split('\n');
+        Assert.StartsWith("Sub-agents of this session", lines[0], StringComparison.Ordinal);
+        Assert.Equal(
+            "- Worker-1 · Worker · deepseek-v4.1-flash on opencode-go · thinking max · idle, finished 12m ago · stored · task: Locate the review panel UI",
+            lines[1]);
+        Assert.Equal(
+            "- Reviewer-2 · Reviewer · muse-ember-1.1 on opencode-go · thinking max · running · in memory",
+            lines[2]);
+        Assert.Empty(control.Calls);
     }
 
     [Fact]

@@ -394,7 +394,9 @@ public sealed class SpawnAgentTool : ITool
             new StringBuilder(256)
                 .Append(resumed ? "Resumed " : "Started ").Append(kind).Append(" '").Append(started.AgentId).Append("' (session ")
                 .Append(started.ChildSessionId)
-                .Append(resumed ? ", keeping prior context). It is still running, so there is no report yet: it arrives later as a " : "). It is still running, so there is no report yet: it arrives later as a ")
+                .Append(resumed
+                    ? started.Restored ? ", keeping prior context, restored from saved history). It is still running, so there is no report yet: it arrives later as a " : ", keeping prior context). It is still running, so there is no report yet: it arrives later as a "
+                    : "). It is still running, so there is no report yet: it arrives later as a ")
                 .Append("`<background-result kind=\"subagent\">` message in this conversation - at your next tool boundary, or in one more round if it lands ")
                 .Append("just as your turn would end. Keep advancing work that does not overlap it; ")
                 .Append("when nothing else is left, end your turn instead of waiting - the report starts your next turn. ")
@@ -582,7 +584,7 @@ public sealed class SpawnAgentTool : ITool
         var builder = new StringBuilder(256);
         builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; no `ask_user_question` or todo tools).\n")
             .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">`; a report that lands once your turn ended starts a new turn. Keep advancing work that does not overlap the child, and end your turn when nothing else is left instead of polling. Integrate only once all ids have reported; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
-            .Append("- Reuse: an idle same-kind child of this session on the same model settings (finished within the last hour) is continued automatically, most recently finished first - send only the delta as `task`; pass `resumeId` (the child's agentId from your answer, or its sessionID from the report) to continue a specific child, even after that hour; `fresh: true` starts a new child instead. Continue the child that already did this work rather than starting another.\n\nKinds:\n");
+            .Append("- Reuse: an idle same-kind child of this session with the same provider, model and thinking (finished within the last hour) is continued automatically, most recently finished first - even one whose history had left memory or came from a previous process; send only the delta as `task`. `subagent` with `action: \"list\"` lists the children of this session you can continue (or steer and stop). Pass `resumeId` (the child's agentId, or its sessionID from the report) to continue a specific child, even after that hour; `fresh: true` starts a new child instead. Continue the child that already did this work rather than starting another.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');
@@ -606,7 +608,7 @@ public sealed class SpawnAgentTool : ITool
         return value.GetString();
     }
 
-    private static string ThinkingName(ThinkingEffort effort) => effort switch
+    internal static string ThinkingName(ThinkingEffort effort) => effort switch
     {
         ThinkingEffort.Minimal => "minimal",
         ThinkingEffort.Low => "low",

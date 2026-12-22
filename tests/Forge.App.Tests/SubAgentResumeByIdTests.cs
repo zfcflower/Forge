@@ -162,6 +162,7 @@ public sealed class SubAgentResumeByIdTests : IDisposable
 
         Assert.False(resumed.IsError, resumed.Content);
         Assert.StartsWith("Resumed Worker 'Worker-1'", resumed.Content, StringComparison.Ordinal);
+        Assert.Contains("restored from saved history", resumed.Content, StringComparison.Ordinal);
         await secondReport;
         Assert.True(scheduler.TryGetInstance("Worker-1", out var continued));
         Assert.Equal(child.SessionId, continued.SessionId);
@@ -288,6 +289,53 @@ public sealed class SubAgentResumeByIdTests : IDisposable
         // Another session's child and an id nobody stored are both absent from this tree.
         Assert.Null(await states.FindSubAgentStateAsync(owner.Id, foreign.Id, ct));
         Assert.Null(await states.FindSubAgentStateAsync(owner.Id, "Worker-44", ct));
+    }
+
+    [Fact]
+    public async Task The_model_control_lists_the_sessions_running_and_continuable_children_only()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteSessionStore(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "list"), ct);
+        var other = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "other list"), ct);
+        var scheduler = Scheduler(store, new Clock());
+        scheduler.RootSessionId = root.Id;
+
+        var worker = await Spawn(scheduler, root.Id, "Worker", BadgeTask, ct);
+        Assert.False(worker.IsError, worker.Text);
+        var foreign = await Spawn(scheduler, other.Id, "Worker", BadgeTask, ct);
+        Assert.False(foreign.IsError, foreign.Text);
+
+        var pool = new AgentSlotPool(4);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!))
+        {
+            var item = Assert.Single(await scheduler.ModelControl.ListAsync(ct));
+            Assert.Equal(worker.AgentId, item.AgentId);
+            Assert.Equal("Worker", item.Kind);
+            Assert.Equal(new ModelSettings("m"), item.Model);
+            Assert.False(item.Running);
+            Assert.True(item.InMemory);
+            Assert.NotNull(item.FinishedAt);
+            Assert.Equal(BadgeTask, item.Task);
+        }
+
+        // Dropped from memory, the same child is still listed - now as stored (rebuilt on demand when resumed).
+        Assert.Equal(2, scheduler.TrimIdleModelSubAgents());
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "root", permit!))
+        {
+            var item = Assert.Single(await scheduler.ModelControl.ListAsync(ct));
+            Assert.Equal(worker.AgentId, item.AgentId);
+            Assert.False(item.InMemory);
+            Assert.Equal(BadgeTask, item.Task);
+        }
+
+        // A caller outside this tree reaches nothing.
+        using (AgentScope.Enter(NoOpAgentEventSink.Instance, "stranger", permit!))
+        {
+            Assert.Empty(await scheduler.ModelControl.ListAsync(ct));
+        }
     }
 
     private static SubAgentScheduler Scheduler(SqliteSessionStore store, TimeProvider clock)

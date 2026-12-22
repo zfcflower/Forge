@@ -506,6 +506,7 @@ public sealed class SubAgentReuseTests
         var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
         Assert.Contains("\"fresh\"", tool.Definition.InputSchemaJson, StringComparison.Ordinal);
         Assert.Contains("reuse", tool.Definition.Description, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("action: \"list\"", tool.Definition.Description, StringComparison.Ordinal);
 
         var pool = new AgentSlotPool(4);
         using var permit = pool.TryAcquire();
@@ -667,6 +668,52 @@ public sealed class SubAgentReuseTests
         Assert.True(scheduler.TryGetInstance(child.SessionId, out var resolved));
         Assert.Same(child, resolved);
         Assert.Equal(SubAgentControlResult.AlreadyFinished, scheduler.Stop(child.SessionId, null));
+    }
+
+    [Fact]
+    public async Task Reuse_identity_is_provider_model_and_thinking_without_the_output_cap()
+    {
+        var clock = new Clock();
+        var scheduler = ConfiguredScheduler(clock, static o => o with { DefaultProviderId = static () => "p1" }, Kind("Worker"));
+
+        var first = await Spawn(scheduler, "Worker", BadgeTask, model: new ModelSettings("m", ThinkingEffort.High, 4096, "p1"));
+        Assert.False(first.IsError, first.Text);
+
+        // Same provider/model/thinking with another output cap is still the same child; a null provider names the default provider.
+        var otherCap = await Spawn(scheduler, "Worker", BadgeTask, model: new ModelSettings("m", ThinkingEffort.High, null, "p1"));
+        Assert.True(otherCap.Resumed);
+        Assert.Equal(first.AgentId, otherCap.AgentId);
+        var defaultProvider = await Spawn(scheduler, "Worker", BadgeTask, model: new ModelSettings("m", ThinkingEffort.High, 1024, null));
+        Assert.True(defaultProvider.Resumed);
+        Assert.Equal(first.AgentId, defaultProvider.AgentId);
+
+        // A different thinking step or provider is a different identity: a new child instead of the continued one.
+        var otherThinking = await Spawn(scheduler, "Worker", BadgeTask, model: new ModelSettings("m", ThinkingEffort.Low, 4096, "p1"));
+        Assert.False(otherThinking.Resumed);
+        Assert.NotEqual(first.AgentId, otherThinking.AgentId);
+        var otherProvider = await Spawn(scheduler, "Worker", BadgeTask, model: new ModelSettings("m", ThinkingEffort.High, 4096, "p2"));
+        Assert.False(otherProvider.Resumed);
+        Assert.NotEqual(first.AgentId, otherProvider.AgentId);
+    }
+
+    private static SubAgentScheduler ConfiguredScheduler(
+        TimeProvider clock,
+        Func<AgentOptions, AgentOptions> configure,
+        params AgentDefinition[] kinds)
+    {
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog(kinds),
+            new PromptLayers(string.Empty, null, null),
+            new PromptComposer(),
+            null,
+            configure(new AgentOptions { SubAgentReuseClock = clock, MaxSubAgentDepth = 2 }));
+        scheduler.Runner = (instance, message, sink, ct) =>
+        {
+            instance.Add(message, 1);
+            instance.Add(ChatMessage.Assistant("done."), 2);
+            return Task.FromResult(new AgentRunResult("done.", TokenUsage.Empty, StopReason.EndTurn));
+        };
+        return scheduler;
     }
 
     private static SubAgentScheduler Scheduler(TimeProvider clock, params AgentDefinition[] kinds)
