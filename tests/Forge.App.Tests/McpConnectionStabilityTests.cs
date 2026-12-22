@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -173,6 +174,70 @@ public sealed class McpConnectionStabilityTests
         Assert.Equal(1, transport.StartCount);
     }
 
+    [Fact]
+    public async Task Http_get_stream_rejected_with_4xx_keeps_the_post_session_working()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gets = 0;
+        using var handler = new ScriptedHttpHandler(async (request, requestCt) =>
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                Interlocked.Increment(ref gets);
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }
+
+            if (request.Method == HttpMethod.Delete)
+            {
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            var body = await request.Content!.ReadAsStringAsync(requestCt).ConfigureAwait(false);
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("id", out var id))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
+            }
+
+            var result = document.RootElement.GetProperty("method").GetString() switch
+            {
+                "initialize" => """{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"srv","version":"1"}}""",
+                "tools/list" => """{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}""",
+                "tools/call" => """{"content":[{"type":"text","text":"ok"}]}""",
+                _ => "{}",
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    $$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{result}}}""",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        });
+        using var http = new HttpClient(handler, disposeHandler: false);
+        await using var transport = new StreamableHttpTransport(new McpHttpOptions
+        {
+            Endpoint = new Uri("https://mcp.example.com/mcp"),
+            HttpClient = http,
+            ServerStreamRetryDelay = TimeSpan.Zero,
+            MaxServerStreamRetries = 2,
+        });
+        await using var client = new McpClient(transport);
+        var closedWith = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Closed += error => closedWith.TrySetResult(error);
+
+        await client.ConnectAsync(ct);
+        await transport.ServerStreamTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(1, Volatile.Read(ref gets));
+        Assert.False(closedWith.Task.IsCompleted);
+        var tools = await client.ListToolsAsync(ct);
+        Assert.Equal("echo", Assert.Single(tools).Name);
+        var call = await client.CallToolAsync("echo", "{}", ct);
+        Assert.False(call.IsError);
+        Assert.Equal("ok", call.Text);
+    }
+
     private static async Task<int> ReadAttemptAsync(ChannelReader<int> reader, CancellationToken ct) =>
         await reader.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
 
@@ -197,6 +262,13 @@ public sealed class McpConnectionStabilityTests
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
         return completion.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    private sealed class ScriptedHttpHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
     }
 
     /// <summary>An in-memory MCP server whose start can fail, block or succeed, and whose connection the test can drop.</summary>

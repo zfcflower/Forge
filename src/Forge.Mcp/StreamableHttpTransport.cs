@@ -109,6 +109,18 @@ public sealed class StreamableHttpTransport : IMcpTransport
 
     public bool IsConnected => Volatile.Read(ref closed) == 0;
 
+    /// <summary>The running server-stream loop (completed when none runs); lets a test wait for the stream to settle.</summary>
+    internal Task ServerStreamTask
+    {
+        get
+        {
+            lock (gate)
+            {
+                return streamTask;
+            }
+        }
+    }
+
     public event Action<ReadOnlyMemory<byte>>? MessageReceived;
 
     public event Action<Exception?>? Closed;
@@ -531,8 +543,12 @@ public sealed class StreamableHttpTransport : IMcpTransport
                 var opened = await OpenServerStreamAsync(ct).ConfigureAwait(false);
                 var oauthRetried = opened.Retried;
                 using var response = opened.Response;
-                if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound or HttpStatusCode.NotAcceptable)
+                var status = (int)response.StatusCode;
+                if (status is >= 400 and < 500 && response.StatusCode != HttpStatusCode.Unauthorized)
                 {
+                    // The server stream is optional: a 4xx other than an auth challenge means the endpoint does not offer one
+                    // (405), or refuses it for this session. Tearing the working POST session down for that (and retrying the
+                    // stream into the same answer) would reconnect-loop a server that only answers POST.
                     return;
                 }
 
