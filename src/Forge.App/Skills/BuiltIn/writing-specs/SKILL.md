@@ -3,7 +3,7 @@ name: writing-specs
 description: >-
   Use before creating/editing a spec or promoting durable rules from a task spec: the spec quality bar, status
   lifecycle, ownership, numbered tagged rule lines in the body, verification layers/bindings, the `spec_*` tools and
-  `verify_specs` contract workflow. Not for deciding what to build (`brainstorming`) or non-spec edits.
+  the `verify_specs` check. Not for deciding what to build (`brainstorming`) or non-spec edits.
 ---
 
 # Writing specs
@@ -20,7 +20,7 @@ A `goal-and-requirements` spec is the living record of what the product is and w
 
 ## Status: draft, active, deprecated
 
-Frontmatter `status` carries the lifecycle: `draft` → `active` → `deprecated`. Missing `status` counts as `draft`; an unrecognised value counts as `active`.
+Frontmatter `status` carries the lifecycle: `draft` → `active` → `deprecated`. Every spec must declare it: `spec_validate` and `verify_specs` report a missing or unrecognised `status` line. For the graph, a missing value still reads as `draft` and an unrecognised one as `active`.
 
 - **`draft`** — written but not yet in force. The graph surfaces exclude it: `spec_graph` traversal, `spec_search`, `spec_get {"path": …}` ownership and `spec_validate`. `spec_get {"id": …}` and `spec_edit` still address it — that is how a reviewed draft is flipped to `active`.
 - **`active`** — in force. The only status the graph, search, ownership and validation see.
@@ -56,17 +56,16 @@ There is no dedicated rules section: a rule is a **single-line list item in the 
   - `[manual]` — a human checklist item with its check criteria stated in the body (the legacy trailing `(manual)` suffix is accepted as `[manual]`).
 - Automated rules are protected by a `[SpecRule("<spec-id>-<n>")]` attribute on a `[Fact]`/`[Theory]` test method in the required layer; a deterministic regression reduced from a counterexample/seed also carries `[ReducedRegression("<spec-id>-<n>")]`. Tests never satisfy a rule through a comment, a non-test member, or a skipped test: `verify_specs` traces test-method attributes only.
 - Formal tests must actually invoke a formal engine (CsCheck/Coyote/Z3/Dafny) or carry `[ReducedRegression]`; Mock frameworks (`Moq`, `NSubstitute`, `FakeItEasy`, …), `InternalsVisibleTo` leaks from product code into verification layers, and E2E tests that construct internal stores instead of driving the public entry are rejected by the static audit.
-- For rule ids, `spec_validate` checks the identifier shape, uniqueness within the spec, and that every rule carries a valid tag — it does not scan test bindings; `verify_specs` performs traceability.
+- `spec_validate` checks every spec's `status` line, the rule identifier shape, uniqueness within the spec, and that every rule carries a valid tag — it does not scan test bindings; `verify_specs` performs traceability.
 
-## Verification contract workflow
+## Verification check
 
-When `verify_specs` is available (active verification workspace), the Spec rules form the frozen contract:
+When `verify_specs` is available (a workspace with specs or verification layer projects), the check is on demand:
 
-1. Edit Specs, shared invariants, and bound layer tests while the contract is unlocked (scratch notes under `.forge/context/**` and build configs remain editable without dirtying fingerprints, and read-only / build-test `shell` commands like `dotnet build`/`dotnet test` are allowed to self-test the contract); run `verify_specs {"action":"contract"}` to audit Spec structure, static anti-cheat and rule coverage.
-2. Lock the contract with `verify_specs {"action":"lock"}`; it asks the user for approval, freezes contract/layer files (while keeping build configs semantically audited rather than byte-frozen), then allows product-code edits. Product edits before the lock are blocked.
-3. To change a frozen Spec, invariant or bound test while locked, call `contract_change` with a non-empty reason (and the intended rule ids); wait for user approval, edit, and re-lock. Never edit frozen files through shell/tool workarounds — drift marks the contract tampered and blocks further writes.
-4. After changing product code, run `verify_specs {"action":"verify"}` (optionally with `rules`/`seed` for a targeted inner loop). Mid-work turns in an active plan still enforce frozen contract integrity without forcing a full receipt on every turn; a full passing run is required when finishing all plan steps or standalone product edits.
-5. In `FormalE2E` mode never create or modify unit tests or Mock packages; legacy unit-test projects stay frozen and exempt. `[manual]` items are reported in the tool's manual checklist for the user.
+1. Edit Specs, shared invariants and bound layer tests freely. When you create or update a spec, the `spec_edit` and `spec_validate` results — and a `write`/`edit` of a Spec document — report the verification mode in force and what each rule tag binds to under it.
+2. `verify_specs {"action":"audit"}` audits Spec structure, static anti-cheat and rule coverage without running any test layer.
+3. `verify_specs {"action":"verify"}` (optionally with `rules`/`seed` for a targeted inner loop) executes the required Formal/E2E (plus Hybrid Unit) layers. Run it before finishing implementation and resolve every gap and diagnostic.
+4. In `FormalE2E` mode never create or modify unit tests or Mock packages; legacy unit-test projects are exempt from rule coverage. `[manual]` items are reported in the tool's manual checklist for the user.
 
 ## What goes in
 
@@ -114,7 +113,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 ## Anchors, frontmatter, and size
 
 - **Anchors**: reference code by path and symbol (`src/Billing/Invoice.cs`, `InvoiceBuilder.Close`), never line numbers.
-- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`). Standard: `title`, `status`. Optional edges — `parent` (ownership hierarchy: this spec sits under that one; drives `subtree`/`ancestors` and the ownership tie-break), `depends-on` (runtime or contract dependency: a change in the target invalidates this spec; the default `neighbors` edge and what `dependsOn` filters on), `implements` (realizes a higher-level requirement or architecture spec), `references` (non-blocking cross-link carrying no obligation) — plus the metadata fields `tags`, `paths`.
+- **Frontmatter**: flat YAML-like syntax only (`key: value`, `[a, b]`, or `- a` block lists — no `|`/`>` block scalars, `{...}` flow maps, multi-line quotes, or nested objects). Required: `id` (unique kebab-case), `type` (`goal-and-requirements`, `architecture-design`, `module-design`, `submodule-design`, or `task-spec`), and a `status` line (`draft`, `active` or `deprecated`). Standard: `title`. Optional edges — `parent` (ownership hierarchy: this spec sits under that one; drives `subtree`/`ancestors` and the ownership tie-break), `depends-on` (runtime or contract dependency: a change in the target invalidates this spec; the default `neighbors` edge and what `dependsOn` filters on), `implements` (realizes a higher-level requirement or architecture spec), `references` (non-blocking cross-link carrying no obligation) — plus the metadata fields `tags`, `paths`.
 - **Size**: keep each non-task spec under ~400 lines (or the repository's configured limit). When larger, split sections into `submodule-design` specs with `parent` pointing to the module spec, leaving a one-line pointer in the parent.
 
 ## Tools
@@ -124,14 +123,13 @@ When `run_code` is active, the non-direct spec tools (`spec_graph`, `spec_search
 - `spec_get` — one spec by `id`, or the owning specs of a code `path`; pass `section` for one section in full. Works on any status by `id`.
 - `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.
 - `spec_search` — `query` (words, or an array of phrasings that are ranked and fused) ranks sections; `pattern` greps bodies (`regex`, `ignoreCase`); narrow either with `type`/`tag`/`parent`/`dependsOn`. Active specs only.
-- `spec_edit` — `create` (frontmatter plus a heading-only stub for its type; fails when the file exists or the id is in use), `update` (frontmatter only: `set`, `remove`, `addList`, `removeList`; changing `id` rewrites every `<old-id>-<n>` citation and link in the workspace's non-ignored text files), `delete` (removes the file and reports rule ids still cited elsewhere). Prose goes through `write`/`edit`.
-- `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, rule id shape/uniqueness, and `missing-rule-tag`/`invalid-rule-tag` over the active specs.
-- `verify_specs` — the verification gate (`action`: `verify` default, `contract` audit only, `lock` with user approval; optional `rules`/`seed` for a targeted run); returns compact JSON with mode, stage, coverage, gaps, diagnostics, manual checklist and layer runs.
-- `contract_change` — asks the user to unlock a locked/tampered contract (`reason` required, optional `rules`); never self-approves.
+- `spec_edit` — `create` (frontmatter plus a heading-only stub for its type; always writes a `status` line, default `draft`; fails when the file exists or the id is in use), `update` (frontmatter only: `set`, `remove`, `addList`, `removeList`; changing `id` rewrites every `<old-id>-<n>` citation and link in the workspace's non-ignored text files), `delete` (removes the file and reports rule ids still cited elsewhere). Prose goes through `write`/`edit`. `create` and `update` results carry the verification mode note.
+- `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, `missing-status`/`invalid-status`, rule id shape/uniqueness, and `missing-rule-tag`/`invalid-rule-tag`; the result carries the verification mode note.
+- `verify_specs` — the on-demand verification check (`action`: `verify` default runs the audit and the required test layers, `audit` runs the Spec/static/traceability audit only; optional `rules`/`seed` for a targeted run); returns compact JSON with mode, stage, coverage, gaps, diagnostics, manual checklist and layer runs.
 
 ## Before finishing
 
 1. Run `spec_validate` (through `run_code` when non-direct) and fix every issue it reports.
 2. Check what `spec_validate` cannot see: each rule line's identifier matches its spec id, is not reused from a deleted rule, carries its valid `[tag]`, and is protected by a `[SpecRule("<id>")]` binding in the required layer (or `[manual]` with its criteria in the body); file line limits.
-3. In a verification workspace run `verify_specs {"action":"contract"}`; once the contract is ready to lock, call `verify_specs {"action":"lock"}` and wait for user approval before product edits. Before finishing implementation run a full `verify_specs {"action":"verify"}` and resolve every gap/diagnostic.
+3. In a verification workspace run `verify_specs {"action":"verify"}` before finishing implementation and resolve every gap/diagnostic.
 4. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.

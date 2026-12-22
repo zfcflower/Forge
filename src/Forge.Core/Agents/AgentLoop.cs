@@ -1077,8 +1077,8 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// registry is a different instance (a published tool change); written back only when the value changed, best effort.
     /// </summary>
     /// <summary>
-    /// Refreshes the changing stable-prefix suffix from the host before a request is built: a verification contract that
-    /// changes phase mid-turn rewrites the prefix once, and otherwise this is a no-op that leaves the cached bytes alone.
+    /// Refreshes the changing stable-prefix suffix from the host before a request is built: a suffix that changed (the MCP
+    /// server instructions) rewrites the prefix once, and otherwise this is a no-op that leaves the cached bytes alone.
     /// </summary>
     private void RefreshStableContext(AgentInstance instance)
     {

@@ -12,7 +12,7 @@ description: >-
 `run_code` runs one C# script in a separate process and returns its final value once. Use it for **control flow across dependent tool calls** (loops, branches, filtering, aggregation) and for **tools not offered directly** (`copy`, `move`, `delete`, `spec_*`, `repo_map`, code-intelligence, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`, MCP, plugins, review comments).
 
 Placement rule (OpenCode's `codemode` default: every tool is in the script catalog unless it opts out as direct-only):
-- **Direct** (offered as direct calls; also callable inside `run_code` for chains/batches, except the never-callable set below): the ordinary file and shell tools (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`), `web_fetch`, `web_search`, the harness tools, root conversation tools, `verify_specs`, `contract_change`, `git_diff`, `git_commit`, `extension`, and `mcp_tool_search`. Which form of a tool is held depends on the session: `edit`/`write` normally, `patch` on GPT-5+ models (see "Built-in request reference"); `extension` and `mcp_tool_search` only where the agent holds them (`mcp_tool_search` only while a configured MCP cap keeps tools out of the tool list). Keep a single isolated call direct.
+- **Direct** (offered as direct calls; also callable inside `run_code` for chains/batches, except the never-callable set below): the ordinary file and shell tools (`read`, `write`, `edit`, `patch`, `ls`, `find`, `grep`, `shell`), `web_fetch`, `web_search`, the harness tools, root conversation tools, `verify_specs`, `git_diff`, `git_commit`, `extension`, and `mcp_tool_search`. Which form of a tool is held depends on the session: `edit`/`write` normally, `patch` on GPT-5+ models (see "Built-in request reference"); `extension` and `mcp_tool_search` only where the agent holds them (`mcp_tool_search` only while a configured MCP cap keeps tools out of the tool list). Keep a single isolated call direct.
 - **Script-only when `run_code` is active**: `copy`, `move`, `delete`, `repo_map`, the 5 code-intelligence tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), all spec tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, MCP tools, plugin tools, and review-comment tools.
 
 ## Layer choice
@@ -33,7 +33,7 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 Callable: **only tools your agent holds AND on the script surface** — every tool your agent holds except the never-callable set below (harness tools, `run_code`, `mcp_tool_search`, `git_diff`, `git_commit`, `extension`); the direct-only tools stay callable inside a script for chains and batches. `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`
+- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`
 - `mcp_tool_search` (when held), `git_diff`, `git_commit`, and the `extension` tool (when held).
 
 See `run_code`'s tool description for live limits. Quick notes:
@@ -57,7 +57,6 @@ model holds only `patch`, every other model holds only `edit`/`write` — so che
 
 | tool | request | constructor (schema order) |
 |---|---|---|
-| `contract_change` | `ContractChangeRequest` | `string reason, IReadOnlyList<string>? rules = null` |
 | `copy` | `CopyRequest` | `StringOrArray from, string to, bool overwrite = false` |
 | `delete` | `DeleteRequest` | `StringOrArray path, bool recursive = false, bool includeIgnored = false` |
 | `edit` | `EditRequest` | `string path, string oldString, string newString, bool replaceAll = false` |

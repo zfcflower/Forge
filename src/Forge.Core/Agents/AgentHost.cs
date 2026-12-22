@@ -175,8 +175,8 @@ public sealed record AgentHostOptions
     public Func<string, string?>? DynamicContext { get; init; }
 
     /// <summary>
-    /// Text that belongs in the stable cached prompt prefix but can change between requests (the active verification
-    /// contract mode and phase). The loop checks it before each request and recomposes the instance prefix only when the
+    /// Text that belongs in the stable cached prompt prefix but can change between requests (the MCP server instructions,
+    /// when a server supplies any). The loop checks it before each request and recomposes the instance prefix only when the
     /// text changes, so an ordinary tool loop keeps one byte-identical prefix with no per-request tail message.
     /// </summary>
     public Func<AgentInstance, string?>? StableContext { get; init; }

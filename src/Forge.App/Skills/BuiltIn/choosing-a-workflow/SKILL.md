@@ -36,15 +36,6 @@ Boundary clarifications:
 2. State the chosen route and reason in one line (e.g., "This changes tool output, so I will start with brainstorming.").
 3. Follow the loaded skill from step 1.
 
-## Verification contract overlay
-
-When the workspace has an active verification contract (the system prompt shows a `<verification-contract>` block), every
-route also obeys it: contract edits (plus `.forge/context/**` scratch and build/test self-checks) happen unlocked, `verify_specs {"action":"contract"}` audits, `verify_specs {"action":"lock"}`
-needs user approval before product edits, frozen contract files change only through user-approved `contract_change`, and a
-full passing `verify_specs` run is required on final delivery (when all plan steps are done, or standalone edits outside a plan; mid-work turns still enforce frozen contract integrity). In `FormalE2E` mode never edit unit-test
-projects or add Mock frameworks; bind rules in the allowed Formal/E2E layers. Do not bypass the guard through other tools or
-sub-agents.
-
 ## No route
 
 Handle directly — no task spec, plan entry, or workflow review round. Escalation trigger: if you discover mid-work that observable behavior must change, stop, state why, and load `skill {"name": "brainstorming"}`.
@@ -57,7 +48,7 @@ Handle directly — no task spec, plan entry, or workflow review round. Escalati
 
 ## Ambiguity
 
-Resolve anything answerable from code, specs, or the request first. Ask only if the answer changes the route — one `ask_user` call (`header`: `"Route"`, `question`: `"Does this change what the product does for a user?"`, concise `about`, 2–3 options with recommended first).
+Resolve anything answerable from code, specs, or the request first. Ask only if the answer changes the route — one `ask_user_question` call composed per the `asking-user-questions` skill (`header`: `"Route"`, `question`: `"Does this change what the product does for a user?"`, 2–3 options with the recommended option first, `(Recommended)` in its label, and a short `recommendedReason`).
 
 ## Red flags
 
