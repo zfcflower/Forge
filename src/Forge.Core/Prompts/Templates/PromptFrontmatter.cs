@@ -296,6 +296,15 @@ internal sealed class PromptFrontmatter
             }
 
             c = value[++i];
+            if (c == 'u' && i + 4 < value.Length &&
+                int.TryParse(value[(i + 1)..(i + 5)], System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture, out var code))
+            {
+                builder.Append((char)code);
+                i += 4;
+                continue;
+            }
+
             builder.Append(c switch
             {
                 'n' => '\n',

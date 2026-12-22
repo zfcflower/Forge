@@ -7285,7 +7285,7 @@ Try again once it is idle.</value>
     <value>Queue paused: send or press Ctrl+Enter to resume</value>
   </data>
   <data name="session.composer.slotHint" feature="session" xml:space="preserve">
-    <value>Slot {0}/{1} · ⇥ next · Esc done</value>
+    <value>Slot {0}/{1} · Tab next · Esc done</value>
   </data>
   <data name="session.composer.interjectedNotice" feature="session" xml:space="preserve">
     <value>Interjected: {0}</value>

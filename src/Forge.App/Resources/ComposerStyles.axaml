@@ -244,11 +244,7 @@
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
 
-    <!-- The mirror layer under the composer input: only the slot runs' backgrounds show through the transparent text box. -->
-    <Style Selector="TextBlock.slot-backdrop-text">
-      <Setter Property="Foreground" Value="Transparent" />
-      <Setter Property="IsHitTestVisible" Value="False" />
-    </Style>
+
 
     <Style Selector="Border.queued-chip">
       <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />

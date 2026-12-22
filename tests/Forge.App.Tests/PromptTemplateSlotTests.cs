@@ -1,10 +1,9 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Headless;
 using Avalonia.Input;
-using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Agents;
@@ -162,6 +161,45 @@ public sealed class PromptTemplateSlotTests : IDisposable
     }
 
     [Fact]
+    public void Chinese_argument_hint_keywords_stay_readable_as_slot_markers()
+    {
+        var keyword = "\u5173\u952e\u8bcd";
+        var scope = "\u8303\u56f4";
+        WriteTemplate(
+            "slot-zh",
+            "---\ndescription: \u4e2d\u6587\nargument-hint: \"[" + keyword + "] [" + scope + "]\"\n---\n"
+            + "\u8bf7\u5904\u7406 $1 \u548c $2");
+        using var composer = CreateComposer();
+
+        composer.UpdateSuggestions("/slot-zh", "/slot-zh".Length);
+        var accepted = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-zh"));
+
+        Assert.NotNull(accepted);
+        Assert.Equal("\u8bf7\u5904\u7406 ?" + keyword + "? \u548c ?" + scope + "?", accepted!.Value.Text);
+        Assert.Equal("?" + keyword + "?", accepted.Value.Text[accepted.Value.SelectionStart..accepted.Value.SelectionEnd]);
+
+        WriteTemplate(
+            "slot-zh-escaped",
+            "---\ndescription: \u4e2d\u6587\nargument-hint: \"[\\u5173\\u952e\\u8bcd]\"\n---\n"
+            + "\u8bf7\u5904\u7406 $1");
+        composer.UpdateSuggestions("/slot-zh-escaped", "/slot-zh-escaped".Length);
+        var escaped = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-zh-escaped"));
+        Assert.NotNull(escaped);
+        Assert.Equal("\u8bf7\u5904\u7406 ?" + keyword + "?", escaped!.Value.Text);
+        Assert.Equal("?" + keyword + "?", escaped.Value.Text[escaped.Value.SelectionStart..escaped.Value.SelectionEnd]);
+
+        var bomPath = Path.Combine(directory, ".forge", "commands", "slot-zh-bom.md");
+        File.WriteAllBytes(
+            bomPath,
+            [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("---\nargument-hint: \"[" + keyword + "]\"\n---\n\u8bf7\u5904\u7406 $1\n")]);
+        composer.UpdateSuggestions("/slot-zh-bom", "/slot-zh-bom".Length);
+        var bom = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-zh-bom"));
+        Assert.NotNull(bom);
+        Assert.Equal("\u8bf7\u5904\u7406 ?" + keyword + "?", bom!.Value.Text);
+        Assert.Equal("?" + keyword + "?", bom.Value.Text[bom.Value.SelectionStart..bom.Value.SelectionEnd]);
+    }
+
+    [Fact]
     public void Highlight_segments_cover_adjacent_slots_without_empty_plain_runs()
     {
         var segments = TemplateSlots.Highlight(
@@ -180,6 +218,9 @@ public sealed class PromptTemplateSlotTests : IDisposable
         Assert.Equal(text, segment.Text);
         Assert.Equal(state, segment.State);
     }
+
+    private static (string Text, TemplateSlotVisualState State)[] ComposerSegments(ComposerViewModel composer) =>
+        [.. composer.SlotSegments.Select(static segment => (segment.Text, segment.State))];
 
     [Fact]
     public Task Template_whose_untouched_markers_strip_to_nothing_is_not_sent() => SharedUi.RunAsync(async () =>
@@ -284,30 +325,24 @@ public sealed class PromptTemplateSlotTests : IDisposable
             var backdrop = window.GetVisualDescendants().OfType<Border>()
                 .Single(border => AutomationProperties.GetAutomationId(border) == "composer-slot-backdrop");
             Assert.True(backdrop.IsVisible);
-            var mirror = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
-                .Single(block => block.Name == "SlotBackdropText");
-            var runs = mirror.Inlines!.OfType<Run>().ToArray();
-            Assert.Equal(["Rename ", "?name?", " and update every ", "?name?", " reference."], runs.Select(static run => run.Text));
-            Assert.Null(runs[0].Background);
-            Assert.NotNull(runs[1].Background);
-            Assert.NotNull(runs[3].Background);
-            Assert.NotEqual(
-                ((ISolidColorBrush)runs[1].Background!).Color,
-                ((ISolidColorBrush)runs[3].Background!).Color);
+            var mirror = window.GetVisualDescendants().OfType<ComposerInputBackdrop>().Single();
+            Assert.Equal(input.Text, mirror.Text);
+            Assert.Equal(
+                ComposerSegments(tab.Composer),
+                (mirror.Segments ?? []).Select(static segment => (segment.Text, segment.State)));
 
             window.KeyTextInput("Widget");
             SharedUi.Settle(window);
             Assert.Equal("Rename Widget and update every ?name? reference.", input.Text);
+            Assert.Equal(input.Text, mirror.Text);
             window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
             SharedUi.Settle(window);
             Assert.Equal("Rename Widget and update every Widget reference.", input.Text);
             Assert.Equal("Widget", input.Text[input.SelectionStart..input.SelectionEnd]);
             Assert.Equal(SessionStrings.ComposerSlotHint(2, 2), hint.Content);
-            runs = mirror.Inlines!.OfType<Run>().ToArray();
-            Assert.Equal(["Rename ", "Widget", " and update every ", "Widget", " reference."], runs.Select(static run => run.Text));
-            Assert.NotEqual(
-                ((ISolidColorBrush)runs[1].Background!).Color,
-                ((ISolidColorBrush)runs[3].Background!).Color);
+            Assert.Equal(
+                ComposerSegments(tab.Composer),
+                (mirror.Segments ?? []).Select(static segment => (segment.Text, segment.State)));
 
             window.KeyPress(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, null);
             SharedUi.Settle(window);
@@ -322,8 +357,14 @@ public sealed class PromptTemplateSlotTests : IDisposable
             Assert.Equal(string.Empty, tab.Draft);
             Assert.False(tab.Composer.HasSlotSession);
             Assert.False(hint.IsVisible);
-            Assert.False(backdrop.IsVisible);
-            Assert.Empty(mirror.Inlines!.OfType<Run>());
+            Assert.Equal(string.Empty, mirror.Text);
+            Assert.Empty(mirror.Segments ?? []);
+
+            input.Text = "- \u4e2d\u6587 **\u52a0\u7c97**";
+            SharedUi.Settle(window);
+            Assert.Equal("- \u4e2d\u6587 **\u52a0\u7c97**", input.Text);
+            Assert.Equal(input.Text, mirror.Text);
+            Assert.True(backdrop.IsVisible);
             var request = Assert.Single(provider.Requests);
             var sent = string.Join(
                 "\n",
@@ -391,9 +432,8 @@ public sealed class PromptTemplateSlotTests : IDisposable
             SharedUi.Settle(window);
             Assert.True(inputScroll.Offset.Y > 0);
             Assert.Equal(inputScroll.Offset.Y, backdropScroll.Offset.Y);
-            var mirror = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
-                .Single(block => block.Name == "SlotBackdropText");
-            Assert.Equal(input.Text, string.Concat(mirror.Inlines!.OfType<Run>().Select(static run => run.Text)));
+            var mirror = window.GetVisualDescendants().OfType<ComposerInputBackdrop>().Single();
+            Assert.Equal(input.Text, mirror.Text);
         }
         finally
         {

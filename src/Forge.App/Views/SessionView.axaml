@@ -417,7 +417,6 @@
                 <Border x:Name="SlotBackdrop"
                         Padding="{Binding #Input.Padding}"
                         MaxHeight="{Binding #Input.MaxHeight}"
-                        IsVisible="{Binding Composer.HasSlotSession}"
                         IsHitTestVisible="False"
                         AutomationProperties.AutomationId="composer-slot-backdrop">
                   <ScrollViewer x:Name="SlotBackdropScroll"
@@ -425,12 +424,17 @@
                                 HorizontalScrollBarVisibility="Disabled"
                                 IsHitTestVisible="False"
                                 Focusable="False">
-                    <TextBlock x:Name="SlotBackdropText"
-                               Classes="slot-backdrop-text"
-                               TextWrapping="Wrap"
-                               FontSize="{Binding #Input.FontSize}"
-                               FontFamily="{Binding #Input.FontFamily}"
-                               TextAlignment="{Binding #Input.TextAlignment}" />
+                    <views:ComposerInputBackdrop x:Name="InputBackdrop"
+                                                 Text="{Binding Draft}"
+                                                 Segments="{Binding Composer.SlotSegments}"
+                                                 FontFamily="{Binding #Input.FontFamily}"
+                                                 FontSize="{Binding #Input.FontSize}"
+                                                 TextAlignment="{Binding #Input.TextAlignment}"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                                 MarkerForeground="{DynamicResource TextSecondaryBrush}"
+                                                 SlotActiveBackground="{DynamicResource SurfaceSelectedStrongBrush}"
+                                                 SlotFilledBackground="{DynamicResource SurfaceSelectedBrush}"
+                                                 SlotUnfilledBackground="{DynamicResource SurfaceSubtleBrush}" />
                   </ScrollViewer>
                 </Border>
                 <TextBox x:Name="Input"

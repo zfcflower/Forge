@@ -1,24 +1,23 @@
-using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
-using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Forge.App.ViewModels;
 using Forge.App.Workbench.Controls;
-using Forge.Core.Prompts.Templates;
 
 namespace Forge.App.Views;
 
 public partial class SessionView : UserControl
 {
     private SessionWorkspaceViewModel? viewModel;
-    private ComposerViewModel? boundComposer;
+    private TextBox? composerInput;
+    private TextPresenter? inputPresenter;
+    private ComposerInputBackdrop? inputBackdrop;
     private TranscriptFollower? follower;
 
     public SessionView()
@@ -27,6 +26,9 @@ public partial class SessionView : UserControl
         var input = this.FindControl<TextBox>("Input");
         if (input is not null)
         {
+            composerInput = input;
+            inputBackdrop = this.FindControl<ComposerInputBackdrop>("InputBackdrop");
+            input.TemplateApplied += (_, _) => AttachTextPresenter(input);
             // Tunnel, so Enter, Tab and the arrows reach the pickers before the text box consumes them.
             input.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
             // A text box selects a word on a double click; the third click selects the whole draft, the way an editor does.
@@ -35,6 +37,7 @@ public partial class SessionView : UserControl
             input.PropertyChanged += OnInputPropertyChanged;
             input.LostFocus += OnInputLostFocus;
             AttachImageInput(input);
+            AttachTextPresenter(input);
         }
 
         if (this.FindControl<TranscriptListView>("Transcript") is { } transcript)
@@ -151,84 +154,61 @@ public partial class SessionView : UserControl
     {
         base.OnDataContextChanged(e);
         viewModel = DataContext as SessionWorkspaceViewModel;
-        BindComposer(viewModel?.Composer);
     }
 
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        BindComposer(viewModel?.Composer);
-        UpdateSlotBackdrop();
+        if (composerInput is not null)
+        {
+            AttachTextPresenter(composerInput);
+        }
+
         ScrollToEnd();
     }
 
-    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    private void AttachTextPresenter(TextBox input)
     {
-        BindComposer(null);
-        base.OnDetachedFromVisualTree(e);
-    }
-
-    private void BindComposer(ComposerViewModel? composer)
-    {
-        if (ReferenceEquals(boundComposer, composer))
+        var presenter = input.GetVisualDescendants()
+            .OfType<TextPresenter>()
+            .FirstOrDefault(static candidate => candidate.Name == "PART_TextPresenter");
+        if (presenter is null || ReferenceEquals(inputPresenter, presenter))
         {
             return;
         }
 
-        if (boundComposer is not null)
+        if (inputPresenter is not null)
         {
-            boundComposer.PropertyChanged -= OnComposerPropertyChanged;
+            inputPresenter.PropertyChanged -= OnInputPresenterPropertyChanged;
         }
 
-        boundComposer = composer;
-        if (boundComposer is not null)
-        {
-            boundComposer.PropertyChanged += OnComposerPropertyChanged;
-        }
-
-        UpdateSlotBackdrop();
-    }
-
-    private void OnComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(ComposerViewModel.SlotSegments))
-        {
-            UpdateSlotBackdrop();
-        }
-    }
-
-    private void UpdateSlotBackdrop()
-    {
-        if (this.FindControl<TextBlock>("SlotBackdropText") is not { } mirror)
-        {
-            return;
-        }
-
-        var inlines = new InlineCollection();
-        foreach (var segment in viewModel?.Composer.SlotSegments ?? [])
-        {
-            if (segment.Text.Length == 0)
-            {
-                continue;
-            }
-
-            var run = new Run(segment.Text);
-            if (segment.State != TemplateSlotVisualState.Plain)
-            {
-                var key = segment.State switch
-                {
-                    TemplateSlotVisualState.Active => "SurfaceSelectedStrongBrush",
-                    TemplateSlotVisualState.Filled => "SurfaceSelectedBrush",
-                    _ => "SurfaceSubtleBrush",
-                };
-                run.Bind(TextElement.BackgroundProperty, new DynamicResourceExtension(key));
-            }
-
-            inlines.Add(run);
-        }
-
-        mirror.Inlines = inlines;
+        inputPresenter = presenter;
+        inputPresenter.PropertyChanged += OnInputPresenterPropertyChanged;
+        UpdateComposerTextVisibility();
         SyncSlotBackdropScroll();
+    }
+
+    private void OnInputPresenterPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TextPresenter.PreeditTextProperty)
+        {
+            UpdateComposerTextVisibility();
+        }
+    }
+
+    private void UpdateComposerTextVisibility()
+    {
+        if (composerInput is null)
+        {
+            return;
+        }
+
+        var composing = inputPresenter?.PreeditText is { Length: > 0 };
+        composerInput.Classes.Set("ime-composing", composing);
+        if (inputBackdrop is not null)
+        {
+            inputBackdrop.IsVisible = !composing;
+        }
     }
 
     private void OnInputScrollChanged(object? sender, ScrollChangedEventArgs e)

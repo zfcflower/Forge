@@ -7258,7 +7258,7 @@
     <value>队列已暂停：发送或按 Ctrl+Enter 继续</value>
   </data>
   <data name="session.composer.slotHint" feature="session" xml:space="preserve">
-    <value>槽位 {0}/{1} · ⇥ 下一个 · Esc 完成</value>
+    <value>槽位 {0}/{1} · Tab 下一个 · Esc 完成</value>
   </data>
   <data name="session.composer.interjectedNotice" feature="session" xml:space="preserve">
     <value>插话：{0}</value>
