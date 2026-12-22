@@ -2440,6 +2440,110 @@ public sealed class SubAgentScheduler : ISubAgentControl
     }
 
     /// <summary>
+    /// Lists this scheduler's sub-agents: every running child plus every idle child it can still continue inside the reuse
+    /// window, in memory or rebuilt from its stored state on demand (see <see cref="ISubAgentControl.ListAsync"/>). The
+    /// model's tool reaches the tree-scoped view (<see cref="ModelControl"/>); this host-wide surface is what a caller that
+    /// already scopes itself - the UI - reads.
+    /// </summary>
+    public Task<IReadOnlyList<SubAgentSummary>> ListAsync(CancellationToken ct = default) =>
+        ListForAsync(owningSession: null, ct);
+
+    private async Task<IReadOnlyList<SubAgentSummary>> ListForAsync(string? owningSession, CancellationToken ct)
+    {
+        var now = options.SubAgentReuseClock.GetUtcNow();
+        var summaries = new Dictionary<string, SubAgentSummary>(StringComparer.Ordinal);
+        lock (gate)
+        {
+            PruneExpiredModelSubAgentsLocked(now);
+            foreach (var instance in instances.Values)
+            {
+                if (owningSession is not null
+                    && !string.Equals(instance.OwningSession, owningSession, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var running = instance.IsAcquired;
+                DateTimeOffset? finishedAt = null;
+                if (!running)
+                {
+                    if (notReusable.Contains(instance.Id)
+                        || !lastFinishedAt.TryGetValue(instance.Id, out var ended)
+                        || now - ended > options.SubAgentReuseWindow)
+                    {
+                        continue;
+                    }
+
+                    finishedAt = ended;
+                }
+
+                summaries[instance.Id] = new SubAgentSummary(
+                    instance.Id,
+                    instance.SessionId,
+                    instance.Definition.Name,
+                    instance.Definition.Model,
+                    running,
+                    InMemory: true,
+                    finishedAt,
+                    lastTask.GetValueOrDefault(instance.Id));
+            }
+        }
+
+        var scope = owningSession ?? (RootSessionId.Length > 0 ? RootSessionId : null);
+        if (stateStore is not null && scope is not null)
+        {
+            IReadOnlyList<RestorableSubAgent> stored;
+            try
+            {
+                stored = await stateStore.LoadSubAgentStatesAsync(scope, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                ForgeLog.Warn("sub-agent", $"stored sub-agent states could not be listed: {exception.Message}");
+                stored = [];
+            }
+
+            foreach (var candidate in stored)
+            {
+                var state = candidate.State;
+                if (!string.Equals(candidate.OwningSession, scope, StringComparison.Ordinal)
+                    || !state.Reusable
+                    || state.FinishedAt is not { } finishedAt
+                    || finishedAt > now
+                    || now - finishedAt > options.SubAgentReuseWindow)
+                {
+                    continue;
+                }
+
+                bool listed;
+                lock (gate)
+                {
+                    listed = summaries.ContainsKey(state.AgentId) || notReusable.Contains(state.AgentId);
+                }
+
+                if (listed)
+                {
+                    continue;
+                }
+
+                summaries[state.AgentId] = new SubAgentSummary(
+                    state.AgentId,
+                    state.SessionId,
+                    state.Kind,
+                    state.Model,
+                    Running: false,
+                    InMemory: false,
+                    finishedAt,
+                    state.Task);
+            }
+        }
+
+        return [.. summaries.Values
+            .OrderByDescending(static summary => summary.Running)
+            .ThenByDescending(static summary => summary.FinishedAt ?? DateTimeOffset.MinValue)];
+    }
+
+    /// <summary>
     /// Whether the scheduler still holds this idle model-owned child for reuse inside its window, so a later spawn may
     /// continue it (explicitly by id or automatically). The UI reads this before dropping a finished child's transcript:
     /// a resumed run continues its rounds and must not start over against the stored metrics of the earlier ones.
@@ -3204,6 +3308,16 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         public SubAgentControlResult Stop(string agentId, string? reason) =>
             Reach(agentId) ? scheduler.Stop(agentId, reason) : SubAgentControlResult.NotFound;
+
+        /// <summary>
+        /// The caller's own tree only: the root of a session sees what it spawned, an agent session's own root sees its
+        /// children, and a caller that resolves to no tree sees nothing.
+        /// </summary>
+        public Task<IReadOnlyList<SubAgentSummary>> ListAsync(CancellationToken ct = default) =>
+            AgentScope.Current is { } scope
+            && scheduler.OwningSessionOrNull(scope.AgentId, callerSessionId: null) is { } owningSession
+                ? scheduler.ListForAsync(owningSession, ct)
+                : Task.FromResult<IReadOnlyList<SubAgentSummary>>([]);
 
         /// <summary>
         /// Whether the model's own tools may reach <paramref name="agentId"/>: a model's child in the caller's own tree. A

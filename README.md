@@ -14,17 +14,16 @@ FORGE puts a large language model coding agent inside the rest of the job: sessi
 <div align="center"><img src="forge.png"></div>
 ## Features
 
-- One task, one workspace
-- The sandbox is the workspace
-- C# is the scripting language
-- The spec is the ground truth
-- Nothing merges unseen
-- Subagents that keep working
-- Long sessions that stay sharp
-- Extend it without rebuilding it
-- Work that runs on its own
-- A workbench, not a chat box
-- Bring your own model
+- **Code mode first** — one script replaces a chain of tool calls.
+- **One task, one workspace** — every session gets its own Git worktree, and that worktree is the sandbox.
+- **C# is the scripting language** — high-performance scripts plus a single-file app, with no Python, Node or system runtime.
+- **The spec is the ground truth** — rules are guarded by behavior, end-to-end and hybrid tests.
+- **The agent writes your extensions** — say what you want and it defines the tool or plugin, without rebuilding the app.
+- **Work that runs on its own** — scheduled tasks keep going while you are elsewhere.
+- **A workbench, not a chat box** — an editor you can edit in, with review landing directly on the code.
+- **Bring your own model** — any provider, or any external agent over ACP.
+- **One panel to watch it all** — todos, review findings and specs together.
+- **Git without ceremony** — per-file diffs and a human hand on every merge.
 
 ## Getting started
 

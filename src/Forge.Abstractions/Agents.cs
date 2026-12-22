@@ -375,10 +375,25 @@ public sealed record AgentSubAgentFinished(
 public enum SubAgentControlResult { Accepted, NotFound, AlreadyFinished }
 
 /// <summary>
+/// One sub-agent the caller may control or continue: a running child, or an idle reusable child inside its reuse window -
+/// whether its history is loaded in memory or only its stored state remains (then a spawn or <c>resumeId</c> restores it).
+/// </summary>
+public sealed record SubAgentSummary(
+    string AgentId,
+    string ChildSessionId,
+    string Kind,
+    ModelSettings Model,
+    bool Running,
+    bool InMemory,
+    DateTimeOffset? FinishedAt,
+    string? Task);
+
+/// <summary>
 /// Control surface over the live sub-agents of one host, used by the parent agent's tools and by the UI stop button.
 /// Steer: delivered at the next tool-batch boundary, the rest of that batch is skipped. FollowUp: delivered after the
 /// current task ends instead of finishing. Stop: cancels the child now; its partial text is returned to the parent.
 /// A queued child accepts all three: steer and follow-up are appended to its task, stop finishes it without running.
+/// List: what the caller may reach right now - running children and idle children it can continue.
 /// </summary>
 public interface ISubAgentControl
 {
@@ -387,4 +402,10 @@ public interface ISubAgentControl
     SubAgentControlResult FollowUp(string agentId, string instruction);
 
     SubAgentControlResult Stop(string agentId, string? reason);
+
+    /// <summary>
+    /// The sub-agents this caller may reach: its tree's running children and idle reusable children inside the reuse
+    /// window, in memory or restorable from the store. A caller outside any tree sees none.
+    /// </summary>
+    Task<IReadOnlyList<SubAgentSummary>> ListAsync(CancellationToken ct = default);
 }
