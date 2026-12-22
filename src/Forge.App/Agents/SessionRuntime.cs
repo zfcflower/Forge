@@ -560,6 +560,15 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private string mcpFocus = string.Empty;
 
     /// <summary>
+    /// The MCP server-instructions block last published into this session's prompt suffix. Held instead of read live from
+    /// <c>McpServerManager.ServerInstructions</c>: the suffix is bytes of the cached prompt prefix, so it follows the same
+    /// turn-start boundary as the MCP tools (see <see cref="ApplyMcpInstructions"/>) — a server that connects, drops or
+    /// changes its instructions while a turn runs reaches the model at the next turn start instead of rewriting the
+    /// prefix (and invalidating the provider cache for the whole conversation) on every step.
+    /// </summary>
+    private string? appliedMcpInstructions;
+
+    /// <summary>
     /// A tool-surface change arrived while something ran on the host (<see cref="ToolSurfaceBusy"/>): the external tools are
     /// bytes of the cached prompt prefix, so the change is applied at the next turn start (<see cref="ApplyStaleTools"/>).
     /// Guarded by <see cref="gate"/>.
@@ -830,7 +839,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         var review = appliedAgentReview && spawnAgentOffered && depth == 0 && OrchestrationPrompt.CanReviewSteps(definition)
             ? BuiltInPrompts.ReviewGuidance
             : null;
-        var mcp = BuildMcpInstructionsBlock();
+        var mcp = Volatile.Read(ref appliedMcpInstructions);
         if (review is null)
         {
             return mcp;
@@ -839,14 +848,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return mcp is { Length: > 0 } ? review + "\n\n" + mcp : review;
     }
 
-    private string? BuildMcpInstructionsBlock()
+    private static string? BuildMcpInstructionsBlock(IReadOnlyList<(string ServerName, string Instructions)> entries)
     {
-        if (services.Mcp is not { } mcp)
-        {
-            return null;
-        }
-
-        var entries = mcp.Manager.ServerInstructions;
         if (entries.Count == 0)
         {
             return null;
@@ -2767,7 +2770,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         toolsStale = false;
         try
         {
-            target.ReplaceExternalTools(CollectExternalTools());
+            PublishExternalTools(target);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -2918,7 +2921,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         {
             if (!SameWebTools(webTools(), target.AllTools.External))
             {
-                target.ReplaceExternalTools(CollectExternalTools());
+                PublishExternalTools(target);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -2991,15 +2994,52 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 out var truncated);
             var hasResources = mcp.Manager.HasResourceServers;
             var (builtIns, external) = target.AllTools;
-            if (!SameMcpTools(selected, truncated, hasResources, builtIns, external))
+            if (SameMcpTools(selected, truncated, hasResources, builtIns, external))
             {
-                target.ReplaceExternalTools(CollectExternalTools());
+                ApplyMcpInstructions(target, mcp);
+            }
+            else
+            {
+                PublishExternalTools(target);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             AppLogs.Session.ZLogWarning($"the MCP tools could not be refreshed: {exception.Message}");
         }
+    }
+
+    /// <summary>
+    /// Publishes the external tool surface from the current sources to an idle host, and with it the MCP
+    /// server-instructions block: tools and block are two halves of one advertised surface, so a publish carrying a
+    /// newly connected server's tools must not leave the block that describes that server behind. Caller holds
+    /// <see cref="gate"/>; the busy cases are refused by callers before they get here (see <see cref="ToolSurfaceBusy"/>).
+    /// </summary>
+    private void PublishExternalTools(AgentHost target)
+    {
+        target.ReplaceExternalTools(CollectExternalTools());
+        if (services.Mcp is { } mcp)
+        {
+            ApplyMcpInstructions(target, mcp);
+        }
+    }
+
+    /// <summary>
+    /// Applies the MCP server-instructions block to the prompt suffix on the turn-start boundary the MCP tools already
+    /// follow: an unchanged block leaves the composed prefix (and the provider's cached bytes) alone, a changed one
+    /// rewrites it once now — <see cref="AgentHost.RefreshStableContext"/> for the idle root, and every agent that runs
+    /// later in the turn through its own run start. Caller holds <see cref="gate"/>.
+    /// </summary>
+    private void ApplyMcpInstructions(AgentHost target, Composition.McpServices mcp)
+    {
+        var next = BuildMcpInstructionsBlock(mcp.Manager.ServerInstructions);
+        if (string.Equals(next, Volatile.Read(ref appliedMcpInstructions), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Volatile.Write(ref appliedMcpInstructions, next);
+        target.RefreshStableContext();
     }
 
     /// <summary>
@@ -3202,7 +3242,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         appliedCodeModeVisibility = key;
-        target.ReplaceExternalTools(CollectExternalTools());
+        PublishExternalTools(target);
     }
 
     /// <summary>Whether this session belongs to the General project. Decided once per host build; a lookup failure keeps the git tools.</summary>
@@ -4070,7 +4110,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             toolsStale = false;
             try
             {
-                target.ReplaceExternalTools(CollectExternalTools());
+                PublishExternalTools(target);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
