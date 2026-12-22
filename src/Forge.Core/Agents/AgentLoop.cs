@@ -1377,13 +1377,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     internal static string ScriptOnlyMessage(string name) =>
-        $"'{name}' is only callable inside `run_code`: for built-ins use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for dynamic tools use `(await Tools.CallAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with schema from sync `Tools.Describe(\"{name}\")` (no `await`).";
+        $"'{name}' is only callable inside `run_code`: for built-ins use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for MCP/plugin tools use `(await Tools.CallExternalAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with the schema from sync `Tools.Describe(\"{name}\")` (no `await`).";
 
     /// <summary>
     /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call
     /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source,
     /// as does <c>shell</c> and a script whose code reaches a command (any mention of `shell` or `bash` in its arguments —
-    /// covers <c>new ShellRequest(...)</c> and <c>CallAsync("shell", ...)</c>). A plain-text check of a script is enough: it
+    /// covers <c>new ShellRequest(...)</c> and <c>CallExternalAsync("shell", ...)</c>). A plain-text check of a script is enough: it
     /// decides only whether the working tree is looked at, never what counts; a false positive costs one snapshot.
     /// </summary>
     private bool MayChangeTree(ToolCall call) =>

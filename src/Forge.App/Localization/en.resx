@@ -1101,13 +1101,13 @@
     <value>Concurrent calls</value>
   </data>
   <data name="codeMode.settings.concurrencyHint" feature="codeMode" xml:space="preserve">
-    <value>How many Tools.CallAsync requests one script keeps in flight at once (1-32). Raising it fans out faster and uses up the provider's quota faster.</value>
+    <value>How many inner tool call requests one script keeps in flight at once (1-32). Raising it fans out faster and uses up the provider's quota faster.</value>
   </data>
   <data name="codeMode.settings.innerResultBytes" feature="codeMode" xml:space="preserve">
     <value>Per-call result bytes</value>
   </data>
   <data name="codeMode.settings.innerResultBytesHint" feature="codeMode" xml:space="preserve">
-    <value>How many UTF-8 bytes one Tools.CallAsync result inside the script may hold (500-400000); anything beyond is cut off. The field starts at the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice. One number, and the field cannot name a value that would not run.</value>
+    <value>How many UTF-8 bytes one inner tool call result inside the script may hold (500-400000); anything beyond is cut off. The field starts at the session's inline output limit - read and grep inside a script page themselves at that budget, so a smaller bound would cut the same text twice. One number, and the field cannot name a value that would not run.</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>Visible tools</value>
@@ -8133,7 +8133,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Inline output limit (UTF-8 bytes / spill)</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>A tool result past this UTF-8 byte size or 2,000 lines has its full text saved to a retained file for seven days: the context keeps a head and tail view with the saved path in the cut note, and the model reads the rest from that file. The same caps apply to every tool result, including errors, and to read, grep, find and ls answers. Default 51200 bytes (50 KiB) and 2000 lines. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner Tools.CallAsync result is never cut below this byte limit.</value>
+    <value>A tool result past this UTF-8 byte size or 2,000 lines has its full text saved to a retained file for seven days: the context keeps a head and tail view with the saved path in the cut note, and the model reads the rest from that file. The same caps apply to every tool result, including errors, and to read, grep, find and ls answers. Default 51200 bytes (50 KiB) and 2000 lines. The read cap applies immediately; the spill threshold applies to the next session host. A script's inner tool call result is never cut below this byte limit.</value>
   </data>
   <data name="transcript.follow" feature="transcriptScroll" xml:space="preserve">
     <value>Follow replies</value>

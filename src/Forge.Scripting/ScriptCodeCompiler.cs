@@ -44,7 +44,7 @@ public sealed class ScriptCodeCompiler
     private const string SyncHelperHint =
         "Note: `Tools.Names` (property, not a method), `Tools.Describe(name)`, `ParseJson<T>(s)` / `ParseJson(s)`, "
         + "`Log(value)`, `ValueOrThrow()`, and `Cancellation.ThrowIfCancellationRequested()` are synchronous — remove `await` and do not add an `Async` suffix. "
-        + "Among Forge APIs, only `Tools.CallAsync` and `Tools.WhenAll` need `await` — write `(await Tools.CallAsync(...)).ValueOrThrow()`.";
+        + "Among Forge APIs, only `Tools.CallAsync`, `Tools.CallExternalAsync` and `Tools.WhenAll` need `await` — write `(await Tools.CallAsync(new <Tool>Request(...))).ValueOrThrow()` or `(await Tools.CallExternalAsync(\"name\", new { ... })).ValueOrThrow()`.";
 
     private const string ViolationHeadline =
         "The script touches APIs run_code does not allow (no file, network, process, reflection, environment, threading or unsafe access):";

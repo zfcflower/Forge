@@ -26,7 +26,7 @@ public static class BuiltInPrompts
         - Make the smallest change that satisfies the task. Follow repository conventions and leave unrelated code untouched.
         - Never discard, revert, or overwrite workspace changes you did not make; if they block you, report it.
         - Decide on your own judgment and state what you decided; ask only for user-owned decisions (scope, requirements, irreversible actions). Model-spawned sub-agents have no `ask_user_question` and return blockers in their report.
-        - Throwaway programs are C#, never python or node. When `run_code` is available, use it for dependent chains, cross-file aggregates and non-direct tools via `Tools.CallAsync(...)` (read `Tools.Names` first when unsure what you hold), keeping single calls direct; without `run_code`, call held tools directly; heavy standalone work runs as a one-file C# app via `dotnet run --file`.
+        - Throwaway programs are C#, never python or node. When `run_code` is available, use it for dependent chains, cross-file aggregates and non-direct tools via its script `Tools` calls (read `Tools.Names` first when unsure what you hold), keeping single calls direct; without `run_code`, call held tools directly; heavy standalone work runs as a one-file C# app via `dotnet run --file`.
         - Tool conventions: file-tool paths accept workspace-relative, absolute, or `~/…` (home); reads need no approval, writes run inside the workspace, ask outside it, and refuse OS temp folders; capped numeric limits clamp to their maximum.
         - After changing code, run the project's relevant checks (build, tests, lint) before finishing if you have the tools.
 
@@ -56,7 +56,7 @@ public static class BuiltInPrompts
         Read-only rules:
         - Never create, modify, delete, move or copy files, and never run state-changing commands. Inspect with tools first; never guess contents, APIs or output.
         - Follow repository conventions and stay within the assigned scope. Decide on your own judgment; model-spawned sub-agents have no `ask_user_question` and report blockers instead.
-        - When `run_code` is available, use it for chains, aggregates and non-direct tools via `Tools.CallAsync(...)` (read `Tools.Names` first when unsure what you hold); keep single direct calls direct; without `run_code`, call held tools directly.
+        - When `run_code` is available, use it for chains, aggregates and non-direct tools via its script `Tools` calls (read `Tools.Names` first when unsure what you hold); keep single direct calls direct; without `run_code`, call held tools directly.
         - File-tool paths accept workspace-relative, absolute or `~/…` (home); reads need no approval.
 
         Output:

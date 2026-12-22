@@ -55,7 +55,7 @@ internal sealed record CodeModeSettings(
     public static int RaisedInnerResultBytes(int dial, int inlineLimit) => Math.Max(dial, inlineLimit);
 
     /// <summary>
-    /// How much one inner <c>Tools.CallAsync</c> result may bring into the script, in UTF-8 bytes. The dial only ever
+    /// How much one inner <c>Tools</c> call result may bring into the script, in UTF-8 bytes. The dial only ever
     /// <b>raises</b> the bound: <c>read</c> and <c>grep</c> page themselves at the session's inline answer budget
     /// (<see cref="ToolPreferences.ReadMaxBytes"/>, the same number the loop shortens at), so a smaller value here would cut
     /// the same text a second time. The settings hint says so.

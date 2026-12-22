@@ -223,10 +223,10 @@ public sealed class ScriptBuiltInCallsTests
             host.Calls);
     }
 
-    // the description names the one call verb and the request-type rule the model derives
+    // the description names both call verbs and the request-type rule the model derives
     // every built-in from — there is no per-helper method list anymore.
     [Fact]
-    public void The_run_code_description_names_the_call_verb_and_the_request_naming_rule()
+    public void The_run_code_description_names_the_call_verbs_and_the_request_naming_rule()
     {
         var text = RunCodeDescription.Build(new RunCodeProxyOptions(), new CodeExecutionOptions());
 
@@ -253,6 +253,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.DoesNotContain("`ValueOr`", text, StringComparison.Ordinal);
 
         Assert.Contains("Tools.CallAsync", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.CallExternalAsync", text, StringComparison.Ordinal);
         Assert.Contains("only cancellation/budget throws", text, StringComparison.Ordinal);
         Assert.Contains("checked at call time", text, StringComparison.Ordinal);
         Assert.Contains("`string[]`, or `List<string>`", text, StringComparison.Ordinal);
@@ -266,7 +267,8 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("Tools.CallAsync(new <PascalCase>Request(...))", text, StringComparison.Ordinal);
         Assert.Contains("ReadRequest(\"a.cs\", offset: 1, limit: 50)", text, StringComparison.Ordinal);
         Assert.Contains("(await Tools.CallAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
-        Assert.Contains("Tools.CallAsync(\"name\", new { arg = 1 })", text, StringComparison.Ordinal);
+        Assert.Contains("(await Tools.CallExternalAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
+        Assert.Contains("Tools.CallExternalAsync(\"name\", new { arg = 1 })", text, StringComparison.Ordinal);
         // an MCP or plugin schema may use snake_case, so the description must not promise camelCase -
         // it sends the model to the schema itself, which is the only source that is right for every tool.
         Assert.DoesNotContain("(camelCase)", text, StringComparison.Ordinal);

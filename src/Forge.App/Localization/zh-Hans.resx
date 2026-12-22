@@ -1087,13 +1087,13 @@
     <value>并发调用上限</value>
   </data>
   <data name="codeMode.settings.concurrencyHint" feature="codeMode" xml:space="preserve">
-    <value>一段脚本同时最多有多少个 Tools.CallAsync 在飞(1–32)。调高扇出更快,也更快用完提供商的配额。</value>
+    <value>一段脚本同时最多有多少个内层工具调用在飞(1–32)。调高扇出更快,也更快用完提供商的配额。</value>
   </data>
   <data name="codeMode.settings.innerResultBytes" feature="codeMode" xml:space="preserve">
     <value>单次调用结果上限（UTF-8 字节）</value>
   </data>
   <data name="codeMode.settings.innerResultBytesHint" feature="codeMode" xml:space="preserve">
-    <value>脚本内一次 Tools.CallAsync 的结果最多多少 UTF-8 字节(500–400000),超出部分被截断。控件下限就是会话的内联输出上限:脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次。只有一个数,也填不进不会生效的值。</value>
+    <value>脚本内一次内层工具调用的结果最多多少 UTF-8 字节(500–400000),超出部分被截断。控件下限就是会话的内联输出上限:脚本里的 read/grep 本来就按那个上限分页,再砍一刀等于把同一段文本砍两次。只有一个数,也填不进不会生效的值。</value>
   </data>
   <data name="codeMode.settings.tools" feature="codeMode" xml:space="preserve">
     <value>可见工具名单</value>
@@ -8094,7 +8094,7 @@
     <value>内联输出上限（UTF-8 字节 / spill）</value>
   </data>
   <data name="tools.limits.spillHint" feature="toolsLimits" xml:space="preserve">
-    <value>工具结果超过此 UTF-8 字节数或 2000 行时，全文保存到保留 7 天的文件，上下文只留头尾视图，切分注记里给出文件路径，模型可从该文件读取剩余内容；read、grep、find、ls 和工具错误结果都受同一字节/行数上限约束。默认 51200 字节（50 KiB）与 2000 行。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层 Tools.CallAsync 的结果上限不会低于此字节限制。</value>
+    <value>工具结果超过此 UTF-8 字节数或 2000 行时，全文保存到保留 7 天的文件，上下文只留头尾视图，切分注记里给出文件路径，模型可从该文件读取剩余内容；read、grep、find、ls 和工具错误结果都受同一字节/行数上限约束。默认 51200 字节（50 KiB）与 2000 行。read 的单次上限立即生效，spill 阈值在下一个会话宿主生效。脚本内层工具调用的结果上限不会低于此字节限制。</value>
   </data>
   <data name="transcript.follow" feature="transcriptScroll" xml:space="preserve">
     <value>跟随回复</value>

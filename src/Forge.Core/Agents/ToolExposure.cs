@@ -95,7 +95,7 @@ public static class ToolExposure
         Array.Sort(ordered, static (left, right) =>
             string.CompareOrdinal(left.Definition.Name, right.Definition.Name));
         var builder = new System.Text.StringBuilder(512)
-            .Append("Script catalog (call through `Tools.CallAsync`; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
+            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
         var used = 0;
         var listed = 0;
         foreach (var tool in ordered)
