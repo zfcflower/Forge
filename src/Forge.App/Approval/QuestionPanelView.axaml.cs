@@ -173,7 +173,8 @@ public partial class QuestionPanelView : UserControl
         var sourceBox = e.Source is Visual visual ? visual.FindAncestorOfType<TextBox>(includeSelf: true) : null;
         if (sourceBox?.DataContext is QuestionOptionViewModel noteOption)
         {
-            if (e.Key == Key.Escape || (e.Key == Key.Enter && (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Control | KeyModifiers.Meta)) == KeyModifiers.None))
+            // A plain Escape/Enter parks the note box on its option; Shift+Esc still skips the question below.
+            if (e.KeyModifiers == KeyModifiers.None && (e.Key is Key.Escape or Key.Enter))
             {
                 e.Handled = true;
                 Dispatcher.UIThread.Post(() => ParkNoteFocus(noteOption), DispatcherPriority.Loaded);

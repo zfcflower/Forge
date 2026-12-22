@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.VisualTree;
 using TextBlock = Avalonia.Controls.TextBlock;
 using Forge.Abstractions;
@@ -7,6 +8,7 @@ using Forge.App.Git;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.App.Views;
+using Forge.App.Workbench.Controls;
 using Forge.Core.Tools;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
@@ -68,6 +70,21 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.IsType<Border>(FindAll(window, "review-file-blocking").Single(control => control.IsEffectivelyVisible));
         Assert.Single(FindText(window, InspectorStrings.ReviewPanelFileCounts(1, 1, 1)));
 
+        // Each file is one card and starts collapsed: its rows stay hidden until the reader unfolds it.
+        var groupA = panel.Files.Single(group => group.Path == "src/A.cs");
+        var groupB = panel.Files.Single(group => group.Path == "src/B.cs");
+        Assert.False(groupA.IsExpanded);
+        Assert.False(groupB.IsExpanded);
+        Assert.Equal(
+            2,
+            window.GetVisualDescendants().OfType<Border>().Count(border => border.Classes.Contains("card") && border.IsEffectivelyVisible));
+        Assert.DoesNotContain(FindText(window, "a draft"), static text => text.IsEffectivelyVisible);
+
+        groupA.ToggleCommand.Execute(null);
+        groupB.ToggleCommand.Execute(null);
+        SharedUi.Settle(window);
+        Assert.True(groupA.IsExpanded);
+
         // Rows: a tick only on the two drafts and the resolved row; an ellipsis only where a row has actions.
         Assert.Equal(3, FindAll(window, "review-row-select").Count(static control => control.IsEffectivelyVisible));
         Assert.Equal(3, FindAll(window, "review-row-menu").Count(static control => control.IsEffectivelyVisible));
@@ -80,7 +97,7 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.False(FindAll(window, "review-send-selected").Single().IsEffectivelyVisible);
 
         // A draft's tick turns the strip's batch buttons on and names how many rows it would take.
-        var draftRow = panel.Files.Single(group => group.Path == "src/A.cs").Drafts.Single();
+        var draftRow = groupA.Drafts.Single();
         draftRow.IsSelected = true;
         SharedUi.Settle(window);
         var sendSelected = FindAll(window, "review-send-selected").Single();
@@ -90,7 +107,6 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.False(FindAll(window, "review-archive-selected").Single().IsEffectivelyVisible);
 
         // Folding a file hides its rows while its heading stays; unfolding brings them back.
-        var groupA = panel.Files.Single(group => group.Path == "src/A.cs");
         groupA.ToggleCommand.Execute(null);
         SharedUi.Settle(window);
         Assert.False(groupA.IsExpanded);
@@ -98,6 +114,7 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.DoesNotContain(FindText(window, "a finding"), static text => text.IsEffectivelyVisible);
         groupA.ToggleCommand.Execute(null);
         SharedUi.Settle(window);
+        Assert.True(groupA.IsExpanded);
         Assert.Contains(FindText(window, "a draft"), static text => text.IsEffectivelyVisible);
         Assert.Equal(draftA.Id, groupA.Drafts.Single().Id);
 
@@ -142,13 +159,18 @@ public sealed class ReviewToolViewTests : IDisposable
         panel.Attach(new PanelContext(SessionId, workspace, null));
         await panel.RefreshAsync(ct);
 
-        var row = Assert.Single(panel.Files.Single(group => group.Path == "src/Stale.cs").Open);
+        var group = panel.Files.Single(group => group.Path == "src/Stale.cs");
+        var row = Assert.Single(group.Open);
         Assert.True(row.IsStale);
         var view = new ReviewToolView { DataContext = panel };
         var window = new Window { Width = 440, Height = 640, Content = view };
         window.Show();
         SharedUi.Settle(window);
 
+        // The file starts collapsed; unfolding it reveals the stale row.
+        Assert.False(group.IsExpanded);
+        group.ToggleCommand.Execute(null);
+        SharedUi.Settle(window);
         Assert.Contains(FindAll(window, "review-comment-stale"), static control => control.IsEffectivelyVisible);
         Assert.DoesNotContain(FindAll(window, "review-file-blocking"), static control => control.IsEffectivelyVisible);
         window.Close();
@@ -172,6 +194,90 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.False(panel.ShowLoadFailure);
         Assert.Equal(string.Empty, panel.LoadFailureText);
         Assert.Single(panel.Files.Single(group => group.Path == "src/A.cs").Open);
+    });
+
+    [Fact]
+    public Task Guide_row_review_all_overall_comment_and_buttons_follow_the_card_layout() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new ReviewStore(Path.Combine(root, "data-layout"));
+        await store.AddAsync(Comment("src/A.cs", 2, "a draft"), ct);
+        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-layout"));
+        var seam = new StepReviewSeam(todos, static (_, _) => Task.FromResult(ReviewStartResult.Empty));
+        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
+        panel.Attach(new PanelContext(SessionId, workspace, null));
+        await panel.RefreshAsync(ct);
+
+        var view = new ReviewToolView { DataContext = panel };
+        var window = new Window { Width = 480, Height = 720, Content = view };
+        window.Show();
+        SharedUi.Settle(window);
+
+        // No guide yet: the header row still carries the right-aligned "全部评审" button; no guide toggle or card is drawn.
+        Assert.False(panel.HasGuide);
+        Assert.True(panel.ShowGuideHeader);
+        Assert.False(panel.ShowGuideContent);
+        var reviewAll = Assert.IsType<Button>(FindAll(window, "review-all-steps").Single());
+        Assert.True(reviewAll.IsEffectivelyVisible);
+        Assert.Contains("tinted", reviewAll.Classes);
+        Assert.Equal(28, reviewAll.Bounds.Height);
+        Assert.False(FindAll(window, "review-guide-toggle").Single().IsEffectivelyVisible);
+        Assert.False(panel.Files.Single(group => group.Path == "src/A.cs").IsExpanded);
+
+        // Save a guide and refresh: the toggle appears with a real FluentIcon chevron and the review-all button stays right of the title.
+        await store.SaveGuideAsync(
+            workspace,
+            SessionId,
+            null,
+            new ReviewGuideContent("The guide summary.", [new Forge.Workspace.ReviewReadingStep("src/A.cs", "start here")]),
+            null,
+            ct);
+        await panel.RefreshAsync(ct);
+        SharedUi.Settle(window);
+
+        Assert.True(panel.HasGuide);
+        var toggle = Assert.IsType<Button>(FindAll(window, "review-guide-toggle").Single());
+        Assert.True(toggle.IsEffectivelyVisible);
+        Assert.Contains("icon", toggle.Classes);
+        Assert.Contains(toggle.GetVisualDescendants().OfType<FluentIcon>(), static icon => icon.IsEffectivelyVisible);
+        var title = window.GetVisualDescendants().OfType<TextBlock>().Single(static block => block.Classes.Contains("review-section-title"));
+        Assert.True(toggle.Bounds.X < title.Bounds.X);
+        Assert.True(reviewAll.Bounds.X > title.Bounds.X);
+
+        // The guide expands into a card carrying the summary.
+        panel.ToggleGuideCommand.Execute(null);
+        SharedUi.Settle(window);
+        Assert.True(panel.ShowGuideContent);
+        var summary = FindText(window, "The guide summary.").Single(static text => text.IsEffectivelyVisible);
+        Assert.Contains(summary.GetVisualAncestors().OfType<Border>(), static border => border.Classes.Contains("card"));
+
+        // "整体评论" is a right-aligned tinted button above the file cards.
+        var overall = Assert.IsType<Button>(FindAll(window, "review-overall-comment").Single());
+        Assert.True(overall.IsEffectivelyVisible);
+        Assert.Contains("tinted", overall.Classes);
+        Assert.Equal(HorizontalAlignment.Right, overall.HorizontalAlignment);
+        Assert.Equal(28, overall.Bounds.Height);
+
+        // Open the overall editor and unfold/tick the draft so every button kind is on screen, then check the 28px geometry.
+        panel.OpenOverallCommentCommand.Execute(null);
+        var group = panel.Files.Single(entry => entry.Path == "src/A.cs");
+        group.IsExpanded = true;
+        group.Drafts.Single().IsSelected = true;
+        SharedUi.Settle(window);
+
+        var editor = Assert.IsType<Border>(FindAll(window, "review-overall-editor").Single());
+        Assert.True(editor.IsEffectivelyVisible);
+        Assert.Contains("card", editor.Classes);
+        var fileOpen = FindAll(window, "review-file-open").Single();
+        Assert.Contains(fileOpen.GetVisualAncestors().OfType<Border>(), static border => border.Classes.Contains("card"));
+        var visibleButtons = window.GetVisualDescendants()
+            .OfType<Button>()
+            .Where(static button => button is not CheckBox && button.IsEffectivelyVisible)
+            .ToList();
+        Assert.NotEmpty(visibleButtons);
+        Assert.All(visibleButtons, static button => Assert.Equal(28, button.Bounds.Height));
+
+        window.Close();
     });
 
     private NewReviewComment Comment(

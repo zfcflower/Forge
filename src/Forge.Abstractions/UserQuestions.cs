@@ -17,7 +17,7 @@ public sealed record UserQuestionOption(
 /// One question the agent puts to the user. <paramref name="Header"/> is the short tab/chip title (at most 16 characters);
 /// <paramref name="Question"/> is the complete question; <paramref name="Preview"/> (markdown) or <paramref name="PreviewFile"/>
 /// (+ optional <paramref name="PreviewBefore"/>) is the subject shown above the options (markdown files render inline; other
-/// files are shown by path with an Open action). One to four
+/// files show their path as a link that opens them). One to four
 /// <paramref name="Options"/>; <paramref name="MultiSelect"/> allows several checked options plus the additive Other answer.
 /// </summary>
 public sealed record UserQuestion(

@@ -88,6 +88,10 @@ public sealed class ReviewPanelGroupingTests : IDisposable
         var groupB = panel.Files[2];
         Assert.Equal(otherDraft.Id, Assert.Single(groupB.Drafts).Id);
 
+        // Every file group starts collapsed; the reader unfolds the ones to read.
+        Assert.False(groupA.IsExpanded);
+        Assert.False(groupB.IsExpanded);
+
         // Clicking a row opens its own anchor, the comment id included so the destination can focus it.
         var openRow = Assert.Single(groupA.Open);
         openRow.OpenCommand.Execute(null);
@@ -128,15 +132,15 @@ public sealed class ReviewPanelGroupingTests : IDisposable
         Assert.Equal(InspectorStrings.ReviewPanelSelectedCount(2), panel.SelectionLabel);
         Assert.Equal(InspectorStrings.ReviewPanelArchiveSelected(1), panel.ArchiveSelectedLabel);
 
-        // A folded file stays folded when the store changes and the panel re-reads; its rows are still in the group.
-        groupA.IsExpanded = false;
+        // An unfolded file stays unfolded when the store changes and the panel re-reads; an untouched file stays collapsed.
+        groupA.IsExpanded = true;
         var later = await Add("src/A.cs", 20, "another draft");
         await store.MarkSentAsync([later.Id], ct);
         await panel.RefreshAsync(ct);
         var refreshedA = panel.Files[1];
-        Assert.False(refreshedA.IsExpanded);
+        Assert.True(refreshedA.IsExpanded);
         Assert.Equal(2, refreshedA.OpenCount);
-        Assert.True(panel.Files[2].IsExpanded);
+        Assert.False(panel.Files[2].IsExpanded);
 
         Assert.Equal((3, 2, 1), (panel.DraftCount, panel.OpenCount, panel.ResolvedCount));
     }

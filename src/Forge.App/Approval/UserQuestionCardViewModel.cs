@@ -181,7 +181,15 @@ internal sealed class QuestionOptionViewModel : NotifyingObject
     public string Note
     {
         get => note;
-        set => Set(ref note, value ?? string.Empty);
+        set
+        {
+            if (!Set(ref note, value ?? string.Empty) || note.Trim().Length == 0)
+            {
+                return;
+            }
+
+            owner.NoteTyped();
+        }
     }
 
     public string NoteEditorLabel => QuestionsStrings.QuestionsNoteLabel(DisplayLabel);
@@ -666,6 +674,19 @@ internal sealed class QuestionItemViewModel : NotifyingObject
         OnPropertyChanged(nameof(IsAnswered));
         OnPropertyChanged(nameof(ChipAnswered));
         OnPropertyChanged(nameof(ChipDiscuss));
+        RefreshState();
+        card.OnAnswerChanged();
+    }
+
+    /// <summary>Typing into a picked option's note box is an answer in progress, so it ends the discuss mark.</summary>
+    internal void NoteTyped()
+    {
+        if (!discussing)
+        {
+            return;
+        }
+
+        ClearDiscussionMark();
         RefreshState();
         card.OnAnswerChanged();
     }

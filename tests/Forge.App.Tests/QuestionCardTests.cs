@@ -392,6 +392,27 @@ public sealed class QuestionCardTests
     }
 
     [Fact]
+    public void Typing_a_note_while_discussing_answers_with_the_picked_option()
+    {
+        var request = new UserQuestionRequest("session", null, "main",
+        [
+            new UserQuestion("Scope", "Which files?", [new UserQuestionOption("A", "alpha"), new UserQuestionOption("B", "beta")]),
+        ]);
+        var card = new UserQuestionCardViewModel(request, "session");
+        var question = card.Questions[0];
+        question.Options[0].IsSelected = true;
+        question.IsDiscussing = true;
+        Assert.Equal(UserQuestionAnswerKind.Discuss, question.ToAnswer()!.Kind);
+
+        question.Options[0].Note = "keep the tests";
+
+        Assert.False(question.IsDiscussing);
+        var answer = question.ToAnswer()!;
+        Assert.Equal(UserQuestionAnswerKind.Option, answer.Kind);
+        Assert.Equal("keep the tests", answer.Notes);
+    }
+
+    [Fact]
     public void A_single_select_note_follows_the_new_pick()
     {
         var request = new UserQuestionRequest("session", null, "main",
@@ -484,7 +505,7 @@ public sealed class QuestionCardTests
 /// inside the card, clicking into it never unpicks the option, and what it holds travels with that option alone.
 /// </summary>
 [Collection("forge-app-ui")]
-public sealed class QuestionPanelNoteTests
+public sealed class QuestionPanelViewTests
 {
     [Fact]
     public Task Picking_an_option_shows_its_note_box_inside_the_card_and_typing_in_it_keeps_the_pick() => SharedUi.RunAsync(() =>
@@ -496,10 +517,10 @@ public sealed class QuestionPanelNoteTests
         option.IsSelected = true;
         SharedUi.Settle(window);
         var box = Assert.Single(NoteBoxes(view));
-        var cardBorder = view.GetVisualDescendants()
-            .OfType<Border>()
-            .Single(border => border.Classes.Contains("choice") && ReferenceEquals(border.DataContext, option));
-        Assert.Contains(cardBorder, box.GetVisualAncestors());
+        // The box lives inside the option's own card, beside the row that picks it.
+        var cardRoot = OptionToggles(view)[0].GetVisualParent();
+        Assert.NotNull(cardRoot);
+        Assert.Contains(box, cardRoot!.GetVisualDescendants());
         Assert.False(box.IsFocused);
 
         var centre = Centre(window, box);
@@ -593,6 +614,64 @@ public sealed class QuestionPanelNoteTests
         Assert.Equal("keep the tests", card.Questions[0].ToAnswer()!.Notes);
 
         window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Shift_escape_in_a_note_box_still_skips_the_question() => SharedUi.RunAsync(() =>
+    {
+        var card = Card(out var view, out var window);
+        var options = OptionToggles(view);
+        options[0].Focus();
+        SharedUi.Settle(window);
+        Press(window, Key.Space, RawInputModifiers.None);
+        Assert.True(Assert.Single(NoteBoxes(view)).IsFocused);
+
+        Press(window, Key.Escape, RawInputModifiers.Shift);
+
+        Assert.True(card.IsDecided);
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_file_preview_path_is_the_open_link() => SharedUi.RunAsync(() =>
+    {
+        var workspace = TempDirectories.Create("forge-question-preview-");
+        try
+        {
+            var file = Path.Combine(workspace, "plan.md");
+            File.WriteAllText(file, "# plan");
+            var request = new UserQuestionRequest("session", null, "main",
+            [
+                new UserQuestion("Scope", "Which files?", [new UserQuestionOption("Only the diff", "Review what changed")], PreviewFile: "plan.md"),
+            ])
+            {
+                WorkingDirectory = workspace,
+            };
+            var card = Card(request, out var view, out var window);
+            string? opened = null;
+            card.OpenFile = path => opened = path;
+
+            var link = view.GetVisualDescendants()
+                .OfType<Button>()
+                .Single(button => button.IsEffectivelyVisible && AutomationProperties.GetAutomationId(button) == "question-preview-open");
+            Assert.Contains("link", link.Classes);
+            Assert.Equal("plan.md", Assert.IsType<Avalonia.Controls.TextBlock>(link.Content).Text);
+
+            var centre = Centre(window, link);
+            window.MouseDown(centre, MouseButton.Left);
+            window.MouseUp(centre, MouseButton.Left);
+            SharedUi.Settle(window);
+
+            Assert.Equal(file, opened);
+            window.Close();
+        }
+        finally
+        {
+            Directory.Delete(workspace, recursive: true);
+        }
+
         return Task.CompletedTask;
     });
 
@@ -698,15 +777,20 @@ public sealed class QuestionPanelNoteTests
         SharedUi.Settle(window);
     }
 
-    private static UserQuestionCardViewModel Card(out QuestionPanelView view, out Window window)
+    private static UserQuestionCardViewModel Card(out QuestionPanelView view, out Window window) =>
+        Card(
+            new UserQuestionRequest("session", null, "main",
+            [
+                new UserQuestion(
+                    "Scope",
+                    "Which files?",
+                    [new UserQuestionOption("Only the diff", "Review what changed"), new UserQuestionOption("The whole file", "")]),
+            ]),
+            out view,
+            out window);
+
+    private static UserQuestionCardViewModel Card(UserQuestionRequest request, out QuestionPanelView view, out Window window)
     {
-        var request = new UserQuestionRequest("session", null, "main",
-        [
-            new UserQuestion(
-                "Scope",
-                "Which files?",
-                [new UserQuestionOption("Only the diff", "Review what changed"), new UserQuestionOption("The whole file", "")]),
-        ]);
         var card = new UserQuestionCardViewModel(request, "会话");
         view = new QuestionPanelView { DataContext = card };
         window = new Window { Width = 720, Height = 640, Content = view };
