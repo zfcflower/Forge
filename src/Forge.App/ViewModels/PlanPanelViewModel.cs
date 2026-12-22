@@ -5,6 +5,7 @@ using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.App.Review;
 using Forge.Core.Tools;
 using Forge.Workspace;
 using ZLogger;
@@ -25,11 +26,12 @@ namespace Forge.App.ViewModels;
 internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyableText
 {
     private const string LooseSectionKey = "group:loose";
+    private const string AdoptedSectionKey = "group:adopted";
 
     /// <summary>Longest suggested file name (without the extension) the export offers.</summary>
     private const int SuggestedNameLength = 60;
 
-    /// <summary>What a step with no open blocking findings answers with; shared, because it is the common case.</summary>
+    /// <summary>What a step with no open reviewer findings answers with; shared, because it is the common case.</summary>
     private static readonly IReadOnlyDictionary<string, int> NoOpenFindings = new Dictionary<string, int>(StringComparer.Ordinal);
 
     private readonly ITodoStore store;
@@ -56,11 +58,19 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     private bool statusIsFailure;
     private bool statusIsReadFailure;
     private PlanRowViewModel? nextStep;
+    private PlanNextActionKind nextActionKind;
+    private int nextActionCount;
+    private PlanRowViewModel? nextActionTarget;
+    private int reviewSettledCount;
+    private int reviewTotalCount;
+    private bool isReviewingAny;
     private int generation;
     private bool refreshing;
     private bool refreshQueued;
     private bool isLoading;
     private bool disposed;
+
+    internal enum PlanNextActionKind { None, Fix, Review }
 
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -86,6 +96,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         OpenPullRequestCommand = new RelayCommand(
             () => this.host.OpenPlanPullRequest(),
             () => this.host.CanOpenPlanPullRequest);
+        NextActionCommand = new AsyncRelayCommand(NextActionAsync, () => CanRunNextAction, exception => SetStatus(LocText.Literal(exception.Message), failure: true));
         this.store.Changed += OnStoreChanged;
         if (this.reviewComments is { } comments)
         {
@@ -106,6 +117,47 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
     /// <summary>Opens the pull-request compose dialog, whose body already starts with this plan.</summary>
     public RelayCommand OpenPullRequestCommand { get; }
+
+    /// <summary>The banner's one button: "Show step" for changes requested, otherwise "Check All".</summary>
+    public AsyncRelayCommand NextActionCommand { get; }
+
+    /// <summary>Raised when the fix banner asks the view to scroll one row into view.</summary>
+    public event Action<PlanRowViewModel>? FocusRowRequested;
+
+    public bool HasNextAction => nextActionKind != PlanNextActionKind.None;
+
+    public bool NextActionIsFix => nextActionKind == PlanNextActionKind.Fix;
+
+    public bool NextActionIsReview => nextActionKind == PlanNextActionKind.Review;
+
+    /// <summary>"2 steps need fixes — the review requested changes." / "1 step awaits review — run the agent reviewer."</summary>
+    public string NextActionText => nextActionKind switch
+    {
+        PlanNextActionKind.Fix => PlanStrings.PlanNextFix(nextActionCount),
+        PlanNextActionKind.Review => PlanStrings.PlanNextReview(nextActionCount),
+        _ => string.Empty,
+    };
+
+    public string NextActionButtonText => nextActionKind == PlanNextActionKind.Fix
+        ? PlanStrings.PlanNextShowStep
+        : PlanStrings.PlanCheckAll;
+
+    private bool CanRunNextAction => nextActionKind switch
+    {
+        PlanNextActionKind.Fix => nextActionTarget is not null,
+        PlanNextActionKind.Review => !isReviewingAny,
+        _ => false,
+    };
+
+    /// <summary>"2/5 reviewed" of the reviewable steps and adopted commits; empty when none are reviewable.</summary>
+    public string ReviewProgressText => reviewTotalCount == 0
+        ? string.Empty
+        : PlanStrings.ReviewProgress(reviewSettledCount, reviewTotalCount);
+
+    public bool HasReviewProgress => reviewTotalCount > 0;
+
+    /// <summary>True while any reviewable row is being reviewed (Review All and per-row buttons stand down).</summary>
+    public bool IsReviewingAny => isReviewingAny;
 
     /// <summary>The session the panel shows, for its header; empty when the window has none.</summary>
     public string SessionTitle => session is { } current
@@ -294,6 +346,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         {
             case ReviewStartStatus.Started:
                 SetStatus(PlanStrings.PlanStepReviewStartedText(result.AgentId ?? string.Empty));
+                await RefreshAsync(ct).ConfigureAwait(true);
                 break;
             case ReviewStartStatus.Busy:
                 SetStatus(PlanStrings.PlanStepReviewBusyText(), failure: true);
@@ -307,6 +360,61 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
                     result.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : PlanStrings.PlanStepReviewRefusedText(),
                     failure: true);
                 break;
+        }
+    }
+
+    /// <summary>Switches to the Review panel where the findings are.</summary>
+    internal void OpenReview() => host.OpenReviewPanel();
+
+    /// <summary>Starts one serial Review All pass (the review banner's action) and reports its outcome in the status line.</summary>
+    internal async Task ReviewAllAsync(CancellationToken ct)
+    {
+        if (host.PlanSession is { IsReadOnly: true })
+        {
+            SetStatus(PlanStrings.PlanStepReviewReadOnlyText(), failure: true);
+            return;
+        }
+
+        var result = await host.StartReviewAllAsync(ct).ConfigureAwait(true);
+        switch (result.Status)
+        {
+            case ReviewStartStatus.Started:
+                SetStatus(PlanStrings.PlanReviewAllStartedText(
+                    result.QueuedCount > 0
+                        ? result.QueuedCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        : result.AgentId ?? string.Empty));
+                await RefreshAsync(ct).ConfigureAwait(true);
+                break;
+            case ReviewStartStatus.Busy:
+                SetStatus(PlanStrings.PlanStepReviewBusyText(), failure: true);
+                break;
+            case ReviewStartStatus.NothingToReview:
+                SetStatus(PlanStrings.PlanReviewAllNoneText());
+                break;
+            default:
+                SetStatus(
+                    result.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : PlanStrings.PlanStepReviewRefusedText(),
+                    failure: true);
+                break;
+        }
+    }
+
+    private async Task NextActionAsync(CancellationToken ct)
+    {
+        if (nextActionKind == PlanNextActionKind.Fix)
+        {
+            if (nextActionTarget is { } row)
+            {
+                row.Expand();
+                FocusRowRequested?.Invoke(row);
+            }
+
+            return;
+        }
+
+        if (nextActionKind == PlanNextActionKind.Review)
+        {
+            await ReviewAllAsync(ct).ConfigureAwait(true);
         }
     }
 
@@ -381,10 +489,26 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
                     var planSummary = planStore is not null ? await planStore.GetPlanSummaryAsync(id, readToken).ConfigureAwait(false) : null;
                     var items = await store.ListAsync(id, readToken).ConfigureAwait(false);
                     var groups = groupStore is not null ? await groupStore.ListGroupsAsync(id, readToken).ConfigureAwait(false) : [];
+                    var adopted = await ReadAdoptedAsync(readToken).ConfigureAwait(false);
+                    var stepsById = new Dictionary<string, TodoItem>(StringComparer.Ordinal);
+                    foreach (var item in items)
+                    {
+                        stepsById[item.Id] = item;
+                    }
+
+                    var adoptedItems = new List<TodoItem>(adopted.Count);
+                    foreach (var commit in adopted)
+                    {
+                        var synthetic = AdoptedCommitItem.Create(id, commit);
+                        adoptedItems.Add(synthetic);
+                        stepsById[synthetic.Id] = synthetic;
+                    }
+
                     var verdicts = await ReadVerdictsAsync(id, readToken).ConfigureAwait(false);
-                    var openFindings = await ReadOpenFindingsAsync(id, readToken).ConfigureAwait(false);
-                    var files = await ReadStepFilesAsync(items, readToken).ConfigureAwait(false);
-                    return new PlanLoad(planSummary, items, groups, verdicts, openFindings, files);
+                    var openFindings = await ReadOpenFindingsAsync(id, stepsById, readToken).ConfigureAwait(false);
+                    var reviewing = await host.ReviewingStepIdsAsync(readToken).ConfigureAwait(false);
+                    var files = await ReadStepFilesAsync([.. items, .. adoptedItems], readToken).ConfigureAwait(false);
+                    return new PlanLoad(planSummary, items, groups, adopted, verdicts, openFindings, files, reviewing);
                 },
                 ct).ConfigureAwait(true);
 
@@ -414,6 +538,22 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     }
 
     /// <summary>
+    /// The branch commits no step owns; a host that cannot read git costs the adopted section, never the plan.
+    /// </summary>
+    private async Task<IReadOnlyList<AdoptedCommit>> ReadAdoptedAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await host.AdoptedCommitsAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Session.ZLogWarning($"could not read the adopted commits of session '{session?.Id}': {exception.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>
     /// Each step's last review verdict by step id. A store that cannot be read costs the verdict rows, never the plan: the
     /// ledger documents that its store may throw.
     /// </summary>
@@ -437,12 +577,15 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     }
 
     /// <summary>
-    /// How many blocking review comments each step of this session still has, by step id: one read for the whole plan (the
+    /// How many open reviewer findings each step of this session still has, by step id: one read for the whole plan (the
     /// store groups them by step), taken in the same pass as the verdicts, and one store change later they are on screen.
     /// The panel knows only its session, so it asks for the session's comments as a whole - a session's comments all belong
     /// to its own directory. A store that cannot be read costs the counts, never the plan.
     /// </summary>
-    private async Task<IReadOnlyDictionary<string, int>> ReadOpenFindingsAsync(string sessionId, CancellationToken ct)
+    private async Task<IReadOnlyDictionary<string, int>> ReadOpenFindingsAsync(
+        string sessionId,
+        IReadOnlyDictionary<string, TodoItem> stepsById,
+        CancellationToken ct)
     {
         if (reviewComments is null)
         {
@@ -451,16 +594,22 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         try
         {
-            var counts = await reviewComments.OpenBlockingByStepAsync(string.Empty, sessionId, ct).ConfigureAwait(false);
-            if (counts.Count == 0)
+            var comments = await reviewComments
+                .QueryAsync(new ReviewQuery { SessionId = sessionId, Limit = int.MaxValue }, ct)
+                .ConfigureAwait(false);
+            var marked = await ReviewStaleness.MarkStaleAsync(comments, stepsById, ct).ConfigureAwait(false);
+            var byStep = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var comment in marked)
             {
-                return NoOpenFindings;
-            }
+                if (comment.Author != ReviewAuthor.Reviewer
+                    || !comment.IsOpen
+                    || comment.Stale
+                    || comment.StepId is not { Length: > 0 } stepId)
+                {
+                    continue;
+                }
 
-            var byStep = new Dictionary<string, int>(counts.Count, StringComparer.Ordinal);
-            foreach (var count in counts)
-            {
-                byStep[count.StepId] = count.Count;
+                byStep[stepId] = byStep.GetValueOrDefault(stepId) + 1;
             }
 
             return byStep;
@@ -503,7 +652,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         summaryStamp = load.Summary is { } written ? TextFormat.ShortStamp(written.UpdatedAt) : string.Empty;
         planMarkdown = PrBodyRenderer.Render(load.Summary, load.Items, load.Groups);
 
-        SyncRows(load.Items, load.Groups);
+        SyncRows(load.Items, load.Groups, load.Adopted);
         foreach (var row in Rows)
         {
             if (row is not { IsStepRow: true, Id: { } stepId })
@@ -513,11 +662,13 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
             row.SetReview(load.Verdicts.TryGetValue(stepId, out var entry) ? entry : null);
             row.SetOpenBlocking(load.OpenFindings.TryGetValue(stepId, out var open) ? open : 0);
+            row.SetReviewing(load.Reviewing.Contains(stepId));
             row.UpdateFileCount(load.StepFiles.TryGetValue(stepId, out var files) ? files : null);
         }
 
         NextStep = Rows.FirstOrDefault(static row => row.IsNext);
         ApplyProgress(load.Items);
+        ApplyReviewState();
 
         // A read that succeeds again retires the report of the one that failed; a hand-off or export report stays.
         if (statusIsReadFailure)
@@ -539,9 +690,10 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         summaryText = string.Empty;
         summaryStamp = string.Empty;
         planMarkdown = string.Empty;
-        SyncRows([], []);
+        SyncRows([], [], []);
         NextStep = null;
         ApplyProgress([]);
+        ApplyReviewState();
         RaiseSummaryChanged();
     }
 
@@ -550,9 +702,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// element (and so the list's scroll position), a row that moved is moved, a new one is inserted, and the leftovers are
     /// dropped from the tail.
     /// </summary>
-    private void SyncRows(IReadOnlyList<TodoItem> items, IReadOnlyList<TodoGroup> groups)
+    private void SyncRows(IReadOnlyList<TodoItem> items, IReadOnlyList<TodoGroup> groups, IReadOnlyList<AdoptedCommit> adopted)
     {
-        var fresh = BuildRows(items, groups);
+        var fresh = BuildRows(items, groups, adopted);
 
         // The step to work on next: the first in-progress row, else the first pending one, in plan order.
         var nextKey = string.Empty;
@@ -623,7 +775,14 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     {
         if (live.IsGroupRow)
         {
-            live.UpdateGroup(fresh.Title, fresh.Done, fresh.Total, fresh.Status);
+            if (live.Key == AdoptedSectionKey)
+            {
+                live.UpdateAdoptedSection(fresh.Title, fresh.AdoptedCount);
+            }
+            else
+            {
+                live.UpdateGroup(fresh.Title, fresh.Done, fresh.Total, fresh.Status);
+            }
         }
         else if (fresh.Source is { } item)
         {
@@ -636,9 +795,12 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// has steps (group order), each followed by its steps in their own order, then the steps that belong to no group under
     /// the loose section's heading. A step whose group is missing from the read falls back to the queue instead of vanishing.
     /// </summary>
-    private List<PlanRowViewModel> BuildRows(IReadOnlyList<TodoItem> items, IReadOnlyList<TodoGroup> groups)
+    private List<PlanRowViewModel> BuildRows(
+        IReadOnlyList<TodoItem> items,
+        IReadOnlyList<TodoGroup> groups,
+        IReadOnlyList<AdoptedCommit> adopted)
     {
-        var rows = new List<PlanRowViewModel>(items.Count + groups.Count + 1);
+        var rows = new List<PlanRowViewModel>(items.Count + groups.Count + adopted.Count + 2);
         var grouped = new Dictionary<string, List<TodoItem>>(StringComparer.Ordinal);
         var loose = new List<TodoItem>();
         var orderedGroups = groups.OrderBy(static group => group.Order).ThenBy(static group => group.Id, StringComparer.Ordinal).ToList();
@@ -682,6 +844,17 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             }
         }
 
+        if (adopted.Count > 0)
+        {
+            var adoptedRow = new PlanRowViewModel(AdoptedSectionKey, PlanStrings.PlanAdoptedTitle, isLooseSection: false, isAdoptedSection: true);
+            adoptedRow.UpdateAdoptedSection(PlanStrings.PlanAdoptedTitle, adopted.Count);
+            rows.Add(adoptedRow);
+            foreach (var commit in adopted)
+            {
+                rows.Add(new PlanRowViewModel(this, AdoptedCommitItem.Create(session?.Id ?? string.Empty, commit), PlanStrings.PlanAdoptedTitle));
+            }
+        }
+
         return rows;
     }
 
@@ -708,6 +881,82 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         progressTotal = items.Count;
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(HasProgress));
+    }
+
+    private void ApplyReviewState()
+    {
+        var reviewable = new List<PlanRowViewModel>();
+        foreach (var row in Rows)
+        {
+            if (row.IsReviewable)
+            {
+                reviewable.Add(row);
+            }
+        }
+
+        var settled = 0;
+        var flagged = new List<PlanRowViewModel>();
+        var unsettled = new List<PlanRowViewModel>();
+        var reviewingAny = false;
+        foreach (var row in reviewable)
+        {
+            if (row.IsReviewSettled)
+            {
+                settled++;
+            }
+            else
+            {
+                unsettled.Add(row);
+            }
+
+            if (row.IsReviewing)
+            {
+                reviewingAny = true;
+            }
+
+            if (row.NeedsFix)
+            {
+                flagged.Add(row);
+            }
+        }
+
+        reviewSettledCount = settled;
+        reviewTotalCount = reviewable.Count;
+        isReviewingAny = reviewingAny;
+
+        if (flagged.Count > 0)
+        {
+            nextActionKind = PlanNextActionKind.Fix;
+            nextActionCount = flagged.Count;
+            nextActionTarget = flagged[0];
+        }
+        else if (unsettled.Count > 0)
+        {
+            nextActionKind = PlanNextActionKind.Review;
+            nextActionCount = unsettled.Count;
+            nextActionTarget = null;
+        }
+        else
+        {
+            nextActionKind = PlanNextActionKind.None;
+            nextActionCount = 0;
+            nextActionTarget = null;
+        }
+
+        foreach (var row in Rows)
+        {
+            row.ReviewCommand?.NotifyCanExecuteChanged();
+        }
+
+        OnPropertyChanged(nameof(HasNextAction));
+        OnPropertyChanged(nameof(NextActionIsFix));
+        OnPropertyChanged(nameof(NextActionIsReview));
+        OnPropertyChanged(nameof(NextActionText));
+        OnPropertyChanged(nameof(NextActionButtonText));
+        OnPropertyChanged(nameof(ReviewProgressText));
+        OnPropertyChanged(nameof(HasReviewProgress));
+        OnPropertyChanged(nameof(IsReviewingAny));
+        NextActionCommand.NotifyCanExecuteChanged();
     }
 
     // ---------------------------------------------------------------- reports and texts
@@ -795,7 +1044,11 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         OnPropertyChanged(nameof(HasStatus));
         OnPropertyChanged(nameof(SummaryUpdatedText));
         OnPropertyChanged(nameof(ProgressText));
+        OnPropertyChanged(nameof(ReviewProgressText));
+        OnPropertyChanged(nameof(NextActionText));
+        OnPropertyChanged(nameof(NextActionButtonText));
         OnPropertyChanged(nameof(SuggestedExportName));
+        NextActionCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The session title cut down to what a file name holds; empty titles suggest "plan".</summary>
@@ -821,7 +1074,9 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         PlanSummary? Summary,
         IReadOnlyList<TodoItem> Items,
         IReadOnlyList<TodoGroup> Groups,
+        IReadOnlyList<AdoptedCommit> Adopted,
         IReadOnlyDictionary<string, StepReviewEntry> Verdicts,
         IReadOnlyDictionary<string, int> OpenFindings,
-        IReadOnlyDictionary<string, int?> StepFiles);
+        IReadOnlyDictionary<string, int?> StepFiles,
+        IReadOnlySet<string> Reviewing);
 }

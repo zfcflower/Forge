@@ -10,9 +10,9 @@ public sealed partial class ReviewStore
 
     /// <summary>
     /// Stores one reviewer's guide for the review of a step (or of the branch, when <paramref name="stepId"/> is blank),
-    /// replacing the guide an earlier review of the same target left: the last review of a step is the one a person reopening
-    /// it wants to read, and keeping older ones would need a review id no row carries. An empty guide writes nothing and
-    /// leaves an earlier one in place - a reviewer that only reported findings did not withdraw what the last one said.
+    /// replacing the guide an earlier review of the same target left: the last accepted review of a step is the one a person
+    /// reopening it wants to read, and an accepted review with no summary or reading order replaces it with an empty guide
+    /// (the row remains as the newest, empty entry so older guides do not resurface).
     /// </summary>
     public async Task SaveGuideAsync(
         string workspacePath,
@@ -25,10 +25,6 @@ public sealed partial class ReviewStore
         ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentNullException.ThrowIfNull(guide);
-        if (guide.IsEmpty)
-        {
-            return;
-        }
 
         var key = string.IsNullOrWhiteSpace(stepId) ? BranchGuideStep : stepId;
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);

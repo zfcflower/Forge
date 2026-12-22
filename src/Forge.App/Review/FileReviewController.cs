@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia.Threading;
 using AvaloniaEdit.Document;
+using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.ViewModels;
@@ -36,6 +37,16 @@ internal sealed record ReviewServices(
     Action Changed,
     Func<string, CancellationToken, Task<string?>>? CurrentStepId = null)
 {
+    /// <summary>Where the session's plan is read for stale-finding exclusion; null means findings never become stale.</summary>
+    public ITodoStore? Todos { get; init; }
+
+    /// <summary>Open reviewer findings per file, with stale findings excluded.</summary>
+    public Task<IReadOnlyList<FileBlockingCount>> OpenBlockingByFileAsync(
+        string workspacePath,
+        string sessionId,
+        CancellationToken ct) =>
+        ReviewStaleness.OpenBlockingByFileAsync(Store, Todos, workspacePath, sessionId, ct);
+
     /// <summary>
     /// Resolves which active session receives review comments owned by a given session id:
     /// active root or user-driven agent session -> itself; model-spawned sub-agent -> its parent agent session;
@@ -464,7 +475,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
                 Body = text,
                 Anchor = anchor,
                 // The step the session is working on right now, so the comment counts against that step's completion gate
-                // (forge-core reads the step's open blocking findings). Read at creation time: the row keeps the step it was
+                // (forge-core reads the step's open reviewer findings). Read at creation time: the row keeps the step it was
                 // written for even after the agent moves on. Null when nothing is in progress.
                 StepId = stepId,
             }).ConfigureAwait(true);

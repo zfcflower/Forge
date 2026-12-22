@@ -408,14 +408,27 @@ internal sealed class ModelDefaultsSettingsViewModel : NotifyingObject, IDisposa
         OnAgentChanged);
 
     /// <summary>
-    /// What an unset card inherits from: the Worker's entry when there is one (and the card is not the Worker itself), else
-    /// the first model of the first connected provider; no connected provider at all leaves the card simply "not set".
+    /// What an unset card inherits from: Reviewer follows Main, other non-Worker agents follow the Worker when it has an
+    /// entry, else the first model of the first connected provider; no connected provider at all leaves the card simply
+    /// "not set".
     /// </summary>
     private string InheritedLabel(string agentId)
     {
         if (string.Equals(agentId, AgentIds.Compaction, StringComparison.Ordinal))
         {
             return CompactionStrings.CompactionSettingsSummaryModelInherit;
+        }
+
+        if (string.Equals(agentId, AgentIds.Reviewer, StringComparison.OrdinalIgnoreCase))
+        {
+            if (agentDefaults.Get(AgentIds.Main) is not null)
+            {
+                return ProviderStrings.ProvidersAgentsInheritMain(AgentLabel(AgentIds.Main));
+            }
+
+            return services.Catalog.Providers.Count > 0
+                ? ProviderStrings.ProvidersAgentsInheritFirst
+                : ProviderStrings.ProvidersAgentsNotSet;
         }
 
         if (!string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) && agentDefaults.Get(AgentIds.Worker) is not null)

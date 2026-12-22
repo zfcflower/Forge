@@ -30,7 +30,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -89,7 +89,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         // The depth limit refuses the start; nothing runs, so nothing may keep the step gated.
         var scheduler = new SubAgentScheduler(
             new AgentCatalog([]),
@@ -113,7 +113,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -141,7 +141,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -202,7 +202,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -242,7 +242,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -276,7 +276,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -312,7 +312,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        var step = await AddReviewableStepAsync(todos, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var writer = new RecordingFindingWriter();
@@ -344,6 +344,188 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.DoesNotContain("```json", delivery.Report, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_approving_report_with_advisory_findings_settles_without_filing_them_as_open_findings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        using var reviews = new Forge.Workspace.ReviewStore(Path.Combine(dir, "reviews"));
+        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            ledger: ledger,
+            findingWriter: seam,
+            openFindings: seam);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Fine.\",\"findings\":[{\"severity\":\"minor\",\"body\":\"could be shorter\"}]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, step.Id)?.Verdict);
+        Assert.Empty(await reviews.QueryAsync(new Forge.Workspace.ReviewQuery { SessionId = Session, Limit = 100 }, ct));
+        Assert.Contains("could be shorter", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("Nothing blocking was found", delivery.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Findings_are_sent_only_for_an_allowed_auto_fix_round_and_stay_draft_when_auto_fix_is_off()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var writer = new RecordingFindingWriter();
+        var ledger = new StepReviewLedger();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            ledger: ledger,
+            reviewCompleted: _ => { },
+            fixPolicy: () => new ReviewFixPolicy(AutoFix: false, MaxRounds: 3),
+            findingWriter: writer);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"body\":\"still wrong\"}]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.False(Assert.Single(writer.SentFlags));
+        Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, step.Id)?.Verdict);
+        Assert.Equal(StepReviewLedger.TerminalRounds, ledger.Rounds(Session, step.Id));
+        Assert.Contains("Do not fix these findings on your own", delivery.Report, StringComparison.Ordinal);
+        Assert.DoesNotContain("Fix all reviewer findings", delivery.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Findings_are_sent_for_the_last_allowed_fix_round_and_draft_again_once_the_cap_is_spent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var writer = new RecordingFindingWriter();
+        var ledger = new StepReviewLedger();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            ledger: ledger,
+            reviewCompleted: _ => { },
+            fixPolicy: () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 1),
+            findingWriter: writer);
+        var firstReported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            if (!firstReported.TrySetResult(report))
+            {
+                secondReported.TrySetResult(report);
+            }
+
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"body\":\"still wrong\"}]}\n```");
+        var first = await firstReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.True(Assert.Single(writer.SentFlags));
+        Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, step.Id)?.Verdict);
+        Assert.Equal(1, ledger.Rounds(Session, step.Id));
+        Assert.Contains("Fix all reviewer findings", first.Report, StringComparison.Ordinal);
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        var second = await secondReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal([true, false], writer.SentFlags);
+        Assert.Equal(StepReviewLedger.TerminalRounds, ledger.Rounds(Session, step.Id));
+        Assert.Contains("beyond the limit", second.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Blocked_approval_keeps_the_old_guide_and_an_accepted_empty_guide_replaces_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-guide"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var guides = new RecordingGuideWriter();
+
+        var blockedReply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockedScheduler = Scheduler(blockedReply);
+        var blockedReported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        blockedScheduler.BackgroundReports = report =>
+        {
+            blockedReported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var blockedRunner = new ReviewRunner(
+            blockedScheduler,
+            new ChangeSets(),
+            todos,
+            ledger: new StepReviewLedger(),
+            guideWriter: guides,
+            openFindings: new OpenFindings(new BlockingReviewFinding(41, "src/A.cs", 2, 2)));
+        await Review(Tool(blockedScheduler, blockedRunner), step.Id, ct);
+        blockedReply.SetResult("```json\n{\"verdict\":\"approve\",\"summary\":\"Should not be saved.\",\"findings\":[]}\n```");
+        await blockedReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Empty(guides.Recorded);
+
+        var acceptedReply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var acceptedScheduler = Scheduler(acceptedReply);
+        var acceptedReported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        acceptedScheduler.BackgroundReports = report =>
+        {
+            acceptedReported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var acceptedRunner = new ReviewRunner(
+            acceptedScheduler,
+            new ChangeSets(),
+            todos,
+            ledger: new StepReviewLedger(),
+            guideWriter: guides);
+        await Review(Tool(acceptedScheduler, acceptedRunner), step.Id, ct);
+        acceptedReply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        await acceptedReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        var saved = Assert.Single(guides.Recorded);
+        Assert.True(saved.IsEmpty);
+    }
+
+    private sealed class RecordingGuideWriter : IReviewGuideWriter
+    {
+        public List<ReviewGuide> Recorded { get; } = [];
+
+        public Task RecordAsync(
+            string sessionId,
+            string? stepId,
+            string workedDirectory,
+            ReviewGuide guide,
+            string? headCommit,
+            CancellationToken ct)
+        {
+            Recorded.Add(guide);
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class OpenFindings(params BlockingReviewFinding[] open) : IReviewFindings
     {
         public Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct) =>
@@ -364,15 +546,28 @@ public sealed class ReviewBackgroundTests : IDisposable
 
         public string? WorkedDirectory { get; private set; }
 
+        public bool Sent { get; private set; }
+
+        public List<bool> SentFlags { get; } = [];
+
+        public string? ReviewedSha { get; private set; }
+
+        public List<IReadOnlyList<long>> Restored { get; } = [];
+
         public Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
             string sessionId,
             string? stepId,
             string workedDirectory,
             IReadOnlyList<NewReviewFinding> findings,
+            string? reviewedSha,
+            bool sent,
             CancellationToken ct)
         {
             StepId = stepId;
             WorkedDirectory = workedDirectory;
+            ReviewedSha = reviewedSha;
+            Sent = sent;
+            SentFlags.Add(sent);
             Recorded.AddRange(findings);
             IReadOnlyList<RecordedReviewFinding> stored = findings
                 .Select((finding, index) => new RecordedReviewFinding(
@@ -384,6 +579,12 @@ public sealed class ReviewBackgroundTests : IDisposable
                     finding.Body))
                 .ToArray();
             return Task.FromResult(stored);
+        }
+
+        public Task RestoreDraftsAsync(IReadOnlyList<long> commentIds, CancellationToken ct)
+        {
+            Restored.Add([.. commentIds]);
+            return Task.CompletedTask;
         }
     }
 
@@ -409,6 +610,12 @@ public sealed class ReviewBackgroundTests : IDisposable
 
         public Task<IReadOnlyList<ReviewConclusion>> ListAsync(string sessionId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<ReviewConclusion>>(Recorded);
+    }
+
+    private static async Task<TodoItem> AddReviewableStepAsync(SqliteTodoStore todos, CancellationToken ct)
+    {
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        return (await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct))!;
     }
 
     private static SpawnAgentTool Tool(SubAgentScheduler scheduler, ReviewRunner runner) =>

@@ -314,7 +314,7 @@ public sealed class ScriptBuiltInCallsTests
                 git.Sync,
                 models,
                 verifySpecs,
-                .. ReviewCommentTools.Create(gitCli, reviews),
+                .. ReviewCommentTools.Create(gitCli, reviews, markStale: null),
                 .. codeTools,
                 .. specTools.All,
             ];

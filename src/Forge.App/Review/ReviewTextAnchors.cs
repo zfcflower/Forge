@@ -22,9 +22,10 @@ internal static class ReviewTextAnchors
     public static ITextSource Snapshot(TextDocument document) => document.CreateSnapshot();
 
     /// <summary>Lines of <paramref name="text"/> as the editor counts them: the last line is the (possibly empty) text after the final break.</summary>
-    public static string[] SplitLines(ITextSource source)
+    public static string[] SplitLines(ITextSource source) => SplitLines(source.Text);
+
+    public static string[] SplitLines(string text)
     {
-        var text = source.Text;
         var lines = new List<string>();
         var start = 0;
         for (var i = 0; i < text.Length; i++)

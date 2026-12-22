@@ -71,8 +71,8 @@ internal sealed class StepCommitter : IStepCommitter
     /// <param name="isEnabled">Reads the <c>gitStepCommits</c> preference at the start of every commit.</param>
     /// <param name="notifications">Where a refused commit is announced.</param>
     /// <param name="starter">
-    /// Starts the one delta re-review a committed fix is worth (the host's own review, no turn); null means a committed fix is
-    /// not re-reviewed automatically.
+    /// Starts the one delta re-review a completed fix is worth (the host's own review, no turn), committed or left in the
+    /// worktree; null means a completed fix is not re-reviewed automatically.
     /// </param>
     public StepCommitter(
         GitCli git,
@@ -97,6 +97,21 @@ internal sealed class StepCommitter : IStepCommitter
     public async Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(item);
+        var result = await CommitCoreAsync(item, ct).ConfigureAwait(false);
+        if (result.Outcome == StepCommitOutcome.Skipped)
+        {
+            await TryRecordSkippedChangesAsync(item, ct).ConfigureAwait(false);
+        }
+
+        // Deliberately outside the commit gate: starting an auto re-review must not hold the commit gate, and it follows
+        // step completion only when the outcome is Committed or Skipped (the uncommitted change fallback is reviewable too).
+        return result.Outcome is StepCommitOutcome.Committed or StepCommitOutcome.Skipped
+            ? await WithAutoRereviewAsync(item, result).ConfigureAwait(false)
+            : result;
+    }
+
+    private async Task<StepCommitResult> CommitCoreAsync(TodoItem item, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
 
         if (!isEnabled())
@@ -165,8 +180,7 @@ internal sealed class StepCommitter : IStepCommitter
             gate.Release();
         }
 
-        // Deliberately outside the gate: starting an auto re-review must not hold the commit gate.
-        return await WithAutoRereviewAsync(item, result).ConfigureAwait(false);
+        return result;
     }
 
     /// <summary>
@@ -177,7 +191,7 @@ internal sealed class StepCommitter : IStepCommitter
     /// </summary>
     private async Task<StepCommitResult> WithAutoRereviewAsync(TodoItem item, StepCommitResult result)
     {
-        if (result.Outcome != StepCommitOutcome.Committed
+        if (item.Status != TodoStatus.Done
             || starter is null
             || string.IsNullOrWhiteSpace(item.SessionId))
         {
@@ -188,12 +202,12 @@ internal sealed class StepCommitter : IStepCommitter
         {
             if (await starter.StartAsync(item.SessionId, item.Id, CancellationToken.None).ConfigureAwait(false))
             {
-                AppLogs.StepCommit.ZLogInformation($"re-reviewing step '{item.Id}' after its committed fix");
+                AppLogs.StepCommit.ZLogInformation($"re-reviewing step '{item.Id}' after its completed fix");
             }
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            AppLogs.StepCommit.ZLogWarning($"could not re-review step '{item.Id}' after its commit: {exception.Message}");
+            AppLogs.StepCommit.ZLogWarning($"could not re-review step '{item.Id}' after its completion: {exception.Message}");
         }
 
         return result;
@@ -332,6 +346,44 @@ internal sealed class StepCommitter : IStepCommitter
 
             await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
             return await FailAsync(item, "The step could not be committed: " + exception.Message).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Records the step's own uncommitted paths as change artifacts when the step completed with its commit skipped (for
+    /// example step commits switched off): the plan still knows the step has a reviewable change set (ThinkRail change
+    /// artifacts). Skipped because the session is not committable or the worktree is gone records nothing.
+    /// </summary>
+    private async Task TryRecordSkippedChangesAsync(TodoItem item, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(item.SessionId))
+        {
+            return;
+        }
+
+        try
+        {
+            var scope = await scopes.ResolveAsync(item.SessionId, ct).ConfigureAwait(false);
+            if (!scope.IsCommittable
+                || string.IsNullOrWhiteSpace(scope.WorktreePath)
+                || !Directory.Exists(scope.WorktreePath)
+                || !await git.IsRepositoryAsync(scope.WorktreePath, ct).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            var changes = scope.Kind == SessionCommitScopeKind.Own
+                ? await git.GetStatusAsync(scope.WorktreePath, scope.Paths ?? [], ct).ConfigureAwait(false)
+                : await git.GetStatusAsync(scope.WorktreePath, includeUntracked: true, ct).ConfigureAwait(false);
+            var paths = GitCli.CommitPathsOf(changes).Paths;
+            if (paths.Count > 0)
+            {
+                await TryRecordChangePathsFallbackAsync(item.Id, paths).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            AppLogs.StepCommit.ZLogWarning($"could not record the changed paths of skipped step '{item.Id}': {exception.Message}");
         }
     }
 

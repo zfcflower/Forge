@@ -55,6 +55,7 @@ public sealed class ReviewChangedEventTests : IDisposable
                 new NewReviewFinding { FilePath = "a.cs", NewLineStart = 2, Body = "second", Severity = ReviewSeverity.Blocking },
                 new NewReviewFinding { FilePath = "b.cs", NewLineStart = 3, Body = "third", Severity = ReviewSeverity.Major },
             ],
+            sent: true,
             TestContext.Current.CancellationToken);
 
         Assert.Single(events);

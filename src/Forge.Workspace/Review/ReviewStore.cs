@@ -7,7 +7,7 @@ namespace Forge.Workspace;
 /// <summary>
 /// Review comments, review marks, review conclusions, guides and step verdicts for every workspace in one SQLite
 /// database (WAL, outside the repository). The schema is one idempotent script (<c>CREATE TABLE IF NOT EXISTS</c>) run
-/// when the store first opens; it creates the complete current shape and performs no legacy-schema repair.
+/// when the store first opens; it creates the complete current shape and adds any missing column an existing database lacks.
 /// </summary>
 public sealed partial class ReviewStore : IDisposable
 {
@@ -22,7 +22,7 @@ public sealed partial class ReviewStore : IDisposable
     public const string AgentResolver = "agent";
 
     private const string Columns =
-        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json";
+        "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json, origin_json";
 
     private const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS review_comments (
@@ -50,7 +50,8 @@ public sealed partial class ReviewStore : IDisposable
             kind INTEGER NOT NULL DEFAULT 0,
             side INTEGER NOT NULL DEFAULT 0,
             archived_at TEXT NULL,
-            region_json TEXT NULL
+            region_json TEXT NULL,
+            origin_json TEXT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_review_comments_scope ON review_comments (workspace_path, session_id, status);
         CREATE INDEX IF NOT EXISTS ix_review_comments_file ON review_comments (workspace_path, session_id, file_path);
@@ -206,7 +207,7 @@ public sealed partial class ReviewStore : IDisposable
         start = isReview || isRegion ? 0 : start;
         end = isReview || isRegion ? 0 : end;
 
-        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level blocking comment
+        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level comment
         // (findings that hold a step's review back are step-bound). Storing one as blocking would put a row in front of a
         // person that holds nothing back, so the write itself drops it to note.
         var severity = string.IsNullOrWhiteSpace(comment.StepId) ? ReviewSeverity.Note : comment.Severity;
@@ -218,9 +219,9 @@ public sealed partial class ReviewStore : IDisposable
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
                  created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by,
-                 kind, side, region_json)
+                 kind, side, region_json, origin_json)
             VALUES ($workspace, $session, $file, $start, $end, $body, $status, 0, $now, $now, NULL, $base, $anchor,
-                    $author, $severity, $step, $state, NULL, $kind, $side, $region)
+                    $author, $severity, $step, $state, NULL, $kind, $side, $region, $origin)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$workspace", comment.WorkspacePath);
@@ -244,6 +245,11 @@ public sealed partial class ReviewStore : IDisposable
             comment.Region is null
                 ? DBNull.Value
                 : JsonSerializer.Serialize(comment.Region, WorkspaceJsonContext.Default.ReviewRegionAnchor));
+        command.Parameters.AddWithValue(
+            "$origin",
+            comment.Origin is null
+                ? DBNull.Value
+                : JsonSerializer.Serialize(comment.Origin, WorkspaceJsonContext.Default.ReviewFindingOrigin));
 
         var id = Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
         var added = (await GetAsync(id, ct).ConfigureAwait(false))!;
@@ -625,10 +631,10 @@ public sealed partial class ReviewStore : IDisposable
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
                  created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
-                 author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json)
+                 author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json, origin_json)
             SELECT workspace_path, $to, file_path, new_line_start, new_line_end, body, status, is_resolved,
                    created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
-                   author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json
+                   author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json, origin_json
             FROM review_comments WHERE workspace_path = $workspace AND session_id = $from ORDER BY id;
             """;
         command.Parameters.AddWithValue("$workspace", workspacePath);
@@ -918,90 +924,19 @@ public sealed partial class ReviewStore : IDisposable
     }
 
     /// <summary>
-    /// Re-binds one comment to a step. A draft written while step A was in progress keeps A as its step even after A is done,
-    /// so raising it to blocking later would hold back a step nobody is working on; the panel re-stamps it with the step that is
-    /// in progress now, and a comment with no step blocks nothing.
-    /// </summary>
-    /// <remarks>
-    /// Clearing the step also drops the severity to <see cref="ReviewSeverity.Note"/>: the row and its severity are then about
-    /// the branch, and nothing consumes a branch-level blocking comment. Both move in one statement, so no reader ever sees a
-    /// step-less row that still claims to block.
-    /// </remarks>
-    public async Task<bool> SetStepAsync(long id, string? stepId, CancellationToken ct = default)
-    {
-        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE review_comments
-            SET step_id = $step,
-                severity = CASE WHEN $step IS NULL THEN $note ELSE severity END,
-                updated_at = $now
-            WHERE id = $id
-            RETURNING workspace_path, session_id
-            """;
-        command.Parameters.AddWithValue("$step", string.IsNullOrWhiteSpace(stepId) ? DBNull.Value : stepId);
-        command.Parameters.AddWithValue("$note", (int)ReviewSeverity.Note);
-        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
-        command.Parameters.AddWithValue("$id", id);
-        var scopes = new List<CommentScope>(1);
-        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
-        {
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                scopes.Add(new CommentScope(reader.GetString(0), reader.GetString(1)));
-            }
-        }
-
-        RaiseChanged(scopes);
-        return scopes.Count > 0;
-    }
-
-    /// <summary>
-    /// Sets the severity of one comment: the user's decision that a finding matters less (or more) than reported. A comment
-    /// whose severity drops below <see cref="ReviewSeverity.Major"/> stops blocking its step in the same write. Returns false
-    /// when the comment does not exist.
-    /// </summary>
-    /// <remarks>
-    /// A branch-level comment (one with no step) is stored as <see cref="ReviewSeverity.Note" /> whatever is asked for: nothing
-    /// consumes it as blocking, so writing a heavier value would only make the panel claim it holds something back.
-    /// </remarks>
-    public async Task<bool> SetSeverityAsync(long id, ReviewSeverity severity, CancellationToken ct = default)
-    {
-        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        // The clamp lives in the statement, not above it: the row's own step decides, and reading it first would leave a window
-        // in which SetStepAsync cleared the step between the read and the write.
-        command.CommandText = """
-            UPDATE review_comments
-            SET severity = CASE WHEN step_id IS NULL OR step_id = '' THEN $note ELSE $severity END, updated_at = $now
-            WHERE id = $id
-            """;
-        command.Parameters.AddWithValue("$note", (int)ReviewSeverity.Note);
-        command.Parameters.AddWithValue("$severity", (int)severity);
-        command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
-        command.Parameters.AddWithValue("$id", id);
-        if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
-        {
-            return false;
-        }
-
-        RaiseChanged(scopes);
-        return true;
-    }
-
-    /// <summary>
     /// Stores a reviewer's findings as review comments of their own — the same rows as the user's comments, authored by the
-    /// reviewer and already sent (a reviewer writes no drafts) — in one transaction, and returns the inserted rows in the
-    /// order given. A finding that names its own step keeps it, otherwise the batch's step is stored. A finding with no step
-    /// (a branch review) is branch-level and, like every branch-level comment, stored as a <see cref="ReviewSeverity.Note"/>.
-    /// An empty batch writes nothing and announces nothing.
+    /// reviewer — in one transaction, and returns the inserted rows in the order given. <paramref name="sent"/> marks them
+    /// sent when a fix round hands them to the worker, or draft when auto-fix is off or the round budget is spent. A finding
+    /// that names its own step keeps it, otherwise the batch's step is stored. A finding with no step (a branch review) is
+    /// branch-level and, like every branch-level comment, stored as a <see cref="ReviewSeverity.Note"/>. An empty batch writes
+    /// nothing and announces nothing.
     /// </summary>
     public async Task<IReadOnlyList<ReviewComment>> AddFindingsAsync(
         string workspacePath,
         string sessionId,
         string? stepId,
         IReadOnlyList<NewReviewFinding> findings,
+        bool sent,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
@@ -1032,6 +967,7 @@ public sealed partial class ReviewStore : IDisposable
         }
 
         var now = DateTimeOffset.UtcNow;
+        var status = sent ? ReviewCommentStatus.Sent : ReviewCommentStatus.Draft;
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
@@ -1039,14 +975,16 @@ public sealed partial class ReviewStore : IDisposable
         command.CommandText = """
             INSERT INTO review_comments
                 (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                 created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by, kind)
-            VALUES ($workspace, $session, $file, $start, $end, $body, $sent, 0, $now, $now, $now, $base, $anchor,
-                    $reviewer, $severity, $step, $state, NULL, $kind)
+                 created_at, updated_at, sent_at, base_commit, anchor_json, author, severity, step_id, state, resolved_by, kind,
+                 origin_json)
+            VALUES ($workspace, $session, $file, $start, $end, $body, $status, 0, $now, $now, $sentAt, $base, $anchor,
+                    $reviewer, $severity, $step, $state, NULL, $kind, $origin)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$workspace", workspacePath);
         command.Parameters.AddWithValue("$session", sessionId);
-        command.Parameters.AddWithValue("$sent", StatusText(ReviewCommentStatus.Sent));
+        command.Parameters.AddWithValue("$status", StatusText(status));
+        command.Parameters.AddWithValue("$sentAt", sent ? FormatTimestamp(now) : DBNull.Value);
         command.Parameters.AddWithValue("$now", FormatTimestamp(now));
         command.Parameters.AddWithValue("$reviewer", AuthorText(ReviewAuthor.Reviewer));
         command.Parameters.AddWithValue("$state", (int)ReviewCommentState.None);
@@ -1059,6 +997,7 @@ public sealed partial class ReviewStore : IDisposable
         var severity = command.Parameters.Add("$severity", SqliteType.Integer);
         var step = command.Parameters.Add("$step", SqliteType.Text);
         var kind = command.Parameters.Add("$kind", SqliteType.Integer);
+        var origin = command.Parameters.Add("$origin", SqliteType.Text);
 
         var ids = new List<long>(findings.Count);
         foreach (var finding in findings)
@@ -1076,6 +1015,9 @@ public sealed partial class ReviewStore : IDisposable
             severity.Value = (int)(string.IsNullOrWhiteSpace(findingStep) ? ReviewSeverity.Note : finding.Severity);
             step.Value = string.IsNullOrWhiteSpace(findingStep) ? DBNull.Value : findingStep;
             kind.Value = (int)finding.Kind;
+            origin.Value = finding.Origin is null
+                ? DBNull.Value
+                : JsonSerializer.Serialize(finding.Origin, WorkspaceJsonContext.Default.ReviewFindingOrigin);
             ids.Add(Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture));
         }
 
@@ -1105,118 +1047,39 @@ public sealed partial class ReviewStore : IDisposable
     }
 
     /// <summary>
-    /// The findings that hold a step's review approval back: its open <see cref="ReviewSeverity.Major"/> and
-    /// <see cref="ReviewSeverity.Blocking"/> comments, worst first and then by file and line. Only this session's rows of
-    /// this step are read, so another session's findings never affect this one; the judgement itself is
-    /// <see cref="ReviewComment.IsBlocking"/>, the same one the tools read. A review-level comment counts like any other — the
-    /// review flow asks whether the approval may settle, not whether a line is good — so it appears here with an empty
-    /// <see cref="BlockingReviewFinding.FilePath"/> and lines 0.
+    /// Every open reviewer finding bound to a step (draft or sent, any severity), with its origin and anchor so the caller
+    /// can exclude stale findings. Worst first and then by file and line. User-written comments and archived rows are excluded.
     /// </summary>
-    public async Task<IReadOnlyList<BlockingReviewFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ReviewComment>> GetOpenReviewerFindingsAsync(
+        string sessionId,
+        string stepId,
+        CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT {Columns} FROM review_comments WHERE session_id = $session AND step_id = $step AND status = 'sent' AND archived_at IS NULL";
+        command.CommandText =
+            $"SELECT {Columns} FROM review_comments WHERE session_id = $session AND step_id = $step AND archived_at IS NULL AND author = $author";
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$step", stepId);
-        var blocking = new List<ReviewComment>();
+        command.Parameters.AddWithValue("$author", AuthorText(ReviewAuthor.Reviewer));
+        var findings = new List<ReviewComment>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             var comment = ReadComment(reader);
-            if (comment.IsBlocking)
+            if (comment.IsOpen)
             {
-                blocking.Add(comment);
+                findings.Add(comment);
             }
         }
 
-        return blocking
+        return findings
             .OrderByDescending(static comment => comment.Severity)
             .ThenBy(static comment => comment.FilePath, StringComparer.Ordinal)
             .ThenBy(static comment => comment.NewLineStart)
             .ThenBy(static comment => comment.Id)
-            .Select(static comment => new BlockingReviewFinding(
-                comment.Id, comment.FilePath, comment.NewLineStart, comment.NewLineEnd, comment.Severity))
-            .ToArray();
-    }
-
-    /// <summary>
-    /// How many blocking comments each file of this workspace and session still has, which is what the "done with this file"
-    /// refusal names. Every step counts, not one: the question is which files still hold something open. The judgement is
-    /// <see cref="ReviewComment.IsBlocking"/> again — open, sent, major or blocking — so a draft and a dismissed comment count
-    /// for nothing here either, and an archived one cannot appear (only a resolved or dismissed row is ever archived). A
-    /// review-level comment has no file, so it is counted in a group of its own whose path is empty. Files come in ordinal
-    /// order, which puts that group first.
-    /// </summary>
-    public async Task<IReadOnlyList<FileBlockingCount>> OpenBlockingByFileAsync(string workspacePath, string sessionId, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            $"SELECT {Columns} FROM review_comments WHERE workspace_path = $workspace AND session_id = $session AND status = 'sent' AND archived_at IS NULL";
-        command.Parameters.AddWithValue("$workspace", workspacePath);
-        command.Parameters.AddWithValue("$session", sessionId);
-        var blocking = new List<ReviewComment>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var comment = ReadComment(reader);
-            if (comment.IsBlocking)
-            {
-                blocking.Add(comment);
-            }
-        }
-
-        return blocking
-            .GroupBy(static comment => comment.FilePath, StringComparer.Ordinal)
-            .Select(static group => new FileBlockingCount(group.Key, group.Count()))
-            .OrderBy(static file => file.FilePath, StringComparer.Ordinal)
-            .ToArray();
-    }
-
-    /// <summary>
-    /// How many blocking comments each step of this session still has, which is what a plan row names beside its verdict:
-    /// one read answers every step of the plan, not one read per row. The judgement is <see cref="ReviewComment.IsBlocking"/>
-    /// again — open, sent, major or blocking — over the same rows <see cref="OpenBlockingByFileAsync"/> counts, grouped by
-    /// step instead of by file, so a draft and a dismissed comment count for nothing here either.
-    /// <para><paramref name="workspacePath"/> narrows the read to the workspace the comments were written in; a blank one
-    /// reads the whole session, which is what a caller that knows only the session can ask for (a session's comments all
-    /// belong to its own directory, so the session already names them). A comment with no step belongs to no step's count.</para>
-    /// Steps come in ordinal order.
-    /// </summary>
-    public async Task<IReadOnlyList<StepBlockingCount>> OpenBlockingByStepAsync(string workspacePath, string sessionId, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        await using var command = connection.CreateCommand();
-        command.CommandText = string.IsNullOrWhiteSpace(workspacePath)
-            ? $"SELECT {Columns} FROM review_comments WHERE session_id = $session AND status = 'sent' AND archived_at IS NULL"
-            : $"SELECT {Columns} FROM review_comments WHERE workspace_path = $workspace AND session_id = $session AND status = 'sent' AND archived_at IS NULL";
-        if (!string.IsNullOrWhiteSpace(workspacePath))
-        {
-            command.Parameters.AddWithValue("$workspace", workspacePath);
-        }
-
-        command.Parameters.AddWithValue("$session", sessionId);
-        var blocking = new List<ReviewComment>();
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var comment = ReadComment(reader);
-            if (comment.IsBlocking && comment.StepId is { Length: > 0 })
-            {
-                blocking.Add(comment);
-            }
-        }
-
-        return blocking
-            .GroupBy(static comment => comment.StepId!, StringComparer.Ordinal)
-            .Select(static group => new StepBlockingCount(group.Key, group.Count()))
-            .OrderBy(static step => step.StepId, StringComparer.Ordinal)
             .ToArray();
     }
 
@@ -1273,6 +1136,7 @@ public sealed partial class ReviewStore : IDisposable
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 command.CommandText = SchemaSql;
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                await EnsureColumnAsync(connection, "review_comments", "origin_json", "TEXT NULL", ct).ConfigureAwait(false);
                 initialized = true;
             }
             finally
@@ -1284,6 +1148,38 @@ public sealed partial class ReviewStore : IDisposable
         {
             Interlocked.Decrement(ref active);
         }
+    }
+
+    private static async Task EnsureColumnAsync(
+        SqliteConnection connection,
+        string table,
+        string column,
+        string definition,
+        CancellationToken ct)
+    {
+        var exists = false;
+        await using (var info = connection.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(" + table + ")";
+            await using var reader = await info.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+
+        if (exists)
+        {
+            return;
+        }
+
+        await using var alter = connection.CreateCommand();
+        alter.CommandText = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition;
+        await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     private static ReviewComment ReadComment(SqliteDataReader reader) => new(
@@ -1311,7 +1207,12 @@ public sealed partial class ReviewStore : IDisposable
         (ReviewCommentKind)reader.GetInt32(21),
         (ReviewCommentSide)reader.GetInt32(22),
         reader.IsDBNull(23) ? null : ParseTimestamp(reader.GetString(23)),
-        reader.IsDBNull(24) ? null : JsonSerializer.Deserialize(reader.GetString(24), WorkspaceJsonContext.Default.ReviewRegionAnchor));
+        reader.IsDBNull(24) ? null : JsonSerializer.Deserialize(reader.GetString(24), WorkspaceJsonContext.Default.ReviewRegionAnchor))
+    {
+        Origin = reader.IsDBNull(25)
+            ? null
+            : JsonSerializer.Deserialize(reader.GetString(25), WorkspaceJsonContext.Default.ReviewFindingOrigin),
+    };
 
     private static string AuthorText(ReviewAuthor author) => author == ReviewAuthor.Reviewer ? "reviewer" : "user";
 
@@ -1398,9 +1299,3 @@ public sealed partial class ReviewStore : IDisposable
     }
 
 }
-
-/// <summary>
-/// How many blocking comments one step still has, as a plan row names it beside the step's verdict. The sibling of
-/// <see cref="FileBlockingCount"/>: one file, one step, same judgement, same rows counted.
-/// </summary>
-public sealed record StepBlockingCount(string StepId, int Count);

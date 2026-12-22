@@ -315,9 +315,10 @@ internal sealed class AgentDefaultsStore
     /// The model settings a model-spawned sub-agent or a review runs with: the chain of <see cref="Resolve"/> plus the
     /// unavailable-model fallback. A configured model the target provider no longer lists falls back to that provider's
     /// default model, then to the first connected non-ACP provider's first model, and stays as configured when neither
-    /// exists (the loop's request-time fallback is the second chance). The thinking step follows OpenCode: it is the
-    /// agent's configured step (or the inherited Worker entry), clamped to what the model accepts, and is never raised or
-    /// lowered on its own. The root (<c>main</c>), user-opened agent sessions and the UI kind list keep <see cref="Resolve"/>.
+    /// exists (the loop's request-time fallback is the second chance). The Reviewer without its own entry follows the
+    /// root (<c>main</c>) entry rather than inheriting the Worker; other sub-agents inherit the Worker. The thinking step
+    /// stays as configured (or inherited), clamped to what the model accepts, and is never raised or lowered on its own.
+    /// The root (<c>main</c>), user-opened agent sessions and the UI kind list keep <see cref="Resolve"/>.
     /// </summary>
     public ModelSettings? ResolveSubAgent(
         string agentId,
@@ -331,7 +332,11 @@ internal sealed class AgentDefaultsStore
         }
 
         var own = Get(agentId);
-        var entry = own ?? (string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) ? null : Get(AgentIds.Worker));
+        // ThinkRail's reviewModel/reviewEffort default to the new-chat model/effort rather than inheriting the Worker;
+        // explicit Reviewer settings still win, and other sub-agents keep the Worker inheritance.
+        var entry = own ?? (string.Equals(agentId, AgentIds.Reviewer, StringComparison.OrdinalIgnoreCase)
+            ? Get(AgentIds.Main)
+            : string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) ? null : Get(AgentIds.Worker));
 
         // Sub-agents and reviews may run on any HTTP provider or probed ACP provider (multiplexed on the session's channel).
         ConnectedProvider? Eligible(ConnectedProvider? candidate) =>

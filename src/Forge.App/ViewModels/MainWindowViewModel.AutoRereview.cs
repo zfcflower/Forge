@@ -37,7 +37,7 @@ internal sealed partial class MainWindowViewModel
         catch (Exception exception)
         {
             // The commit already happened; a review that could not start is a warning, not a failed step.
-            AppLogs.Review.ZLogWarning($"could not re-review step '{stepId}' after its committed fix: {exception.Message}");
+            AppLogs.Review.ZLogWarning($"could not re-review step '{stepId}' after its completed fix: {exception.Message}");
             return false;
         }
     }

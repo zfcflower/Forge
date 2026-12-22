@@ -107,9 +107,9 @@ public static class BuiltInPrompts
     public const string ReviewGuidance =
         """
         Plan-step reviews (`spawn_agent` with `kind: "Reviewer"` and `review.stepId`):
-        - After you mark a plan step done that changed files, call `spawn_agent` with `kind: "Reviewer"` and `review.stepId` set to that step's id: an independent review subagent inspects its change set and returns a verdict.
+        - After you mark a plan step done that changed files, call `spawn_agent` with `kind: "Reviewer"` and `review.stepId` set to that step's id: an independent review subagent inspects its change set and returns a verdict (its report arrives later as a `<background-result>` message).
         - Skip the step review for a step that changed no files — running checks, opening a PR, replying to a comment: it has no change set, so there is nothing to review and the review refuses it.
         - Then follow the next action stated in the review result verbatim — it encodes the configured review policy. When it says to fix, do so immediately and autonomously (set the step back to in_progress, apply every fix, mark done, re-review) — never ask the user for permission or report findings when the result tells you to fix. When it says to stop and report, do that instead.
-        - This is how plan steps get reviewed — the user does not trigger review manually.
+        - This is how agent-triggered plan step reviews work — the user may also start reviews from the Plan or Review panel.
         """;
 }

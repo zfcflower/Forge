@@ -42,13 +42,19 @@ internal sealed class PlanRowViewModel : NotifyingObject
     private bool expandedByUser;
     private StepReviewEntry? review;
     private int openBlocking;
+    private bool isReviewing;
+    private bool isAdoptedSection;
+    private int adoptedCount;
+    private IReadOnlyList<string> unreviewedShas = [];
+    private IReadOnlyList<PlanRevisionViewModel> revisions = [];
 
     /// <summary>A group's header row: its title, and whether it is the heading of the steps that belong to no group.</summary>
-    public PlanRowViewModel(string key, string title, bool isLooseSection)
+    public PlanRowViewModel(string key, string title, bool isLooseSection, bool isAdoptedSection = false)
     {
         Key = key;
         IsGroupRow = true;
         IsLooseSection = isLooseSection;
+        this.isAdoptedSection = isAdoptedSection;
         this.title = title;
     }
 
@@ -58,9 +64,11 @@ internal sealed class PlanRowViewModel : NotifyingObject
         this.owner = owner;
         Key = "step:" + item.Id;
         Id = item.Id;
+        IsAdopted = item.Id.StartsWith(Forge.Core.Tools.AdoptedCommitItem.IdPrefix, StringComparison.Ordinal);
         GroupTitle = groupTitle;
         HandoffCommand = new RelayCommand(() => owner.Handoff(this), () => !IsDone);
-        ReviewCommand = new AsyncRelayCommand(ct => owner.ReviewAsync(this, ct), () => CanReview);
+        ReviewCommand = new AsyncRelayCommand(ct => owner.ReviewAsync(this, ct), () => CanReview && owner.IsReviewingAny != true);
+        OpenReviewCommand = new RelayCommand(owner.OpenReview);
         ToggleCommand = new RelayCommand(Toggle);
         Source = item;
         title = item.Title;
@@ -87,6 +95,9 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>True for the heading of the steps that belong to no group (the session's queue).</summary>
     public bool IsLooseSection { get; }
 
+    /// <summary>True for a synthetic row representing a branch commit no step owns.</summary>
+    public bool IsAdopted { get; }
+
     public string Title
     {
         get => title;
@@ -111,10 +122,16 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     public int Total => total;
 
-    /// <summary>"2/4": the count a group row shows at the right end of its title.</summary>
-    public string ProgressText => total == 0 ? string.Empty : InspectorStrings.TodoProgress(done, total);
+    /// <summary>"2/4" (or "3 commits" for the adopted section): the count a group row shows at the right end of its title.</summary>
+    public string ProgressText => isAdoptedSection
+        ? PlanStrings.PlanAdoptedCount(adoptedCount)
+        : total == 0 ? string.Empty : InspectorStrings.TodoProgress(done, total);
 
-    public bool HasProgress => total > 0;
+    public bool HasProgress => isAdoptedSection ? adoptedCount > 0 : total > 0;
+
+    internal int AdoptedCount => adoptedCount;
+
+    internal bool IsAdoptedSection => isAdoptedSection;
 
     // ---------------------------------------------------------------- the step shape
 
@@ -168,11 +185,62 @@ internal sealed class PlanRowViewModel : NotifyingObject
     public bool CanHandoff => IsStepRow && !IsDone;
 
     /// <summary>
-    /// True while the row offers "review this step": the steps whose change set there is something to read in a review - the
-    /// done ones and the one being worked on. A pending step has nothing to show a reviewer yet, so its row stays without the
-    /// button (and the review panel's "review all steps" skips it for the same reason).
+    /// True while the row offers "review this step": a done or in-progress step with a reviewable change set (a commit or
+    /// changed-path artifact). A step that changed nothing has nothing to show a reviewer and is not counted as awaiting review.
     /// </summary>
-    public bool CanReview => IsStepRow && Id is { Length: > 0 } && (IsDone || IsInProgress);
+    public bool CanReview =>
+        IsStepRow && Id is { Length: > 0 } && (IsDone || IsInProgress) && Source is { HasReviewableChange: true };
+
+    /// <summary>True when the row is a reviewable planned step or adopted commit.</summary>
+    public bool IsReviewable => IsStepRow && CanReview;
+
+    /// <summary>True while a review of this row is in flight (or queued behind the plan gate).</summary>
+    public bool IsReviewing
+    {
+        get => isReviewing;
+        private set
+        {
+            if (!Set(ref isReviewing, value))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(IsChangesRequested));
+            OnPropertyChanged(nameof(NeedsFix));
+            OnPropertyChanged(nameof(NeedsFixText));
+            OnPropertyChanged(nameof(ReviewText));
+            OnPropertyChanged(nameof(HasReview));
+            OnPropertyChanged(nameof(IsReviewSettled));
+            OnPropertyChanged(nameof(NeedsReview));
+            OnPropertyChanged(nameof(HasResults));
+            ReviewCommand?.NotifyCanExecuteChanged();
+        }
+    }
+
+    /// <summary>True while the last review asked for changes and no review is currently reading the step.</summary>
+    public bool IsChangesRequested => review?.Record.Verdict == ReviewVerdict.RequestChanges && !IsReviewing;
+
+    public bool NeedsFix => IsChangesRequested;
+
+    /// <summary>"Needs a fix" or "Needs a fix — 2": the title-row warning opening the Review panel.</summary>
+    public string NeedsFixText => openBlocking > 0
+        ? PlanStrings.PlanItemNeedsFixCount(openBlocking)
+        : PlanStrings.PlanItemNeedsFix;
+
+    /// <summary>True when the step is approved at its latest commit: no open revision delta remains.</summary>
+    public bool IsReviewSettled =>
+        IsReviewable && review?.Record.Verdict == ReviewVerdict.Approve && unreviewedShas.Count == 0;
+
+    /// <summary>True for a reviewable row that is not approved at its latest commit (including one being reviewed).</summary>
+    public bool NeedsReview => IsReviewable && !IsReviewSettled;
+
+    /// <summary>Commit shas of this step not yet covered by its review watermark.</summary>
+    public IReadOnlyList<string> UnreviewedShas => unreviewedShas;
+
+    /// <summary>The step's commits in chronological order, each marked unreviewed/current for the revisions block.</summary>
+    public IReadOnlyList<PlanRevisionViewModel> Revisions => revisions;
+
+    public bool HasRevisions => revisions.Count > 1;
 
     /// <summary>The short note the agent attached to the step, or null.</summary>
     public string? Note
@@ -278,32 +346,40 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// </summary>
     public AsyncRelayCommand? ReviewCommand { get; }
 
+    /// <summary>Opens the Review panel where the findings are.</summary>
+    public RelayCommand? OpenReviewCommand { get; }
+
     /// <summary>
     /// "Review: approved · 2 open findings" - the step's last review verdict (and the rounds of changes it took) and how many
-    /// blocking comments still hold the step back; empty only when there is neither.
+    /// open reviewer findings still hold the step back; empty only when there is neither.
     /// </summary>
-    public string ReviewText =>
-        PlanStrings.ReviewLine(review?.Record.Verdict, review is { } entry ? entry.Rounds : 0, openBlocking);
+    public string ReviewText => IsReviewing
+        ? PlanStrings.PlanItemChecking
+        : PlanStrings.ReviewLine(review?.Record.Verdict, review is { } entry ? entry.Rounds : 0, openBlocking);
 
-    /// <summary>True when the receipt has a review line to show, verdict or open findings.</summary>
+    /// <summary>True when the receipt has a review line to show, verdict, open findings or an in-flight review.</summary>
     public bool HasReview => ReviewText.Length > 0;
 
     /// <summary>Sets the step's last review verdict from the review ledger; null when it was never reviewed.</summary>
     internal void SetReview(StepReviewEntry? entry)
     {
-        if (review == entry)
-        {
-            return;
-        }
-
         review = entry;
+        RecalculateRevisions();
         OnPropertyChanged(nameof(ReviewText));
         OnPropertyChanged(nameof(HasReview));
         OnPropertyChanged(nameof(HasResults));
+        OnPropertyChanged(nameof(IsChangesRequested));
+        OnPropertyChanged(nameof(NeedsFix));
+        OnPropertyChanged(nameof(NeedsFixText));
+        OnPropertyChanged(nameof(IsReviewSettled));
+        OnPropertyChanged(nameof(NeedsReview));
     }
 
+    /// <summary>Sets whether a review of this step is currently in flight.</summary>
+    internal void SetReviewing(bool value) => IsReviewing = value;
+
     /// <summary>
-    /// Sets how many blocking comments the step still has, read from the review store in the same pass as the verdicts: the
+    /// Sets how many open reviewer findings the step still has, read from the review store in the same pass as the verdicts: the
     /// row names them after the verdict so the plan shows where a reviewer is still holding a step back.
     /// </summary>
     internal void SetOpenBlocking(int count)
@@ -317,6 +393,69 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(ReviewText));
         OnPropertyChanged(nameof(HasReview));
         OnPropertyChanged(nameof(HasResults));
+        OnPropertyChanged(nameof(NeedsFixText));
+    }
+
+    internal void Expand()
+    {
+        expandedByUser = true;
+        IsExpanded = true;
+    }
+
+    private void RecalculateRevisions()
+    {
+        var commits = Source?.AllCommitIds() ?? [];
+        var record = review?.Record;
+        var reviewed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (record is not null)
+        {
+            if (record.ReviewedShas is { Count: > 0 } shas)
+            {
+                foreach (var sha in shas)
+                {
+                    reviewed.Add(sha);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(record.CommitId))
+            {
+                reviewed.Add(record.CommitId);
+            }
+        }
+
+        var unreviewed = new List<string>();
+        if (record is not null)
+        {
+            foreach (var sha in commits)
+            {
+                if (!reviewed.Contains(sha))
+                {
+                    unreviewed.Add(sha);
+                }
+            }
+        }
+
+        var updated = new List<PlanRevisionViewModel>(commits.Count);
+        for (var index = 0; index < commits.Count; index++)
+        {
+            var sha = commits[index];
+            updated.Add(new PlanRevisionViewModel(index + 1, sha, unreviewed.Contains(sha), index == commits.Count - 1));
+        }
+
+        if (!unreviewed.SequenceEqual(unreviewedShas, StringComparer.Ordinal))
+        {
+            unreviewedShas = unreviewed;
+            OnPropertyChanged(nameof(UnreviewedShas));
+        }
+
+        if (!updated.SequenceEqual(revisions))
+        {
+            revisions = updated;
+            OnPropertyChanged(nameof(Revisions));
+            OnPropertyChanged(nameof(HasRevisions));
+        }
+
+        OnPropertyChanged(nameof(IsReviewSettled));
+        OnPropertyChanged(nameof(NeedsReview));
     }
 
     /// <summary>Patches a group row from a fresh read, raising a notification only for what actually changed.</summary>
@@ -336,10 +475,22 @@ internal sealed class PlanRowViewModel : NotifyingObject
         SetStatus(newStatus);
     }
 
+    internal void UpdateAdoptedSection(string newTitle, int count)
+    {
+        Title = newTitle;
+        if (adoptedCount != count)
+        {
+            adoptedCount = count;
+            OnPropertyChanged(nameof(ProgressText));
+            OnPropertyChanged(nameof(HasProgress));
+        }
+    }
+
     /// <summary>Patches a step row from a fresh read of its item, raising a notification only for what actually changed.</summary>
     internal void UpdateStep(TodoItem item, bool next)
     {
         Source = item;
+        RecalculateRevisions();
         Title = item.Title;
         Note = Normalize(item.Note);
         var newSummary = Normalize(item.Summary);
@@ -391,9 +542,14 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(StatusName));
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(ReviewText));
+        OnPropertyChanged(nameof(NeedsFixText));
         OnPropertyChanged(nameof(ToggleName));
         OnPropertyChanged(nameof(CommitLine));
         OnPropertyChanged(nameof(FilesText));
+        foreach (var revision in revisions)
+        {
+            revision.RefreshTexts();
+        }
     }
 
     private void Toggle()
@@ -488,4 +644,30 @@ internal sealed class PlanRowViewModel : NotifyingObject
     }
 
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+}
+
+/// <summary>One commit of a step's revision list as the expanded receipt shows it.</summary>
+internal sealed class PlanRevisionViewModel(int position, string sha, bool isUnreviewed, bool isCurrent) : NotifyingObject
+{
+    public int Position { get; } = position;
+
+    public string Sha { get; } = sha;
+
+    public string ShortSha { get; } = sha.Length > PlanRowViewModel.ShortCommitLength ? sha[..PlanRowViewModel.ShortCommitLength] : sha;
+
+    public string OrdinalText { get; } = "#" + position.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public bool IsUnreviewed { get; } = isUnreviewed;
+
+    public bool IsCurrent { get; } = isCurrent;
+
+    public string UnreviewedLabel => PlanStrings.PlanRevisionsUnreviewed;
+
+    public string CurrentLabel => PlanStrings.PlanRevisionsCurrent;
+
+    internal void RefreshTexts()
+    {
+        OnPropertyChanged(nameof(UnreviewedLabel));
+        OnPropertyChanged(nameof(CurrentLabel));
+    }
 }

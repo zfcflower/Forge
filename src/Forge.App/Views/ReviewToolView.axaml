@@ -50,6 +50,12 @@
                          IsVisible="{Binding HasLine}"
                          Foreground="{DynamicResource TextSecondaryBrush}" />
               <TextBlock Classes="caption" Text="{Binding Status}" />
+              <TextBlock Classes="caption"
+                         IsVisible="{Binding IsStale}"
+                         Foreground="{DynamicResource StatusWarningBrush}"
+                         Text="{Binding [review.panel.stale], Source={x:Static loc:Loc.Instance}}"
+                         ToolTip.Tip="{Binding [review.panel.staleTitle], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="review-comment-stale" />
             </StackPanel>
             <TextBlock Classes="caption"
                        Text="{Binding Reply}"
@@ -70,8 +76,8 @@
       </Border>
     </DataTemplate>
 
-    <!-- One file of the review: its heading (fold toggle, the path which opens the file, the blocking badge, the counts and the
-         file's own "done") over its expanded subsections (drafts, unresolved, closed), each shown only when it has rows. -->
+    <!-- One file of the review: its heading (fold toggle, the path which opens the file, the open-findings badge, the counts and
+         the file's own "done") over its expanded subsections (drafts, unresolved, closed), each shown only when it has rows. -->
     <DataTemplate x:Key="ReviewFileTemplate" x:DataType="vm:ReviewFileGroupViewModel">
       <StackPanel Spacing="2">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4" Margin="0,6,0,0">

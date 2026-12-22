@@ -66,6 +66,8 @@ public sealed class StepCommitScopeTests : IDisposable
 
         public Dictionary<string, (string? CommitId, string? Error)> Commits { get; } = new(StringComparer.Ordinal);
 
+        public Dictionary<string, List<TodoArtifact>> Artifacts { get; } = new(StringComparer.Ordinal);
+
         public Task<IReadOnlyList<TodoItem>> ListAsync(string sessionId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<TodoItem>>([.. Items.Where(item => item.SessionId == sessionId)]);
 
@@ -78,6 +80,21 @@ public sealed class StepCommitScopeTests : IDisposable
         public Task<TodoItem?> SetCommitResultAsync(string id, string? commitId, string? commitError, CancellationToken ct)
         {
             Commits[id] = (commitId, commitError);
+            return Task.FromResult<TodoItem?>(Items.FirstOrDefault(item => item.Id == id));
+        }
+
+        public Task<TodoItem?> AppendArtifactAsync(string id, TodoArtifact artifact, CancellationToken ct)
+        {
+            if (!Artifacts.TryGetValue(id, out var artifacts))
+            {
+                Artifacts[id] = artifacts = [];
+            }
+
+            if (!artifacts.Contains(artifact))
+            {
+                artifacts.Add(artifact);
+            }
+
             return Task.FromResult<TodoItem?>(Items.FirstOrDefault(item => item.Id == id));
         }
 
@@ -135,6 +152,74 @@ public sealed class StepCommitScopeTests : IDisposable
         Assert.Equal("No uncommitted changes to commit.", result.Message);
         Assert.Equal(headBefore, await GitOutputAsync("rev-parse", "HEAD"));
         Assert.Equal("M b.txt", await GitOutputAsync("status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task A_done_step_asks_for_its_re_review_even_when_the_commit_is_skipped()
+    {
+        var store = new FakeTodoStore { Items = { Step("step-1", "s-own") } };
+        var starter = new RecordingReviewStarter();
+        var committer = new StepCommitter(
+            git,
+            store,
+            new FixedCommitScopes(SessionCommitScope.None(SessionCommitScopeSource.ModelChildReason)),
+            () => true,
+            starter: starter);
+
+        var result = await committer.CommitStepAsync(Step("step-1", "s-own"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(StepCommitOutcome.Skipped, result.Outcome);
+        Assert.Equal(("s-own", "step-1"), Assert.Single(starter.Calls));
+        Assert.False(store.Artifacts.ContainsKey("step-1"));
+    }
+
+    [Fact]
+    public async Task A_skipped_commit_records_the_changed_paths_as_reviewable_artifacts()
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "mine");
+        var store = new FakeTodoStore { Items = { Step("step-1", "s-own") } };
+        var committer = new StepCommitter(
+            git,
+            store,
+            new FixedCommitScopes(SessionCommitScope.Own(repo, ["a.txt"])),
+            () => false);
+
+        var result = await committer.CommitStepAsync(Step("step-1", "s-own"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(StepCommitOutcome.Skipped, result.Outcome);
+        Assert.Equal([new TodoArtifact(TodoArtifactKind.Change, "a.txt")], store.Artifacts["step-1"]);
+        Assert.True(Step("step-1", "s-own") with { Artifacts = store.Artifacts["step-1"] } is { HasReviewableChange: true });
+    }
+
+    [Fact]
+    public async Task A_failed_commit_does_not_request_a_re_review()
+    {
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "mine");
+        File.WriteAllText(Path.Combine(repo, ".git", "MERGE_HEAD"), await GitOutputAsync("rev-parse", "HEAD") + "\n");
+        var store = new FakeTodoStore { Items = { Step("step-1", "s-own") } };
+        var starter = new RecordingReviewStarter();
+        var committer = new StepCommitter(
+            git,
+            store,
+            new FixedCommitScopes(SessionCommitScope.Own(repo, ["a.txt"])),
+            () => true,
+            starter: starter);
+
+        var result = await committer.CommitStepAsync(Step("step-1", "s-own"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(StepCommitOutcome.Failed, result.Outcome);
+        Assert.Empty(starter.Calls);
+    }
+
+    private sealed class RecordingReviewStarter : IStepReviewStarter
+    {
+        public List<(string SessionId, string StepId)> Calls { get; } = [];
+
+        public Task<bool> StartAsync(string sessionId, string stepId, CancellationToken ct)
+        {
+            Calls.Add((sessionId, stepId));
+            return Task.FromResult(true);
+        }
     }
 
     [Fact]

@@ -100,7 +100,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task Todo_remove_deletes_done_and_reviewing_steps_and_forgets_their_ledger_record()
+    public async Task Todo_remove_rejects_done_and_reviewing_steps_and_keeps_their_ledger_record()
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -119,19 +119,18 @@ public sealed class ThinkRailAlignmentTests : IDisposable
             new ToolCall("c1", TodoRemoveTool.Name, $$"""{"id":"{{doneStep.Id}}"}"""),
             new ToolContext(Session, Workspace),
             ct);
-        Assert.False(removeDone.IsError, removeDone.Content);
-        Assert.Equal($"Removed {doneStep.Id}.", removeDone.Content);
-        Assert.Null(ledger.Find(Session, doneStep.Id));
+        Assert.True(removeDone.IsError, removeDone.Content);
+        Assert.Contains("already done", removeDone.Content, StringComparison.Ordinal);
+        Assert.NotNull(ledger.Find(Session, doneStep.Id));
 
-        // A review in flight does not block removing a step: the task-completion gate is gone.
         var removeReviewing = await tool.InvokeAsync(
             new ToolCall("c2", TodoRemoveTool.Name, $$"""{"id":"{{reviewingStep.Id}}"}"""),
             new ToolContext(Session, Workspace),
             ct);
-        Assert.False(removeReviewing.IsError, removeReviewing.Content);
-        Assert.Equal($"Removed {reviewingStep.Id}.", removeReviewing.Content);
-        Assert.Null(ledger.Find(Session, reviewingStep.Id));
-        Assert.Empty(await todos.ListAsync(Session, ct));
+        Assert.True(removeReviewing.IsError, removeReviewing.Content);
+        Assert.Contains("under review", removeReviewing.Content, StringComparison.Ordinal);
+        Assert.NotNull(ledger.Find(Session, reviewingStep.Id));
+        Assert.Equal(2, (await todos.ListAsync(Session, ct)).Count);
     }
 
     [Fact]
@@ -156,12 +155,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         Assert.Equal(3, ledger2.Rounds(Session, "step-1"));
         Assert.Equal(["sha1", "sha2", "sha3"], reloaded!.ReviewedShas);
 
-        // Durable cap of 3 rounds blocks further automatic re-review claims across restarts.
-        Assert.False(ledger2.TryClaimAutoRereview(Session, "step-1", maxAutoCycles: 3));
-        // Higher cap still allows claiming once.
-        Assert.True(ledger2.TryClaimAutoRereview(Session, "step-1", maxAutoCycles: 4));
-
-        // UnreviewedShas returns only newly appended commit sha4.
+        // UnreviewedShas returns only newly appended commit sha4 before it is reviewed.
         var step = new TodoItem(
             "step-1",
             Session,
@@ -179,6 +173,29 @@ public sealed class ThinkRailAlignmentTests : IDisposable
                 new TodoArtifact(TodoArtifactKind.Commit, "sha4"),
             ]);
         Assert.Equal(["sha4"], ledger2.UnreviewedShas(Session, step));
+
+        // Three delivered fix rounds still earn the re-review of the third fix; the same verdict is claimed only once.
+        Assert.True(ledger2.TryClaimAutoRereview(Session, "step-1"));
+        Assert.False(ledger2.TryClaimAutoRereview(Session, "step-1"));
+
+        // A fix round that was already delivered still gets its re-review even if the limit is lowered meanwhile.
+        ledger2.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha4", ["sha4"]);
+        Assert.True(ledger2.TryClaimAutoRereview(Session, "step-1"));
+
+        // The terminal mark (a fourth non-approving review past the cap, or auto-fix off) persists through reload and blocks
+        // any further automatic re-review until an approval clears it.
+        ledger2.MarkTerminal(Session, "step-1");
+        await ledger2.FlushAsync();
+        var ledger3 = new StepReviewLedger(ledgerStore);
+        await ledger3.EnsureLoadedAsync(Session, ct);
+        Assert.Equal(StepReviewLedger.TerminalRounds, ledger3.Rounds(Session, "step-1"));
+        Assert.False(ledger3.TryClaimAutoRereview(Session, "step-1"));
+
+        ledger3.Record(Session, "step-1", ReviewVerdict.RequestChanges, "sha5", ["sha5"]);
+        Assert.Equal(StepReviewLedger.TerminalRounds, ledger3.Rounds(Session, "step-1"));
+        ledger3.Record(Session, "step-1", ReviewVerdict.Approve, "sha6", ["sha6"]);
+        Assert.Equal(0, ledger3.Rounds(Session, "step-1"));
+        Assert.False(ledger3.TryClaimAutoRereview(Session, "step-1"));
     }
 
     [Fact]
@@ -402,17 +419,489 @@ public sealed class ThinkRailAlignmentTests : IDisposable
             });
         var starter = new ReviewStarter(runner, scheduler);
 
-        // Leading emptyStep returns NothingToReview internally; queue advances synchronously to realStep and returns Started.
+        // Both targets are queued synchronously; the leading emptyStep returns NothingToReview internally and the queue
+        // still advances to realStep, which stays in flight until reply lands.
         var first = await starter.StartReviewAllAsync(Session, Workspace, ct);
         Assert.Equal(ReviewStartStatus.Started, first.Status);
+        Assert.Equal(2, first.QueuedCount);
 
-        // Concurrent duplicate StartReviewAllAsync while queue is active must return Busy.
+        // A duplicate Review All while the queue is active adds nothing new and answers Busy.
         var duplicate = await starter.StartReviewAllAsync(Session, Workspace, ct);
         Assert.Equal(ReviewStartStatus.Busy, duplicate.Status);
 
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         var completion = await realDone.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal(ReviewVerdict.Approve, completion.Verdict);
+    }
+
+    [Fact]
+    public async Task ReviewRunner_serializes_reviews_of_the_same_plan_behind_the_active_one()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var todos = TempDirectories.Todos(dir);
+        var stepA = await todos.AddAsync(Session, "Step A", null, null, ct);
+        var stepB = await todos.AddAsync(Session, "Step B", null, null, ct);
+        stepA = (await todos.SetCommitResultAsync(stepA.Id, "sha-step-a", null, ct))!;
+        stepB = (await todos.SetCommitResultAsync(stepB.Id, "sha-step-b", null, ct))!;
+        var replyA = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replyB = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var maxActive = 0;
+        var entered = new List<string>();
+        var scheduler = CreateScheduler(prompt =>
+        {
+            var now = Interlocked.Increment(ref active);
+            lock (entered)
+            {
+                if (now > maxActive)
+                {
+                    maxActive = now;
+                }
+
+                entered.Add(prompt.Contains("Step A", StringComparison.Ordinal) ? "A" : "B");
+            }
+
+            var reply = prompt.Contains("Step A", StringComparison.Ordinal) ? replyA.Task : replyB.Task;
+            return FinishAsync(reply);
+        });
+
+        async Task<string> FinishAsync(Task<string> reply)
+        {
+            try
+            {
+                return await reply.ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref active);
+            }
+        }
+
+        var completedA = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completedB = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new List<ReviewChangeSetRequest>();
+        var runner = new ReviewRunner(
+            scheduler,
+            new RecordingChangeSets(requests),
+            todos,
+            ledger: new StepReviewLedger(),
+            reviewCompleted: notice =>
+            {
+                if (notice.StepId == stepA.Id)
+                {
+                    completedA.TrySetResult(notice);
+                }
+                else if (notice.StepId == stepB.Id)
+                {
+                    completedB.TrySetResult(notice);
+                }
+            });
+
+        var runA = await runner.RunAsync(
+            ReviewRunner.StepReview(new ToolContext(Session, Workspace), "main", NoOpAgentEventSink.Instance, stepA),
+            ct);
+        Assert.Equal(ReviewRunStatus.Started, runA.Status);
+
+        // The second review of the same plan waits on the runner's plan gate instead of starting a second reviewer.
+        var pendingB = runner.RunAsync(
+            ReviewRunner.StepReview(new ToolContext(Session, Workspace), "main", NoOpAgentEventSink.Instance, stepB),
+            ct);
+        Assert.False(pendingB.IsCompleted);
+
+        replyA.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var completionA = await completedA.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewVerdict.Approve, completionA.Verdict);
+
+        var runB = await pendingB.AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewRunStatus.Started, runB.Status);
+        replyB.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var completionB = await completedB.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewVerdict.Approve, completionB.Verdict);
+
+        Assert.Equal(1, maxActive);
+        Assert.Equal(["A", "B"], entered);
+        Assert.Equal(2, requests.Count);
+    }
+
+    [Fact]
+    public async Task ReviewStarter_queued_review_is_not_dropped_while_another_review_runs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var todos = TempDirectories.Todos(dir);
+        var stepA = await todos.AddAsync(Session, "Step A", null, null, ct);
+        var stepB = await todos.AddAsync(Session, "Step B", null, null, ct);
+        stepA = (await todos.SetCommitResultAsync(stepA.Id, "sha-step-a", null, ct))!;
+        stepB = (await todos.SetCommitResultAsync(stepB.Id, "sha-step-b", null, ct))!;
+        var replyA = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var maxActive = 0;
+        var gate = new object();
+        var scheduler = CreateScheduler(prompt =>
+        {
+            var now = Interlocked.Increment(ref active);
+            lock (gate)
+            {
+                if (now > maxActive)
+                {
+                    maxActive = now;
+                }
+            }
+
+            return FinishAsync(prompt.Contains("Step A", StringComparison.Ordinal)
+                ? replyA.Task
+                : Task.FromResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```"));
+        });
+
+        async Task<string> FinishAsync(Task<string> reply)
+        {
+            try
+            {
+                return await reply.ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref active);
+            }
+        }
+
+        var completed = new List<string>();
+        var bothDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ledger = new StepReviewLedger();
+        var runner = new ReviewRunner(
+            scheduler,
+            new RecordingChangeSets([]),
+            todos,
+            ledger: ledger,
+            reviewCompleted: notice =>
+            {
+                if (notice.StepId is not { } id)
+                {
+                    return;
+                }
+
+                lock (completed)
+                {
+                    completed.Add(id);
+                    if (completed.Count == 2)
+                    {
+                        bothDone.TrySetResult();
+                    }
+                }
+            });
+        var starter = new ReviewStarter(runner, scheduler);
+
+        var startedA = await starter.StartStepReviewAsync(Session, Workspace, stepA.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, startedA.Status);
+        Assert.True(starter.EnqueueStepReview(Session, Workspace, stepB.Id));
+        // The queued step shows as checking immediately, before the active review finishes.
+        Assert.True(ledger.TryGetReviewPending(Session, stepB.Id, out _));
+        Assert.Contains(stepB.Id, ledger.ReviewingStepIds(Session));
+
+        replyA.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        await bothDone.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(1, maxActive);
+        Assert.Contains(stepA.Id, completed);
+        Assert.Contains(stepB.Id, completed);
+    }
+
+    [Fact]
+    public async Task Review_all_queues_behind_an_active_review_reserves_every_target_and_keeps_group_order()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-queue"));
+        var group1 = await todos.FindOrCreateGroupAsync(Session, "Group 1", ct);
+        var group2 = await todos.FindOrCreateGroupAsync(Session, "Group 2", ct);
+        var stepA = await todos.AddAsync(new TodoAddRequest(Session, "Step A", GroupId: group1.Id), ct);
+        var stepB = await todos.AddAsync(new TodoAddRequest(Session, "Step B", GroupId: group1.Id), ct);
+        var stepC = await todos.AddAsync(new TodoAddRequest(Session, "Step C", GroupId: group2.Id), ct);
+        foreach (var step in new[] { stepA, stepB, stepC })
+        {
+            await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+            await todos.SetCommitResultAsync(step.Id, "sha-" + step.Id, null, ct);
+        }
+
+        var replyA = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new List<string>();
+        var completed = new List<string>();
+        var allDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = CreateScheduler(prompt =>
+        {
+            lock (order)
+            {
+                order.Add(prompt.Contains("Step A", StringComparison.Ordinal) ? "A"
+                    : prompt.Contains("Step B", StringComparison.Ordinal) ? "B" : "C");
+            }
+
+            return prompt.Contains("Step A", StringComparison.Ordinal)
+                ? replyA.Task
+                : Task.FromResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        });
+        var ledger = new StepReviewLedger();
+        var runner = new ReviewRunner(
+            scheduler,
+            new RecordingChangeSets([]),
+            todos,
+            ledger: ledger,
+            reviewCompleted: notice =>
+            {
+                if (notice.StepId is not { } id)
+                {
+                    return;
+                }
+
+                lock (completed)
+                {
+                    completed.Add(id);
+                    if (completed.Count == 3)
+                    {
+                        allDone.TrySetResult();
+                    }
+                }
+            });
+        var starter = new ReviewStarter(runner, scheduler);
+
+        var active = await starter.StartStepReviewAsync(Session, Workspace, stepA.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, active.Status);
+        Assert.True(ledger.TryGetReviewPending(Session, stepA.Id, out _));
+
+        var queued = await starter.StartReviewAllAsync(Session, Workspace, ct);
+        Assert.Equal(ReviewStartStatus.Started, queued.Status);
+        Assert.Equal(2, queued.QueuedCount);
+        Assert.True(ledger.TryGetReviewPending(Session, stepB.Id, out _));
+        Assert.True(ledger.TryGetReviewPending(Session, stepC.Id, out _));
+        Assert.Equal(ReviewStartStatus.Busy, (await starter.StartReviewAllAsync(Session, Workspace, ct)).Status);
+
+        replyA.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        await allDone.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(["A", "B", "C"], order);
+        Assert.Equal([stepA.Id, stepB.Id, stepC.Id], completed);
+    }
+
+    [Fact]
+    public async Task Review_all_skips_steps_without_a_change_set_and_continues_after_a_failed_target()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-skip"));
+        var noChange = await todos.AddAsync(Session, "Ran checks only", null, null, ct);
+        await todos.UpdateAsync(noChange.Id, null, TodoStatus.Done, null, null, ct);
+        var bad = await todos.AddAsync(Session, "Bad change set", null, null, ct);
+        await todos.UpdateAsync(bad.Id, null, TodoStatus.Done, null, null, ct);
+        await todos.SetCommitResultAsync(bad.Id, "bad-sha", null, ct);
+        var good = await todos.AddAsync(Session, "Good change set", null, null, ct);
+        await todos.UpdateAsync(good.Id, null, TodoStatus.Done, null, null, ct);
+        await todos.SetCommitResultAsync(good.Id, "good-sha", null, ct);
+
+        var goodDone = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requested = new List<string>();
+        var scheduler = CreateScheduler(_ => Task.FromResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```"));
+        var runner = new ReviewRunner(
+            scheduler,
+            new SelectiveChangeSets(requested, badCommit: "bad-sha"),
+            todos,
+            ledger: new StepReviewLedger(),
+            reviewCompleted: notice =>
+            {
+                if (notice.StepId == good.Id)
+                {
+                    goodDone.TrySetResult(notice);
+                }
+            });
+        var starter = new ReviewStarter(runner, scheduler);
+
+        var queued = await starter.StartReviewAllAsync(Session, Workspace, ct);
+        Assert.Equal(ReviewStartStatus.Started, queued.Status);
+        Assert.Equal(2, queued.QueuedCount);
+
+        var notice = await goodDone.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(good.Id, notice.StepId);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+        Assert.Equal(["bad-sha", "good-sha"], requested);
+    }
+
+    private sealed class SelectiveChangeSets(List<string> requested, string badCommit) : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
+        {
+            var commit = request.Commit ?? (request.Commits.Count > 0 ? request.Commits[^1] : string.Empty);
+            lock (requested)
+            {
+                requested.Add(commit);
+            }
+
+            if (string.Equals(commit, badCommit, StringComparison.Ordinal))
+            {
+                return Task.FromResult(ReviewChangeSetResult.Failed("change set unreadable"));
+            }
+
+            return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                HeadCommit = commit,
+                Files = [new ReviewChangedFile("src/Demo.cs", "modified", false)],
+                Commits = [new ReviewCommit(commit, "commit " + commit)],
+                DiffText = "diff --git a/src/Demo.cs b/src/Demo.cs\n+changed\n",
+            }));
+        }
+    }
+
+    [Fact]
+    public async Task Step_review_without_a_change_set_is_refused_before_any_change_set_read()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-no-change-review"));
+        var step = await todos.AddAsync(Session, "Ran checks only", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+        var requests = new List<ReviewChangeSetRequest>();
+        var scheduler = CreateScheduler(_ => Task.FromResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```"));
+        var notices = new List<ReviewCompletion>();
+        var runner = new ReviewRunner(
+            scheduler,
+            new RecordingChangeSets(requests),
+            todos,
+            ledger: new StepReviewLedger(),
+            reviewCompleted: notice => notices.Add(notice));
+        var starter = new ReviewStarter(runner, scheduler);
+
+        var result = await starter.StartStepReviewAsync(Session, Workspace, step.Id, ct);
+
+        Assert.Equal(ReviewStartStatus.Refused, result.Status);
+        Assert.Equal($"TODO \"{step.Id}\" has no change set to review.", result.Reason);
+        Assert.Empty(requests);
+        Assert.Empty(scheduler.Instances);
+        var notice = Assert.Single(notices);
+        Assert.Equal(ReviewCompletionStatus.Failed, notice.Status);
+    }
+
+    [Fact]
+    public async Task Step_review_with_only_a_change_artifact_reviews_its_recorded_paths()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-change-artifact"));
+        var step = await todos.AddAsync(Session, "Ran checks only", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+        step = (await todos.AppendArtifactAsync(step.Id, new TodoArtifact(TodoArtifactKind.Change, "src/A.cs"), ct))!;
+        var requests = new List<ReviewChangeSetRequest>();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = CreateScheduler(_ => reply.Task);
+        var runner = new ReviewRunner(
+            scheduler,
+            new RecordingChangeSets(requests),
+            todos,
+            ledger: new StepReviewLedger(),
+            reviewCompleted: notice => completed.TrySetResult(notice));
+        var starter = new ReviewStarter(runner, scheduler);
+
+        var direct = ReviewRunner.StepReview(new ToolContext(Session, Workspace), "main", NoOpAgentEventSink.Instance, step);
+        Assert.Null(direct.ChangeSet.Commit);
+        Assert.Empty(direct.ChangeSet.Commits);
+        Assert.Equal(["src/A.cs"], direct.ChangeSet.Paths);
+
+        var started = await starter.StartStepReviewAsync(Session, Workspace, step.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, started.Status);
+        var request = Assert.Single(requests);
+        Assert.Null(request.Commit);
+        Assert.Empty(request.Commits);
+        Assert.Equal(["src/A.cs"], request.Paths);
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var notice = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+    }
+
+    [Fact]
+    public async Task Review_all_reports_busy_when_a_single_review_is_running_and_nothing_new_is_queued()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-review-busy"));
+        var step = await todos.AddAsync(Session, "Only step", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+        await todos.SetCommitResultAsync(step.Id, "sha-only", null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = CreateScheduler(_ => reply.Task);
+        var runner = new ReviewRunner(
+            scheduler,
+            new RecordingChangeSets([]),
+            todos,
+            ledger: new StepReviewLedger(),
+            reviewCompleted: notice => completed.TrySetResult(notice));
+        var starter = new ReviewStarter(runner, scheduler);
+
+        var active = await starter.StartStepReviewAsync(Session, Workspace, step.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, active.Status);
+        Assert.Equal(ReviewStartStatus.Busy, (await starter.StartReviewAllAsync(Session, Workspace, ct)).Status);
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var notice = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+    }
+
+    [Fact]
+    public async Task Agent_host_forwards_pending_changes_and_lists_in_flight_steps()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-pending-host"));
+        var step = await todos.AddAsync(Session, "Watched step", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+        await todos.SetCommitResultAsync(step.Id, "sha-watched", null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pendingChanges = new List<string>();
+        using var reviews = new ReviewStore(Path.Combine(dir, "reviews-pending-host"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = static _ => throw new InvalidOperationException("no model is asked here"),
+            Todos = todos,
+            Tools = [],
+            Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))],
+            Layers = new PromptLayers("sys", null, null),
+            Composer = new PromptComposer(),
+            Reviews = new RecordingChangeSets([]),
+            StepReviewStore = new StepReviewLedgerStore(reviews),
+            ReviewPendingChanged = pendingChanges.Add,
+            ReviewCompleted = notice => completed.TrySetResult(notice),
+            Options = new AgentOptions { MaxSubAgentDepth = 2 },
+        });
+        host.SubAgents.Runner = async (instance, message, sink, token) =>
+        {
+            instance.Add(message, 1);
+            var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
+            instance.Add(ChatMessage.Assistant(text), 2);
+            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
+        };
+
+        var started = await host.StartReviewAsync(Session, Workspace, step.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, started.Status);
+        Assert.Equal([Session], pendingChanges);
+        Assert.Contains(step.Id, host.ReviewingStepIds(Session));
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var notice = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+        Assert.Equal([Session, Session], pendingChanges);
+        Assert.Empty(host.ReviewingStepIds(Session));
+    }
+
+    [Fact]
+    public void Step_review_ledger_announces_pending_changes_for_plan_refresh()
+    {
+        var ledger = new StepReviewLedger();
+        var changed = new List<string>();
+        ledger.ReviewingChanged += changed.Add;
+
+        Assert.True(ledger.TryReserveReviewPending(Session, "s1", "t1"));
+        Assert.Equal([Session], changed);
+        Assert.False(ledger.TryReserveReviewPending(Session, "s1", "t2"));
+        Assert.Equal([Session], changed);
+        Assert.True(ledger.TryCompleteReview(Session, "s1", "t1"));
+        Assert.Equal([Session, Session], changed);
+
+        Assert.True(ledger.TryReserveReviewPending(Session, "s2", "t3"));
+        ledger.Forget(Session, "s2");
+        Assert.Equal([Session, Session, Session, Session], changed);
     }
 
     private static SubAgentScheduler CreateScheduler(Func<string, Task<string>> respond)

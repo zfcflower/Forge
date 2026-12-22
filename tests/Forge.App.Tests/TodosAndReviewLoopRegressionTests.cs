@@ -23,7 +23,7 @@ namespace Forge.App.Tests;
 /// Regression tests for the todos and review closed-loop fixes:
 /// unified review comment routing and tool permissions, multi-file diff send with fallback reassignment (B1),
 /// concurrent step review TOCTOU guard (B2), ReviewGuide persistence and ChangesViewModel live sync (M1),
-/// multi-group next-step review ordering (M2), overall comment step stamping and blocking,
+/// multi-group Review All ordering (M2), overall comment step stamping,
 /// uncommitted delta re-review, TodoList workItemId cleanup, and PromoteAsync group deduplication.
 /// </summary>
 [Collection("forge-app-ui")]
@@ -44,7 +44,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     public void Root_agent_gets_review_comment_tools_while_model_child_does_not()
     {
         var reviews = new ReviewStore(dir);
-        var reviewTools = ReviewCommentTools.Create(new GitCli(), reviews);
+        var reviewTools = ReviewCommentTools.Create(new GitCli(), reviews, markStale: null);
         var registry = new ToolRegistry(
         [
             new StubTool("read"),
@@ -160,7 +160,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Contains($"[rc/{draft.Id}]", message.Text, StringComparison.Ordinal);
         Assert.Contains("var buggy = null;", message.Text, StringComparison.Ordinal);
 
-        var rootTool = ReviewCommentTools.Create(new GitCli(), reviews).Single(static t => t.Definition.Name == "review_comments");
+        var rootTool = ReviewCommentTools.Create(new GitCli(), reviews, markStale: null).Single(static t => t.Definition.Name == "review_comments");
         var listed = await rootTool.InvokeAsync(new ToolCall("c1", "review_comments", "{}"), new ToolContext("active-root", ws), ct);
         Assert.False(listed.IsError);
         Assert.Contains("Null reference here.", listed.Content, StringComparison.Ordinal);
@@ -254,8 +254,9 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     public async Task Branch_review_persists_review_guide_with_head_commit()
     {
         var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "branch-guide-todos"));
         var reviews = new ReviewStore(dir);
-        var seam = new ReviewFindingSeam(reviews);
+        var seam = new ReviewFindingSeam(reviews, todos);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new ReviewRunner(
@@ -299,8 +300,9 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(Path.Combine(dir, "src"));
         await File.WriteAllTextAsync(Path.Combine(dir, "src", "App.cs"), "class App {}", ct);
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "branch-finding-todos"));
         var reviews = new ReviewStore(dir);
-        var seam = new ReviewFindingSeam(reviews);
+        var seam = new ReviewFindingSeam(reviews, todos);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -313,6 +315,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             scheduler,
             new FixedChangeSets("deadbeef1234", "src/App.cs"),
             todos: null,
+            fixPolicy: () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
             findingWriter: seam,
             guideWriter: seam);
 
@@ -389,48 +392,50 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Empty(changes.ReviewGuideSteps);
     });
 
-    // forge-app-editor + M2 — "Review next step" respects group order (never interleaving per-group order_index),
-    // skips already-approved steps, and starts only the single next unapproved step.
+    // The panel's "Review all" is the same serial Review All queue the plan panel's banner runs, and its status line maps
+    // Core's four answers.
     [Fact]
-    public Task Review_next_step_respects_group_order_skips_approved_and_starts_only_one_step() => SharedUi.RunAsync(async () =>
+    public Task Review_all_delegates_to_the_core_queue_and_reports_each_outcome() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
         var reviews = new ReviewStore(dir);
-        var group1 = await todos.FindOrCreateGroupAsync(Session, "Group 1", ct);
-        var group2 = await todos.FindOrCreateGroupAsync(Session, "Group 2", ct);
-        var step1A = await todos.AddAsync(new TodoAddRequest(Session, "G1 Step A", GroupId: group1.Id), ct);
-        var step1B = await todos.AddAsync(new TodoAddRequest(Session, "G1 Step B", GroupId: group1.Id), ct);
-        var step2C = await todos.AddAsync(new TodoAddRequest(Session, "G2 Step C", GroupId: group2.Id), ct);
-        await todos.UpdateAsync(step1A.Id, null, TodoStatus.Done, null, ct);
-        await todos.UpdateAsync(step1B.Id, null, TodoStatus.Done, null, ct);
-        await todos.UpdateAsync(step2C.Id, null, TodoStatus.Done, null, ct);
-
-        // Step 1A (Group 1, order 0) is already approved. Even though Step 2C has order 0 in Group 2,
-        // Group 1's Step 1B (order 1) MUST be selected before Group 2's Step 2C.
-        await reviews.SaveStepVerdictAsync(new StepVerdictRow(Session, step1A.Id, (int)ReviewVerdict.Approve, "aaa111", DateTimeOffset.UtcNow, 0), ct);
-
-        var startedSteps = new List<string>();
+        var results = new Queue<ReviewStartResult>(
+        [
+            ReviewStartResult.Started("rev-1", "child-1"),
+            ReviewStartResult.Busy,
+            ReviewStartResult.Empty,
+            ReviewStartResult.Refused("No checklist step here."),
+        ]);
+        var requestedSessions = new List<string>();
         var seam = new StepReviewSeam(
             todos,
-            (_, stepId, _) =>
+            (sessionId, _) =>
             {
-                startedSteps.Add(stepId);
-                return Task.FromResult(startedSteps.Count == 1 ? ReviewStartResult.Started("rev-1", "child-1") : ReviewStartResult.Busy);
+                requestedSessions.Add(sessionId);
+                return Task.FromResult(results.Dequeue());
             });
 
         using var panel = new ReviewPanelViewModel(reviews, static _ => { }, static () => null, seam);
         panel.Attach(new PanelContext(Session, Workspace, null));
-        await panel.ReviewAllAsync(ct);
 
-        Assert.Equal([step1B.Id], startedSteps);
-        Assert.Equal(InspectorStrings.ReviewPanelReviewAllDone(1), panel.Summary);
+        await panel.ReviewAllAsync(ct);
+        Assert.Equal(InspectorStrings.ReviewPanelReviewAllStartedText().Resolve(), panel.Summary);
+
+        await panel.ReviewAllAsync(ct);
+        Assert.Equal(InspectorStrings.ReviewPanelReviewAllBusyText().Resolve(), panel.Summary);
+
+        await panel.ReviewAllAsync(ct);
+        Assert.Equal(InspectorStrings.ReviewPanelReviewAllNoneText().Resolve(), panel.Summary);
+
+        await panel.ReviewAllAsync(ct);
+        Assert.Equal("No checklist step here.", panel.Summary);
+        Assert.Equal([Session, Session, Session, Session], requestedSessions);
     });
 
-    // forge-app-editor — overall comments written from the panel stamp CurrentStepId automatically, and unbound comments
-    // can also be raised to blocking once a step is in progress.
+    // forge-app-editor — overall comments written from the panel stamp CurrentStepId automatically.
     [Fact]
-    public Task Overall_comment_stamps_current_step_and_unbound_comments_can_be_marked_blocking() => SharedUi.RunAsync(async () =>
+    public Task Overall_comment_stamps_current_step() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
@@ -445,7 +450,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             CurrentStepId: (_, _) => Task.FromResult<string?>(step.Id));
         var seam = new StepReviewSeam(
             todos,
-            static (_, _, _) => Task.FromResult(ReviewStartResult.Empty));
+            static (_, _) => Task.FromResult(ReviewStartResult.Empty));
 
         using var panel = new ReviewPanelViewModel(reviews, static _ => { }, () => services, seam);
         panel.Attach(new PanelContext(Session, Workspace, null));
@@ -467,40 +472,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Equal(ReviewCommentKind.Review, createdOverall.Kind);
         Assert.Equal(step.Id, createdOverall.StepId);
 
-        // An unbound sent comment (created before any step started) must still allow CanBlock and block the active step.
-        var openLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        panel.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(ReviewPanelViewModel.OpenCount) && panel.OpenCount == 1)
-            {
-                openLoaded.TrySetResult();
-            }
-        };
-        var unbound = await reviews.AddAsync(
-            new NewReviewComment
-            {
-                WorkspacePath = Workspace,
-                SessionId = Session,
-                FilePath = string.Empty,
-                NewLineStart = 0,
-                Body = "Missing integration check",
-                Kind = ReviewCommentKind.Review,
-                Severity = ReviewSeverity.Note,
-                StepId = null,
-            },
-            ct);
-        await reviews.MarkSentAsync([unbound.Id], ct);
-        if (panel.OpenCount < 1)
-        {
-            await openLoaded.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        }
-
-        var row = Assert.Single(panel.Files.SelectMany(static g => g.Open));
-        Assert.True(row.CanBlock);
-
-        await panel.BlockAsync(row.Id, ct);
-        var blocking = await reviews.OpenBlockingAsync(Session, step.Id, ct);
-        Assert.Equal(unbound.Id, Assert.Single(blocking).Id);
+        // User comments never gate the review approval.
+        Assert.Empty(await reviews.OpenBlockingAsync(Session, step.Id, ct));
     });
 
     // B2 regression — truly concurrent step reviews (the first paused inside the change-set read before spawning the
@@ -511,6 +484,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var todos = TempDirectories.Todos(dir);
         var step = await todos.AddAsync(Session, "Step under review", null, null, ct);
+        step = (await todos.SetCommitResultAsync(step.Id, "head1234", null, ct))!;
         var ledger = new StepReviewLedger();
         var probeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

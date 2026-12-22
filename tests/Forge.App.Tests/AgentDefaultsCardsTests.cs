@@ -151,6 +151,19 @@ public sealed class AgentDefaultsCardsTests : IDisposable
     });
 
     [Fact]
+    public Task An_unset_reviewer_card_inherits_main_instead_of_the_worker() => SharedUi.RunAsync(async () =>
+    {
+        new AgentDefaultsStore(SettingsPath).Save(AgentIds.Main, new AgentDefault(Provider, DefaultModel, ThinkingEffort.Off));
+        new AgentDefaultsStore(SettingsPath).Save(AgentIds.Worker, new AgentDefault(Provider, ReasoningModel, ThinkingEffort.Off));
+        var (window, view, modelDefaults, _) = Show();
+        var reviewer = modelDefaults.AgentRows.Single(row => row.AgentId == AgentIds.Reviewer);
+        var expected = ProviderStrings.ProvidersAgentsInheritMain(ProviderStrings.ProvidersAgentsMain);
+        Assert.Equal(expected, reviewer.Picker.ModelLabel);
+        Assert.Equal(expected, AutomationProperties.GetName(Chip(view, AgentIds.Reviewer)));
+        window.Close();
+    });
+
+    [Fact]
     public Task A_saved_model_no_provider_lists_anymore_still_shows_in_the_picker() => SharedUi.RunAsync(async () =>
     {
         // A saved entry naming a model the connected provider no longer lists: the chip shows what the agent runs on, and

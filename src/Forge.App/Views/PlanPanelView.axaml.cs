@@ -59,12 +59,14 @@ public partial class PlanPanelView : UserControl
         if (model is not null)
         {
             model.PropertyChanged -= OnModelPropertyChanged;
+            model.FocusRowRequested -= OnFocusRowRequested;
         }
 
         model = next;
         if (model is not null)
         {
             model.PropertyChanged += OnModelPropertyChanged;
+            model.FocusRowRequested += OnFocusRowRequested;
         }
 
         RenderSummary();
@@ -75,6 +77,15 @@ public partial class PlanPanelView : UserControl
         if (e.PropertyName == nameof(PlanPanelViewModel.SummaryText))
         {
             RenderSummary();
+        }
+    }
+
+    private void OnFocusRowRequested(PlanRowViewModel row)
+    {
+        var index = model?.Rows.IndexOf(row) ?? -1;
+        if (index >= 0 && RowsList is not null)
+        {
+            RowsList.ScrollIntoView(index);
         }
     }
 

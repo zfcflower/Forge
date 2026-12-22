@@ -1,3 +1,4 @@
+using Forge.Abstractions;
 using Forge.App.Review;
 using Forge.Core.Tools;
 using Forge.Workspace;
@@ -21,37 +22,62 @@ namespace Forge.App.Git;
 /// overlays and the resolve tool compare against; it is never guessed from a stored session row, whose original workspace
 /// is not the session's current working directory once the user switched directories.</para>
 /// </summary>
-internal sealed class ReviewFindingSeam(ReviewStore reviews) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
+internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
 {
     /// <summary>
-    /// The step's open blocking and major findings, mapped onto Core's record. <see cref="ReviewComment.IsBlocking"/> is
-    /// the store's own definition (open and heavy enough), so the gate's "is it still open?" question and the panel's
-    /// answer for the same row cannot disagree.
+    /// The step's open reviewer findings (draft or sent), mapped onto Core's record. Stale findings (anchor outdated after a
+    /// newer step commit) are excluded, so a superseded finding never blocks the approval; user-written comments never gate a
+    /// step.
     /// </summary>
     public async Task<IReadOnlyList<CoreBlockingFinding>> OpenBlockingAsync(string sessionId, string stepId, CancellationToken ct)
     {
-        var open = await reviews.OpenBlockingAsync(sessionId, stepId, ct).ConfigureAwait(false);
+        var open = await reviews.GetOpenReviewerFindingsAsync(sessionId, stepId, ct).ConfigureAwait(false);
+        var step = await FindStepAsync(sessionId, stepId, ct).ConfigureAwait(false);
+        var checker = new ReviewStaleChecker();
         var findings = new List<CoreBlockingFinding>(open.Count);
         foreach (var finding in open)
         {
-            findings.Add(new CoreBlockingFinding(finding.Id, finding.FilePath, finding.StartLine, finding.EndLine));
+            if (await checker.IsStaleAsync(finding, step, ct).ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            findings.Add(new CoreBlockingFinding(
+                finding.Id, finding.FilePath, finding.NewLineStart, finding.NewLineEnd));
         }
 
         return findings;
     }
 
+    private async Task<TodoItem?> FindStepAsync(string sessionId, string stepId, CancellationToken ct)
+    {
+        var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+        foreach (var item in items)
+        {
+            if (string.Equals(item.Id, stepId, StringComparison.Ordinal))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
-    /// Stores one review's findings as review comments of the session (authored by the reviewer, already sent) in the
-    /// worktree the review read. A finding whose position can be confirmed there (a real file, a line inside it) is a line
-    /// comment with a text anchor; one without a path, without a line, or whose path/line does not exist there is stored as a
-    /// review-level comment with the same body. Step-bound findings keep their severity and gate the step; branch-review
-    /// findings are stored as notes. Returns each finding with the comment id and the location actually stored.
+    /// Stores one review's findings as review comments of the session (authored by the reviewer) in the worktree the review
+    /// read. A finding whose position can be confirmed there (a real file, a line inside it) is a line comment with a text
+    /// anchor; one without a path, without a line, or whose path/line does not exist there is stored as a review-level
+    /// comment with the same body. Step-bound findings stay draft unless the review will hand the step back to the worker for
+    /// an automatic fix round; branch-review findings are stored as notes. Returns each finding with the comment id and the
+    /// location actually stored.
     /// </summary>
     public async Task<IReadOnlyList<CoreRecordedFinding>> RecordAsync(
         string sessionId,
         string? stepId,
         string workedDirectory,
         IReadOnlyList<CoreFinding> findings,
+        string? reviewedSha,
+        bool sent,
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -62,13 +88,16 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews) : IReviewFindings, 
             return [];
         }
 
+        var origin = string.IsNullOrWhiteSpace(stepId)
+            ? null
+            : new ReviewFindingOrigin(stepId, reviewedSha ?? string.Empty, sessionId);
         var stored = new List<StoredFinding>(findings.Count);
         foreach (var finding in findings)
         {
-            stored.Add(await ToStoredAsync(workedDirectory, stepId, finding, ct).ConfigureAwait(false));
+            stored.Add(await ToStoredAsync(workedDirectory, stepId, origin, finding, ct).ConfigureAwait(false));
         }
 
-        var rows = await reviews.AddFindingsAsync(workedDirectory, sessionId, stepId, stored, ct).ConfigureAwait(false);
+        var rows = await reviews.AddFindingsAsync(workedDirectory, sessionId, stepId, stored, sent, ct).ConfigureAwait(false);
         var recorded = new CoreRecordedFinding[rows.Count];
         for (var index = 0; index < rows.Count; index++)
         {
@@ -81,9 +110,17 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews) : IReviewFindings, 
         return recorded;
     }
 
+    public Task RestoreDraftsAsync(IReadOnlyList<long> commentIds, CancellationToken ct) =>
+        reviews.RestoreDraftsAsync(commentIds, ct);
+
     private const long MaxFindingFileBytes = 2 * 1024 * 1024;
 
-    private static async Task<StoredFinding> ToStoredAsync(string workspace, string? stepId, CoreFinding finding, CancellationToken ct)
+    private static async Task<StoredFinding> ToStoredAsync(
+        string workspace,
+        string? stepId,
+        ReviewFindingOrigin? origin,
+        CoreFinding finding,
+        CancellationToken ct)
     {
         var severity = SeverityToStore(finding.Severity);
         // Normalized the way every other path in the review store is: a model that writes `src\A.cs` or `./src/a.cs` would
@@ -104,6 +141,7 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews) : IReviewFindings, 
                     StepId = stepId,
                     Anchor = location.Anchor,
                     Kind = ReviewCommentKind.Line,
+                    Origin = origin,
                 };
             }
         }
@@ -117,6 +155,7 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews) : IReviewFindings, 
             Severity = severity,
             StepId = stepId,
             Kind = ReviewCommentKind.Review,
+            Origin = origin,
         };
     }
 

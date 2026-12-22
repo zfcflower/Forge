@@ -318,7 +318,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // panel's row uses, so a review started from either tab is the same review.
             new StepReviewSeam(
                 composition.Todos,
-                (sessionId, stepId, ct) => StartStepReviewAsync(sessionId, stepId, ct)),
+                (sessionId, ct) => StartReviewAllForSessionAsync(sessionId, ct)),
             // The panel's own per-file "done" writes the mark the changes view writes, so it asks that document for the
             // fingerprint instead of deriving one the view would never match.
             new FileReviewSeam(Changes.FingerprintOf)
@@ -3252,6 +3252,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             // Unified review comment routing: active root / user-driven Agent session -> itself,
             // model-spawned child -> parent Agent session, archived/removed -> active root session.
             ResolveTargetSession = ResolveReviewTargetSessionAsync,
+            Todos = composition.Todos,
         };
 
     /// <summary>

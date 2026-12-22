@@ -546,7 +546,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 Anchor = anchor,
                 Side = side,
                 // The step the session is working on right now, so the comment counts against that step's completion gate
-                // (forge-core reads the step's open blocking findings). Read at creation time: the row keeps the step it was
+                // (forge-core reads the step's open reviewer findings). Read at creation time: the row keeps the step it was
                 // written for even after the agent moves on. Null when nothing is in progress.
                 StepId = stepId,
             }).ConfigureAwait(true);

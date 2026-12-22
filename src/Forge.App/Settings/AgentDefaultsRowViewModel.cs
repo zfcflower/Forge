@@ -10,8 +10,8 @@ namespace Forge.App.Settings;
 /// One card of the settings page's built-in agent defaults: the agent's name, the model chip and the clear action. The chip is
 /// the composer's own model picker (<see cref="ModelPickerViewModel"/>): searching, refreshing, pinning, prices and the
 /// reasoning capsule are that control's, not a second copy. The row owns the agent's stored entry: a pick or a reasoning step
-/// becomes an <see cref="AgentDefault"/>, the clear button removes it again (the agent then inherits the Worker, or the first
-/// connected model) - every change goes to the page, which writes settings.json.
+/// becomes an <see cref="AgentDefault"/>, the clear button removes it again (Reviewer follows Main; other agents inherit the
+/// Worker, or the first connected model) - every change goes to the page, which writes settings.json.
 /// </summary>
 internal sealed class AgentDefaultsRowViewModel : ObservableObject
 {
@@ -77,8 +77,8 @@ internal sealed class AgentDefaultsRowViewModel : ObservableObject
     public RelayCommand ClearCommand { get; }
 
     /// <summary>
-    /// Re-reads the text an unset card shows ("未设置，继承自 Worker" or "未设置，继承自首个已连接模型"): the Worker's entry decides
-    /// what every other unset agent inherits from, so saving or clearing the Worker changes their chips too.
+    /// Re-reads the text an unset card shows ("Not set, inherits from …" / "Not set, inherits from the first connected
+    /// model"): Reviewer follows Main, other unset agents follow the Worker, so saving or clearing either changes the chips.
     /// </summary>
     public void RefreshInherited()
     {

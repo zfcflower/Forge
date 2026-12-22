@@ -11,13 +11,16 @@ namespace Forge.Workspace;
 /// to the session that wrote it, never to the worktree: the root session and its agent sessions share one worktree and each
 /// sees only its own comments, keyed like the review panel by workspace path plus session id.
 /// </summary>
-internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitToolBase(
+internal sealed class ReviewCommentsTool(
+    GitCli git,
+    ReviewStore reviews,
+    Func<string, IReadOnlyList<ReviewComment>, CancellationToken, Task<IReadOnlyList<ReviewComment>>>? markStale) : GitToolBase(
     git,
     ReviewCommentsTool.Name,
     "List this session's local review comments (user comments + step-reviewer findings; isolated per session in shared worktrees). " +
-    "Shows id, file:lines (or region), author, severity (`note`/`minor`/`major`/`blocking`), state (`open`/`disputed`/`awaiting an answer`/`resolved`/`dismissed`), and sent/draft (ignore `draft` unless asked). " +
-    "Open step-bound `major`/`blocking` comments keep a step's review from settling until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; branch-wide comments are always `note`). " +
-    "Judge all open comments first, edit code, then resolve each with `review_comment_resolve`.",
+    "Shows id, file:lines (or region), author, severity (`note`/`minor`/`major`/`blocking`), state (`open`/`disputed`/`awaiting an answer`/`resolved`/`dismissed`), sent/draft, and `stale` (ignore `draft` unless asked). " +
+    "Open, non-stale step-bound reviewer findings keep a step's review from settling until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; draft findings cannot be answered; branch-wide findings are notes and gate no step; stale findings were overlapped by newer step work and do not gate). " +
+    "Judge all open non-stale comments first, edit code, then resolve each with `review_comment_resolve`.",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Include resolved and dismissed comments (default false: open only)."}},"additionalProperties":false}
     """,
@@ -27,6 +30,8 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
     public const string Name = "review_comments";
 
     private const int QueryLimit = 1000;
+
+    private readonly Func<string, IReadOnlyList<ReviewComment>, CancellationToken, Task<IReadOnlyList<ReviewComment>>>? markStale = markStale;
 
     protected override async ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,
@@ -50,9 +55,14 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
                 Limit = QueryLimit,
             },
             ct).ConfigureAwait(false);
+        if (markStale is not null)
+        {
+            comments = await markStale(context.SessionId, comments, ct).ConfigureAwait(false);
+        }
 
         var open = 0;
         var blocking = 0;
+        var stale = 0;
         var dismissed = 0;
         foreach (var comment in comments)
         {
@@ -71,6 +81,11 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
             {
                 blocking++;
             }
+
+            if (comment.Stale && comment.Author == ReviewAuthor.Reviewer)
+            {
+                stale++;
+            }
         }
 
         var shown = comments
@@ -82,12 +97,32 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
 
         var text = new StringBuilder(512);
         text.Append("Local review comments: ")
-            .Append(open.ToString(CultureInfo.InvariantCulture)).Append(" open")
-            .Append(blocking > 0 ? " (" + blocking.ToString(CultureInfo.InvariantCulture) + " blocking)" : string.Empty)
-            .Append(", ").Append((comments.Count - open - dismissed).ToString(CultureInfo.InvariantCulture)).Append(" resolved, ")
+            .Append(open.ToString(CultureInfo.InvariantCulture)).Append(" open");
+        if (blocking > 0 || stale > 0)
+        {
+            text.Append(" (");
+            if (blocking > 0)
+            {
+                text.Append(blocking.ToString(CultureInfo.InvariantCulture)).Append(" blocking");
+            }
+
+            if (blocking > 0 && stale > 0)
+            {
+                text.Append(", ");
+            }
+
+            if (stale > 0)
+            {
+                text.Append(stale.ToString(CultureInfo.InvariantCulture)).Append(" stale");
+            }
+
+            text.Append(')');
+        }
+
+        text.Append(", ").Append((comments.Count - open - dismissed).ToString(CultureInfo.InvariantCulture)).Append(" resolved, ")
             .Append(dismissed.ToString(CultureInfo.InvariantCulture)).Append(" dismissed. ")
             .Append(all ? "Showing all comments.\n" : "Showing open comments; pass all=true to include resolved and dismissed ones.\n")
-            .Append("A comment with severity major or blocking keeps its step's review from settling while it is open: only resolving it (apply) or the user dismissing it lifts that, and pushing back keeps it open.\n");
+            .Append("An open, non-stale reviewer finding bound to a step keeps its review from settling until resolving it (apply) or the user dismissing it lifts that; pushing back keeps it open, stale findings do not gate, and user-written comments do not gate the step.\n");
         if (comments.Count >= QueryLimit)
         {
             text.Append("Only the newest ").Append(QueryLimit.ToString(CultureInfo.InvariantCulture))
@@ -106,7 +141,13 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
                 .Append(StateText(comment)).Append(", ")
                 .Append(comment.Status == ReviewCommentStatus.Sent ? "sent" : "draft").Append(", ")
                 .Append(comment.Author == ReviewAuthor.Reviewer ? "reviewer" : "user").Append(", ")
-                .Append(SeverityText(comment.Severity)).Append("] ")
+                .Append(SeverityText(comment.Severity));
+            if (comment.Stale)
+            {
+                text.Append(", stale");
+            }
+
+            text.Append("] ")
                 .Append(comment.FilePath).Append(':').Append(Lines(comment))
                 .Append(" · ").Append(Timestamp(comment.CreatedAt));
             if (!string.IsNullOrWhiteSpace(comment.BaseCommit))
@@ -127,7 +168,7 @@ internal sealed class ReviewCommentsTool(GitCli git, ReviewStore reviews) : GitT
             }
         }
 
-        text.Append("\nNext: judge each comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. The reviewer reads the verdict and note in the review panel.\n");
+        text.Append("\nNext: judge each open non-stale comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. The reviewer reads the verdict and note in the review panel.\n");
         return new ToolResult(text.ToString());
     }
 

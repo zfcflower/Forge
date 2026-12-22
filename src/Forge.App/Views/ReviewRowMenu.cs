@@ -24,8 +24,6 @@ internal static class ReviewRowMenu
     public const string DeleteId = "review-comment-delete";
     public const string ResolveId = "review-comment-resolve";
     public const string DismissId = "review-comment-dismiss";
-    public const string DowngradeId = "review-comment-downgrade";
-    public const string BlockId = "review-comment-block";
     public const string AcceptPushBackId = "review-comment-accept-push-back";
     public const string UpholdId = "review-comment-uphold";
     public const string AnswerId = "review-comment-answer";
@@ -51,8 +49,6 @@ internal static class ReviewRowMenu
         // waits for - two ways forward on one row would be two answers to the same question.
         Add(items, ResolveId, InspectorStrings.Keys.ReviewPanelResolve, row.ResolveCommand, isVisible: row.CanResolve);
         Add(items, DismissId, InspectorStrings.Keys.ReviewPanelDismiss, row.DismissCommand, isVisible: row.CanDismiss);
-        Add(items, DowngradeId, InspectorStrings.Keys.ReviewPanelDowngrade, row.DowngradeCommand, InspectorStrings.Keys.ReviewPanelDowngradeTip, row.CanDowngrade);
-        Add(items, BlockId, InspectorStrings.Keys.ReviewPanelBlock, row.BlockCommand, InspectorStrings.Keys.ReviewPanelBlockTip, row.CanBlock);
         Add(items, AcceptPushBackId, InspectorStrings.Keys.ReviewPanelAcceptPushBack, row.AcceptPushBackCommand, InspectorStrings.Keys.ReviewPanelAcceptPushBackTip, row.CanAdjudicate);
         Add(items, UpholdId, InspectorStrings.Keys.ReviewPanelUphold, row.UpholdCommand, InspectorStrings.Keys.ReviewPanelUpholdTip, row.CanAdjudicate);
         Add(items, AnswerId, InspectorStrings.Keys.ReviewPanelAnswer, row.AnswerCommand, InspectorStrings.Keys.ReviewPanelAnswerTip, row.CanAnswer);

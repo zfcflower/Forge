@@ -23,7 +23,7 @@ public enum ReviewConclusionOutcome
     /// <summary>The review could not be started, or the reviewer returned no text.</summary>
     Failed = 4,
 
-    /// <summary>The reviewer approved while blocking/major findings of the step were still open: not settled.</summary>
+    /// <summary>The reviewer approved while reviewer findings of the step were still open: not settled.</summary>
     ApproveBlocked = 5,
 }
 

@@ -11,8 +11,8 @@ namespace Forge.App.Tests;
 /// <summary>
 /// forge-core-sessions / forge-workspace — a reviewer finding is stored as the review comment it describes: a line comment
 /// with a text anchor when its path and line exist in the worktree, and a review-level comment (empty path, lines 0, no
-/// anchor) when it names no location or one the worktree cannot confirm. Neither kind is dropped, and both gate the step when
-/// their severity blocks.
+/// anchor) when it names no location or one the worktree cannot confirm. Neither kind is dropped, and every open reviewer
+/// finding gates the step's approval whether draft or sent.
 /// </summary>
 public sealed class ReviewFindingRecordingTests : IDisposable
 {
@@ -32,8 +32,9 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         Directory.CreateDirectory(Path.Combine(workspace, "src"));
         await File.WriteAllTextAsync(Path.Combine(workspace, "src", "A.cs"), "one\ntwo\nthree", ct);
         var data = Path.Combine(root, "data");
+        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-a"));
         using var reviews = new ReviewStore(data);
-        var seam = new ReviewFindingSeam(reviews);
+        var seam = new ReviewFindingSeam(reviews, todos);
 
         await seam.RecordAsync(
             "s1",
@@ -48,6 +49,8 @@ public sealed class ReviewFindingRecordingTests : IDisposable
                 new CoreFinding("../../outside.txt", 1, null, CoreSeverity.Major, "escapes"),
                 new CoreFinding("src/A.cs", 2, 99, CoreSeverity.Minor, "end clamped"),
             ],
+            reviewedSha: null,
+            sent: true,
             ct);
 
         var comments = await reviews.QueryAsync(
@@ -93,11 +96,11 @@ public sealed class ReviewFindingRecordingTests : IDisposable
             Assert.Equal(severity, reviewLevel.Severity);
         }
 
-        // Blocking and major findings gate the step whichever kind they were stored as; review-level ones included.
+        // Every open reviewer finding gates the step, whatever its severity or whether it is a line or review-level comment.
         var blocking = await reviews.OpenBlockingAsync("s1", "step-1", ct);
         var blockingIds = blocking.Select(static comment => comment.Id).ToHashSet();
         Assert.Equal(
-            ["escapes", "line finding", "missing file", "past the end"],
+            ["end clamped", "escapes", "file only", "line finding", "missing file", "no location at all", "past the end"],
             comments.Where(comment => blockingIds.Contains(comment.Id)).Select(static comment => comment.Body).Order(StringComparer.Ordinal));
         Assert.Contains(comments, comment => blockingIds.Contains(comment.Id) && comment.Kind == ReviewCommentKind.Review);
     }
@@ -110,14 +113,17 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         var worked = Path.Combine(root, "worked");
         Directory.CreateDirectory(Path.Combine(worked, "src"));
         await File.WriteAllTextAsync(Path.Combine(worked, "src", "A.cs"), "one\ntwo\nthree", ct);
+        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-b"));
         using var reviews = new ReviewStore(Path.Combine(root, "data"));
-        var seam = new ReviewFindingSeam(reviews);
+        var seam = new ReviewFindingSeam(reviews, todos);
 
         var recorded = await seam.RecordAsync(
             "s1",
             "step-1",
             worked,
             [new CoreFinding("src/A.cs", 2, null, CoreSeverity.Major, "step finding")],
+            reviewedSha: null,
+            sent: true,
             ct);
         var stepFinding = Assert.Single(recorded);
         Assert.Equal("src/A.cs", stepFinding.Path);
@@ -138,6 +144,8 @@ public sealed class ReviewFindingRecordingTests : IDisposable
             null,
             worked,
             [new CoreFinding("src/A.cs", 2, null, CoreSeverity.Blocking, "branch finding")],
+            reviewedSha: null,
+            sent: true,
             ct);
         var branchRecorded = Assert.Single(branch);
         Assert.Equal(CoreSeverity.Note, branchRecorded.Severity);
@@ -148,5 +156,30 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         Assert.Equal(ReviewSeverity.Note, branchComment.Severity);
         Assert.Equal(ReviewAuthor.Reviewer, branchComment.Author);
         Assert.Equal(stepFinding.Id, Assert.Single(await reviews.OpenBlockingAsync("s1", "step-1", ct)).Id);
+    }
+
+    [Fact]
+    public async Task Findings_sent_false_stay_draft_but_still_gate_the_step()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-c"));
+        using var reviews = new ReviewStore(Path.Combine(root, "draft-data"));
+        var seam = new ReviewFindingSeam(reviews, todos);
+        var recorded = await seam.RecordAsync(
+            "s1",
+            "step-1",
+            Path.Combine(root, "ws"),
+            [new CoreFinding(null, null, null, CoreSeverity.Minor, "draft finding")],
+            reviewedSha: null,
+            sent: false,
+            ct);
+
+        var comment = (await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = Path.Combine(root, "ws"), SessionId = "s1", Limit = 100 },
+            ct)).Single();
+        Assert.Equal(recorded[0].Id, comment.Id);
+        Assert.Equal(ReviewCommentStatus.Draft, comment.Status);
+        Assert.Null(comment.SentAt);
+        Assert.Equal(recorded[0].Id, Assert.Single(await reviews.OpenBlockingAsync("s1", "step-1", ct)).Id);
     }
 }

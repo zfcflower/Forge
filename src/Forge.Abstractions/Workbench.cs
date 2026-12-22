@@ -136,6 +136,38 @@ public sealed record TodoItem(
     TodoOrigin Origin = TodoOrigin.Agent,
     IReadOnlyList<TodoArtifact>? Artifacts = null)
 {
+    /// <summary>
+    /// Whether this step has a change set a reviewer can read: at least one commit or changed-path artifact. A step that only
+    /// ran checks, opened a pull request or answered a comment has none and is not reviewable (ThinkRail).
+    /// </summary>
+    public bool HasReviewableChange
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(CommitId))
+            {
+                return true;
+            }
+
+            if (Artifacts is null)
+            {
+                return false;
+            }
+
+            for (var index = 0; index < Artifacts.Count; index++)
+            {
+                var artifact = Artifacts[index];
+                if (artifact.Kind is TodoArtifactKind.Commit or TodoArtifactKind.Change
+                    && !string.IsNullOrWhiteSpace(artifact.Value))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>All commit SHAs attached to this step in chronological order (artifacts plus latest CommitId).</summary>
     public IReadOnlyList<string> AllCommitIds()
     {

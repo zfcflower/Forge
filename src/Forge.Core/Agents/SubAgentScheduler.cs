@@ -121,7 +121,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// outstanding background work of its own so an interim still-running report does not record a verdict early.
     /// Guarded by <see cref="gate"/>.
     /// </summary>
-    private readonly Dictionary<string, Func<SubAgentOutcome, ValueTask<string>>> deferredShapeReports = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<SubAgentOutcome, ValueTask<string?>>> deferredShapeReports = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Bumped by every stop: one number for all sessions (teardown, a root's whole-tree stop) and one per parent session (an agent
@@ -796,7 +796,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// <param name="shapeReport">
     /// Read when the child ends, before the report is delivered: the tool that started it says what the parent is handed - the
     /// text the receipt carries, which is where a tool puts its own contract lines and where it records what the report has to be
-    /// read against. Null delivers the child's own text.
+    /// read against. Returning null suppresses the background report entirely (the shaper already delivered its own message);
+    /// null delegate delivers the child's own text.
     /// </param>
     public async Task<BackgroundSpawn> StartBackgroundAsync(
         string kind,
@@ -807,7 +808,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         string parentId,
         ModelSettings? model = null,
         bool reuse = true,
-        Func<SubAgentOutcome, ValueTask<string>>? shapeReport = null,
+        Func<SubAgentOutcome, ValueTask<string?>>? shapeReport = null,
         Action? onCompleted = null,
         bool allowAutoReuse = true,
         CancellationToken ct = default)
@@ -1779,8 +1780,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
         // Shaped once per spawn: what the tool records about its child (a review's verdict, the step ledger) is the tool's
         // business, not the delivery's. While the child still has background work of its own the shaper is kept back: the interim
         // still-running report must not record an early verdict, and the wake round that finishes that work uses it instead.
-        var text = outcome.Text;
-        Func<SubAgentOutcome, ValueTask<string>>? shapeReport = null;
+        string? text = outcome.Text;
+        Func<SubAgentOutcome, ValueTask<string?>>? shapeReport = null;
         bool deferred;
         lock (gate)
         {
@@ -1815,7 +1816,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
             }
         }
 
-        if (BackgroundReports is not { } reports)
+        if (text is null || BackgroundReports is not { } reports)
         {
             return;
         }

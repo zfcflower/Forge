@@ -13,22 +13,23 @@ public enum ReviewAuthor
 }
 
 /// <summary>
-/// How much a review comment matters. The numeric values are the stored values of <c>review_comments.severity</c> and are
-/// fixed: renumbering would silently change what an already stored row means, and a value is only ever appended at the end.
-/// <see cref="Major"/> and <see cref="Blocking"/> are the two the review flow treats as blocking.
+/// How much a review comment matters, shown as its weight in the review panel. The numeric values are the stored values of
+/// <c>review_comments.severity</c> and are fixed: renumbering would silently change what an already stored row means, and a
+/// value is only ever appended at the end. The step-review approval gate counts every open reviewer finding (draft or sent,
+/// any severity); severity is presentation, not the gate.
 /// </summary>
 public enum ReviewSeverity
 {
     /// <summary>An observation; nothing has to change for the step to complete.</summary>
     Note = 0,
 
-    /// <summary>Worth fixing, but not a reason to hold the step.</summary>
+    /// <summary>Worth fixing, but lighter than a major finding.</summary>
     Minor = 1,
 
-    /// <summary>Wrong or missing in a way that must be fixed; blocks the step.</summary>
+    /// <summary>A real defect worth fixing before the work ships.</summary>
     Major = 2,
 
-    /// <summary>Must be fixed before the step can complete at all; blocks the step.</summary>
+    /// <summary>The heaviest weight; handled with the same open-finding gate as every other severity.</summary>
     Blocking = 3,
 }
 
@@ -81,6 +82,9 @@ public enum ReviewCommentSide
     Base = 1,
 }
 
+/// <summary>Provenance of a reviewer finding: the plan step, the worker session and the newest reviewed commit sha.</summary>
+public sealed record ReviewFindingOrigin(string TodoId, string ReviewedSha, string SessionId);
+
 /// <summary>
 /// A review comment of a workspace: a line or block range of one file on one side of the diff, tied to the base commit it
 /// was written against and, when known, a <see cref="DiffAnchor"/> that survives later diffs — or, when <see cref="Kind"/> is
@@ -116,6 +120,18 @@ public sealed record ReviewComment(
     ReviewRegionAnchor? Region = null)
 {
     /// <summary>
+    /// Where a reviewer finding came from (step + session + reviewed sha), so a stale finding can be excluded once its code
+    /// changed and its reviewed sha was superseded. Null for user-written comments.
+    /// </summary>
+    public ReviewFindingOrigin? Origin { get; init; }
+
+    /// <summary>
+    /// Server-derived: true when this finding's anchor is outdated in the worktree and its reviewed sha was superseded by a
+    /// newer step commit. Never persisted on the row; set on the snapshot handed to a panel.
+    /// </summary>
+    public bool Stale { get; init; }
+
+    /// <summary>
     /// Open means still to be dealt with: not resolved and not dismissed (a dismissed comment was rejected by the user and
     /// stays unresolved on purpose). This is the one definition — tools, queries and the gate read this property instead of
     /// deriving it again.
@@ -140,10 +156,9 @@ public sealed record ReviewComment(
     public bool IsRegion => Region is not null;
 
     /// <summary>
-    /// Open, sent, and heavy enough to hold a step's review approval back. The sent part is what keeps a draft from gating
-    /// anything: a draft was never given to the agent (the review tools tell it to leave drafts alone), the user may still
-    /// rewrite or delete it, and nothing on the agent's side could resolve it - so a draft that blocked would be a step
-    /// locked by a row only the person who wrote it can unlock, which is not a review, it is a trap.
+    /// Open, sent, and major or blocking: the weight the review tools summarize as a blocking comment. The step-review approval
+    /// gate counts every open reviewer finding (draft or sent, any severity) through the store; this flag only describes the
+    /// heavier, already-delivered comments.
     /// </summary>
     public bool IsBlocking =>
         IsOpen && Status == ReviewCommentStatus.Sent && Severity is ReviewSeverity.Major or ReviewSeverity.Blocking;
@@ -197,13 +212,16 @@ public sealed record NewReviewComment
     /// because the old side only exists relative to the commit that was reviewed.
     /// </summary>
     public ReviewCommentSide Side { get; init; }
+
+    /// <summary>Provenance stamped on a reviewer finding; null for user comments.</summary>
+    public ReviewFindingOrigin? Origin { get; init; }
 }
 
 /// <summary>
 /// One finding of a reviewer review, to be stored as a review comment of its own: the line shape of <see cref="NewReviewComment"/>
 /// or, when its position could not be located in the worktree, a review-level comment (<see cref="Kind"/> is
-/// <see cref="ReviewCommentKind.Review"/> with an empty path, lines 0 and no anchor). Always authored by the reviewer and always
-/// sent (a reviewer has no drafts).
+/// <see cref="ReviewCommentKind.Review"/> with an empty path, lines 0 and no anchor). Always authored by the reviewer; it is
+/// stored as sent when handed to the worker for a fix round and as a draft when auto-fix is off or the round budget is spent.
 /// </summary>
 public sealed record NewReviewFinding
 {
@@ -233,16 +251,19 @@ public sealed record NewReviewFinding
     /// is stored with an empty path and lines 0, the same shape a user's overall comment has.
     /// </summary>
     public ReviewCommentKind Kind { get; init; }
+
+    /// <summary>Provenance stamped by the review that produced this finding.</summary>
+    public ReviewFindingOrigin? Origin { get; init; }
 }
 
 /// <summary>
-/// An open <see cref="ReviewSeverity.Major"/> or <see cref="ReviewSeverity.Blocking"/> review comment, as the review flow reads
-/// it. <see cref="FilePath"/> is empty for a review-level comment, which is about no file; its lines are 0.
+/// One open reviewer finding bound to a step, as the review approval gate reads it (draft or sent, any severity).
+/// <see cref="FilePath"/> is empty for a review-level comment, which is about no file; its lines are 0.
 /// </summary>
 public sealed record BlockingReviewFinding(long Id, string FilePath, int StartLine, int EndLine, ReviewSeverity Severity);
 
 /// <summary>
-/// How many blocking comments one file still has, as the "done with this file" refusal names it. <see cref="FilePath"/> is
+/// How many open reviewer findings one file still has, as the "done with this file" refusal names it. <see cref="FilePath"/> is
 /// empty for the review-level comments that belong to no file; that group is what a refusal names when the review itself is
 /// still holding the step.
 /// </summary>

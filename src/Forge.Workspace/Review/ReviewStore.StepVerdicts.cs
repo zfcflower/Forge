@@ -64,6 +64,9 @@ public sealed partial class ReviewStore
         command.Parameters.AddWithValue("$rounds", row.Rounds);
         command.Parameters.AddWithValue("$reviewedShas", (object?)SerializeReviewedShas(row.ReviewedShas) ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        // A verdict row has no workspace of its own; the session scope is enough for the plan panel, while workspace-scoped
+        // surfaces (changes, overlays) ignore the empty path.
+        RaiseChanged(string.Empty, row.SessionId);
     }
 
     /// <summary>Removes the verdict of one (session, step); a missing row is not an error.</summary>
@@ -77,6 +80,7 @@ public sealed partial class ReviewStore
         command.Parameters.AddWithValue("$session", sessionId);
         command.Parameters.AddWithValue("$step", stepId);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        RaiseChanged(string.Empty, sessionId);
     }
 
     private static string? SerializeReviewedShas(IReadOnlyList<string>? shas)

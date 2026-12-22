@@ -11,12 +11,18 @@ namespace Forge.Workspace;
 /// </summary>
 public static class ReviewCommentTools
 {
-    /// <summary>The two tools, in registration order; empty when the session has no review store.</summary>
-    public static IReadOnlyList<ITool> Create(GitCli git, ReviewStore? reviews)
+    /// <summary>
+    /// The two tools, in registration order; empty when the session has no review store. <paramref name="markStale"/> enriches
+    /// the listed comments with the derived stale flag (the app joins findings to step commits); null leaves them as stored.
+    /// </summary>
+    public static IReadOnlyList<ITool> Create(
+        GitCli git,
+        ReviewStore? reviews,
+        Func<string, IReadOnlyList<ReviewComment>, CancellationToken, Task<IReadOnlyList<ReviewComment>>>? markStale)
     {
         ArgumentNullException.ThrowIfNull(git);
         return reviews is null
             ? []
-            : [new ReviewCommentsTool(git, reviews), new ReviewCommentResolveTool(git, reviews)];
+            : [new ReviewCommentsTool(git, reviews, markStale), new ReviewCommentResolveTool(git, reviews)];
     }
 }

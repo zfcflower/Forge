@@ -31,6 +31,7 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
         Body = body,
         Severity = ReviewSeverity.Blocking,
         StepId = Step,
+        Author = ReviewAuthor.Reviewer,
     };
 
     /// <summary>A sent comment, which is the only kind that can block anything.</summary>
@@ -62,6 +63,7 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
                 Severity = ReviewSeverity.Blocking,
                 StepId = Step,
                 Kind = ReviewCommentKind.Review,
+                Author = ReviewAuthor.Reviewer,
             },
             ct);
 

@@ -35,22 +35,24 @@ public static class ReviewReportText
 
     /// <summary>What the caller must do next, per verdict (2 sentences max).</summary>
     /// <param name="verdict">What the reviewer's report block said.</param>
-    /// <param name="policy">The auto-fix settings, read on every result; null keeps the default wording.</param>
+    /// <param name="policy">The auto-fix settings, read on every result.</param>
     /// <param name="round">How many non-approving review rounds the step already has.</param>
     /// <param name="blockedByOpenFindings">
-    /// How many open blocking/major findings of the same step still stood when an approving report arrived. Non-zero means the
+    /// How many open reviewer findings of the same step still stood when an approving report arrived. Non-zero means the
     /// step is NOT settled: the verdict is approval, but the verdict was not recorded until the findings are closed and the
     /// step is reviewed again.
     /// </param>
     /// <param name="openFindingsError">Why the open findings of the approving report could not be read, when that read failed.</param>
     /// <param name="stepReview">True for a step review, false for a branch review.</param>
+    /// <param name="adoptedCommit">True when the reviewed step is a synthetic adopted commit (<c>commit:&lt;sha&gt;</c>) outside the plan.</param>
     public static string NextStep(
         ReviewVerdict verdict,
-        ReviewFixPolicy? policy,
+        ReviewFixPolicy policy,
         int round,
         int blockedByOpenFindings,
         string? openFindingsError,
-        bool stepReview)
+        bool stepReview,
+        bool adoptedCommit)
     {
         if (verdict == ReviewVerdict.Approve)
         {
@@ -68,7 +70,7 @@ public static class ReviewReportText
                 var count = blockedByOpenFindings.ToString(CultureInfo.InvariantCulture);
                 return "Review verdict: approve, but the step is NOT settled: " + count
                     + (blockedByOpenFindings == 1 ? " earlier finding on this step is" : " earlier findings on this step are")
-                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments; verdict \"apply\"), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any blocking or major finding is open.";
+                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments; verdict \"apply\"), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any reviewer finding on it is open.";
             }
 
             return stepReview
@@ -76,37 +78,40 @@ public static class ReviewReportText
                 : "Nothing blocking was found. State in your reply what was reviewed and that the review approved.";
         }
 
-        if (verdict == ReviewVerdict.RequestChanges && policy is { } fix)
+        if (verdict == ReviewVerdict.RequestChanges)
         {
-            if (!fix.AutoFix)
+            if (!policy.AutoFix)
             {
                 return "Do not fix these findings on your own. Report them to the user, with the verdict, and wait for their decision; do not start another review until they ask for it."
-                    + (stepReview ? " Do not report the step as done." : string.Empty);
+                    + (stepReview && !adoptedCommit ? " Do not report the step as done." : string.Empty);
             }
 
-            if (round > 0 && round >= Math.Max(1, fix.MaxRounds))
+            if (!stepReview)
             {
-                return $"This was review round {round}, the limit of {Math.Max(1, fix.MaxRounds)} automatic rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
-                    + (stepReview ? " Do not report the step as done." : string.Empty);
+                return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request). Branch-review findings are recorded as notes and do not gate a step.";
             }
 
-            return (stepReview
-                    ? "Fix all blocking and major findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request)"
-                    : "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request)")
-                + (round > 0 ? $" (round {round} of {Math.Max(1, fix.MaxRounds)} used)" : string.Empty)
-                + (stepReview
-                    ? ". Do not report the step as done while any blocking or major finding stands."
-                    : ". Branch-review findings are recorded as notes and do not gate a step.");
+            if (adoptedCommit)
+            {
+                return "Address the findings in the working tree and resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments). This commit belongs to no plan step, so there is nothing to reopen; make the fix and commit it, then review the follow-up commit when it appears as a new adopted entry.";
+            }
+
+            if (round < 0)
+            {
+                return "The automatic fix rounds for this step are over (terminal): stop fixing and do not start another review. Summarize the findings that still stand and ask the user with ask_user_question how to proceed. Do not report the step as done.";
+            }
+
+            if (round > Math.Max(1, policy.MaxRounds))
+            {
+                return $"This was review round {round}, beyond the limit of {Math.Max(1, policy.MaxRounds)} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed. Do not report the step as done.";
+            }
+
+            return "Fix all reviewer findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request)"
+                + (round > 0 ? $" (round {round} of {Math.Max(1, policy.MaxRounds)} used)" : string.Empty)
+                + ". Do not report the step as done while any reviewer finding on it remains open.";
         }
 
-        return verdict switch
-        {
-            ReviewVerdict.RequestChanges => stepReview
-                ? "Fix the blocking and major findings in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request). Do not report the step as done while any blocking or major finding stands."
-                : "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list, or call review_comments), then review the change set again with spawn_agent (kind Reviewer and the same review request). Branch-review findings are recorded as notes and do not gate a step.",
-            _ =>
-                "The reviewer returned no valid report block, so this review has no verdict and is not an approval: ask for another review of the same change set before relying on it.",
-        };
+        return "The reviewer returned no valid report block, so this review has no verdict and is not an approval: ask for another review of the same change set before relying on it.";
     }
 
     /// <summary>One finding line for the caller's report, carrying the review-comment id when the store kept one.</summary>

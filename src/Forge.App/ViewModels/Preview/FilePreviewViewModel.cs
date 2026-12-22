@@ -112,22 +112,13 @@ internal abstract class FilePreviewViewModel : ObservableObject
     /// </summary>
     internal static string? ContentHashOf(string path)
     {
-        try
+        var hash = Forge.App.Review.ReviewStaleness.HashFile(path, out var error);
+        if (hash is null)
         {
-            using var stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
-                64 * 1024,
-                FileOptions.SequentialScan);
-            return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
+            AppLogs.File.ZLogWarning($"could not hash '{path}' for region comments: {error ?? "the file could not be read"}");
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            AppLogs.File.ZLogWarning($"could not hash '{path}' for region comments: {exception.Message}");
-            return null;
-        }
+
+        return hash;
     }
 
     /// <summary>The file's size for captions and cards, grouped with the byte unit.</summary>

@@ -67,7 +67,7 @@ public sealed class SpawnAgentTool : ITool
     private const string ReviewHelp =
         "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child); without `review` it reviews the branch + uncommitted tree with `task` as intent. "
         + "`review.stepId` reviews that checklist step (narrowed to `paths` when given) and records its verdict in the step's review ledger; `review.base`/`review.paths`/`review.focus` narrow a branch review. "
-        + "Call this right after you mark a plan step done when that step changed files; a step that changed no files has no change set and the review refuses it. Then follow the next action stated in the review result. "
+        + "Call this right after you mark a plan step done when that step changed files; a step that changed no files has no change set and the review refuses it. Follow the next action stated in its background report. "
         + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
 
     private readonly SubAgentScheduler scheduler;
@@ -270,7 +270,7 @@ public sealed class SpawnAgentTool : ITool
                 }
 
                 var step = await reviewRunner
-                    .FindStepAsync(context.SessionId, stepId, ct)
+                    .FindStepAsync(context.SessionId, stepId, context.WorkingDirectory, ct)
                     .ConfigureAwait(false);
                 if (step is null)
                 {

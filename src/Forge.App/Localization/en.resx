@@ -3214,21 +3214,6 @@ Try again once it is idle.</value>
   <data name="review.panel.dismiss" feature="inspector" xml:space="preserve">
     <value>Dismiss</value>
   </data>
-  <data name="review.panel.blockNeedsStep" feature="inspector" xml:space="preserve">
-    <value>No step is in progress in this session, so a blocking comment would hold nothing back.</value>
-  </data>
-  <data name="review.panel.block" feature="inspector" xml:space="preserve">
-    <value>Make blocking</value>
-  </data>
-  <data name="review.panel.block.tip" feature="inspector" xml:space="preserve">
-    <value>Raise this comment to blocking: the step's review cannot settle until it is closed</value>
-  </data>
-  <data name="review.panel.downgrade" feature="inspector" xml:space="preserve">
-    <value>Downgrade</value>
-  </data>
-  <data name="review.panel.downgrade.tip" feature="inspector" xml:space="preserve">
-    <value>Lower it to minor, so it no longer holds its step back</value>
-  </data>
   <data name="review.panel.acceptPushBack" feature="inspector" xml:space="preserve">
     <value>Accept push back</value>
   </data>
@@ -3279,7 +3264,7 @@ Try again once it is idle.</value>
     <value>{0}: done.</value>
   </data>
   <data name="review.panel.finishBlocked" feature="inspector" xml:space="preserve">
-    <value>{0} still has {1} open blocking comment(s): resolve or dismiss them before finishing the file.</value>
+    <value>{0} still has {1} open reviewer finding(s): resolve or dismiss them before finishing the file.</value>
   </data>
   <data name="review.panel.finishNoFile" feature="inspector" xml:space="preserve">
     <value>{0} is not in the change set any more, so there is nothing to mark done.</value>
@@ -3292,35 +3277,23 @@ Try again once it is idle.</value>
   </data>
 
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
-    <value>Review next step</value>
+    <value>Review all</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
   </data>
   <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
-    <value>Has a reviewer read the next unapproved done or in-progress step of this session's plan without a turn</value>
+    <value>Have a reviewer read every unapproved or unreviewed step and adopted commit of this session's plan, one at a time, without a turn</value>
   </data>
-  <data name="review.panel.reviewAll.done.one" feature="inspector" xml:space="preserve">
-    <value>Started {0} step review</value>
-  </data>
-  <data name="review.panel.reviewAll.done.other" feature="inspector" xml:space="preserve">
-    <value>Started {0} step reviews</value>
+  <data name="review.panel.reviewAll.started" feature="inspector" xml:space="preserve">
+    <value>Review started</value>
   </data>
   <data name="review.panel.reviewAll.busy" feature="inspector" xml:space="preserve">
-    <value>Started {0}, {1} left: a review is already running in this working directory</value>
-    <comment>One review at a time per worktree, so the walk stops at the second step while the first one is still reading.</comment>
-  </data>
-  <data name="review.panel.reviewAll.stopped" feature="inspector" xml:space="preserve">
-    <value>Started {0}, {1} left: {2}</value>
-    <comment>The third placeholder is Core's own refusal, shown as it came.</comment>
+    <value>A review is already running; wait for it to finish</value>
   </data>
   <data name="review.panel.reviewAll.none" feature="inspector" xml:space="preserve">
-    <value>This session's plan has no done or in-progress step, so there is nothing to review.</value>
+    <value>This session's plan has nothing left to review.</value>
   </data>
   <data name="review.panel.reviewAll.failed" feature="inspector" xml:space="preserve">
-    <value>Could not read this session's plan: {0}</value>
-  </data>
-  <data name="review.panel.reviewAll.notStarted" feature="inspector" xml:space="preserve">
-    <value>the review could not be started</value>
-    <comment>The third placeholder of review.panel.reviewAll.stopped when the refusal carries no reason.</comment>
+    <value>Could not start the review: {0}</value>
   </data>
   <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
     <value>Archive {0} selected</value>
@@ -3374,13 +3347,19 @@ Try again once it is idle.</value>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
     <value>No review comments yet. Select some lines in a file or the diff, then click the comment icon.</value>
   </data>
+  <data name="review.panel.stale" feature="inspector" xml:space="preserve">
+    <value>stale</value>
+  </data>
+  <data name="review.panel.staleTitle" feature="inspector" xml:space="preserve">
+    <value>The reviewed code changed and a newer commit superseded this finding's reviewed sha</value>
+  </data>
   <data name="review.panel.blockingCount.one" feature="inspector" xml:space="preserve">
-    <value>{0} blocking</value>
-    <comment>A file head's badge: how many blocking comments that file still holds.</comment>
+    <value>{0} open</value>
+    <comment>A file head's badge: how many open reviewer findings that file still holds.</comment>
   </data>
   <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
-    <value>{0} blocking</value>
-    <comment>A file head's badge: how many blocking comments that file still holds.</comment>
+    <value>{0} open</value>
+    <comment>A file head's badge: how many open reviewer findings that file still holds.</comment>
   </data>
   <data name="review.panel.sentFiles.one" feature="inspector" xml:space="preserve">
     <value>{0} file sent</value>
@@ -4556,6 +4535,12 @@ Try again once it is idle.</value>
   <data name="notifications.body.turnDone" feature="notifications" xml:space="preserve">
     <value>{0} · this turn has ended</value>
   </data>
+  <data name="notifications.title.reviewFailed" feature="notifications" xml:space="preserve">
+    <value>Review failed</value>
+  </data>
+  <data name="notifications.body.reviewFailed" feature="notifications" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
   <data name="notifications.title.turnFailed" feature="notifications" xml:space="preserve">
     <value>Turn failed</value>
   </data>
@@ -5049,7 +5034,7 @@ Try again once it is idle.</value>
     <comment>The reviewer's agent id: who is reading, not a translated word.</comment>
   </data>
   <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
-    <value>A review is already running in this working directory: wait for it to come back.</value>
+    <value>This step or plan already has a review running: wait for it to finish.</value>
   </data>
   <data name="plan.stepReview.nothing" feature="plan" xml:space="preserve">
     <value>Nothing to review: nothing changed since the last review.</value>
@@ -5118,6 +5103,69 @@ Try again once it is idle.</value>
   </data>
   <data name="plan.review.open.other" feature="plan" xml:space="preserve">
     <value>{0} open findings</value>
+  </data>
+  <data name="plan.review.progress" feature="plan" xml:space="preserve">
+    <value>{0}/{1} reviewed</value>
+  </data>
+  <data name="plan.item.checking" feature="plan" xml:space="preserve">
+    <value>Checking…</value>
+  </data>
+  <data name="plan.item.checkingTitle" feature="plan" xml:space="preserve">
+    <value>Checking — the reviewer agent is reading this step</value>
+  </data>
+  <data name="plan.item.needsFix" feature="plan" xml:space="preserve">
+    <value>Needs a fix</value>
+  </data>
+  <data name="plan.item.needsFixCount.one" feature="plan" xml:space="preserve">
+    <value>Needs a fix — {0}</value>
+  </data>
+  <data name="plan.item.needsFixCount.other" feature="plan" xml:space="preserve">
+    <value>Needs a fix — {0}</value>
+  </data>
+  <data name="plan.item.changesRequestedTitle" feature="plan" xml:space="preserve">
+    <value>The review requested changes — open the Review panel for the findings</value>
+  </data>
+  <data name="plan.revisions.title" feature="plan" xml:space="preserve">
+    <value>Revisions</value>
+  </data>
+  <data name="plan.revisions.unreviewed" feature="plan" xml:space="preserve">
+    <value>unreviewed</value>
+  </data>
+  <data name="plan.revisions.current" feature="plan" xml:space="preserve">
+    <value>current</value>
+  </data>
+  <data name="plan.adopted.title" feature="plan" xml:space="preserve">
+    <value>Committed outside the plan</value>
+  </data>
+  <data name="plan.adopted.count.one" feature="plan" xml:space="preserve">
+    <value>{0} commit</value>
+  </data>
+  <data name="plan.adopted.count.other" feature="plan" xml:space="preserve">
+    <value>{0} commits</value>
+  </data>
+  <data name="plan.next.fix.one" feature="plan" xml:space="preserve">
+    <value>{0} step needs fixes — the review requested changes.</value>
+  </data>
+  <data name="plan.next.fix.other" feature="plan" xml:space="preserve">
+    <value>{0} steps need fixes — the review requested changes.</value>
+  </data>
+  <data name="plan.next.review.one" feature="plan" xml:space="preserve">
+    <value>{0} step awaits review — run the agent reviewer.</value>
+  </data>
+  <data name="plan.next.review.other" feature="plan" xml:space="preserve">
+    <value>{0} steps await review — run the agent reviewer.</value>
+  </data>
+  <data name="plan.next.showStep" feature="plan" xml:space="preserve">
+    <value>Show step</value>
+  </data>
+  <data name="plan.checkAll" feature="plan" xml:space="preserve">
+    <value>Check All</value>
+  </data>
+  <data name="plan.reviewAll.started" feature="plan" xml:space="preserve">
+    <value>Review started: {0}</value>
+  </data>
+  <data name="plan.reviewAll.none" feature="plan" xml:space="preserve">
+    <value>Every reviewable step is already reviewed.</value>
   </data>
   <data name="files.preview.region.title" feature="preview" xml:space="preserve">
     <value>Comment on a region</value>
@@ -5835,6 +5883,9 @@ Try again once it is idle.</value>
     <value>Not set</value>
   </data>
   <data name="providers.agents.inheritWorker" feature="provider" xml:space="preserve">
+    <value>Not set, inherits from {0}</value>
+  </data>
+  <data name="providers.agents.inheritMain" feature="provider" xml:space="preserve">
     <value>Not set, inherits from {0}</value>
   </data>
   <data name="providers.agents.inheritFirst" feature="provider" xml:space="preserve">

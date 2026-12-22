@@ -413,7 +413,7 @@ public sealed class SubAgentBackgroundWakeTests : IDisposable
             shapeReport: outcome =>
             {
                 Interlocked.Increment(ref shapeCalls);
-                return ValueTask.FromResult("shaped:" + outcome.Text);
+                return ValueTask.FromResult<string?>("shaped:" + outcome.Text);
             },
             ct: ct);
         Assert.Null(started.Refusal);

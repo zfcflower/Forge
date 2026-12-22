@@ -46,14 +46,14 @@ internal sealed class ChangesReviewGuideStepViewModel : ObservableObject
 /// The review half of the changes document: view mode/layout, per-file "done" and per-block "kept" marks (persisted per
 /// session in <see cref="ReviewStore"/>, content-addressed so a changed diff drops them), block/file revert and navigation.
 /// A file is done once its diff was reviewed end to end; the review itself can refuse that - a file whose comments still hold
-/// open blocking findings is not done, and the refusal names them.
+/// open reviewer findings is not done, and the refusal names them.
 /// </summary>
 internal sealed partial class ChangesViewModel
 {
     /// <summary>How many blocked files the "mark all done" refusal names before it stops listing them.</summary>
     private const int MaxNamedBlockedFiles = 3;
 
-    /// <summary>What a file with no open blocking findings answers with; shared, because it is the common case.</summary>
+    /// <summary>What a file with no open reviewer findings answers with; shared, because it is the common case.</summary>
     private static readonly IReadOnlyDictionary<string, int> NoOpenBlocking = new Dictionary<string, int>(StringComparer.Ordinal);
 
     private ReviewServices? reviewServices;
@@ -694,7 +694,7 @@ internal sealed partial class ChangesViewModel
 
     /// <summary>
     /// The file's header tick (or the model's <see cref="FileDiffViewModel.IsViewed"/>): completing asks the review first. A
-    /// file with open blocking findings is not completed - the tick goes back, nothing is written and the status line names how
+    /// file with open reviewer findings is not completed - the tick goes back, nothing is written and the status line names how
     /// many findings are in the way; unticking is always allowed, because the file that just turned out to be held back must be
     /// reopenable.
     /// </summary>
@@ -751,7 +751,7 @@ internal sealed partial class ChangesViewModel
     }
 
     /// <summary>
-    /// How many blocking comments each file still has, by repository-relative path (the store's own key: the same path the
+    /// How many open reviewer findings each file still has, by repository-relative path (the store's own key: the same path the
     /// comments were written with). Read on demand rather than cached, so a finding resolved a moment ago no longer holds its
     /// file back. A store that cannot be read answers "nothing blocks" and is logged: a broken database must not lock the
     /// checklist. Review-level comments belong to no file and so hold no file back.
@@ -768,7 +768,7 @@ internal sealed partial class ChangesViewModel
         try
         {
             var counts = await Task.Run(async () =>
-                    await services.Store.OpenBlockingByFileAsync(workspace, session).ConfigureAwait(false))
+                    await services.OpenBlockingByFileAsync(workspace, session, CancellationToken.None).ConfigureAwait(false))
                 .ConfigureAwait(true);
             if (counts.Count == 0)
             {

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using Forge.Abstractions;
+using Forge.Logging;
 
 namespace Forge.Core.Tools;
 
@@ -87,6 +88,12 @@ public interface IStepReviewStore
 /// </summary>
 public sealed class StepReviewLedger
 {
+    /// <summary>
+    /// Rounds value for a step whose automatic fix loop has stopped (auto-fix off or the round limit was exceeded): no
+    /// further automatic re-review is owed until a later approval clears the entry.
+    /// </summary>
+    public const int TerminalRounds = -1;
+
     private readonly ConcurrentDictionary<(string SessionId, string StepId), StepReviewRecord> records = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> rounds = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId, string Token), StepReviewPending> pending = new();
@@ -104,6 +111,12 @@ public sealed class StepReviewLedger
     {
         this.store = store;
     }
+
+    /// <summary>
+    /// Raised with the session id whenever a step's in-flight review mark is set or cleared, so the plan UI can show or drop
+    /// its "Checking…" state without polling. A throwing subscriber is logged and never breaks the review.
+    /// </summary>
+    public event Action<string>? ReviewingChanged;
 
     /// <summary>Completes when every write and load queued so far has finished (tests, shutdown).</summary>
     public Task FlushAsync()
@@ -172,7 +185,7 @@ public sealed class StepReviewLedger
                 }
 
                 records[key] = entry.Record;
-                if (entry.Rounds > 0)
+                if (entry.Rounds != 0)
                 {
                     rounds[key] = entry.Rounds;
                 }
@@ -249,12 +262,41 @@ public sealed class StepReviewLedger
                 rounds.TryRemove((sessionId, stepId), out _);
                 count = 0;
             }
+            else if (rounds.TryGetValue((sessionId, stepId), out var existing) && existing == TerminalRounds)
+            {
+                // Auto-fix was already stopped for this verdict history; a later manual review must not silently reopen
+                // the automatic loop. Only an approval clears the terminal state.
+                count = TerminalRounds;
+            }
             else
             {
                 count = rounds.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
             }
 
             PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, count));
+        }
+    }
+
+    /// <summary>
+    /// Permanently ends the automatic fix loop of a step for its current verdict history (auto-fix off or the round limit
+    /// exceeded); the marker is persisted and survives a later manual review, while an approval clears it.
+    /// </summary>
+    public void MarkTerminal(string sessionId, string stepId)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId))
+        {
+            return;
+        }
+
+        lock (chainLock)
+        {
+            if (!records.TryGetValue((sessionId, stepId), out var record))
+            {
+                return;
+            }
+
+            rounds[(sessionId, stepId)] = TerminalRounds;
+            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, TerminalRounds));
         }
     }
 
@@ -343,7 +385,8 @@ public sealed class StepReviewLedger
 
     /// <summary>
     /// How many finished non-approving reviews that step has had since it was last approved or forgotten; the auto-fix loop
-    /// compares it with <see cref="ReviewFixPolicy.MaxRounds"/>. Call after <see cref="Record"/>.
+    /// compares it with <see cref="ReviewFixPolicy.MaxRounds"/>. Call after <see cref="Record"/>. Returns
+    /// <see cref="TerminalRounds"/> after auto-fix stopped for this verdict history.
     /// </summary>
     public int Rounds(string sessionId, string stepId) =>
         IsUsable(sessionId) && IsUsable(stepId) && rounds.TryGetValue((sessionId, stepId), out var count) ? count : 0;
@@ -360,6 +403,7 @@ public sealed class StepReviewLedger
         }
 
         pending[(sessionId, stepId, token)] = new StepReviewPending();
+        OnReviewingChanged(sessionId);
     }
 
     /// <summary>Drops one running review's mark, whether it reported, failed or was stopped; unknown tokens are not an error.</summary>
@@ -370,7 +414,10 @@ public sealed class StepReviewLedger
             return;
         }
 
-        pending.TryRemove((sessionId, stepId, token), out _);
+        if (pending.TryRemove((sessionId, stepId, token), out _))
+        {
+            OnReviewingChanged(sessionId);
+        }
     }
 
     /// <summary>
@@ -397,8 +444,10 @@ public sealed class StepReviewLedger
             }
 
             pending[(sessionId, stepId, token)] = new StepReviewPending();
-            return true;
         }
+
+        OnReviewingChanged(sessionId);
+        return true;
     }
 
     /// <summary>
@@ -414,7 +463,35 @@ public sealed class StepReviewLedger
             return false;
         }
 
-        return pending.TryRemove((sessionId, stepId, token), out _);
+        var removed = pending.TryRemove((sessionId, stepId, token), out _);
+        if (removed)
+        {
+            OnReviewingChanged(sessionId);
+        }
+
+        return removed;
+    }
+
+    /// <summary>Every step of <paramref name="sessionId"/> that currently has a review in flight (including one waiting on the plan gate).</summary>
+    public IReadOnlyList<string> ReviewingStepIds(string sessionId)
+    {
+        if (!IsUsable(sessionId))
+        {
+            return [];
+        }
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in pending.Keys)
+        {
+            if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                ids.Add(key.StepId);
+            }
+        }
+
+        var result = ids.ToArray();
+        Array.Sort(result, StringComparer.Ordinal);
+        return result;
     }
 
     /// <summary>
@@ -449,6 +526,7 @@ public sealed class StepReviewLedger
             return;
         }
 
+        var clearedPending = false;
         lock (chainLock)
         {
             records.TryRemove((sessionId, stepId), out _);
@@ -459,11 +537,16 @@ public sealed class StepReviewLedger
                 // any more, and the mark would otherwise refuse the step's next completion forever.
                 if (string.Equals(key.SessionId, sessionId, StringComparison.Ordinal) && string.Equals(key.StepId, stepId, StringComparison.Ordinal))
                 {
-                    pending.TryRemove(key, out _);
+                    clearedPending |= pending.TryRemove(key, out _);
                 }
             }
 
             PersistLocked(sessionId, stepId, null);
+        }
+
+        if (clearedPending)
+        {
+            OnReviewingChanged(sessionId);
         }
     }
 
@@ -471,17 +554,18 @@ public sealed class StepReviewLedger
     /// Claims the one automatic re-review the last recorded verdict of that step is worth: true the first time for that verdict
     /// and false after, so a step whose fix is committed twice is re-reviewed once. A verdict is identified by the commit it was
     /// recorded against plus the moment it was recorded, which is what tells one request-changes round from the next.
-    /// <para>In memory only: a restart forgets the claim, and the cost of that is one extra review rather than a loop, because a
-    /// round whose verdict is an approve claims nothing at all.</para>
+    /// <para>Only a delivered, non-terminal fix round earns a re-review (<see cref="Rounds"/> is positive). The limit is read
+    /// when the verdict grants the round, so lowering it later never strands a fix already asked for, while a terminal mark
+    /// stays terminal when the limit is raised; an approval and a step with no rounds claim nothing.</para>
+    /// <para>In memory only: a restart forgets the claim, and the cost of that is one extra review rather than a loop.</para>
     /// </summary>
-    public bool TryClaimAutoRereview(string sessionId, string stepId, int maxAutoCycles = 3)
+    public bool TryClaimAutoRereview(string sessionId, string stepId)
     {
         if (!IsUsable(sessionId) || !IsUsable(stepId))
         {
             return false;
         }
 
-        var cap = Math.Max(1, maxAutoCycles);
         lock (chainLock)
         {
             if (!records.TryGetValue((sessionId, stepId), out var record) || record.Verdict == ReviewVerdict.Approve)
@@ -489,7 +573,7 @@ public sealed class StepReviewLedger
                 return false;
             }
 
-            if (rounds.TryGetValue((sessionId, stepId), out var usedRounds) && usedRounds >= cap)
+            if (!rounds.TryGetValue((sessionId, stepId), out var usedRounds) || usedRounds <= 0)
             {
                 return false;
             }
@@ -521,4 +605,16 @@ public sealed class StepReviewLedger
     }
 
     private static bool IsUsable(string? value) => !string.IsNullOrWhiteSpace(value);
+
+    private void OnReviewingChanged(string sessionId)
+    {
+        try
+        {
+            ReviewingChanged?.Invoke(sessionId);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("review", $"the reviewing-state listener for session '{sessionId}' threw: {exception.Message}");
+        }
+    }
 }

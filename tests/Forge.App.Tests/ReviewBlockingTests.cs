@@ -6,8 +6,9 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// What a step completion gate may count as a finding: a comment the agent was actually given, heavy enough to block, filed
-/// under that step. A draft is not, and a push back does not close one.
+/// What a step review's approval gate counts as an open finding: a reviewer-authored finding filed under that step, whether
+/// draft or sent and whatever its severity. A push back does not close one, user comments never gate, and another step's
+/// finding does not leak into it.
 /// </summary>
 public sealed class ReviewBlockingTests : IDisposable
 {
@@ -33,6 +34,7 @@ public sealed class ReviewBlockingTests : IDisposable
                 Body = "the guard is gone",
                 Severity = severity,
                 StepId = step,
+                Author = ReviewAuthor.Reviewer,
             },
             TestContext.Current.CancellationToken);
 
@@ -40,19 +42,39 @@ public sealed class ReviewBlockingTests : IDisposable
     }
 
     [Fact]
-    public async Task A_draft_never_blocks_and_its_sent_copy_does()
+    public async Task A_draft_reviewer_finding_blocks_like_a_sent_one()
     {
         var reviews = new ReviewStore(dir);
         var draft = await Add(reviews, sent: false);
 
-        Assert.Empty(await reviews.OpenBlockingAsync("s1", Step, TestContext.Current.CancellationToken));
-
-        var sent = (await reviews.MarkSentAsync([draft.Id], TestContext.Current.CancellationToken)).Single();
-
         var blocking = Assert.Single(await reviews.OpenBlockingAsync("s1", Step, TestContext.Current.CancellationToken));
-        Assert.Equal(sent.Id, blocking.Id);
+        Assert.Equal(draft.Id, blocking.Id);
         Assert.Equal("a.cs", blocking.FilePath);
         Assert.Equal(4, blocking.StartLine);
+
+        var sent = (await reviews.MarkSentAsync([draft.Id], TestContext.Current.CancellationToken)).Single();
+        Assert.Equal(sent.Id, Assert.Single(await reviews.OpenBlockingAsync("s1", Step, TestContext.Current.CancellationToken)).Id);
+    }
+
+    [Fact]
+    public async Task A_user_comment_never_blocks_the_review_gate()
+    {
+        var reviews = new ReviewStore(dir);
+        var comment = await reviews.AddAsync(
+            new NewReviewComment
+            {
+                WorkspacePath = Workspace,
+                SessionId = "s1",
+                FilePath = "a.cs",
+                NewLineStart = 4,
+                Body = "user remark",
+                Severity = ReviewSeverity.Blocking,
+                StepId = Step,
+            },
+            TestContext.Current.CancellationToken);
+        await reviews.MarkSentAsync([comment.Id], TestContext.Current.CancellationToken);
+
+        Assert.Empty(await reviews.OpenBlockingAsync("s1", Step, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -73,12 +95,12 @@ public sealed class ReviewBlockingTests : IDisposable
     }
 
     [Fact]
-    public async Task A_minor_comment_and_another_sessions_comment_block_nothing()
+    public async Task A_minor_reviewer_finding_blocks_and_another_steps_finding_blocks_nothing()
     {
         var reviews = new ReviewStore(dir);
-        await Add(reviews, sent: true, severity: ReviewSeverity.Minor);
+        var minor = await Add(reviews, sent: true, severity: ReviewSeverity.Minor);
         await Add(reviews, sent: true, step: "step-2");
 
-        Assert.Empty(await reviews.OpenBlockingAsync("s1", Step, TestContext.Current.CancellationToken));
+        Assert.Equal(minor.Id, Assert.Single(await reviews.OpenBlockingAsync("s1", Step, TestContext.Current.CancellationToken)).Id);
     }
 }

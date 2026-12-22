@@ -1,9 +1,9 @@
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// How serious one reviewer finding is. The numbers are the stored form of the <c>severity</c> column in <c>reviews.db</c>
-/// (the same object the review panel shows, with <c>author=reviewer</c>): blocking findings keep a step's review approval
-/// from settling, note findings are remarks. Never renumber, only append.
+/// How serious one reviewer finding is, shown as its weight in the review panel. The numbers are the stored form of the
+/// <c>severity</c> column in <c>reviews.db</c> (the same object the review panel shows, with <c>author=reviewer</c>); the
+/// approval gate counts every open reviewer finding regardless of severity. Never renumber, only append.
 /// </summary>
 public enum ReviewFindingSeverity
 {
@@ -16,7 +16,7 @@ public enum ReviewFindingSeverity
     /// <summary>A real defect worth fixing before the work ships.</summary>
     Major = 2,
 
-    /// <summary>A defect that must not be merged; the step's review approval cannot settle while one is open.</summary>
+    /// <summary>The heaviest weight; the same open-finding gate applies as to every other severity.</summary>
     Blocking = 3,
 }
 
@@ -71,7 +71,7 @@ public sealed record ReviewReport(
 public sealed record BlockingReviewFinding(long Id, string? Path, int? StartLine, int? EndLine);
 
 /// <summary>
-/// The review pipeline's database read: the blocking findings a step still has open, which keep an approving report from
+/// The review pipeline's database read: the reviewer findings a step still has open, which keep an approving report from
 /// being recorded (<c>AgentHostOptions.ReviewFindings</c>). Core has no database, so the app answers this over
 /// <c>reviews.db</c>. Null means the condition does not exist, which is what a host without the store (a script, a test)
 /// gets.
@@ -81,8 +81,8 @@ public sealed record BlockingReviewFinding(long Id, string? Path, int? StartLine
 public interface IReviewFindings
 {
     /// <summary>
-    /// The step's findings that are still open and heavy enough to block it (blocking and major; note and minor never
-    /// block), oldest first. An empty list lets the step be marked done.
+    /// The step's open reviewer findings (draft or sent, any severity), worst first. An empty list lets the step's approval
+    /// settle; user-written comments never count.
     /// </summary>
     /// <param name="sessionId">The session whose checklist holds the step.</param>
     /// <param name="stepId">The checklist step the reviewer reported against.</param>
@@ -121,8 +121,8 @@ public sealed record RecordedReviewFinding(
 /// Where the review pipeline writes the reviewer's structured findings, so a finding exists as an ordinary review comment
 /// of the session before the verdict that reports it is recorded (<c>AgentHostOptions.ReviewFindingWriter</c>). Null means
 /// findings are not stored: the verdict is still recorded and the report says the findings were not.
-/// <para>The implementation may throw: the tool treats a failure as "not recorded" and still delivers the review, because
-/// losing a row must never lose the review a turn is waiting for.</para>
+/// <para>The implementation may throw: filing is all-or-nothing on every path, and a failure cancels the review before any
+/// verdict, fix round or guide for it is recorded, so a request for changes never outlives the findings it names.</para>
 /// </summary>
 public interface IReviewFindingWriter
 {
@@ -135,13 +135,22 @@ public interface IReviewFindingWriter
     /// <param name="stepId">The checklist step the review covered, or null for a branch review.</param>
     /// <param name="workedDirectory">The worktree the review read, which is the workspace the findings belong to.</param>
     /// <param name="findings">The findings, in the order the reviewer wrote them.</param>
+    /// <param name="reviewedSha">The newest commit sha of the reviewed step at review time, for finding provenance; null/empty when the step had no commit.</param>
+    /// <param name="sent">Whether the findings are handed to the worker (true for an active auto-fix round or a branch note) or kept as drafts for the user.</param>
     /// <param name="ct">Cancels the write.</param>
     Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
         string sessionId,
         string? stepId,
         string workedDirectory,
         IReadOnlyList<NewReviewFinding> findings,
+        string? reviewedSha,
+        bool sent,
         CancellationToken ct);
+
+    /// <summary>Turns sent findings back into drafts (displayed as stale/draft for the user after a fix delivery failed).</summary>
+    /// <param name="commentIds">The persisted comment ids to restore.</param>
+    /// <param name="ct">Cancels the write.</param>
+    Task RestoreDraftsAsync(IReadOnlyList<long> commentIds, CancellationToken ct);
 }
 
 /// <summary>
@@ -152,11 +161,14 @@ public interface IReviewFindingWriter
 /// </summary>
 public interface IReviewGuideWriter
 {
-    /// <summary>Stores one review's guide under the step it covers, replacing an earlier one for the same step.</summary>
+    /// <summary>
+    /// Stores one accepted review's guide under the step it covers, replacing an earlier one for the same target; an empty
+    /// guide replaces it with an empty guide rather than leaving the old one in place.
+    /// </summary>
     /// <param name="sessionId">The session whose review wrote it.</param>
     /// <param name="stepId">The checklist step the review covered, or null for a review of the branch.</param>
     /// <param name="workedDirectory">The worktree the review read, which is the workspace the guide belongs to.</param>
-    /// <param name="guide">What the reviewer said; an <see cref="ReviewGuide.IsEmpty"/> guide stores nothing.</param>
+    /// <param name="guide">What the reviewer said; an <see cref="ReviewGuide.IsEmpty"/> guide clears the target's earlier guide.</param>
     /// <param name="headCommit">The HEAD commit the review inspected, when known.</param>
     /// <param name="ct">Cancels the write.</param>
     Task RecordAsync(string sessionId, string? stepId, string workedDirectory, ReviewGuide guide, string? headCommit, CancellationToken ct);

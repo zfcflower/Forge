@@ -147,6 +147,9 @@ internal sealed record AgentRuntimeServices(
     /// <summary>The auto-fix loop settings (<c>preferences.reviewAutoFix</c>, <c>reviewAutoFixRounds</c>), read on every review result. Null = defaults.</summary>
     public Func<ReviewFixPolicy>? ReviewFix { get; set; }
 
+    /// <summary>Commits no plan step owns, handed to <c>AgentHostOptions.AdoptedCommits</c>; null reads no adopted commits.</summary>
+    public IAdoptedCommitSource? AdoptedCommits { get; set; }
+
     /// <summary>
     /// The directory the product's own skills were materialized into (<c>&lt;UserData&gt;/builtin-skills/&lt;version&gt;</c>),
     /// published once by the composition root at startup; null when they could not be written. Process-wide because an
@@ -160,8 +163,14 @@ internal sealed record AgentRuntimeServices(
     /// <summary>Where the review pipeline records each finished review (handed to <c>AgentHostOptions.ReviewConclusions</c>). Null: nothing is recorded.</summary>
     public IReviewConclusionStore? ReviewConclusions { get; set; }
 
+    /// <summary>Raised when a review ends (handed to <c>AgentHostOptions.ReviewCompleted</c>); null says nothing to anybody.</summary>
+    public Action<ReviewCompletion>? ReviewCompleted { get; set; }
+
+    /// <summary>Raised when a step's in-flight review mark changes (handed to <c>AgentHostOptions.ReviewPendingChanged</c>).</summary>
+    public Action<string>? ReviewPendingChanged { get; set; }
+
     /// <summary>
-    /// What the review pipeline reads the step's unresolved blocking review findings from before recording an approving
+    /// What the review pipeline reads the step's unresolved reviewer findings from before recording an approving
     /// verdict (handed to <c>AgentHostOptions.ReviewFindings</c>). Null: this condition does not exist.
     /// </summary>
     public Forge.Core.Tools.IReviewFindings? ReviewFindings { get; set; }
@@ -1664,6 +1673,56 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             return await host
                 .StartAutoRereviewAsync(SessionId, WorkingDirectory, stepId, ct)
                 .ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref outsideChildren);
+        }
+    }
+
+    /// <summary>
+    /// Step ids of this session that currently have a review in flight; empty when the host is not built or gone. Reads the
+    /// already-built host only: a host that was never built cannot have a review in flight, and reading plan state must not
+    /// resume a session just to ask.
+    /// </summary>
+    public Task<IReadOnlySet<string>> ReviewingStepIdsAsync(CancellationToken ct = default)
+    {
+        AgentHost? live;
+        lock (gate)
+        {
+            live = disposed ? null : host;
+        }
+
+        IReadOnlySet<string> ids = live is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : live.ReviewingStepIds(SessionId).ToHashSet(StringComparer.Ordinal);
+        return Task.FromResult(ids);
+    }
+
+    /// <summary>Starts a serial Review All queue over every unapproved / unreviewed step of this session through its host.</summary>
+    public async Task<ReviewStartResult> StartReviewAllAsync(CancellationToken ct = default)
+    {
+        if (WorkingDirectory is not { Length: > 0 } workingDirectory)
+        {
+            return ReviewStartResult.Refused("The session has no working directory, so there is nothing to review.");
+        }
+
+        Interlocked.Increment(ref outsideChildren);
+        try
+        {
+            AgentHost? live;
+            try
+            {
+                live = await ResolveHostAsync(ct).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                live = null;
+            }
+
+            return live is null
+                ? ReviewStartResult.Refused("This session's agent runtime is gone, so no reviewer can be started for it.")
+                : await live.StartReviewAllAsync(SessionId, workingDirectory, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -3289,6 +3348,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 ReviewFindings = gitToolsOn ? services.ReviewFindings : null,
                 ReviewFindingWriter = gitToolsOn ? services.ReviewFindingWriter : null,
                 ReviewGuideWriter = gitToolsOn ? services.ReviewGuideWriter : null,
+                ReviewCompleted = services.ReviewCompleted,
+                ReviewPendingChanged = services.ReviewPendingChanged,
+                AdoptedCommits = gitToolsOn ? services.AdoptedCommits : null,
                 StepReviewStore = services.StepReviewStore,
                 ToolOutputs = services.ToolOutputs,
                 SessionMessages = services.SessionMessages,

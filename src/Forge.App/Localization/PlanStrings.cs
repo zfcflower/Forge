@@ -7,6 +7,10 @@ internal static partial class PlanStrings
     /// <summary>"{0}/{1} done" of the whole plan.</summary>
     public static LocText Progress(long done, long total) => PlanProgressText(TextFormat.Number(done), TextFormat.Number(total));
 
+    /// <summary>"{0}/{1} reviewed" of the reviewable steps and adopted commits.</summary>
+    public static string ReviewProgress(int reviewed, int total) =>
+        PlanReviewProgress(TextFormat.Id(reviewed), TextFormat.Id(total));
+
     /// <summary>
     /// The message the panel hands to the agent for one step: the step's id and group so the agent can find it in the
     /// checklist, plus the reminder that finishing the step means marking it done with its summary and verification.

@@ -47,6 +47,23 @@ internal interface IPlanPanelHost
     Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct) =>
         Task.FromResult(ReviewStartResult.Refused("This window has no session runtime, so no reviewer can be started."));
 
+    /// <summary>Step ids currently being reviewed in the session the panel shows.</summary>
+    Task<IReadOnlySet<string>> ReviewingStepIdsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+
+    /// <summary>Branch commits no step owns (the panel lists them as reviewable adopted rows).</summary>
+    Task<IReadOnlyList<Forge.Core.Tools.AdoptedCommit>> AdoptedCommitsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<Forge.Core.Tools.AdoptedCommit>>([]);
+
+    /// <summary>Starts the serial Review All queue over every unsettled reviewable step of the session the panel shows.</summary>
+    Task<ReviewStartResult> StartReviewAllAsync(CancellationToken ct) =>
+        Task.FromResult(ReviewStartResult.Refused("This window has no session runtime, so steps cannot be reviewed."));
+
+    /// <summary>Opens the Review panel (the findings place a "needs a fix" row points at).</summary>
+    void OpenReviewPanel()
+    {
+    }
+
     /// <summary>Closes the overlay (its close button, Escape, or a session switch).</summary>
     void ClosePlan();
 }

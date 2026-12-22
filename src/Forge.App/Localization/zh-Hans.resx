@@ -3238,21 +3238,6 @@
   <data name="review.panel.dismiss" feature="inspector" xml:space="preserve">
     <value>驳回</value>
   </data>
-  <data name="review.panel.blockNeedsStep" feature="inspector" xml:space="preserve">
-    <value>这个会话没有进行中的步骤：标为阻塞也拦不住任何步骤。</value>
-  </data>
-  <data name="review.panel.block" feature="inspector" xml:space="preserve">
-    <value>标为阻塞</value>
-  </data>
-  <data name="review.panel.block.tip" feature="inspector" xml:space="preserve">
-    <value>把这条意见升为阻塞：未解决前，该步骤的评审无法定论</value>
-  </data>
-  <data name="review.panel.downgrade" feature="inspector" xml:space="preserve">
-    <value>降级</value>
-  </data>
-  <data name="review.panel.downgrade.tip" feature="inspector" xml:space="preserve">
-    <value>降为「次要」，这条意见不再阻塞它所属的步骤</value>
-  </data>
   <data name="review.panel.acceptPushBack" feature="inspector" xml:space="preserve">
     <value>接受驳回</value>
   </data>
@@ -3303,7 +3288,7 @@
     <value>{0}：已完成。</value>
   </data>
   <data name="review.panel.finishBlocked" feature="inspector" xml:space="preserve">
-    <value>{0} 还有 {1} 条未解决的阻塞意见：先解决或驳回它们，再完成这个文件。</value>
+    <value>{0} 还有 {1} 条未解决的评审发现：先解决或驳回它们，再完成这个文件。</value>
   </data>
   <data name="review.panel.finishNoFile" feature="inspector" xml:space="preserve">
     <value>{0} 已不在变更集里，没有可以标为完成的对象。</value>
@@ -3316,32 +3301,23 @@
   </data>
 
   <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
-    <value>评审下一步</value>
+    <value>全部评审</value>
     <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
   </data>
   <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
-    <value>把计划里下一个已完成/进行中的步骤交给评审（一次只跑一个，评完再按）</value>
+    <value>让评审器在不发起对话轮次的情况下，依次评审本会话计划中所有未通过或存在未评审提交的步骤和 adopted 提交</value>
   </data>
-  <data name="review.panel.reviewAll.done.other" feature="inspector" xml:space="preserve">
-    <value>已开始 {0} 个步骤的评审</value>
+  <data name="review.panel.reviewAll.started" feature="inspector" xml:space="preserve">
+    <value>评审已开始</value>
   </data>
   <data name="review.panel.reviewAll.busy" feature="inspector" xml:space="preserve">
-    <value>已开始 {0} 个，剩 {1} 个：工作目录已有评审在跑</value>
-    <comment>One review at a time per worktree, so the walk stops at the second step while the first one is still reading.</comment>
-  </data>
-  <data name="review.panel.reviewAll.stopped" feature="inspector" xml:space="preserve">
-    <value>已开始 {0} 个，剩 {1} 个：{2}</value>
-    <comment>The third placeholder is Core's own refusal, shown as it came.</comment>
+    <value>已有评审在运行，等它完成</value>
   </data>
   <data name="review.panel.reviewAll.none" feature="inspector" xml:space="preserve">
-    <value>本会话计划里没有已完成或进行中的步骤，没有可评审的步骤。</value>
+    <value>本会话计划中没有需要评审的步骤了。</value>
   </data>
   <data name="review.panel.reviewAll.failed" feature="inspector" xml:space="preserve">
-    <value>读不到本会话的计划：{0}</value>
-  </data>
-  <data name="review.panel.reviewAll.notStarted" feature="inspector" xml:space="preserve">
-    <value>评审没能开始</value>
-    <comment>The third placeholder of review.panel.reviewAll.stopped when the refusal carries no reason.</comment>
+    <value>无法开始评审：{0}</value>
   </data>
   <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
     <value>归档所选 {0}</value>
@@ -3395,9 +3371,15 @@
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
     <value>还没有评审评论。在文件或 diff 中选择若干行，然后点击评论图标。</value>
   </data>
+  <data name="review.panel.stale" feature="inspector" xml:space="preserve">
+    <value>已过期</value>
+  </data>
+  <data name="review.panel.staleTitle" feature="inspector" xml:space="preserve">
+    <value>对应代码已修改，且已评审的提交已被更新的提交取代</value>
+  </data>
   <data name="review.panel.blockingCount.other" feature="inspector" xml:space="preserve">
-    <value>{0} 条阻塞</value>
-    <comment>A file head's badge: how many blocking comments that file still holds.</comment>
+    <value>{0} 条待处理</value>
+    <comment>A file head's badge: how many open reviewer findings that file still holds.</comment>
   </data>
   <data name="review.panel.sentFiles.other" feature="inspector" xml:space="preserve">
     <value>{0} 个文件已发送</value>
@@ -4562,6 +4544,12 @@
   <data name="notifications.body.turnDone" feature="notifications" xml:space="preserve">
     <value>{0} · 这一轮已经结束</value>
   </data>
+  <data name="notifications.title.reviewFailed" feature="notifications" xml:space="preserve">
+    <value>评审失败</value>
+  </data>
+  <data name="notifications.body.reviewFailed" feature="notifications" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
   <data name="notifications.title.turnFailed" feature="notifications" xml:space="preserve">
     <value>回合失败</value>
   </data>
@@ -5052,7 +5040,7 @@
     <comment>The reviewer's agent id: who is reading, not a translated word.</comment>
   </data>
   <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
-    <value>这个工作目录已有一个评审在跑，等它回来。</value>
+    <value>这个步骤或计划已有评审在运行，等它完成。</value>
   </data>
   <data name="plan.stepReview.nothing" feature="plan" xml:space="preserve">
     <value>没有可评审的改动：自上次评审以来什么都没变。</value>
@@ -5118,6 +5106,57 @@
     <value>{0} 条未解决</value>
   </data>
 
+  <data name="plan.review.progress" feature="plan" xml:space="preserve">
+    <value>{0}/{1} 已评审</value>
+  </data>
+  <data name="plan.item.checking" feature="plan" xml:space="preserve">
+    <value>检查中…</value>
+  </data>
+  <data name="plan.item.checkingTitle" feature="plan" xml:space="preserve">
+    <value>检查中 — 评审 agent 正在读取该步骤</value>
+  </data>
+  <data name="plan.item.needsFix" feature="plan" xml:space="preserve">
+    <value>需要修复</value>
+  </data>
+  <data name="plan.item.needsFixCount.other" feature="plan" xml:space="preserve">
+    <value>需要修复 — {0}</value>
+  </data>
+  <data name="plan.item.changesRequestedTitle" feature="plan" xml:space="preserve">
+    <value>评审要求修改 — 打开评审面板查看发现项</value>
+  </data>
+  <data name="plan.revisions.title" feature="plan" xml:space="preserve">
+    <value>修订</value>
+  </data>
+  <data name="plan.revisions.unreviewed" feature="plan" xml:space="preserve">
+    <value>未评审</value>
+  </data>
+  <data name="plan.revisions.current" feature="plan" xml:space="preserve">
+    <value>当前</value>
+  </data>
+  <data name="plan.adopted.title" feature="plan" xml:space="preserve">
+    <value>计划外提交</value>
+  </data>
+  <data name="plan.adopted.count.other" feature="plan" xml:space="preserve">
+    <value>{0} 个提交</value>
+  </data>
+  <data name="plan.next.fix.other" feature="plan" xml:space="preserve">
+    <value>{0} 个步骤需要修复 — 评审要求修改。</value>
+  </data>
+  <data name="plan.next.review.other" feature="plan" xml:space="preserve">
+    <value>{0} 个步骤等待评审 — 运行 agent 评审。</value>
+  </data>
+  <data name="plan.next.showStep" feature="plan" xml:space="preserve">
+    <value>显示步骤</value>
+  </data>
+  <data name="plan.checkAll" feature="plan" xml:space="preserve">
+    <value>全部检查</value>
+  </data>
+  <data name="plan.reviewAll.started" feature="plan" xml:space="preserve">
+    <value>评审已开始：{0}</value>
+  </data>
+  <data name="plan.reviewAll.none" feature="plan" xml:space="preserve">
+    <value>所有可评审步骤均已评审。</value>
+  </data>
   <data name="files.preview.region.title" feature="preview" xml:space="preserve">
     <value>评论区域</value>
   </data>
@@ -5838,6 +5877,9 @@
     <value>未设置</value>
   </data>
   <data name="providers.agents.inheritWorker" feature="provider" xml:space="preserve">
+    <value>未设置，继承自 {0}</value>
+  </data>
+  <data name="providers.agents.inheritMain" feature="provider" xml:space="preserve">
     <value>未设置，继承自 {0}</value>
   </data>
   <data name="providers.agents.inheritFirst" feature="provider" xml:space="preserve">

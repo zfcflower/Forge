@@ -25,7 +25,7 @@ public enum ReviewConclusionOutcome
     Failed = 4,
 
     /// <summary>
-    /// The reviewer approved, but blocking/major findings of the same step were still open: the step is not settled and the
+    /// The reviewer approved, but reviewer findings of the same step were still open: the step is not settled and the
     /// approval was not recorded in the ledger until those findings close and the step is reviewed again.
     /// </summary>
     ApproveBlocked = 5,

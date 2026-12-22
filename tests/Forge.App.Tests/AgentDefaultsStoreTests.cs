@@ -182,7 +182,29 @@ public sealed class AgentDefaultsStoreTests : IDisposable
         var reviewer = store.ResolveSubAgent("reviewer", catalog);
 
         Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), scout);
-        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), reviewer);
+        // Reviewer follows the host's new-chat default (main), never the Worker's entry.
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Off, null, "opencode"), reviewer);
+    }
+
+    [Fact]
+    public void An_unconfigured_reviewer_follows_main_instead_of_the_worker()
+    {
+        var store = Store(
+            """{"agents":{"main":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"high"},"worker":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"low"}}}""");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.High, null, "opencode"), store.ResolveSubAgent("reviewer", catalog));
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), store.ResolveSubAgent("scout", catalog));
+    }
+
+    [Fact]
+    public void An_explicit_reviewer_entry_overrides_main()
+    {
+        var store = Store(
+            """{"agents":{"main":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"high"},"reviewer":{"providerId":"opencode","model":"claude-sonnet-4-5","thinking":"low"}}}""");
+        var catalog = fixture.Create("opencode", new FixtureProvider("opencode", "OPENCODE", ["claude-sonnet-4-5"]));
+
+        Assert.Equal(new ModelSettings("claude-sonnet-4-5", ThinkingEffort.Low, null, "opencode"), store.ResolveSubAgent("reviewer", catalog));
     }
 
     [Fact]

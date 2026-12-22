@@ -54,58 +54,10 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Empty(await reviews.OpenBlockingByFileAsync(Workspace, Session, ct));
     }
 
-    //  — the same clamp has to hold on the write that raises a comment, not just on the one that creates it.
-    [Fact]
-    public async Task Raising_a_step_less_comment_writes_a_note_back()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var reviews = new ReviewStore(dir);
-        var added = await reviews.AddAsync(Branch(ReviewSeverity.Note), ct);
-        await reviews.MarkSentAsync([added.Id], ct);
-
-        Assert.True(await reviews.SetSeverityAsync(added.Id, ReviewSeverity.Blocking, ct));
-        Assert.Equal(ReviewSeverity.Note, (await reviews.GetAsync(added.Id, ct))!.Severity);
-
-        // Bound to a step it is a real blocking finding again: the clamp is about the missing step, not about the comment.
-        await reviews.SetStepAsync(added.Id, Step, ct);
-        Assert.True(await reviews.SetSeverityAsync(added.Id, ReviewSeverity.Blocking, ct));
-        Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
-    }
-
-    //  — clearing the step has to take the severity with it in the same write: a step-less row that still
-    // claims to block is a row nothing reads and a panel that lies about it.
-    [Fact]
-    public async Task Unbinding_a_comment_from_its_step_drops_it_to_a_note_in_one_write()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var reviews = new ReviewStore(dir);
-        var added = await reviews.AddAsync(
-            new NewReviewComment
-            {
-                WorkspacePath = Workspace,
-                SessionId = Session,
-                FilePath = "a.cs",
-                NewLineStart = 4,
-                Body = "the guard is gone",
-                Severity = ReviewSeverity.Blocking,
-                StepId = Step,
-            },
-            ct);
-        await reviews.MarkSentAsync([added.Id], ct);
-        Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
-
-        Assert.True(await reviews.SetStepAsync(added.Id, null, ct));
-
-        var stored = (await reviews.GetAsync(added.Id, ct))!;
-        Assert.Null(stored.StepId);
-        Assert.Equal(ReviewSeverity.Note, stored.Severity);
-        Assert.Empty(await reviews.OpenBlockingAsync(Session, Step, ct));
-    }
-
     // forge-workspace — the guide (summary and reading order) is a per-review record, keyed by the target it belongs to: a
-    // step's or the branch's, whichever the review covered.
+    // step's or the branch's, whichever the review covered; an accepted empty guide clears the target's earlier guide.
     [Fact]
-    public async Task A_guide_is_stored_per_review_target_and_an_empty_one_leaves_the_last_in_place()
+    public async Task A_guide_is_stored_per_review_target_and_an_empty_one_clears_it()
     {
         var ct = TestContext.Current.CancellationToken;
         var reviews = new ReviewStore(dir);
@@ -128,9 +80,12 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Equal("A branch-wide rename.", (await reviews.GetGuideAsync(Workspace, Session, null, ct))!.Guide.Summary);
         Assert.Equal("It moves the badge into its own view.", (await reviews.GetGuideAsync(Workspace, Session, Step, ct))!.Guide.Summary);
 
-        // A reviewer that only reported findings did not withdraw what the last one said.
+        // An accepted review with no summary or reading order replaces the guide with an empty one.
         await reviews.SaveGuideAsync(Workspace, Session, Step, ReviewGuideContent.Empty, null, ct);
-        Assert.Equal("It moves the badge into its own view.", (await reviews.GetGuideAsync(Workspace, Session, Step, ct))!.Guide.Summary);
+        var cleared = await reviews.GetGuideAsync(Workspace, Session, Step, ct);
+        Assert.NotNull(cleared);
+        Assert.Equal(string.Empty, cleared!.Guide.Summary ?? string.Empty);
+        Assert.Empty(cleared.Guide.ReadingOrder);
 
         // The newest one replaces it, and the branch's record is untouched by that.
         await reviews.SaveGuideAsync(Workspace, Session, Step, new ReviewGuideContent("Second look.", []), "def5678", ct);
@@ -284,13 +239,15 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Equal("Step 1 summary", latest.Guide.Summary);
         Assert.Equal("abc1234", latest.HeadCommit);
 
-        // An empty guide writes nothing and raises no notification, leaving the previous guide intact.
+        // An accepted empty guide replaces the earlier one and announces the change.
         notified.Clear();
         await reviews.SaveGuideAsync(Workspace, Session, "step-1", ReviewGuideContent.Empty, "abc1234", ct);
-        Assert.Empty(notified);
-        Assert.Equal("Step 1 summary", (await reviews.GetLatestGuideAsync(Workspace, Session, ct))!.Guide.Summary);
+        Assert.Equal([(Workspace, Session)], notified);
+        Assert.Equal(string.Empty, (await reviews.GetLatestGuideAsync(Workspace, Session, ct))!.Guide.Summary ?? string.Empty);
+        Assert.Empty((await reviews.GetGuideAsync(Workspace, Session, "step-1", ct))!.Guide.ReadingOrder);
 
         // A later branch guide supersedes the earlier step guide in GetLatestGuideAsync while step-1 remains addressable.
+        notified.Clear();
         await reviews.SaveGuideAsync(
             Workspace,
             Session,
@@ -304,7 +261,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Null(latestAfterBranch!.StepId);
         Assert.Equal("Branch summary", latestAfterBranch.Guide.Summary);
         Assert.Equal("def5678", latestAfterBranch.HeadCommit);
-        Assert.Equal("Step 1 summary", (await reviews.GetGuideAsync(Workspace, Session, "step-1", ct))!.Guide.Summary);
+        Assert.Equal(string.Empty, (await reviews.GetGuideAsync(Workspace, Session, "step-1", ct))!.Guide.Summary ?? string.Empty);
 
         var region = ReviewRegionAnchor.Image(0.1, 0.2, 0.3, 0.4, "deadbeef");
         await reviews.AddAsync(
@@ -339,8 +296,11 @@ public sealed class ReviewRoundClosingTests : IDisposable
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
         var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
         await todos.UpdateAsync(step.Id, null, TodoStatus.InProgress, null, ct);
+        await todos.SetCommitResultAsync(step.Id, "aaaaaaa", null, ct);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var reviews = new Forge.Workspace.ReviewStore(Path.Combine(dir, "reviews-running"));
+        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos);
         using var host = new AgentHost(
             new AgentHostOptions
             {
@@ -351,11 +311,13 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Layers = new PromptLayers(string.Empty, null, null),
                 Composer = new PromptComposer(),
                 Reviews = new OneFileChangeSets(),
+                ReviewFindingWriter = seam,
+                ReviewFindings = seam,
                 // The verdict a fix answers is what the store holds from an earlier run: the host loads it, the same path a
                 // restarted app takes.
                 StepReviewStore = new SeededStepReviews(new StepReviewEntry(
                     step.Id, new StepReviewRecord(ReviewVerdict.RequestChanges, "aaaaaaa", DateTimeOffset.UtcNow), 1)),
-                ReviewFix = () => new ReviewFixPolicy(AutoFix: false, MaxRounds: 3),
+                ReviewFix = () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
                 ReviewCompleted = notice => settled.TrySetResult(notice),
             });
         host.SubAgents.Runner = async (instance, message, sink, token) =>
@@ -388,11 +350,14 @@ public sealed class ReviewRoundClosingTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
         var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        step = (await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct))!;
         var notices = new List<ReviewCompletion>();
+        var ledger = new StepReviewLedger();
         var runner = new ReviewRunner(
             Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)),
             new EmptyChangeSets(),
             todos,
+            ledger: ledger,
             reviewCompleted: notice =>
             {
                 lock (notices)
@@ -419,7 +384,8 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Equal(step.Id, notice.StepId);
         Assert.Equal(ReviewCompletionStatus.NothingToReview, notice.Status);
         Assert.Equal(ReviewVerdict.Unstructured, notice.Verdict);
-        Assert.Contains("Nothing to review", notice.Detail, StringComparison.Ordinal);
+        Assert.Contains("has no change set to review", notice.Detail, StringComparison.Ordinal);
+        Assert.Null(ledger.Find(Session, step.Id));
     }
 
     //  — the same for a change set that cannot be read at all.
@@ -429,6 +395,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
         var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        step = (await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct))!;
         var notices = new List<ReviewCompletion>();
         var runner = new ReviewRunner(
             Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)),
@@ -468,6 +435,53 @@ public sealed class ReviewRoundClosingTests : IDisposable
     {
         Assert.False(AppPreferences.DefaultReviewAutoFix);
         Assert.False(new AppPreferences().ReviewAutoFix);
+    }
+
+    [Fact]
+    public void Auto_fix_allows_three_fix_rounds_and_stops_on_the_fourth()
+    {
+        var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
+
+        var first = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("Fix all reviewer findings", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("beyond the limit", first, StringComparison.Ordinal);
+
+        // The third non-approving review still delivers the third fix round; the fourth stops.
+        var third = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 3, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("Fix all reviewer findings", third, StringComparison.Ordinal);
+        var fourth = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 4, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("beyond the limit", fourth, StringComparison.Ordinal);
+        Assert.Contains("Do not report the step as done", fourth, StringComparison.Ordinal);
+
+        var terminal = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: StepReviewLedger.TerminalRounds, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("terminal", terminal, StringComparison.Ordinal);
+
+        // Branch review respects the auto-fix setting the same way, and adopted commits never tell the worker to reopen a step.
+        var off = new ReviewFixPolicy(AutoFix: false, MaxRounds: 3);
+        var branchOff = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
+        Assert.Contains("Do not fix these findings on your own", branchOff, StringComparison.Ordinal);
+        var branchOn = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
+        Assert.Contains("Branch-review findings are recorded as notes and do not gate a step.", branchOn, StringComparison.Ordinal);
+        var adopted = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
+        Assert.Contains("belongs to no plan step", adopted, StringComparison.Ordinal);
+        Assert.DoesNotContain("Do not report the step as done", adopted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Auto_rereview_accepts_every_delivered_fix_round_and_stops_once_terminal()
+    {
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "aaaaaaa");
+
+        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
+        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
+
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "bbbbbbb");
+        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "ccccccc");
+        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
+
+        ledger.MarkTerminal(Session, Step);
+        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
     }
 
     // forge-core-sessions — a fix that is committed is re-reviewed automatically, but only once per verdict and never for a

@@ -18,6 +18,7 @@ using Forge.App.Network;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
 using Forge.App.Prerequisites;
+using Forge.App.Review;
 using Forge.App.ViewModels;
 using Forge.App.ViewModels.Settings;
 using Forge.App.Views;
@@ -302,6 +303,15 @@ internal sealed class AppComposition : IAsyncDisposable
 
     /// <summary>Each checklist step's last review verdict (<c>reviews.db</c>); the plan panel shows it beside the step. Set by <see cref="Create"/>.</summary>
     public Forge.Core.Tools.IStepReviewStore? StepReviews { get; private set; }
+
+    /// <summary>Commits outside the plan, read over git; set by <see cref="Create"/>.</summary>
+    public Forge.Core.Tools.IAdoptedCommitSource AdoptedCommits { get; private set; } = null!;
+
+    /// <summary>Raised when a review ends, for the open plan panel to refresh its reviewing/verdict state. Set by the window.</summary>
+    public Action<Forge.Core.Tools.ReviewCompletion>? ReviewCompleted { get; set; }
+
+    /// <summary>Raised when a step's review pending mark changes. Set by the window.</summary>
+    public Action<string>? ReviewPendingChanged { get; set; }
 
     /// <summary>
     /// The one review-comments store (<c>reviews.db</c>) this composition gave the host's review seams (conclusions, the step
@@ -794,7 +804,10 @@ internal sealed class AppComposition : IAsyncDisposable
         // every gh call resolves the path from the live preferences on each use.
         var gh = new ConfiguredGh(() => preferences.Current.GitGhPath, git, gitToolSettings.NetworkTimeout);
         // The local review-comment tools answer the review panel's comments; a session without a review store gets none.
-        IReadOnlyList<ITool> reviewTools = ReviewCommentTools.Create(git, workspace?.Reviews);
+        IReadOnlyList<ITool> reviewTools = ReviewCommentTools.Create(
+            git,
+            workspace?.Reviews,
+            (sessionId, comments, ct) => ReviewStaleness.MarkStaleAsync(comments, todos, sessionId, ct));
         var runtimeServices = new AgentRuntimeServices(
             providers.CreateProvider,
             runCode,
@@ -939,14 +952,18 @@ internal sealed class AppComposition : IAsyncDisposable
         var reviewStore = workspace?.Reviews ?? new ReviewStore(paths.ReviewsDirectory);
         runtimeServices.ReviewConclusions = new ReviewConclusionStore(reviewStore);
         runtimeServices.StepReviewStore = new StepReviewLedgerStore(reviewStore);
-        // One adapter for both finding seams: the review pipeline reads the step's open blocking rows before recording an
+        // One adapter for both finding seams: the review pipeline reads the step's open reviewer findings before recording an
         // approval and stores the reviewer's findings as the same rows a person resolves in the review panel. The review's own
         // working directory names the workspace they are filed under, so a session that switched directories still finds them
         // in its panel. A General session gets neither - SessionRuntime.BuildHost clears both with gitToolsOn, like Reviews.
-        var reviewFindings = new ReviewFindingSeam(reviewStore);
+        var reviewFindings = new ReviewFindingSeam(reviewStore, todos);
         runtimeServices.ReviewFindings = reviewFindings;
         runtimeServices.ReviewFindingWriter = reviewFindings;
         runtimeServices.ReviewGuideWriter = reviewFindings;
+        var adoptedCommits = new AdoptedCommitSource(git, todos);
+        runtimeServices.AdoptedCommits = adoptedCommits;
+        runtimeServices.ReviewCompleted = notice => created?.ReviewCompleted?.Invoke(notice);
+        runtimeServices.ReviewPendingChanged = sessionId => created?.ReviewPendingChanged?.Invoke(sessionId);
         runtimeServices.Mcp = mcp;
         runtimeServices.ToolRouter = toolRouter;
         Func<string, VerificationPolicy> verificationPolicy = workspace => verificationPolicies.EffectiveFor(workspace);
@@ -1008,6 +1025,7 @@ internal sealed class AppComposition : IAsyncDisposable
         composition.Approvals = approvals;
         composition.StepReviews = runtimeServices.StepReviewStore;
         composition.ReviewComments = reviewStore;
+        composition.AdoptedCommits = adoptedCommits;
         composition.Network = network;
         composition.NetworkProblem = networkSettings.LoadProblem;
         composition.Updates = updates;

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Concurrent;
 using System.Text;
 using Forge.Abstractions;
 using Forge.Logging;
@@ -59,7 +60,7 @@ public sealed record ReviewRunRequest
 
     /// <summary>
     /// Called exactly once when this review is over - its report has been shaped and is being handed over, or it never
-    /// started at all - so a caller that allows one review per working directory can release its slot. Null counts nothing.
+    /// started at all - so a queued caller can advance to its next target. Null counts nothing.
     /// </summary>
     public Action? OnEnded { get; init; }
 
@@ -76,6 +77,17 @@ public sealed record ReviewRunRequest
 
     /// <summary>Whether this spawn may auto-reuse an idle matching Reviewer within the reuse window (false when <c>fresh: true</c>).</summary>
     public bool AllowAutoReuse { get; init; } = true;
+
+    /// <summary>
+    /// True for a person/host-triggered step review (the Review button, Review All, automatic re-review): on request changes
+    /// with a live auto-fix budget the fix package is delivered to the session, and a failed delivery rolls the optimistic
+    /// round back to terminal with the findings kept as drafts. False for a model's <c>spawn_agent</c> review, whose report is
+    /// delivered to the model instead.
+    /// </summary>
+    public bool DeliverFix { get; init; }
+
+    /// <summary>A pending mark already reserved by the queued starter, so the step reads as checking the moment it is queued.</summary>
+    internal string? PendingToken { get; init; }
 }
 
 /// <summary>
@@ -86,7 +98,9 @@ public sealed record ReviewRunRequest
 /// entry from growing a second, slightly different copy of this.
 /// <para>A review started from a tool call belongs to the session's background, not to the turn: nothing here is linked to the
 /// caller's token once the reviewer is read, and the report arrives through
-/// <see cref="SubAgentScheduler.BackgroundReports"/> whenever the reviewer ends.</para>
+/// <see cref="SubAgentScheduler.BackgroundReports"/> whenever the reviewer ends. A user/host-started step review
+/// (<see cref="ReviewRunRequest.DeliverFix"/>) instead delivers a fix package on request changes, rolling its optimistic
+/// round back to terminal and findings to drafts when delivery fails.</para>
 /// </summary>
 public sealed class ReviewRunner
 {
@@ -101,6 +115,9 @@ public sealed class ReviewRunner
 
     private const string ResultSeparator = "\n\n---\n\n";
 
+    // One review per plan/session at a time, shared by the model Reviewer path, the review panel and automatic re-review.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> planGates =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly SubAgentScheduler scheduler;
     private readonly IReviewChangeSetSource changeSets;
     private readonly ITodoStore? todos;
@@ -112,6 +129,8 @@ public sealed class ReviewRunner
     private readonly IReviewGuideWriter? guideWriter;
     private readonly Action<ReviewCompletion>? reviewCompleted;
     private readonly IReviewFindings? openFindings;
+    private readonly Func<ReviewFixPackage, CancellationToken, ValueTask<bool>>? deliverFix;
+    private readonly IAdoptedCommitSource? adoptedCommits;
 
     /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
     /// <param name="changeSets">The git side of the review (Core has no git).</param>
@@ -119,10 +138,10 @@ public sealed class ReviewRunner
     /// <param name="limits">Reads how much of a change set the package carries.</param>
     /// <param name="conclusions">Where each finished review is recorded; null records nothing.</param>
     /// <param name="ledger">Where a step review's verdict is recorded, and where its last one is read from for a delta re-review; null = nothing is recorded or read.</param>
-    /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = the default wording without a round limit.</param>
+    /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = <see cref="ReviewFixPolicy.Default"/> (auto-fix off, three-round cap).</param>
     /// <param name="findingWriter">Where the reviewer's structured findings are stored as review comments of the session; null stores none, which leaves the report and the verdict exactly as they were before findings were stored.</param>
     /// <param name="guideWriter">Where the reviewer's summary and suggested reading order are stored for the next person who opens this review; null stores no guide, which leaves the report and the verdict unchanged.</param>
-    /// <param name="openFindings">Reads the step's still-open blocking/major findings, so an approving report that leaves earlier findings open is reported as not settled and does not record the approval; null treats every approval as settled.</param>
+    /// <param name="openFindings">Reads the step's still-open reviewer findings, so an approving report that leaves earlier findings open is reported as not settled and does not record the approval; null treats every approval as settled.</param>
     public ReviewRunner(
         SubAgentScheduler scheduler,
         IReviewChangeSetSource changeSets,
@@ -134,7 +153,9 @@ public sealed class ReviewRunner
         IReviewFindingWriter? findingWriter = null,
         IReviewGuideWriter? guideWriter = null,
         Action<ReviewCompletion>? reviewCompleted = null,
-        IReviewFindings? openFindings = null)
+        IReviewFindings? openFindings = null,
+        Func<ReviewFixPackage, CancellationToken, ValueTask<bool>>? deliverFix = null,
+        IAdoptedCommitSource? adoptedCommits = null)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
         ArgumentNullException.ThrowIfNull(changeSets);
@@ -149,7 +170,11 @@ public sealed class ReviewRunner
         this.guideWriter = guideWriter;
         this.reviewCompleted = reviewCompleted;
         this.openFindings = openFindings;
+        this.deliverFix = deliverFix;
+        this.adoptedCommits = adoptedCommits;
     }
+
+    internal IAdoptedCommitSource? AdoptedCommits => adoptedCommits;
 
     /// <summary>Whether a finished step review's findings are stored as review comments at all (the tool's start line says so).</summary>
     public bool RecordsFindings => findingWriter is not null;
@@ -221,23 +246,66 @@ public sealed class ReviewRunner
         ArgumentException.ThrowIfNullOrWhiteSpace(parentAgentId);
         ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(step);
-        var narrowed = paths ?? [];
-        var stepCommits = step.AllCommitIds();
         return new ReviewRunRequest
         {
             Brief = StepBrief(step, focus, intent),
-            ChangeSet = new ReviewChangeSetRequest
-            {
-                WorkingDirectory = context.WorkingDirectory,
-                SessionId = context.SessionId,
-                Commit = stepCommits.Count == 1 ? stepCommits[0] : null,
-                Commits = stepCommits,
-                Paths = narrowed,
-            },
+            ChangeSet = StepChangeSetRequest(step, context.WorkingDirectory, context.SessionId, paths),
             Step = step,
             Context = context,
             ParentAgentId = parentAgentId,
             Sink = sink,
+        };
+    }
+
+    /// <summary>
+    /// The change set request a step review reads: its own commits when it has any; otherwise the changed paths recorded as
+    /// artifacts (or the caller's explicit path narrowing), so a commitless step never reviews the whole branch by accident.
+    /// </summary>
+    internal static ReviewChangeSetRequest StepChangeSetRequest(
+        TodoItem step,
+        string workingDirectory,
+        string? sessionId,
+        IReadOnlyList<string>? paths = null)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        var stepCommits = step.AllCommitIds();
+        IReadOnlyList<string> narrowed;
+        if (paths is { Count: > 0 })
+        {
+            narrowed = paths;
+        }
+        else if (stepCommits.Count == 0)
+        {
+            var changePaths = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (step.Artifacts is not null)
+            {
+                for (var index = 0; index < step.Artifacts.Count; index++)
+                {
+                    var artifact = step.Artifacts[index];
+                    if (artifact.Kind == TodoArtifactKind.Change
+                        && !string.IsNullOrWhiteSpace(artifact.Value)
+                        && seen.Add(artifact.Value.Trim()))
+                    {
+                        changePaths.Add(artifact.Value.Trim());
+                    }
+                }
+            }
+
+            narrowed = changePaths;
+        }
+        else
+        {
+            narrowed = [];
+        }
+
+        return new ReviewChangeSetRequest
+        {
+            WorkingDirectory = workingDirectory,
+            SessionId = sessionId,
+            Commit = stepCommits.Count == 1 ? stepCommits[0] : null,
+            Commits = stepCommits,
+            Paths = narrowed,
         };
     }
 
@@ -296,8 +364,19 @@ public sealed class ReviewRunner
     public async ValueTask<ReviewRunResult> RunAsync(ReviewRunRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var ended = Once(request.OnEnded);
         var context = request.Context;
+        SemaphoreSlim? planGate = null;
+        var gateHeld = 0;
+        var originalEnded = Once(request.OnEnded);
+        var ended = Once(() =>
+        {
+            if (Interlocked.Exchange(ref gateHeld, 0) == 1)
+            {
+                planGate!.Release();
+            }
+
+            originalEnded();
+        });
         var running = false;
         string? token = null;
         try
@@ -306,15 +385,37 @@ public sealed class ReviewRunner
             // concurrent calls for the same (session, step) cannot both slip past a check-then-act window.
             if (request.Step is { } pendingStep && ledger is not null)
             {
-                token = Guid.NewGuid().ToString("n");
-                if (!ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token))
+                if (request.PendingToken is { Length: > 0 } reserved)
                 {
-                    token = null;
-                    return new ReviewRunResult(
-                        ReviewRunStatus.Failed,
-                        $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review.");
+                    token = reserved;
+                }
+                else
+                {
+                    token = Guid.NewGuid().ToString("n");
+                    if (!ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token))
+                    {
+                        token = null;
+                        return new ReviewRunResult(
+                            ReviewRunStatus.Failed,
+                            $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review.");
+                    }
                 }
             }
+
+            // A step review needs a step change set (a commit or changed-path artifact). Without one the request would fall
+            // through to a branch review, so refuse it before reading anything (ThinkRail's reviewableItem guard).
+            if (request.Step is { HasReviewableChange: false } noChange)
+            {
+                var reason = $"TODO \"{noChange.Id}\" has no change set to review.";
+                NotifyCompleted(context, noChange, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                return new ReviewRunResult(ReviewRunStatus.Failed, reason);
+            }
+
+            // Reviews of one plan are serialized across every entry point; a different step queues behind the active one
+            // instead of starting a second provider stream or being dropped as busy.
+            planGate = planGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
+            await planGate.WaitAsync(ct).ConfigureAwait(false);
+            Interlocked.Exchange(ref gateHeld, 1);
 
             var (brief, wanted, deltaFrom) = await WithDeltaAsync(request, ct).ConfigureAwait(false);
 
@@ -352,18 +453,12 @@ public sealed class ReviewRunner
 
             if (changeSet.Files.Count == 0 && changeSet.Commits.Count == 0 && changeSet.DiffText.Length == 0)
             {
-                // Nothing is left for a reviewer to judge, so the empty set is recorded as an approval of the step's current
-                // content; a delta review is the exception: it covers only what changed since the last one, so an empty delta
-                // says nothing about that work - the verdict it already recorded does, and a second one could only turn a
-                // request into a pass.
+                // A step with no change set is not reviewable (ThinkRail refuses it rather than recording a verdict). A delta
+                // review that found no new changes is the exception: its earlier verdict stands and nothing new is recorded.
                 var step = request.Step;
-                if (deltaFrom is null && step is not null && ledger is not null)
-                {
-                    await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
-                    ledger.Record(context.SessionId, step.Id, ReviewVerdict.Approve, changeSet.HeadCommit);
-                }
-
-                var nothing = $"Nothing to review: {DescribeEmpty(changeSet, wanted.Commit is not null)}. No reviewer was started.";
+                var nothing = step is not null && deltaFrom is null
+                    ? $"TODO \"{step.Id}\" has no change set to review. No reviewer was started."
+                    : $"Nothing to review: {DescribeEmpty(changeSet, wanted.Commit is not null)}. No reviewer was started.";
                 if (deltaFrom is not null)
                 {
                     nothing += " Its last recorded verdict stands: nothing changed since " + ReviewPackageText.ShortSha(deltaFrom) + ".";
@@ -387,13 +482,13 @@ public sealed class ReviewRunner
                         request.Sink,
                         request.ParentAgentId,
                         shapeReport: outcome => ReviewReportAsync(
-                            context, request.Step, changeSet, package, token, outcome, ended),
+                            context, request.Step, changeSet, package, token, outcome, ended, request.DeliverFix, request.ParentAgentId),
 
                         model: request.Model,
 
-                        // The slot goes back on the scheduler's own completion path too: a run cancelled before it shaped a
-                        // report never reaches the hook above, and a caller counting "one review per directory" would sit on a
-                        // busy answer forever. `ended` is once-only, so whichever path fires first releases it.
+                        // The plan gate goes back on the scheduler's own completion path too: a run cancelled before it shaped a
+                        // report never reaches the hook above, and the queue would wait on it forever. `ended` is once-only, so
+                        // whichever path fires first releases it.
                         onCompleted: ended,
                         allowAutoReuse: request.AllowAutoReuse,
                         ct: ct)
@@ -448,23 +543,28 @@ public sealed class ReviewRunner
     }
 
     /// <summary>
-    /// The one checklist item with this id, or null when the store has none or there is no store at all. Both callers resolve
-    /// their step the same way and word their own answer to a missing one.
+    /// The one checklist item with this id, or the synthetic step of an unowned branch commit (<c>commit:&lt;sha&gt;</c>),
+    /// or null when neither exists. Both callers resolve their step the same way and word their own answer to a missing one.
     /// </summary>
-    public async ValueTask<TodoItem?> FindStepAsync(string sessionId, string id, CancellationToken ct)
+    public async ValueTask<TodoItem?> FindStepAsync(string sessionId, string id, string workingDirectory, CancellationToken ct)
     {
-        if (todos is null)
+        if (todos is not null)
         {
-            return null;
+            var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
+            for (var index = 0; index < items.Count; index++)
+            {
+                if (string.Equals(items[index].Id, id, StringComparison.Ordinal))
+                {
+                    return items[index];
+                }
+            }
         }
 
-        var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
-        for (var index = 0; index < items.Count; index++)
+        if (adoptedCommits is not null
+            && AdoptedCommitItem.TryParseId(id, out var sha)
+            && await adoptedCommits.FindAsync(sessionId, workingDirectory, sha, ct).ConfigureAwait(false) is { } commit)
         {
-            if (string.Equals(items[index].Id, id, StringComparison.Ordinal))
-            {
-                return items[index];
-            }
+            return AdoptedCommitItem.Create(sessionId, commit);
         }
 
         return null;
@@ -485,8 +585,11 @@ public sealed class ReviewRunner
     public static ReviewBrief StepBrief(TodoItem step, string? focus, string? intent = null)
     {
         ArgumentNullException.ThrowIfNull(step);
+        var defaultIntent = AdoptedCommitItem.TryParseId(step.Id, out var adoptedSha)
+            ? "Commit " + AdoptedCommitItem.ShortSha(adoptedSha) + " (" + step.Title + ") belongs to no plan step and awaits review."
+            : "Finish the checklist step: " + step.Title;
         return new ReviewBrief(
-            WithCommitNote(intent ?? "Finish the checklist step: " + step.Title, step),
+            WithCommitNote(intent ?? defaultIntent, step),
             step.Title,
             step.Note,
             step.Summary,
@@ -594,14 +697,16 @@ public sealed class ReviewRunner
         }
     }
 
-    private async ValueTask<string> ReviewReportAsync(
+    private async ValueTask<string?> ReviewReportAsync(
         ToolContext context,
         TodoItem? step,
         ReviewChangeSet changeSet,
         ReviewPackageBuild package,
         string? token,
         SubAgentOutcome outcome,
-        Action ended)
+        Action ended,
+        bool requestDeliverFix,
+        string parentAgentId)
     {
         try
         {
@@ -616,7 +721,7 @@ public sealed class ReviewRunner
                     .ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
-                return "The review could not be run to a verdict: " + outcome.Text;
+                return requestDeliverFix ? null : "The review could not be run to a verdict: " + outcome.Text;
             }
 
             if (outcome.Stopped)
@@ -626,6 +731,11 @@ public sealed class ReviewRunner
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
+                if (requestDeliverFix)
+                {
+                    return null;
+                }
+
                 return new StringBuilder(160 + Math.Min(outcome.Text.Length, ReviewReportText.MaxReviewChars))
                     .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
                     .Append(ResultSeparator)
@@ -640,31 +750,34 @@ public sealed class ReviewRunner
             // as a verdict or as findings - the report says what was wrong with it and the step is reviewed again.
             var readable = ReviewReportParser.TryParse(outcome.Text, out var report, out var reportError);
             var verdict = readable ? report.Verdict : ReviewVerdict.Unstructured;
+            var policy = fixPolicy?.Invoke() ?? ReviewFixPolicy.Default;
 
-            // The findings land before the verdict is recorded: a step marked done on this report has to see the findings the same
-            // review left open, or the gate would pass it before the panel shows what the reviewer found. A step forgotten while
-            // the reviewer read records nothing, the same rule its verdict follows. Branch reviews store their findings as
-            // branch-level notes in the same panel.
-            var findings = FindingsRecord.None;
-            string? findingsNote = null;
-            string? guideNote = null;
-            if (readable)
+            // A finding is sent only when the review hands the step back to the worker for an automatic fix round. With
+            // auto-fix off or the round budget spent, findings stay drafts for the user to resolve or dismiss (ThinkRail).
+            var priorRounds = 0;
+            if (ownsStep && step is not null && ledger is not null)
             {
-                guideNote = await RecordGuideAsync(context, step, changeSet, report.Guide).ConfigureAwait(false);
-                if (ownsStep)
-                {
-                    findings = await RecordFindingsAsync(context, step, changeSet, report).ConfigureAwait(false);
-                    findingsNote = findings.Note;
-                }
-                else if (report.Findings.Count > 0)
-                {
-                    findingsNote = "Findings were not recorded: the step was no longer active when the review finished.";
-                }
+                await ledger.EnsureLoadedAsync(context.SessionId, CancellationToken.None).ConfigureAwait(false);
+                priorRounds = ledger.Rounds(context.SessionId, step.Id);
             }
 
-            // An approving verdict does not settle a step whose earlier blocking/major findings are still open: the approval is
+            var reviewRound = priorRounds == StepReviewLedger.TerminalRounds ? StepReviewLedger.TerminalRounds : priorRounds + 1;
+            var autoFixAllowed = readable
+                && verdict == ReviewVerdict.RequestChanges
+                && ownsStep
+                && step is not null
+                && findingWriter is not null
+                && (!requestDeliverFix || deliverFix is not null)
+                && policy.AutoFix
+                && reviewRound != StepReviewLedger.TerminalRounds
+                && reviewRound <= Math.Max(1, policy.MaxRounds);
+            var sentFindings = step is null || autoFixAllowed;
+
+            // An approving verdict does not settle a step whose earlier reviewer findings are still open: the approval is
             // not recorded (the step must be reviewed again after they close), the conclusion says so and the report tells the
-            // caller the step is not settled. A failed read of those findings is the same answer, not a pass.
+            // caller the step is not settled. A failed read of those findings is the same answer, not a pass. This check runs
+            // before any side effect of acceptance (findings, guide, verdict), so a blocked approval leaves the earlier guide
+            // unchanged.
             IReadOnlyList<BlockingReviewFinding> open = [];
             string? openFindingsError = null;
             if (readable && verdict == ReviewVerdict.Approve && ownsStep && step is not null && openFindings is { } openReader)
@@ -681,6 +794,47 @@ public sealed class ReviewRunner
             }
 
             var approveBlocked = readable && verdict == ReviewVerdict.Approve && (open.Count > 0 || openFindingsError is not null);
+
+            // The findings land before the verdict is recorded: a step marked done on this report has to see the findings the same
+            // review left open, or the gate would pass it before the panel shows what the reviewer found. Filing is all-or-nothing
+            // and a failure cancels the review before any round, guide or fix request can be recorded (ThinkRail). A step
+            // forgotten while the reviewer read records nothing, the same rule its verdict follows. An approval's advisory
+            // findings stay in the report and are not filed as open comments; branch reviews store their findings as branch-level
+            // notes in the same panel.
+            var findings = FindingsRecord.None;
+            string? findingsNote = null;
+            if (readable)
+            {
+                if (ownsStep)
+                {
+                    if (verdict != ReviewVerdict.Approve || step is null)
+                    {
+                        findings = await RecordFindingsAsync(context, step, changeSet, report, sentFindings).ConfigureAwait(false);
+                        if (findings.Error is { } findingsError)
+                        {
+                            var failed = "The review could not record its findings: " + findingsError;
+                            ForgeLog.Warn("review", failed);
+                            await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed).ConfigureAwait(false);
+                            ended();
+                            NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
+                            return requestDeliverFix ? null : failed;
+                        }
+                    }
+                }
+                else if (report.Findings.Count > 0)
+                {
+                    findingsNote = "Findings were not recorded: the step was no longer active when the review finished.";
+                }
+            }
+
+            // Every accepted verdict replaces the guide (an empty guide clears the earlier one); a rejected report or a
+            // blocked approval leaves the previous guide untouched. Guide persistence stays best-effort after acceptance.
+            string? guideNote = null;
+            if (readable && !approveBlocked)
+            {
+                guideNote = await RecordGuideAsync(context, step, changeSet, report.Guide).ConfigureAwait(false);
+            }
+
             var conclusion = !readable
                 ? ReviewConclusionOutcome.Unstructured
                 : approveBlocked
@@ -690,6 +844,7 @@ public sealed class ReviewRunner
 
             // Only a settled step review feeds the completion gate, under the step it reviewed: an invalid report or an
             // approval-blocked verdict has no settled verdict to record, and the empty change set returned above started no review.
+            var round = 0;
             if (ownsStep && step is not null && ledger is not null && readable && !approveBlocked)
             {
                 // Stored rounds are loaded first so the count keeps growing across a restart instead of starting over.
@@ -703,20 +858,96 @@ public sealed class ReviewRunner
                 }
 
                 ledger.Record(context.SessionId, step.Id, verdict, changeSet.HeadCommit, reviewedShas);
+                round = ledger.Rounds(context.SessionId, step.Id);
+                if (verdict == ReviewVerdict.RequestChanges && !autoFixAllowed)
+                {
+                    ledger.MarkTerminal(context.SessionId, step.Id);
+                    // A per-round cap keeps its "beyond the limit" wording; any other blocked auto-fix (off, no writer) is
+                    // terminal from the first round and must not read as a live fix instruction.
+                    if (round <= Math.Max(1, policy.MaxRounds))
+                    {
+                        round = StepReviewLedger.TerminalRounds;
+                    }
+                }
+            }
+
+            var fixDeliveryFailed = false;
+            string? failureDetail = null;
+            if (requestDeliverFix && deliverFix is not null && step is not null && autoFixAllowed)
+            {
+                var fixText = ReviewFixPackageText.Build(step, changeSet, report, findings.Recorded);
+                bool delivered;
+                try
+                {
+                    delivered = await deliverFix(
+                            new ReviewFixPackage(context.SessionId, parentAgentId, step.Id, fixText),
+                            CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn("review", $"the fix request for step '{step.Id}' could not be delivered: {exception.Message}");
+                    delivered = false;
+                }
+
+                if (delivered)
+                {
+                    if (ownsStep)
+                    {
+                        ended();
+                        NotifyCompleted(context, step, ReviewCompletionStatus.Finished, verdict);
+                    }
+
+                    // The fix package is the worker-facing message of a button-path review; the generic reviewer report
+                    // would deliver the same findings twice and start a second turn.
+                    return null;
+                }
+
+                if (findings.Recorded is { Count: > 0 } recorded && findingWriter is not null)
+                {
+                    try
+                    {
+                        await findingWriter
+                            .RestoreDraftsAsync(recorded.Select(static finding => finding.Id).ToArray(), CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        ForgeLog.Warn("review", $"findings of step '{step.Id}' could not be rolled back to drafts: {exception.Message}");
+                    }
+                }
+
+                ledger?.MarkTerminal(context.SessionId, step.Id);
+                round = StepReviewLedger.TerminalRounds;
+                fixDeliveryFailed = true;
+                failureDetail = "The fix request could not be delivered to the session; the findings stay in Review as drafts.";
+                findingsNote = string.IsNullOrWhiteSpace(findingsNote) ? failureDetail : findingsNote + " " + failureDetail;
             }
 
             if (ownsStep && step is not null)
             {
-                // Release the worktree slot before announcing completion so any listener (such as an auto re-review or UI
-                // action reacting to completion) never races the slot release. `ended` is once-only.
+                // Release the plan gate before announcing completion so any listener (such as an auto re-review or the next
+                // queued target) never races the release. `ended` is once-only.
                 ended();
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
                 // notice that arrives before the verdict would be reporting the wrong round.
-                NotifyCompleted(
-                    context,
-                    step,
-                    approveBlocked ? ReviewCompletionStatus.ApproveBlocked : ReviewCompletionStatus.Finished,
-                    verdict);
+                var completionStatus = approveBlocked
+                    ? ReviewCompletionStatus.ApproveBlocked
+                    : !readable || fixDeliveryFailed
+                        ? ReviewCompletionStatus.Failed
+                        : ReviewCompletionStatus.Finished;
+                var completionVerdict = !readable || fixDeliveryFailed
+                    ? ReviewVerdict.Unstructured
+                    : verdict;
+                var completionDetail = fixDeliveryFailed ? failureDetail : !readable ? reportError : null;
+                NotifyCompleted(context, step, completionStatus, completionVerdict, completionDetail);
+            }
+
+            if (requestDeliverFix)
+            {
+                // A button/auto review never wakes the worker with a generic reviewer report, whatever its outcome: the
+                // plan/review state and completion notice carry it (plus the fix package when one was sent).
+                return null;
             }
 
             var builder = new StringBuilder(640);
@@ -740,14 +971,14 @@ public sealed class ReviewRunner
                 builder.Append('\n').Append(HarnessMarkers.Fact("diff cut · the reviewer was told how to read the rest with git_diff"));
             }
 
-            var round = step is not null && ledger is not null ? ledger.Rounds(context.SessionId, step.Id) : 0;
             builder.Append("\n\n").Append(ReviewReportText.NextStep(
                 verdict,
-                fixPolicy?.Invoke(),
+                policy,
                 round,
                 approveBlocked ? open.Count : 0,
                 openFindingsError,
-                step is not null));
+                step is not null,
+                step is not null && AdoptedCommitItem.TryParseId(step.Id, out _)));
             if (approveBlocked && open.Count > 0)
             {
                 builder.Append("\n\n").Append(ReviewReportText.OpenFindingsBlock(open));
@@ -843,20 +1074,21 @@ public sealed class ReviewRunner
     }
 
     /// <summary>
-    /// Stores the reviewer's structured findings, so they reach the review panel and the gate's open-findings condition. Best
-    /// effort by contract: the verdict is what the caller waits for, so a failing store only adds one sentence to the report -
-    /// the review itself still arrives. Nothing is said when there is nothing to store (no writer, the reviewer reported no
-    /// finding): that is the ordinary case, not a problem. Findings without a path or line are stored too: the app writer
-    /// records them as review-level comments; branch reviews (<paramref name="step"/> null) store them as branch-level notes.
+    /// Stores the reviewer's structured findings, so they reach the review panel and the gate's open-findings condition.
+    /// All-or-nothing: a writer failure or a short answer comes back as an error and cancels the review before any verdict,
+    /// round, guide or fix request is recorded. Nothing is stored when there is no writer or no finding. Findings without a
+    /// path or line are stored too: the app writer records them as review-level comments; branch reviews
+    /// (<paramref name="step"/> null) store them as branch-level notes.
     /// <para>Not cancellable: the review is already over, and a turn that ends a moment later must not be the reason a finding
     /// never lands.</para>
     /// </summary>
-    /// <returns>The stored findings with their review-comment ids, or the sentence saying why they are missing.</returns>
+    /// <returns>The stored findings with their review-comment ids, or the error saying why filing failed.</returns>
     private async ValueTask<FindingsRecord> RecordFindingsAsync(
         ToolContext context,
         TodoItem? step,
         ReviewChangeSet changeSet,
-        ReviewReport report)
+        ReviewReport report,
+        bool sent)
     {
         if (findingWriter is null || report.Findings.Count == 0)
         {
@@ -870,16 +1102,18 @@ public sealed class ReviewRunner
             requested[index] = new NewReviewFinding(finding.Path, finding.StartLine, finding.EndLine, finding.Severity, finding.Body);
         }
 
+        var stepCommits = step?.AllCommitIds();
+        var reviewedSha = stepCommits is { Count: > 0 } ? stepCommits[^1] : null;
         try
         {
             var stored = await findingWriter
-                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, requested, CancellationToken.None)
+                .RecordAsync(context.SessionId, step?.Id, changeSet.WorkingDirectory, requested, reviewedSha, sent, CancellationToken.None)
                 .ConfigureAwait(false);
             if (stored.Count != requested.Length)
             {
                 return new FindingsRecord(
                     null,
-                    "Findings were not recorded: the store returned " + stored.Count.ToString(CultureInfo.InvariantCulture)
+                    "the store returned " + stored.Count.ToString(CultureInfo.InvariantCulture)
                         + " comments for " + requested.Length.ToString(CultureInfo.InvariantCulture) + " findings.");
             }
 
@@ -887,25 +1121,23 @@ public sealed class ReviewRunner
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            // Deliberately swallowed: the review is what the caller waits for, and the sentence below is what tells it that the
-            // findings are missing from the panel.
-            return new FindingsRecord(null, "Findings were not recorded: " + exception.Message);
+            return new FindingsRecord(null, exception.Message);
         }
     }
 
-    private sealed record FindingsRecord(IReadOnlyList<RecordedReviewFinding>? Recorded, string? Note)
+    private sealed record FindingsRecord(IReadOnlyList<RecordedReviewFinding>? Recorded, string? Error)
     {
         public static FindingsRecord None { get; } = new(null, null);
     }
 
     /// <summary>
     /// Stores the reviewer's guide (summary and suggested reading order) for the review target, so whoever reopens this review
-    /// sees what the change does and where to start. A failure never fails the review: it comes back as one sentence the
-    /// report carries beside the findings note.
+    /// sees what the change does and where to start. An accepted review always replaces the earlier guide, including with an
+    /// empty one. Guide persistence is best-effort after acceptance: a failure is logged and returned as a note for the report.
     /// </summary>
     private async ValueTask<string?> RecordGuideAsync(ToolContext context, TodoItem? step, ReviewChangeSet changeSet, ReviewGuide guide)
     {
-        if (guideWriter is null || guide.IsEmpty)
+        if (guideWriter is null)
         {
             return null;
         }
@@ -919,7 +1151,7 @@ public sealed class ReviewRunner
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            // Swallowed on purpose, like the findings writer: the review is what the caller is waiting for.
+            ForgeLog.Warn("review", $"the review guide of step '{step?.Id ?? "(branch)"}' was not recorded: {exception.Message}");
             return "The review guide was not recorded: " + exception.Message;
         }
     }
@@ -970,7 +1202,8 @@ public sealed class ReviewRunner
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            // Deliberately swallowed: Core has no logger of its own, and the review result is what the caller asked for.
+            // Best effort after the review result is already decided; the failure is logged, never propagated into the report.
+            ForgeLog.Warn("review", $"could not record the review conclusion for step '{step?.Id ?? "(branch)"}': {exception.Message}");
         }
     }
 
@@ -1009,10 +1242,14 @@ public sealed class ReviewRunner
             : $"the branch and the uncommitted tree against {ReviewPackageText.ShortSha(changeSet.Base)} contain no change";
     }
 
+    /// <summary>One key per plan/session and worktree, so every review entry point serializes on the same gate.</summary>
+    private static string PlanKey(string sessionId, string workingDirectory) =>
+        sessionId + "\u001f" + Path.TrimEndingDirectorySeparator(workingDirectory.Trim());
+
     /// <summary>
     /// A callback that runs at most once, whatever order the end paths reach it in: a review ends in its report hook, but the
-    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and a caller counting
-    /// reviews per directory must not be released twice for one review.
+    /// same run can also end before it started (a refusal, an unreadable change set, a cancelled start) - and the plan gate
+    /// must not be released twice for one review.
     /// </summary>
     private static Action Once(Action? action)
     {
@@ -1048,7 +1285,7 @@ public enum ReviewCompletionStatus
     NothingToReview = 3,
 
     /// <summary>
-    /// The reviewer's report block approved, but blocking/major findings of the same step were still open: the approval is not
+    /// The reviewer's report block approved, but reviewer findings of the same step were still open: the approval is not
     /// settled and was not recorded in the ledger.
     /// </summary>
     ApproveBlocked = 4,

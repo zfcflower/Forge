@@ -56,6 +56,27 @@ public sealed class TodoRemoveTool : ITool
 
         try
         {
+            var items = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
+            var item = items.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+            if (item is null)
+            {
+                return new ToolResult($"No TODO with id \"{id}\".", IsError: true);
+            }
+
+            if (item.Status == TodoStatus.Done)
+            {
+                return new ToolResult(
+                    $"TODO \"{id}\" is already done — completed steps are the plan's history and can't be removed.",
+                    IsError: true);
+            }
+
+            if (ledger is not null && ledger.TryGetReviewPending(context.SessionId, id, out _))
+            {
+                return new ToolResult(
+                    $"TODO \"{id}\" is currently under review — wait for the review to finish before removing it.",
+                    IsError: true);
+            }
+
             if (!await store.RemoveAsync(id, ct).ConfigureAwait(false))
             {
                 return new ToolResult($"No TODO with id \"{id}\".", IsError: true);

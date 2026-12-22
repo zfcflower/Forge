@@ -2955,13 +2955,13 @@ internal sealed record ReviewOpenTarget(
 /// One review comment row. The position and the status are formatted when they are read, so the row follows the language
 /// without subscribing to <see cref="Loc.LanguageChanged"/> itself; the body and the agent's answer are text somebody wrote
 /// and are never translated.
-/// <para>What the row offers is decided by the store's own facts - who wrote the comment, how heavy it is and what state it
-/// waits in - and every action writes through the panel's store and stops there: the change event the write raises is what
-/// refreshes the panel. A draft offers the three things only its own message can do (send it, open the code it is about,
-/// delete it) and none of the answers a sent comment waits for. The three plain actions (resolve, dismiss, downgrade) are
-/// offered only while a sent comment waits for nothing in particular; a disputed or awaiting one offers the decision it waits
-/// for instead. The row draws its body first, then the meta line (author and weight), its position and its state, so the
-/// comment itself is what the reader scans.</para>
+/// <para>What the row offers is decided by the store's own facts - who wrote the comment and what state it waits in - and
+/// every action writes through the panel's store and stops there: the change event the write raises is what refreshes the
+/// panel. A draft offers the three things only its own message can do (send it, open the code it is about, delete it) and
+/// none of the answers a sent comment waits for. The two plain actions (resolve, dismiss) are offered only while a sent
+/// comment waits for nothing in particular; a disputed or awaiting one offers the decision it waits for instead. The row
+/// draws its body first, then the meta line (author and weight), its position and its state, so the comment itself is what
+/// the reader scans.</para>
 /// </summary>
 internal sealed class ReviewEntryViewModel : ObservableObject
 {
@@ -2976,8 +2976,6 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     private AsyncRelayCommand? deleteCommand;
     private AsyncRelayCommand? resolveCommand;
     private AsyncRelayCommand? dismissCommand;
-    private AsyncRelayCommand? downgradeCommand;
-    private AsyncRelayCommand? blockCommand;
     private AsyncRelayCommand? acceptPushBackCommand;
     private AsyncRelayCommand? upholdCommand;
     private AsyncRelayCommand? answerCommand;
@@ -2998,6 +2996,9 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     /// <summary>The file as stored; empty for a review-level comment, which is about no file.</summary>
     public string Path => comment.FilePath;
+
+    /// <summary>The reviewer finding is stale: its anchor changed and a newer step commit superseded its reviewed sha.</summary>
+    public bool IsStale => comment.Stale;
 
     /// <summary>The comment is about the review, not a line: it is stored with no file, no lines and no anchor.</summary>
     public bool IsReviewLevel => comment.IsReviewLevel;
@@ -3106,7 +3107,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     public bool HasOrdinal => OrdinalText.Length > 0;
 
     /// <summary>
-    /// Sent and waiting for no decision of the user's: the three plain actions apply to this one. A draft is not here because
+    /// Sent and waiting for no decision of the user's: the two plain actions apply to this one. A draft is not here because
     /// it was never given to the agent - its only actions live in the row's own menu (send, edit, delete).
     /// </summary>
     private bool IsPlain =>
@@ -3116,17 +3117,6 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 
     public bool CanDismiss => IsPlain;
 
-    /// <summary>Only a comment above <see cref="ReviewSeverity.Note"/> has anything to lower: note is already the lowest.</summary>
-    public bool CanDowngrade => IsPlain && comment.Severity != ReviewSeverity.Note;
-
-    /// <summary>
-    /// A note or minor comment can be raised to blocking: the user's explicit "this one has to gate the step". A new comment
-    /// starts as a note (writing a remark must not lock a step by accident), so this is the only way a person makes their own
-    /// finding block — including overall, region, or comments created before a step started (<c>BlockAsync</c> binds the
-    /// current in-progress step before raising severity).
-    /// </summary>
-    public bool CanBlock => IsPlain && comment.Severity is ReviewSeverity.Note or ReviewSeverity.Minor;
-
     /// <summary>The agent pushed back and the user has to say whether the push back stands.</summary>
     public bool CanAdjudicate => comment.IsOpen && comment.State == ReviewCommentState.Disputed;
 
@@ -3134,7 +3124,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     public bool CanAnswer => comment.IsOpen && comment.State == ReviewCommentState.Awaiting;
 
     /// <summary>Whether the row offers any of the decisions a sent comment can take, so a closed row draws no empty ellipsis.</summary>
-    public bool HasActions => CanResolve || CanDismiss || CanDowngrade || CanBlock || CanAdjudicate || CanAnswer;
+    public bool HasActions => CanResolve || CanDismiss || CanAdjudicate || CanAnswer;
 
     /// <summary>Whether the row draws the ellipsis at all: a draft's three message actions or a sent comment's decision.</summary>
     public bool HasAnyActions => IsDraft || HasActions;
@@ -3169,10 +3159,6 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     public AsyncRelayCommand ResolveCommand => resolveCommand ??= new AsyncRelayCommand(ct => panel.ResolveAsync(Id, ct), () => CanResolve);
 
     public AsyncRelayCommand DismissCommand => dismissCommand ??= new AsyncRelayCommand(ct => panel.DismissAsync(Id, ct), () => CanDismiss);
-
-    public AsyncRelayCommand DowngradeCommand => downgradeCommand ??= new AsyncRelayCommand(ct => panel.DowngradeAsync(Id, ct), () => CanDowngrade);
-
-    public AsyncRelayCommand BlockCommand => blockCommand ??= new AsyncRelayCommand(ct => panel.BlockAsync(Id, ct), () => CanBlock);
 
     public AsyncRelayCommand AcceptPushBackCommand => acceptPushBackCommand ??= new AsyncRelayCommand(ct => panel.AcceptPushBackAsync(Id, ct), () => CanAdjudicate);
 
@@ -3315,7 +3301,7 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
 
     public int BlockingCount => blockingCount;
 
-    /// <summary>"3 条阻塞" / "3 blocking": how many blocking comments this file still holds.</summary>
+    /// <summary>"3 条待处理" / "3 open": how many open reviewer findings this file still holds.</summary>
     public string BlockingLabel => HasBlocking ? InspectorStrings.ReviewPanelBlockingCount(blockingCount) : string.Empty;
 
     /// <summary>"草稿 1 · 未解决 1 · 已解决 2": the file's rows by subsection, so the collapsed heading still says what is inside.</summary>
@@ -3343,7 +3329,7 @@ internal sealed class ReviewFileGroupViewModel : ObservableObject
     /// <summary>
     /// "Done": mark this file finished from the review panel, with the same mark the changes view writes (its own "done"). Null
     /// when the panel was built without a way to learn the file's content fingerprint, which is what a test gets; the button is
-    /// then not drawn. A review-level group has no file to finish, and a file with open blocking findings is refused there.
+    /// then not drawn. A review-level group has no file to finish, and a file with open reviewer findings is refused there.
     /// </summary>
     public AsyncRelayCommand? FinishCommand { get; }
 
@@ -3391,19 +3377,19 @@ internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf)
 }
 
 /// <summary>
-/// What the review panel's "review all steps" needs from the shell: the session's checklist (the steps to review, in the
-/// order the plan holds them) and the one entry that starts a step review without a turn - the same entry the plan panel's row
-/// uses, so a review started from either door is the same review. Null when the panel was built without it, which is what a
-/// panel in a test has: the button is then not drawn at all.
+/// What the review panel's "review all" and step-bound actions need from the shell: the session's checklist and the entry
+/// that starts Core's serial Review All queue over every unsettled step and adopted commit - the same queue the plan panel's
+/// banner runs, so a review started from either door is the same review. Null when the panel was built without it, which is
+/// what a panel in a test has: the button is then not drawn at all.
 /// </summary>
 /// <param name="Todos">Where the session's plan is read from; the panel knows the session, not the steps.</param>
-/// <param name="Start">Starts one review of a step of that session; the answer is Core's three-way result.</param>
+/// <param name="StartAll">Starts the serial Review All queue of that session; the answer is Core's result.</param>
 internal sealed record StepReviewSeam(
     ITodoStore Todos,
-    Func<string, string, CancellationToken, Task<ReviewStartResult>> Start)
+    Func<string, CancellationToken, Task<ReviewStartResult>> StartAll)
 {
-    /// <summary>The step a session is working on right now, read from its own plan: what a comment must be bound to before it can
-    /// hold anything back. Null when nothing is in progress - a comment raised to blocking then would gate nothing.</summary>
+    /// <summary>The step a session is working on right now, read from its own plan: the step a new overall comment is stamped
+    /// with. Null when nothing is in progress.</summary>
     internal async Task<string?> CurrentStepIdAsync(string sessionId, CancellationToken ct)
     {
         var items = await Todos.ListAsync(sessionId, ct).ConfigureAwait(false);
@@ -3754,16 +3740,35 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                     {
                         var comments = await store
                             // The store clamps to its own maximum: a panel that stopped at the default page size would hide an
-                            // old blocking row whose severity still keeps a step's review from settling.
+                            // old reviewer finding that still keeps a step's review from settling.
                             .QueryAsync(
                                 new ReviewQuery { WorkspacePath = workingDirectory, SessionId = sessionId, Limit = int.MaxValue },
                                 token)
                             .ConfigureAwait(false);
-                        // The file heads say how much each file still blocks; the counts are one query of their own, read
-                        // with the rows so both describe the same moment.
-                        var blocking = await store
-                            .OpenBlockingByFileAsync(workingDirectory, sessionId, token)
-                            .ConfigureAwait(false);
+                        var stepsById = new Dictionary<string, TodoItem>(StringComparer.Ordinal);
+                        if (stepReviews is { } seam)
+                        {
+                            try
+                            {
+                                foreach (var item in await seam.Todos.ListAsync(sessionId, token).ConfigureAwait(false))
+                                {
+                                    stepsById[item.Id] = item;
+                                }
+                            }
+                            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+                            {
+                                // A plan-store failure only loses the stale marking; the review comments themselves stay readable.
+                                AppLogs.Review.ZLogWarning($"could not read the plan to mark stale findings of session '{sessionId}': {exception.Message}");
+                            }
+                        }
+
+                        comments = await ReviewStaleness.MarkStaleAsync(comments, stepsById, token).ConfigureAwait(false);
+                        // The file heads count this session's open reviewer findings, excluding stale ones.
+                        var blocking = comments
+                            .Where(static comment => comment.Author == ReviewAuthor.Reviewer && comment.IsOpen && !comment.Stale)
+                            .GroupBy(static comment => comment.FilePath, StringComparer.Ordinal)
+                            .Select(static group => new FileBlockingCount(group.Key, group.Count()))
+                            .ToArray();
                         // The reviewer's guide is guidance, not a comment: read the most recent guide (step or branch) so the
                         // panel shows what the change does and where to start reading it.
                         var guide = await store
@@ -3798,8 +3803,8 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// "Done" on one file group: the same mark the changes view's own per-file done writes, stored against the file's content
-    /// fingerprint so a changed diff drops it. Refused with the count when that file still holds an open blocking or major
-    /// comment - the same judgement the changes view applies, read from the same rows - because a file with queued findings is
+    /// fingerprint so a changed diff drops it. Refused with the count when that file still holds an open, non-stale reviewer
+    /// finding - the same judgement the changes view applies, read from the same rows - because a file with queued findings is
     /// not finished. A file the changes view does not list has no fingerprint to bind to and is refused by name.
     /// </summary>
     private async Task FinishFileAsync(ReviewFileGroupViewModel group)
@@ -3818,17 +3823,13 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             }
 
             var sessionId = context.SessionId;
-            var blocking = await store
-                .OpenBlockingByFileAsync(context.WorkingDirectory, sessionId, ct: CancellationToken.None)
+            var counts = await ReviewStaleness
+                .OpenBlockingByFileAsync(store, stepReviews?.Todos, context.WorkingDirectory, sessionId, CancellationToken.None)
                 .ConfigureAwait(true);
-            foreach (var file in blocking)
+            var open = counts.FirstOrDefault(count => string.Equals(count.FilePath, group.Path, StringComparison.Ordinal))?.Count ?? 0;
+            if (open > 0)
             {
-                if (!string.Equals(file.FilePath, group.Path, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                SetReceipt(InspectorStrings.ReviewPanelFinishBlockedText(group.Path, file.Count), failure: true);
+                SetReceipt(InspectorStrings.ReviewPanelFinishBlockedText(group.Path, open), failure: true);
                 return;
             }
 
@@ -3850,36 +3851,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>"Dismiss": the user rejects the comment. It stays unresolved on purpose (that is what dismissed means) and leaves the open queue.</summary>
     internal Task DismissAsync(long id, CancellationToken ct) => WriteAsync(() => store.DismissAsync(id, ct));
-
-    /// <summary>
-    /// "Downgrade": the comment drops to <see cref="ReviewSeverity.Minor"/>, the severities below the two the review flow
-    /// treats as blocking, so it stops holding its step's review back without pretending it was dealt with.
-    /// </summary>
-    internal Task DowngradeAsync(long id, CancellationToken ct) =>
-        WriteAsync(() => store.SetSeverityAsync(id, ReviewSeverity.Minor, ct));
-
-    /// <summary>Raises one of the user's comments to blocking, so the step's review cannot settle until it is closed.</summary>
-    internal async Task BlockAsync(long id, CancellationToken ct)
-    {
-        // A comment keeps the step it was written for, and that step may be done by now: binding it to nothing would show a
-        // "blocking" row that holds no step back. So the step is re-stamped to whatever is in progress now, and when nothing is,
-        // the raise is refused with that reason rather than pretending.
-        var sessionId = context.SessionId;
-        var stepId = stepReviews is null || sessionId.Length == 0
-            ? null
-            : await stepReviews.CurrentStepIdAsync(sessionId, ct).ConfigureAwait(true);
-        if (string.IsNullOrEmpty(stepId))
-        {
-            SetReceipt(InspectorStrings.ReviewPanelBlockNeedsStepText(), failure: true);
-            return;
-        }
-
-        await WriteAsync(async () =>
-        {
-            await store.SetStepAsync(id, stepId, ct).ConfigureAwait(false);
-            return await store.SetSeverityAsync(id, ReviewSeverity.Blocking, ct).ConfigureAwait(false);
-        }).ConfigureAwait(true);
-    }
 
     /// <summary>"Accept the push back": the user agrees with the agent, and the store dismisses the comment as the agent's answer having been right.</summary>
     internal Task AcceptPushBackAsync(long id, CancellationToken ct) =>
@@ -4031,12 +4002,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         });
 
     /// <summary>
-    /// "全部评审": one review per step of this session's plan, one after another and never in parallel - a review runs in the
-    /// background and Core keeps one per working directory, so the second step's start is answered "busy" while the first one
-    /// is still reading. That answer ends the walk (nothing more can start here) and the status line says how many started and
-    /// how many are left; a refusal is about one step, so it is remembered and the walk goes on, and the line then names that
-    /// reason after the two counts. Nothing here waits for a reviewer or starts another turn, and a plan that cannot be read, or
-    /// one without a step that has a change set, says so instead of pressing the same button twice.
+    /// "全部评审": hands this session's plan to Core's serial Review All queue, the same action the plan panel's banner
+    /// runs. The queue includes adopted commits and settles one review at a time; nothing here waits for a reviewer or starts
+    /// a turn. Started, busy (a review already runs in this working directory), nothing left to review, or the refusal's own
+    /// words land in the status line.
     /// </summary>
     internal Task ReviewAllAsync(CancellationToken ct) =>
         RunAsync(async () =>
@@ -4052,112 +4021,33 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var sessionId = context.SessionId;
-            IReadOnlyList<TodoItem> plan;
-            IReadOnlyList<TodoGroup> groups;
-            IReadOnlyList<StepVerdictRow> verdicts;
+            ReviewStartResult result;
             try
             {
-                // The store reads run on the thread pool: forge.db is busy with the session store's writes, and the UI thread
-                // must not wait for it.
-                plan = await BackgroundRead
-                    .RunAsync(token => seam.Todos.ListAsync(sessionId, token), ct)
-                    .ConfigureAwait(true);
-                groups = seam.Todos is ITodoGroupStore groupStore
-                    ? await BackgroundRead.RunAsync(token => groupStore.ListGroupsAsync(sessionId, token), ct).ConfigureAwait(true)
-                    : [];
-                verdicts = await BackgroundRead
-                    .RunAsync(token => store.GetStepVerdictsAsync(sessionId, token), ct)
-                    .ConfigureAwait(true);
+                result = await seam.StartAll(context.SessionId, ct).ConfigureAwait(true);
             }
             catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
             {
-                AppLogs.Review.ZLogWarning($"could not read the plan of session '{sessionId}': {exception.Message}");
+                AppLogs.Review.ZLogWarning($"could not start the review of session '{context.SessionId}': {exception.Message}");
                 SetReceipt(InspectorStrings.ReviewPanelReviewAllFailedText(LocText.Literal(exception.Message)), failure: true);
                 return;
             }
 
-            // Order steps by plan group order first, then by step order within each group (ungrouped items last), so multiple
-            // groups whose per-group order_index values each start at 0 are never interleaved.
-            var groupOrder = groups
-                .OrderBy(static group => group.Order)
-                .ThenBy(static group => group.Id, StringComparer.Ordinal)
-                .Select((group, index) => (group.Id, Index: index))
-                .ToDictionary(static entry => entry.Id, static entry => entry.Index, StringComparer.Ordinal);
-
-            // Skip steps whose last recorded verdict is already Approve so pressing "Review next step" advances through the plan
-            // instead of repeating step #1 forever.
-            var approved = verdicts
-                .Where(static row => row.Verdict == (int)Forge.Core.Tools.ReviewVerdict.Approve)
-                .Select(static row => row.StepId)
-                .ToHashSet(StringComparer.Ordinal);
-            var steps = plan
-                .Where(item => item.Status is TodoStatus.Done or TodoStatus.InProgress && !approved.Contains(item.Id))
-                .OrderBy(item => item.GroupId is { Length: > 0 } gid && groupOrder.TryGetValue(gid, out var idx) ? idx : int.MaxValue)
-                .ThenBy(static item => item.Order)
-                .ThenBy(static item => item.Id, StringComparer.Ordinal)
-                .ToArray();
-            if (steps.Length == 0)
+            switch (result.Status)
             {
-                SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
-                return;
-            }
-
-            var started = 0;
-            var skipped = 0;
-            var busy = false;
-            var refused = default(LocText);
-            foreach (var step in steps)
-            {
-                var result = await seam.Start(sessionId, step.Id, ct).ConfigureAwait(true);
-                if (result.Status == ReviewStartStatus.Started)
-                {
-                    // Core keeps one starter review in flight per working directory, so stop after starting the next eligible step.
-                    started++;
+                case ReviewStartStatus.Started:
+                    SetReceipt(InspectorStrings.ReviewPanelReviewAllStartedText());
                     break;
-                }
-
-                // "Busy" is about the working directory, not about this step: nothing more can start here, so stop and say to wait.
-                if (result.Status == ReviewStartStatus.Busy)
-                {
-                    busy = true;
+                case ReviewStartStatus.Busy:
+                    SetReceipt(InspectorStrings.ReviewPanelReviewAllBusyText(), failure: true);
                     break;
-                }
-
-                if (result.Status == ReviewStartStatus.NothingToReview)
-                {
-                    skipped++;
-                    continue;
-                }
-
-                if (refused.IsEmpty)
-                {
-                    refused = result.Reason is { Length: > 0 } reason
-                        ? LocText.Literal(reason)
-                        : InspectorStrings.ReviewPanelReviewAllNotStartedText();
-                }
+                case ReviewStartStatus.NothingToReview:
+                    SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
+                    break;
+                default:
+                    SetReceipt(LocText.Literal(result.Reason ?? string.Empty), failure: true);
+                    break;
             }
-
-            if (started > 0)
-            {
-                SetReceipt(InspectorStrings.ReviewPanelReviewAllDoneText(started));
-                return;
-            }
-
-            var left = steps.Length - skipped;
-            if (busy)
-            {
-                SetReceipt(InspectorStrings.ReviewPanelReviewAllBusyText(0, left), failure: true);
-                return;
-            }
-
-            if (!refused.IsEmpty)
-            {
-                SetReceipt(InspectorStrings.ReviewPanelReviewAllStoppedText(0, left, refused), failure: true);
-                return;
-            }
-
-            SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
         });
 
     /// <summary>
@@ -4593,7 +4483,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
     }
 
-    /// <summary>One read of the panel: the comments themselves, the blocking count of every file and the latest guide.</summary>
+    /// <summary>One read of the panel: the comments themselves, the open reviewer-finding count of every file and the latest guide.</summary>
     private sealed record ReviewRead(
         IReadOnlyList<ReviewComment> Comments,
         IReadOnlyList<FileBlockingCount> Blocking,

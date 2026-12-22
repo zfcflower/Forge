@@ -11,4 +11,5 @@ namespace Forge.Workspace;
 [JsonSerializable(typeof(DiffAnchor))]
 [JsonSerializable(typeof(IReadOnlyList<ReviewReadingStep>))]
 [JsonSerializable(typeof(ReviewRegionAnchor))]
+[JsonSerializable(typeof(ReviewFindingOrigin))]
 internal sealed partial class WorkspaceJsonContext : JsonSerializerContext;

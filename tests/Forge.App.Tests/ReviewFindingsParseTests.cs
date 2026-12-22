@@ -65,6 +65,24 @@ public sealed class ReviewFindingsParseTests
     }
 
     [Fact]
+    public void A_bare_json_report_without_fences_is_accepted_but_prose_and_broken_json_are_not()
+    {
+        const string Bare = """{"verdict":"approve","summary":"Bare answer.","findings":[]}""";
+
+        Assert.True(ReviewReportParser.TryParse(Bare, out var report, out var error), error);
+        Assert.Equal(ReviewVerdict.Approve, report.Verdict);
+        Assert.Equal("Bare answer.", report.Guide.Summary);
+        Assert.Empty(report.Findings);
+
+        // A fenced report with prose around it keeps working, while prose plus a bare object still needs the fence contract.
+        Assert.False(ReviewReportParser.TryParse("Here is the report:\n" + Bare, out _, out var prose));
+        Assert.Contains("no ```json", prose);
+
+        Assert.False(ReviewReportParser.TryParse("{ not json }", out _, out var broken));
+        Assert.Contains("not valid JSON", broken);
+    }
+
+    [Fact]
     public void An_approve_block_with_an_empty_findings_array_is_valid_and_a_request_for_changes_needs_a_finding()
     {
         const string Clean = """

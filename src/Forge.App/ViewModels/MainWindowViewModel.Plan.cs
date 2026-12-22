@@ -1,7 +1,10 @@
 using Forge.Core.Agents;
 using Avalonia.Threading;
 using Forge.Abstractions;
+using Forge.App.Localization;
 using Forge.App.Logging;
+using Forge.App.Notifications;
+using Forge.App.Workbench;
 using Forge.Core.Tools;
 using ZLogger;
 
@@ -162,6 +165,51 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
 
     void IPlanPanelHost.ClosePlan() => ClosePlan();
 
+    /// <summary>A review ended anywhere in the app: an open plan panel re-reads its reviewing/verdict state and a failure is surfaced.</summary>
+    private void OnReviewCompleted(ReviewCompletion notice)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (notice.Status is ReviewCompletionStatus.Failed or ReviewCompletionStatus.Stopped)
+        {
+            var subject = notice.StepId is { Length: > 0 } stepId ? "step #" + stepId : "this review";
+            var detail = string.IsNullOrWhiteSpace(notice.Detail) ? notice.Status.ToString() : notice.Detail;
+            composition.Notifications.Notify(
+                NotificationLevel.Error,
+                NotificationsStrings.NotificationsTitleReviewFailedText(),
+                NotificationsStrings.NotificationsBodyReviewFailedText(subject, detail),
+                "review-failed:" + notice.SessionId + ":" + notice.StepId);
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed && plan is not null)
+            {
+                _ = plan.RefreshAsync(CancellationToken.None);
+            }
+        });
+    }
+
+    /// <summary>A step's review pending mark changed: an open plan panel re-reads its "Checking…" rows.</summary>
+    private void OnReviewPendingChanged(string sessionId)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!disposed && plan is not null)
+            {
+                _ = plan.RefreshAsync(CancellationToken.None);
+            }
+        });
+    }
+
     /// <summary>
     /// Starts one review of a step of the plan the panel shows, on the active session's runtime (see
     /// <see cref="StartStepReviewAsync(string?, string, CancellationToken)"/>). The panel names the step and nothing else: the
@@ -170,12 +218,87 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
     Task<ReviewStartResult> IPlanPanelHost.StartStepReviewAsync(string stepId, CancellationToken ct) =>
         StartStepReviewAsync(activeSession?.SessionId, stepId, ct);
 
+    async Task<IReadOnlySet<string>> IPlanPanelHost.ReviewingStepIdsAsync(CancellationToken ct)
+    {
+        if (activeSession?.SessionId is not { Length: > 0 } sessionId)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
+            return runtime is null
+                ? new HashSet<string>(StringComparer.Ordinal)
+                : await runtime.ReviewingStepIdsAsync(ct).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Session.ZLogWarning($"could not read the in-flight reviews of session '{sessionId}': {exception.Message}");
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    async Task<IReadOnlyList<Forge.Core.Tools.AdoptedCommit>> IPlanPanelHost.AdoptedCommitsAsync(CancellationToken ct)
+    {
+        if (activeSession is not
+            {
+                SessionId: { Length: > 0 } sessionId,
+                WorkDir: { Length: > 0 } workDir,
+                Info.ProjectId: { Length: > 0 } projectId,
+            })
+        {
+            return [];
+        }
+
+        try
+        {
+            var projects = await composition.Projects.ListAsync(ct).ConfigureAwait(false);
+            if (projects.Any(project => string.Equals(project.Id, projectId, StringComparison.Ordinal)
+                    && project.Kind == ProjectKind.General))
+            {
+                // General sessions share one repository; its commits are not this session's adopted work.
+                return [];
+            }
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            AppLogs.Session.ZLogWarning($"could not determine whether session '{sessionId}' is a General session: {exception.Message}");
+            return [];
+        }
+
+        return await composition.AdoptedCommits.ListAsync(sessionId, workDir, ct).ConfigureAwait(false);
+    }
+
+    Task<ReviewStartResult> IPlanPanelHost.StartReviewAllAsync(CancellationToken ct) =>
+        StartReviewAllForSessionAsync(activeSession?.SessionId, ct);
+
+    /// <summary>Starts the serial Review All queue of one session's plan, through its runtime's host.</summary>
+    private async Task<ReviewStartResult> StartReviewAllForSessionAsync(string? sessionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return ReviewStartResult.Refused("This window shows no session, so there are no steps to review.");
+        }
+
+        var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
+        return runtime is null
+            ? ReviewStartResult.Refused($"Session '{sessionId}' has no runtime in this window, so its steps cannot be reviewed.")
+            : await runtime.StartReviewAllAsync(ct).ConfigureAwait(true);
+    }
+
+    void IPlanPanelHost.OpenReviewPanel()
+    {
+        ClosePlan();
+        ActivateWorkbenchTab(WorkbenchIds.ReviewTab);
+    }
+
     /// <summary>
-    /// The one entry both UI doors use for a step review without a turn: the plan panel's row and the review panel's "review all
-    /// steps". The session's runtime is resolved (never built here) and asked; everything else - the checklist lookup, the one
-    /// review per working directory, the package - is Core's, so a review started by a person cannot disagree with one the
-    /// model asked for. A session this window cannot run answers <see cref="ReviewStartResult.Refused(string)"/> instead of
-    /// throwing into a click handler.
+    /// The one entry both UI doors use for a step review without a turn: the plan panel's row and the review panel's "review
+    /// all". The session's runtime is resolved (never built here) and asked; everything else - the checklist lookup, the plan
+    /// queue, the package - is Core's, so a review started by a person cannot disagree with one the model asked for. A session
+    /// this window cannot run answers <see cref="ReviewStartResult.Refused(string)"/> instead of throwing into a click
+    /// handler.
     /// </summary>
     private async Task<ReviewStartResult> StartStepReviewAsync(string? sessionId, string stepId, CancellationToken ct)
     {
