@@ -21,8 +21,8 @@ internal static class ToolCatalog
     /// set is non-empty). The <c>tools</c> page lists it whenever the run_code service is there, because that switch is global.</summary>
     public const string RunCode = "run_code";
 
-    /// <summary>The <c>ask_user</c> tool (registered by Core when the session has a question handler).</summary>
-    public const string AskUser = "ask_user";
+    /// <summary>The <c>ask_user_question</c> tool (registered by Core when the session has a question handler).</summary>
+    public const string AskUser = "ask_user_question";
 
     /// <summary>
     /// Core's own built-in tools in the order Core registers them (<c>AgentHost</c>'s built-in list, the one that also decides
@@ -148,7 +148,6 @@ internal static class ToolCatalog
         if (services.Verification is not null)
         {
             Add(VerificationToolNames.VerifySpecs, ToolOrigin.BuiltIn, ToolGroups.Retrieval, canDisable: false);
-            Add(VerificationToolNames.ContractChange, ToolOrigin.BuiltIn, ToolGroups.Retrieval, canDisable: false);
         }
 
         Add(SkillTool.Name, ToolOrigin.BuiltIn, ToolGroups.Session, canDisable: !Required.Contains(SkillTool.Name));

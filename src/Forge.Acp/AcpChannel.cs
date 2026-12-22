@@ -1357,7 +1357,6 @@ public sealed class AcpChannel : IAsyncDisposable, IAcpTurnHost
         var argsJson = AcpJson.GetRawStructured(toolCall, "rawInput") ?? AcpJson.GetRawStructured(toolCall, "args") ?? "{}";
         var explicitPaths = AcpPermissions.PathsOf(toolCall);
         var scope = AcpPermissions.ScopeOf(workingDirectory, toolCall, kind, explicitPaths);
-        var targetPaths = AcpPermissions.TargetPathsOf(toolCall, kind, explicitPaths);
         var sideEffect = kind switch
         {
             "read" or "search" or "fetch" => ToolSideEffect.ReadOnly,
@@ -1369,7 +1368,6 @@ public sealed class AcpChannel : IAsyncDisposable, IAcpTurnHost
         var request = new ApprovalRequest(name, argsJson, sideEffect, workingDirectory, scope)
         {
             Source = ToolCallSource.ProviderOwned,
-            TargetPaths = targetPaths,
         };
 
         var allow = approve is not null
@@ -2070,66 +2068,6 @@ public static class AcpPermissions
         }
 
         return paths;
-    }
-
-    /// <summary>
-    /// Target paths handed to <see cref="IToolGuard"/> for a provider-owned permission request: explicit file paths when
-    /// reported, or path-like shell fragments for an <c>execute</c> action so policy and frozen contract files are still
-    /// checked when an agent omits <c>locations</c>.
-    /// </summary>
-    public static IReadOnlyList<string>? TargetPathsOf(JsonElement toolCall, string kind, IReadOnlyList<string>? explicitPaths)
-    {
-        if (explicitPaths is { Count: > 0 })
-        {
-            return explicitPaths;
-        }
-
-        if (!string.Equals(kind, "execute", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var command = CommandOf(toolCall);
-        if (string.IsNullOrWhiteSpace(command))
-        {
-            return null;
-        }
-
-        var fragments = new List<string>(16);
-        ToolScopes.AddShellFragments(command, fragments);
-        List<string>? pathCandidates = null;
-        foreach (var fragment in fragments)
-        {
-            if (LooksLikePathToken(fragment))
-            {
-                (pathCandidates ??= new List<string>(4)).Add(fragment);
-            }
-        }
-
-        return pathCandidates;
-    }
-
-    private static bool LooksLikePathToken(string token)
-    {
-        if (token.Length == 0 || token.StartsWith('-'))
-        {
-            return false;
-        }
-
-        var colon = token.IndexOf(':');
-        if (colon >= 0)
-        {
-            var isDrivePath = colon == 1
-                && token.Length >= 3
-                && char.IsAsciiLetter(token[0])
-                && token[2] is '\\' or '/';
-            if (!isDrivePath)
-            {
-                return false;
-            }
-        }
-
-        return token.Contains('/') || token.Contains('\\') || token.Contains('.');
     }
 
     private static void AddPathProperty(JsonElement obj, ReadOnlySpan<byte> propertyName, ref List<string>? paths)

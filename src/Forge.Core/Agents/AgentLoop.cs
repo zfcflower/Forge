@@ -27,8 +27,6 @@ public sealed record AgentLoopServices(
     IWorkingTreeChanges? WorkingTree = null,
     ISessionWriteJournal? SessionWrites = null,
     Func<AgentDefinition, ModelSettings?>? ModelFallback = null,
-    IToolGuard? ToolGuard = null,
-    ITurnCompletionGate? CompletionGate = null,
     Func<AgentInstance, string?>? StableContext = null,
     Func<AgentInstance, ModelSettings, IChatProvider>? InstanceProviders = null);
 
@@ -274,28 +272,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         using var approvalBinding = bridge?.BindApproval(
             async (request, token) =>
             {
-                // A loop-owning provider executes its own tools; its permission request is the only point where the
-                // verification contract can fail closed before the agent changes the workspace.
-                if (services.ToolGuard is { } guard)
-                {
-                    var denied = await guard.BeforeCallAsync(
-                        new ToolGuardRequest(
-                            request.ToolName,
-                            request.ArgumentsJson,
-                            request.SideEffect,
-                            request.WorkingDirectory,
-                            instance.SessionId,
-                            instance.Depth,
-                            ProviderOwned: true,
-                            TargetPaths: request.TargetPaths),
-                        token).ConfigureAwait(false);
-                    if (!denied.Allow)
-                    {
-                        ForgeLog.Warn("verification", $"{instance.SessionId}: ACP permission request '{request.ToolName}' denied by verification guard: {denied.Reason}");
-                        return ApprovalDecision.Deny;
-                    }
-                }
-
                 var mode = services.Policy.Evaluate(request);
                 return await DecideAsync(mode, request, token).ConfigureAwait(false);
             });
@@ -350,12 +326,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var nextElapsedReminder = TimeSpan.FromMinutes(ElapsedReminderMinutes);
         var recentBatches = new Queue<BatchCall[]>(RecentBatchCount + 1);
         var mediaRecoveries = MaxMediaRecoveries;
-        var hadSideEffects = false;
-        var completionGateAttempts = 0;
-        if (services.CompletionGate is { } turnGate && instance.Depth == 0)
-        {
-            turnGate.BeginTurn(instance.SessionId, instance.WorkingDirectory);
-        }
 
         // No request cap: a turn runs until the model answers, the user stops it, or the loop sees it going nowhere.
         for (var turn = 0; ; turn++)
@@ -574,6 +544,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // cumulative value just like it carries the cumulative usage.
             instance.AddStream(streamElapsed);
             ReportFirstRequest(instance, provider, usage);
+            // One ask_user_question call is the only tool call a response may execute (ThinkRail): sibling tool calls in the
+            // same response are dropped before the message is persisted, so no dangling sibling result is ever required.
+            assistant = IsolateAskUserQuestionBatch(assistant);
             var answerText = Text(assistant);
             var calls = ToolCalls(assistant);
             instance.CommitText(answerText);
@@ -630,47 +603,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                         retryable: true);
                 }
 
-                if (services.CompletionGate is { } completionGate && instance.Depth == 0)
-                {
-                    var gateDecision = await completionGate.CheckAsync(
-                        new TurnCompletionContext(
-                            instance.SessionId,
-                            instance.Id,
-                            instance.WorkingDirectory,
-                            instance.Depth,
-                            hadSideEffects,
-                            completionGateAttempts),
-                        ct).ConfigureAwait(false);
-                    if (!gateDecision.Allow)
-                    {
-                        var feedback = string.IsNullOrWhiteSpace(gateDecision.Feedback)
-                            ? "The verification completion gate denied finishing this turn."
-                            : gateDecision.Feedback;
-                        if (completionGateAttempts >= services.Options.CompletionGateMaxRepairRounds)
-                        {
-                            return await StopByHarnessAsync(
-                                    instance,
-                                    "Verification gate did not pass after "
-                                    + completionGateAttempts.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                                    + " automatic repair rounds; waiting for user decision.\n\n"
-                                    + feedback,
-                                    stop,
-                                    turnStartedAt,
-                                    sink,
-                                    ct)
-                                .ConfigureAwait(false);
-                        }
-
-                        completionGateAttempts++;
-                        var gateMessage = ChatMessage.Synthetic(feedback, description: "verification", source: SyntheticSources.Verification);
-                        _ = await PersistAsync(instance, gateMessage, null, ct).ConfigureAwait(false);
-                        sink.Emit(new AgentNotice(
-                            instance.Id,
-                            $"Verification gate returned gaps to the model (repair round {completionGateAttempts}/{services.Options.CompletionGateMaxRepairRounds})."));
-                        continue;
-                    }
-                }
-
                 if (!providerOwned)
                 {
                     await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
@@ -688,7 +620,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             }
 
             var execution = await ExecuteToolsAsync(instance, tools, calls, control, bridge, repeats, sink, lastSeq, ct).ConfigureAwait(false);
-            hadSideEffects |= execution.Log.HadSideEffects;
 
             // What this batch's own calls changed goes to the app's write journal as it happens: the app takes another
             // session's recorded paths out of this session's commit scope when two sessions share a worktree. Best
@@ -774,6 +705,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             if (!providerOwned)
             {
                 await DeliverInterjectionsAsync(instance, sink).ConfigureAwait(false);
+            }
+
+            if (execution.Log.Terminate)
+            {
+                var finalText = instance.FinalizeFollowUpText(answerText);
+                sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, toolSeq));
+                return new AgentRunResult(finalText, instance.Usage, stop);
             }
 
             if (noEvidenceLimit > 0 && noEvidenceTurns > noEvidenceLimit)
@@ -1753,11 +1691,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     {
         private readonly List<(string Parent, InnerToolCall Call)> inner = [];
         private readonly List<string> changed = [];
-        private int hadSideEffects;
+        private int terminate;
 
-        public bool HadSideEffects => Volatile.Read(ref hadSideEffects) != 0;
+        public bool Terminate => Volatile.Read(ref terminate) != 0;
 
-        public void MarkSideEffect() => Volatile.Write(ref hadSideEffects, 1);
+        public void MarkTerminate() => Volatile.Write(ref terminate, 1);
 
         public (string Parent, InnerToolCall Call)[] Inner
         {
@@ -2077,35 +2015,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         CancellationToken ct)
     {
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned };
-        var guardRequest = new ToolGuardRequest(
-            call.Name,
-            call.ArgumentsJson,
-            ToolSideEffect.Execute,
-            instance.WorkingDirectory,
-            instance.SessionId,
-            instance.Depth,
-            ProviderOwned: true);
-        if (services.ToolGuard is { } guard)
-        {
-            var denied = await guard.BeforeCallAsync(guardRequest, ct).ConfigureAwait(false);
-            if (!denied.Allow)
-            {
-                // For a provider-owned call, the agent may already be executing on disk; cancel the in-flight prompt
-                // so the tool is stopped rather than left orphaned with an unconsumed mapper result.
-                if (bridge is not null)
-                {
-                    await bridge.EndTurnAsync(cancelled: true).ConfigureAwait(false);
-                }
-
-                sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
-                var blocked = await SpillAsync(new ToolResult(denied.Reason ?? "The verification guard denied this provider-owned call.", IsError: true),
-                        ct)
-                    .ConfigureAwait(false);
-                sink.Emit(new AgentToolFinished(instance.Id, call, blocked));
-                return new ToolResultBlock(block.Id, blocked.Blocks, blocked.IsError);
-            }
-        }
-
         sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
         ToolResult result;
         var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) : null;
@@ -2117,7 +2026,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             }
             else
             {
-                log.MarkSideEffect();
                 result = await bridge.ExecuteAsync(call, ct).ConfigureAwait(false);
             }
         }
@@ -2128,19 +2036,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             result = new ToolResult(exception.Message, IsError: true);
-        }
-
-        if (services.ToolGuard is { } afterGuard)
-        {
-            var guardAfter = await afterGuard.AfterCallAsync(guardRequest, ct).ConfigureAwait(false);
-            if (!guardAfter.Allow)
-            {
-                result = result with
-                {
-                    Blocks = [.. result.Blocks, new TextBlock("\n\n" + (guardAfter.Reason ?? "The verification guard rejected this call."))],
-                    IsError = true,
-                };
-            }
         }
 
         // Danger first, then the harness's own block (the normal path's order): the [changed] footer is not the agent's
@@ -2215,26 +2110,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             sideEffect,
             instance.WorkingDirectory,
             Scope: scope);
-        var guardRequest = new ToolGuardRequest(
-            call.Name,
-            call.ArgumentsJson,
-            sideEffect,
-            instance.WorkingDirectory,
-            instance.SessionId,
-            instance.Depth);
-        if (services.ToolGuard is { } guard)
-        {
-            var denied = await guard.BeforeCallAsync(guardRequest, ct).ConfigureAwait(false);
-            if (!denied.Allow)
-            {
-                sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
-                var blocked = await SpillAsync(new ToolResult(denied.Reason ?? "The verification guard denied this tool call.", IsError: true),
-                        ct)
-                    .ConfigureAwait(false);
-                sink.Emit(new AgentToolFinished(instance.Id, call, blocked));
-                return new ToolResultBlock(call.Id, blocked.Blocks, blocked.IsError);
-            }
-        }
 
         // A call the tool refuses outright never reaches the card: the answer is the tool's own text, and a click on a call that
         // is going to fail anyway is a click the user pays for nothing. Only calls that resolved outside the workspace can be
@@ -2297,24 +2172,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // A command changes files no argument names (a build's generated file, a one-file app's rewrite): the working
             // tree before and after it is the only record of what it touched.
             var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
-            if (sideEffect != ToolSideEffect.ReadOnly)
-            {
-                log.MarkSideEffect();
-            }
-
             result = await tool.InvokeAsync(call, callContext, callSource.Token).ConfigureAwait(false);
-            if (services.ToolGuard is { } afterGuard)
-            {
-                var guardAfter = await afterGuard.AfterCallAsync(guardRequest, callSource.Token).ConfigureAwait(false);
-                if (!guardAfter.Allow)
-                {
-                    result = result with
-                    {
-                        Blocks = [.. result.Blocks, new TextBlock("\n\n" + (guardAfter.Reason ?? "The verification guard rejected this tool call."))],
-                        IsError = true,
-                    };
-                }
-            }
 
             // The one place untrusted text enters the context: a file's own bytes, a command's output, a web page, an MCP
             // result. Anything in it that spells the reminder tag is escaped here, before the harness adds reminders of its
@@ -2350,6 +2208,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         }
 
         result = await SpillAsync(result, ct).ConfigureAwait(false);
+        if (result.TerminateTurn)
+        {
+            log.MarkTerminate();
+        }
+
         if (repeatKey is not null && answered)
         {
             // The spilled result is what later repeats answer from: storing the raw text would hand the model the
@@ -2776,6 +2639,54 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         }
 
         return calls is null ? [] : [.. calls];
+    }
+
+    /// <summary>
+    /// Keeps the first <c>ask_user_question</c> call as the response's only tool call (ThinkRail's batch isolation): every
+    /// other tool call in the same assistant message is discarded and can be re-issued after the answer, so the batch never
+    /// leaves sibling calls without results and never runs anything beside the questionnaire.
+    /// </summary>
+    private static ChatMessage IsolateAskUserQuestionBatch(ChatMessage message)
+    {
+        if (message.Role != MessageRole.Assistant)
+        {
+            return message;
+        }
+
+        ToolCallBlock? firstAsk = null;
+        var otherToolCall = false;
+        foreach (var block in message.Content)
+        {
+            if (block is not ToolCallBlock call)
+            {
+                continue;
+            }
+
+            if (firstAsk is null && string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
+            {
+                firstAsk = call;
+            }
+            else
+            {
+                otherToolCall = true;
+            }
+        }
+
+        if (firstAsk is null || !otherToolCall)
+        {
+            return message;
+        }
+
+        var kept = new List<ContentBlock>(message.Content.Count);
+        foreach (var block in message.Content)
+        {
+            if (block is not ToolCallBlock || ReferenceEquals(block, firstAsk))
+            {
+                kept.Add(block);
+            }
+        }
+
+        return message with { Content = kept };
     }
 
     private static string Text(ChatMessage message)

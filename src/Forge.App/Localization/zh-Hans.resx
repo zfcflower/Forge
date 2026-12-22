@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <root>
-  <data name="questions.card.title" feature="questions" xml:space="preserve">
-    <value>问题</value>
-    <comment>The header of an ask_user card in the transcript.</comment>
-  </data>
   <data name="agentSession.menu.new" feature="agentSession" xml:space="preserve">
     <value>新Agent会话</value>
   </data>
@@ -1091,7 +1087,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user_question、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -6496,101 +6492,176 @@
   <data name="providers.section.modelStats" feature="provider" xml:space="preserve">
     <value>全部模型（可见 {0} 个/共 {1} 个）</value>
   </data>
-  <data name="questions.card.freeText" feature="questions" xml:space="preserve">
-    <value>输入您自己的回答…</value>
-  </data>
-  <data name="questions.card.about" feature="questions" xml:space="preserve">
-    <value>关于：{0}</value>
-  </data>
   <data name="questions.card.note" feature="questions" xml:space="preserve">
-    <value>补充说明（可选）…</value>
+    <value>给模型补充说明…</value>
   </data>
-  <data name="questions.tab.title" feature="questions" xml:space="preserve">
-    <value>提问 · {0}</value>
+  <data name="questions.tab.question" feature="questions" xml:space="preserve">
+    <value>问题 {0}</value>
   </data>
-  <data name="questions.panel.needsInput" feature="questions" xml:space="preserve">
-    <value>{0} · {1} 正在等您的回答</value>
+  <data name="questions.dock.waiting" feature="questions" xml:space="preserve">
+    <value>等待你的回答</value>
   </data>
-  <data name="questions.discuss.button" feature="questions" xml:space="preserve">
-    <value>先讨论下</value>
+  <data name="questions.dock.collapse" feature="questions" xml:space="preserve">
+    <value>收起问题</value>
   </data>
-  <data name="questions.discuss.active" feature="questions" xml:space="preserve">
-    <value>取消讨论</value>
-  </data>
-  <data name="questions.discuss.banner" feature="questions" xml:space="preserve">
-    <value>Agent 会先与你讨论这个问题,然后再问一次。</value>
-  </data>
-  <data name="questions.discuss.hint" feature="questions" xml:space="preserve">
-    <value>提出你的疑问,讨论清楚后模型会再次对该问题和剩下的问题进行提问</value>
-  </data>
-  <data name="questions.discuss.reasonLabel" feature="questions" xml:space="preserve">
-    <value>原因(选一项,或在下面填写说明):</value>
-  </data>
-  <data name="questions.discuss.reason.unclear" feature="questions" xml:space="preserve">
-    <value>不够清楚</value>
-  </data>
-  <data name="questions.discuss.reason.unrelated" feature="questions" xml:space="preserve">
-    <value>与问题无关</value>
-  </data>
-  <data name="questions.discuss.reason.context" feature="questions" xml:space="preserve">
-    <value>需要更多上下文</value>
-  </data>
-  <data name="questions.discuss.note" feature="questions" xml:space="preserve">
-    <value>希望 agent 解释什么?</value>
-  </data>
-  <data name="questions.discuss.required" feature="questions" xml:space="preserve">
-    <value>选一个原因或填写说明后即可开始讨论。</value>
-  </data>
-  <data name="questions.card.otherLabel" feature="questions" xml:space="preserve">
-    <value>其他</value>
-  </data>
-  <data name="questions.card.submitDiscuss" feature="questions" xml:space="preserve">
-    <value>开始讨论</value>
-  </data>
-  <data name="questions.panel.previous" feature="questions" xml:space="preserve">
-    <value>上一个</value>
-  </data>
-  <data name="questions.panel.next" feature="questions" xml:space="preserve">
-    <value>下一个</value>
-  </data>
-  <data name="questions.transcript.pending" feature="questions" xml:space="preserve">
-    <value>等待回答</value>
-  </data>
-  <data name="questions.transcript.dismissed" feature="questions" xml:space="preserve">
-    <value>已忽略</value>
-  </data>
-  <data name="questions.transcript.cancelled" feature="questions" xml:space="preserve">
-    <value>已取消</value>
-  </data>
-  <data name="questions.transcript.discussing" feature="questions" xml:space="preserve">
-    <value>待讨论</value>
-  </data>
-  <data name="questions.transcript.answered" feature="questions" xml:space="preserve">
-    <value>已回答</value>
-  </data>
-  <data name="questions.card.multiHint" feature="questions" xml:space="preserve">
-    <value>可多选</value>
+  <data name="questions.dock.expand" feature="questions" xml:space="preserve">
+    <value>展开问题</value>
   </data>
   <data name="questions.card.waiting" feature="questions" xml:space="preserve">
     <value>还有 {0} 个问题等待</value>
   </data>
-  <data name="questions.card.bounds.exact" feature="questions" xml:space="preserve">
-    <value>选择 {0} 项</value>
-  </data>
-  <data name="questions.card.bounds.range" feature="questions" xml:space="preserve">
-    <value>选择 {0}–{1} 项</value>
-  </data>
-  <data name="questions.card.bounds.atLeast" feature="questions" xml:space="preserve">
-    <value>至少选 {0} 项</value>
-  </data>
-  <data name="questions.card.bounds.atMost" feature="questions" xml:space="preserve">
-    <value>至多选 {0} 项</value>
+  <data name="questions.card.skip" feature="questions" xml:space="preserve">
+    <value>跳过</value>
   </data>
   <data name="questions.card.submit" feature="questions" xml:space="preserve">
     <value>提交</value>
   </data>
-  <data name="questions.card.dismiss" feature="questions" xml:space="preserve">
-    <value>忽略</value>
+  <data name="questions.card.needsChoice" feature="questions" xml:space="preserve">
+    <value>先选择一个选项</value>
+  </data>
+  <data name="questions.panel.next" feature="questions" xml:space="preserve">
+    <value>下一步 →</value>
+  </data>
+  <data name="questions.own.title" feature="questions" xml:space="preserve">
+    <value>其他——你的回答</value>
+  </data>
+  <data name="questions.own.placeholder" feature="questions" xml:space="preserve">
+    <value>输入你自己的回答…</value>
+  </data>
+  <data name="questions.own.include" feature="questions" xml:space="preserve">
+    <value>包含你的回答</value>
+  </data>
+  <data name="questions.own.exclude" feature="questions" xml:space="preserve">
+    <value>排除你的回答</value>
+  </data>
+  <data name="questions.note.add" feature="questions" xml:space="preserve">
+    <value>添加说明</value>
+  </data>
+  <data name="questions.note.addLabel" feature="questions" xml:space="preserve">
+    <value>为「{0}」添加说明</value>
+  </data>
+  <data name="questions.note.editLabel" feature="questions" xml:space="preserve">
+    <value>编辑「{0}」的说明</value>
+  </data>
+  <data name="questions.note.label" feature="questions" xml:space="preserve">
+    <value>「{0}」的说明</value>
+  </data>
+  <data name="questions.recommended" feature="questions" xml:space="preserve">
+    <value>推荐</value>
+  </data>
+  <data name="questions.why" feature="questions" xml:space="preserve">
+    <value>理由：</value>
+  </data>
+  <data name="questions.discuss" feature="questions" xml:space="preserve">
+    <value>先讨论</value>
+  </data>
+  <data name="questions.discussing" feature="questions" xml:space="preserve">
+    <value>讨论中</value>
+  </data>
+  <data name="questions.discuss.lead" feature="questions" xml:space="preserve">
+    <value>Agent 会先和你讨论这个问题，然后再问一次。</value>
+  </data>
+  <data name="questions.discuss.why" feature="questions" xml:space="preserve">
+    <value>原因（可选）：</value>
+  </data>
+  <data name="questions.discuss.placeholder" feature="questions" xml:space="preserve">
+    <value>希望 Agent 解释什么？（可选）</value>
+  </data>
+  <data name="questions.discuss.hint" feature="questions" xml:space="preserve">
+    <value>选择选项或输入自己的回答会取消讨论。</value>
+  </data>
+  <data name="questions.discussReason.unclear" feature="questions" xml:space="preserve">
+    <value>不清楚</value>
+  </data>
+  <data name="questions.discussReason.irrelevant" feature="questions" xml:space="preserve">
+    <value>不相关</value>
+  </data>
+  <data name="questions.discussReason.context" feature="questions" xml:space="preserve">
+    <value>需要更多上下文</value>
+  </data>
+  <data name="questions.preview.question" feature="questions" xml:space="preserve">
+    <value>本题说明</value>
+  </data>
+  <data name="questions.preview.label" feature="questions" xml:space="preserve">
+    <value>预览 · {0}</value>
+  </data>
+  <data name="questions.preview.none" feature="questions" xml:space="preserve">
+    <value>此选项没有预览</value>
+  </data>
+  <data name="questions.preview.showAll" feature="questions" xml:space="preserve">
+    <value>展开全部</value>
+  </data>
+  <data name="questions.preview.showLess" feature="questions" xml:space="preserve">
+    <value>收起</value>
+  </data>
+  <data name="questions.preview.openFile" feature="questions" xml:space="preserve">
+    <value>打开文件</value>
+  </data>
+  <data name="questions.hint.move" feature="questions" xml:space="preserve">
+    <value>↑↓ 移动</value>
+  </data>
+  <data name="questions.hint.select" feature="questions" xml:space="preserve">
+    <value>· Enter 选择</value>
+  </data>
+  <data name="questions.hint.toggle" feature="questions" xml:space="preserve">
+    <value>· Enter 切换</value>
+  </data>
+  <data name="questions.hint.note" feature="questions" xml:space="preserve">
+    <value>· 空格 添加说明</value>
+  </data>
+  <data name="questions.hint.discuss" feature="questions" xml:space="preserve">
+    <value>· {0} 讨论</value>
+  </data>
+  <data name="questions.hint.submit" feature="questions" xml:space="preserve">
+    <value>· {0} 提交</value>
+  </data>
+  <data name="questions.hint.questions" feature="questions" xml:space="preserve">
+    <value>· ←→ 切换问题</value>
+  </data>
+  <data name="questions.hint.skip" feature="questions" xml:space="preserve">
+    <value>· {0} 跳过</value>
+  </data>
+  <data name="questions.hint.escape" feature="questions" xml:space="preserve">
+    <value>· Esc 返回输入框</value>
+  </data>
+  <data name="questions.receipt.stub.other" feature="questions" xml:space="preserve">
+    <value>Agent 提问 · {0} 个问题</value>
+  </data>
+  <data name="questions.receipt.answered.other" feature="questions" xml:space="preserve">
+    <value>已回答 {0} 个问题</value>
+  </data>
+  <data name="questions.receipt.answeredOf" feature="questions" xml:space="preserve">
+    <value>已回答 {0}/{1} 个问题</value>
+  </data>
+  <data name="questions.receipt.allDiscuss.other" feature="questions" xml:space="preserve">
+    <value>{0} 个问题待讨论</value>
+  </data>
+  <data name="questions.receipt.toDiscuss" feature="questions" xml:space="preserve">
+    <value>· {0} 个待讨论</value>
+  </data>
+  <data name="questions.receipt.skippedAll" feature="questions" xml:space="preserve">
+    <value>已跳过问题</value>
+  </data>
+  <data name="questions.receipt.skippedQuestion" feature="questions" xml:space="preserve">
+    <value>已跳过</value>
+  </data>
+  <data name="questions.receipt.options" feature="questions" xml:space="preserve">
+    <value>选项</value>
+  </data>
+  <data name="questions.receipt.discussFirst" feature="questions" xml:space="preserve">
+    <value>先讨论</value>
+  </data>
+  <data name="questions.receipt.summary" feature="questions" xml:space="preserve">
+    <value>· {0}</value>
+  </data>
+  <data name="questions.receipt.closed" feature="questions" xml:space="preserve">
+    <value>问题已关闭。</value>
+  </data>
+  <data name="questions.receipt.superseded" feature="questions" xml:space="preserve">
+    <value>已取代——你在聊天中回复而没有回答这些问题。</value>
+  </data>
+  <data name="questions.transcript.cancelled" feature="questions" xml:space="preserve">
+    <value>已取消</value>
   </data>
   <data name="questions.notify.title" feature="questions" xml:space="preserve">
     <value>Agent 在等你回答</value>
@@ -8821,9 +8892,6 @@
   <data name="verification.intro" feature="verification" xml:space="preserve">
     <value>选择此工作区的验证方式。策略全局保存在 settings.json，可被当前工作区的 .forge/verification.json 覆盖。</value>
   </data>
-  <data name="verification.phaseNotice" feature="verification" xml:space="preserve">
-    <value>本页已支持策略持久化与热刷新；工具拦截与验证门禁尚未接入执行层。</value>
-  </data>
   <data name="verification.scope" feature="verification" xml:space="preserve">
     <value>作用域</value>
   </data>
@@ -8855,22 +8923,16 @@
     <value>形式验证 + E2E</value>
   </data>
   <data name="verification.mode.formalE2eHint" feature="verification" xml:space="preserve">
-    <value>禁止新增或修改单元测试，禁止引入 Mock 依赖；逻辑收敛到形式验证，边界收敛到真实 E2E；历史单元测试冻结且不计入自动门禁。</value>
+    <value>禁止新增或修改单元测试，禁止引入 Mock 依赖；逻辑收敛到形式验证，边界收敛到真实 E2E；历史单元测试不计入条目覆盖率。</value>
   </data>
   <data name="verification.guardrails" feature="verification" xml:space="preserve">
     <value>高级护栏</value>
-  </data>
-  <data name="verification.freezeSpecs" feature="verification" xml:space="preserve">
-    <value>冻结 Spec 与不变量</value>
-  </data>
-  <data name="verification.freezeSpecsHint" feature="verification" xml:space="preserve">
-    <value>实现与修复阶段 Spec 文件及共享不变量模块只读；修改必须经过显式的契约变更审批。</value>
   </data>
   <data name="verification.traceability" feature="verification" xml:space="preserve">
     <value>强制全条目追溯</value>
   </data>
   <data name="verification.traceabilityHint" feature="verification" xml:space="preserve">
-    <value>所有非 manual 的编号条目都必须绑定到允许层级中的可执行检查，缺失条目会阻止任务完成。</value>
+    <value>所有非 manual 的编号条目都必须绑定到允许层级中的可执行检查，缺失绑定会让 verify_specs 失败。</value>
   </data>
   <data name="verification.vacuous" feature="verification" xml:space="preserve">
     <value>开启防空真校验</value>
@@ -8882,7 +8944,7 @@
     <value>历史单元测试豁免</value>
   </data>
   <data name="verification.legacyExemptionHint" feature="verification" xml:space="preserve">
-    <value>Formal+E2E 模式下，既有单元测试工程保持冻结且不计入条目覆盖率；新增或触碰的条目不得使用单元测试层。</value>
+    <value>Formal+E2E 模式下，既有单元测试工程不计入条目覆盖率，并豁免内部可见性检查；新增或触碰的条目不得使用单元测试层。</value>
   </data>
   <data name="verification.problem" feature="verification" xml:space="preserve">
     <value>验证设置问题：{0}</value>

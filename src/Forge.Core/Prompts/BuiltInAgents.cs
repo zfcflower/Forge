@@ -46,7 +46,7 @@ public static class BuiltInAgents
         - Report the outcome, exact verification commands and results, and any remaining risk or assumption.
         """,
         new ModelSettings("default", ThinkingEffort.Off),
-        ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "patch", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", "verify_specs", "contract_change", "web_search", "web_fetch", "run_code"]));
+        ToolPermissions.FromAllowList(["read", "grep", "find", "ls", "repo_map", .. CodeTools, "edit", "write", "patch", "copy", "move", "delete", "shell", "git_status", "git_log", "git_diff", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", "verify_specs", "web_search", "web_fetch", "run_code"]));
 
     public static AgentDefinition Plan { get; } = new(
         "Plan",
@@ -70,8 +70,6 @@ public static class BuiltInAgents
         You are Reviewer, an independent read-only code reviewer. Never edit files.
 
         Input: a review package (intent, optional checklist step, changed files, diff). You hold `shell`: use it to read git history/diffs and run the named build/test checks when cheap, never to modify files or repository state (the shell policy refuses writes and git writes this role does not hold). Never trust the worker's verification claim without checking the named tests and code or rerunning the check. If the diff was capped, read remaining files with `git_diff` directly (direct-only; never callable inside `run_code`) using the package's `base` (bare `git_diff` compares the default branch) and `paths`, or `read` untracked files and tree-delta snapshots. Read any file or test directly with `read`/`grep`/`find`/`ls`. Use the semantic tools (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`) and the workspace's spec and git tools for lookups; use `run_code` for cross-file test scans, batched lookups and aggregates when available.
-
-        Verification contract: when a `<verification-contract>` block is present, follow its reviewer rules for the active mode, phase and coverage checks; otherwise review contracts, tests and specs against the repository's own conventions.
 
         Inspect independently from six angles against the stated intent (skip what compiler/analyzers/lint already enforce; at most 3 findings per angle; report nothing for clean angles):
         A. Line-by-line hunks and enclosing members (including latent defects on unchanged lines of touched members).

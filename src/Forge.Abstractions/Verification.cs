@@ -6,7 +6,7 @@ public enum VerificationMode
     /// <summary>Formal verification plus real E2E, with zero-Mock pure-function golden samples allowed in the unit layer.</summary>
     Hybrid,
 
-    /// <summary>Formal verification plus real E2E only; legacy unit tests are frozen and exempt from the automated gate.</summary>
+    /// <summary>Formal verification plus real E2E only; legacy unit tests are exempt from rule coverage.</summary>
     FormalE2E,
 }
 
@@ -123,7 +123,6 @@ public static class SpecRuleTags
 /// </summary>
 public sealed record VerificationPolicy(
     VerificationMode Mode,
-    bool FreezeSpecsAndInvariants,
     bool RequireFullTraceability,
     bool RejectVacuousProofs,
     bool ExemptLegacyUnitTests)
@@ -131,75 +130,25 @@ public sealed record VerificationPolicy(
     /// <summary>The fresh-install policy: Hybrid with every guardrail enabled.</summary>
     public static VerificationPolicy Default { get; } = new(
         VerificationMode.Hybrid,
-        FreezeSpecsAndInvariants: true,
         RequireFullTraceability: true,
         RejectVacuousProofs: true,
         ExemptLegacyUnitTests: true);
 }
 
-/// <summary>The harness verification tool names shared by Core, App and the static guard.</summary>
+/// <summary>The harness verification tool name shared by Core and App.</summary>
 public static class VerificationToolNames
 {
     public const string VerifySpecs = "verify_specs";
-    public const string ContractChange = "contract_change";
 }
 
-/// <summary>One tool call as the verification guard sees it, before or after execution.</summary>
-public sealed record ToolGuardRequest(
-    string ToolName,
-    string ArgumentsJson,
-    ToolSideEffect SideEffect,
-    string WorkingDirectory,
-    string? SessionId = null,
-    int AgentDepth = 0,
-    bool ProviderOwned = false,
-    IReadOnlyList<string>? TargetPaths = null);
-
-/// <summary>The guard's verdict for one call; a denial carries the explanation the model reads.</summary>
-public sealed record ToolGuardDecision(bool Allow, string? Reason = null)
+/// <summary>The verification mode in force and the layer each rule tag binds to under it.</summary>
+public static class VerificationModeGuide
 {
-    public static ToolGuardDecision Allowed { get; } = new(true);
+    /// <summary>The mode token tool payloads carry: <c>Hybrid</c> or <c>FormalE2E</c>.</summary>
+    public static string Name(VerificationMode mode) => mode == VerificationMode.FormalE2E ? "FormalE2E" : "Hybrid";
 
-    public static ToolGuardDecision Deny(string reason) => new(false, reason);
-}
-
-/// <summary>
-/// The single pre/post tool policy shared by direct agent calls, script inner calls, plugin calls and provider-owned
-/// calls. A denial is returned to the model as an error tool result; the tool never runs.
-/// </summary>
-public interface IToolGuard
-{
-    ValueTask<ToolGuardDecision> BeforeCallAsync(ToolGuardRequest request, CancellationToken ct = default);
-
-    /// <summary>Runs after a side-effecting call; detects drift outside the guarded argument paths (shell, plugins, etc.).</summary>
-    ValueTask<ToolGuardDecision> AfterCallAsync(ToolGuardRequest request, CancellationToken ct = default);
-}
-
-/// <summary>The context the turn completion gate sees once the model has produced a final answer.</summary>
-public sealed record TurnCompletionContext(
-    string SessionId,
-    string AgentId,
-    string WorkingDirectory,
-    int Depth,
-    bool HadSideEffects,
-    int RepairAttempt);
-
-/// <summary>The turn completion gate's verdict; a denial carries structured feedback fed back to the model.</summary>
-public sealed record TurnCompletionDecision(bool Allow, string? Feedback = null)
-{
-    public static TurnCompletionDecision Allowed { get; } = new(true);
-
-    public static TurnCompletionDecision Deny(string feedback) => new(false, feedback);
-}
-
-/// <summary>
-/// Harness-owned completion gate consulted before a root turn is allowed to finish. A denial keeps the turn running
-/// and feeds the compact verification report back as a synthetic user message.
-/// </summary>
-public interface ITurnCompletionGate
-{
-    /// <summary>Captures the turn-start workspace baseline before any model or tool work runs.</summary>
-    void BeginTurn(string sessionId, string workingDirectory);
-
-    ValueTask<TurnCompletionDecision> CheckAsync(TurnCompletionContext context, CancellationToken ct = default);
+    /// <summary>The guidance the model receives when it writes or updates a Spec.</summary>
+    public static string Describe(VerificationMode mode) => mode == VerificationMode.FormalE2E
+        ? "Verification mode Formal+E2E: [invariant] binds FormalTests and E2ETests; [formal:*] binds FormalTests; [e2e] binds E2ETests; [unit] must bind FormalTests or E2ETests (the unit layer is disabled); [manual] is a human checklist. No Mock frameworks and no InternalsVisibleTo into verification layers."
+        : "Verification mode Hybrid: [invariant] binds FormalTests and E2ETests; [formal:*] binds FormalTests; [e2e] binds E2ETests; [unit] binds UnitTests (zero-Mock golden samples); [manual] is a human checklist. No Mock frameworks and no InternalsVisibleTo into verification layers.";
 }

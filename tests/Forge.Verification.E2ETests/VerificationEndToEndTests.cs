@@ -16,11 +16,10 @@ public sealed class VerificationEndToEndTests
         try
         {
             var workspace = TempWorkspace.WriteManualWorkspace(root);
-            var engine = new VerificationEngine();
             var policy = VerificationPolicy.Default;
             var ct = TestContext.Current.CancellationToken;
 
-            var valid = await engine.AuditAsync(workspace, policy, ct);
+            var valid = await VerificationEngine.AuditAsync(workspace, policy, ct);
             Assert.True(valid.Passed, valid.ToJson());
 
             TempWorkspace.Write(
@@ -32,7 +31,7 @@ public sealed class VerificationEndToEndTests
                 "src/UnknownStatus/SPEC.md",
                 "---\nid: unknown-status\ntype: module-design\ntitle: Unknown status\nstatus: locked\n---\n\n- `unknown-status-1` [manual] Human check.\n");
 
-            var broken = await engine.AuditAsync(workspace, policy, ct);
+            var broken = await VerificationEngine.AuditAsync(workspace, policy, ct);
             Assert.False(broken.Passed);
             Assert.Equal(VerificationStage.SpecAudit, broken.Stage);
             Assert.Contains(broken.Diagnostics, static diagnostic =>
@@ -146,11 +145,10 @@ public sealed class VerificationEndToEndTests
         try
         {
             var workspace = TempWorkspace.CreateWorkspace(root);
-            var engine = new VerificationEngine();
             var policy = VerificationPolicy.Default;
             var ct = TestContext.Current.CancellationToken;
 
-            var missing = await engine.AuditAsync(workspace, policy, ct);
+            var missing = await VerificationEngine.AuditAsync(workspace, policy, ct);
             Assert.False(missing.Passed);
             Assert.Equal(VerificationStage.StaticAudit, missing.Stage);
             Assert.Contains(missing.Diagnostics, static diagnostic =>
@@ -173,7 +171,7 @@ public sealed class VerificationEndToEndTests
                 }
                 """);
 
-            var bound = await engine.AuditAsync(workspace, policy, ct);
+            var bound = await VerificationEngine.AuditAsync(workspace, policy, ct);
             Assert.True(bound.Passed, bound.ToJson());
             Assert.Equal(1, bound.RulesTotal);
             Assert.Equal(1, bound.RulesCovered);

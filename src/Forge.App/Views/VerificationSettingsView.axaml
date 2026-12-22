@@ -15,9 +15,6 @@
                  Text="{Binding [verification.section], Source={x:Static loc:Loc.Instance}}" />
       <TextBlock Classes="settings-page-subtitle"
                  Text="{Binding [verification.intro], Source={x:Static loc:Loc.Instance}}" />
-      <TextBlock Classes="settings-row-desc"
-                 Text="{Binding [verification.phaseNotice], Source={x:Static loc:Loc.Instance}}"
-                 AutomationProperties.AutomationId="verification-phase-notice" />
     </StackPanel>
 
     <!-- Scope & Mode -->
@@ -89,21 +86,6 @@
                  Text="{Binding [verification.guardrails], Source={x:Static loc:Loc.Instance}}" />
       <Border Classes="group-card">
         <StackPanel>
-          <Border Classes="group-row">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
-              <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Classes="settings-row-title"
-                           Text="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
-                <TextBlock Classes="settings-row-desc"
-                           Text="{Binding [verification.freezeSpecsHint], Source={x:Static loc:Loc.Instance}}" />
-              </StackPanel>
-              <ToggleSwitch Grid.Column="1" Classes="settings-switch"
-                            IsChecked="{Binding FreezeSpecsAndInvariants, Mode=TwoWay}"
-                            AutomationProperties.AutomationId="verification-freeze-specs"
-                            AutomationProperties.Name="{Binding [verification.freezeSpecs], Source={x:Static loc:Loc.Instance}}" />
-            </Grid>
-          </Border>
-          <Border Classes="group-divider" />
           <Border Classes="group-row">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
               <StackPanel Spacing="2" VerticalAlignment="Center">

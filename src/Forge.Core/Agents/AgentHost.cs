@@ -60,13 +60,7 @@ public sealed record AgentHostOptions
 
     public IApprovalHandler? ApprovalHandler { get; init; }
 
-    /// <summary>The shared verification guard consulted before and after every tool execution path.</summary>
-    public IToolGuard? ToolGuard { get; init; }
-
-    /// <summary>The harness completion gate consulted before a root turn may finish.</summary>
-    public ITurnCompletionGate? CompletionGate { get; init; }
-
-    /// <summary>The UI side of <c>ask_user</c>; the tool is registered only when this is set.</summary>
+    /// <summary>The UI side of <c>ask_user_question</c>; the tool is registered only when this is set.</summary>
     public IUserQuestionHandler? QuestionHandler { get; init; }
 
     public ISessionStore? Store { get; init; }
@@ -417,8 +411,6 @@ public sealed class AgentHost : IDisposable
             options.WorkingTree,
             options.SessionWrites,
             options.ModelFallback,
-            options.ToolGuard,
-            options.CompletionGate,
             options.StableContext,
             options.InstanceProviders));
         scheduler.Runner = loop.RunAsync;

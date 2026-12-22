@@ -194,7 +194,7 @@ internal sealed class VerificationPolicyService
     }
 
     /// <summary>
-    /// Writes the workspace override file with all five explicit fields. A file that is not valid JSON is refused rather
+    /// Writes the workspace override file with all four explicit fields. A file that is not valid JSON is refused rather
     /// than overwritten; a valid file with unknown fields or invalid field values is replaced by the explicit policy.
     /// </summary>
     public void SaveWorkspace(string workspaceDirectory, VerificationPolicy policy)
@@ -339,7 +339,6 @@ internal sealed class VerificationPolicyService
             }
         }
 
-        var freeze = ReadGlobalBool(section, "freezeSpecsAndInvariants", defaults.FreezeSpecsAndInvariants, problems);
         var traceability = ReadGlobalBool(section, "requireFullTraceability", defaults.RequireFullTraceability, problems);
         var vacuous = ReadGlobalBool(section, "rejectVacuousProofs", defaults.RejectVacuousProofs, problems);
         var legacy = ReadGlobalBool(section, "exemptLegacyUnitTests", defaults.ExemptLegacyUnitTests, problems);
@@ -349,7 +348,7 @@ internal sealed class VerificationPolicyService
             AppLogs.Settings.ZLogWarning($"{problem}");
         }
 
-        return (new VerificationPolicy(mode, freeze, traceability, vacuous, legacy), problem);
+        return (new VerificationPolicy(mode, traceability, vacuous, legacy), problem);
     }
 
     private static bool ReadGlobalBool(JsonObject section, string name, bool fallback, List<string> problems)
@@ -439,7 +438,6 @@ internal sealed class VerificationPolicyService
             }
         }
 
-        var freeze = ReadWorkspaceBool(root, "freezeSpecsAndInvariants", problems);
         var traceability = ReadWorkspaceBool(root, "requireFullTraceability", problems);
         var vacuous = ReadWorkspaceBool(root, "rejectVacuousProofs", problems);
         var legacy = ReadWorkspaceBool(root, "exemptLegacyUnitTests", problems);
@@ -449,7 +447,7 @@ internal sealed class VerificationPolicyService
             AppLogs.Settings.ZLogWarning($"{problem}");
         }
 
-        return (new WorkspaceOverride(mode, freeze, traceability, vacuous, legacy), problem);
+        return (new WorkspaceOverride(mode, traceability, vacuous, legacy), problem);
     }
 
     private static bool? ReadWorkspaceBool(JsonObject section, string name, List<string> problems)
@@ -501,7 +499,6 @@ internal sealed class VerificationPolicyService
 
         return new VerificationPolicy(
             overrides.Mode ?? global.Mode,
-            overrides.FreezeSpecsAndInvariants ?? global.FreezeSpecsAndInvariants,
             overrides.RequireFullTraceability ?? global.RequireFullTraceability,
             overrides.RejectVacuousProofs ?? global.RejectVacuousProofs,
             overrides.ExemptLegacyUnitTests ?? global.ExemptLegacyUnitTests);
@@ -511,7 +508,6 @@ internal sealed class VerificationPolicyService
         new()
         {
             ["mode"] = policy.Mode == VerificationMode.FormalE2E ? FormalE2EToken : HybridToken,
-            ["freezeSpecsAndInvariants"] = policy.FreezeSpecsAndInvariants,
             ["requireFullTraceability"] = policy.RequireFullTraceability,
             ["rejectVacuousProofs"] = policy.RejectVacuousProofs,
             ["exemptLegacyUnitTests"] = policy.ExemptLegacyUnitTests,
@@ -576,14 +572,12 @@ internal sealed class VerificationPolicyService
 
     private sealed record WorkspaceOverride(
         VerificationMode? Mode,
-        bool? FreezeSpecsAndInvariants,
         bool? RequireFullTraceability,
         bool? RejectVacuousProofs,
         bool? ExemptLegacyUnitTests)
     {
         public static WorkspaceOverride From(VerificationPolicy policy) => new(
             policy.Mode,
-            policy.FreezeSpecsAndInvariants,
             policy.RequireFullTraceability,
             policy.RejectVacuousProofs,
             policy.ExemptLegacyUnitTests);

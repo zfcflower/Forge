@@ -19,11 +19,11 @@ public static class ToolExposure
             "run_code", "session_read", "session_search", "cancel",
             // Root/user conversation and delegation tools (OpenCode: codemode: false).
             "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
-            "ask_user", "skill", "spawn_agent", "subagent", "message_session",
+            "ask_user_question", "skill", "spawn_agent", "subagent", "message_session",
             // Forge-specific direct contracts.
             "extension", "git_diff", "git_commit", "mcp_tool_search",
-            // Verification contract tools are direct-only and mode-independent.
-            VerificationToolNames.VerifySpecs, VerificationToolNames.ContractChange,
+            // The verification tool is direct-only and mode-independent.
+            VerificationToolNames.VerifySpecs,
             // The direct tools of a Code Mode request, matching OpenCode's built-ins.
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
         ]);
@@ -167,7 +167,7 @@ public static class ToolExposure
             rules.Add(Allow("todo_remove"));
             rules.Add(Allow("todo_write"));
             rules.Add(Allow("todo_plan_summary"));
-            rules.Add(Allow("ask_user"));
+            rules.Add(Allow("ask_user_question"));
             rules.Add(Allow("git_commit"));
             rules.Add(Allow("review_comments"));
             rules.Add(Allow("review_comment_resolve"));
@@ -177,7 +177,7 @@ public static class ToolExposure
         {
             rules.Add(Deny("extension"));
             rules.Add(Deny("message_session"));
-            rules.Add(Deny("ask_user"));
+            rules.Add(Deny("ask_user_question"));
             rules.Add(Deny("git_commit"));
         }
 

@@ -43,6 +43,10 @@ public static class SpecStatuses
         SpecStatus.Deprecated => "deprecated",
         _ => "draft",
     };
+
+    /// <summary>True when the raw <c>status</c> value names one of the three lifecycle states.</summary>
+    public static bool IsCanonical(string? value) =>
+        value is not null && value.Trim().ToLowerInvariant() is "draft" or "active" or "deprecated";
 }
 
 /// <summary>Identity of one indexed spec; <see cref="Path"/> is workspace-relative with forward slashes.</summary>
@@ -83,6 +87,12 @@ public enum SpecIssueCode
 
     /// <summary>A rule line carries a bracketed tag token outside the canonical verification tag set.</summary>
     InvalidRuleTag,
+
+    /// <summary>A spec declares no <c>status</c> line.</summary>
+    MissingStatus,
+
+    /// <summary>A spec's <c>status</c> value is outside <c>draft</c>, <c>active</c> and <c>deprecated</c>.</summary>
+    InvalidStatus,
 }
 
 public sealed record SpecIssue(SpecIssueCode Code, string Message, string? SpecId, string? Path);

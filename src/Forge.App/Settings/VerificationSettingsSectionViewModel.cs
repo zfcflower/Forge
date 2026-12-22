@@ -107,20 +107,6 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         }
     }
 
-    public bool FreezeSpecsAndInvariants
-    {
-        get => shown.FreezeSpecsAndInvariants;
-        set
-        {
-            if (shown.FreezeSpecsAndInvariants == value)
-            {
-                return;
-            }
-
-            Apply(shown with { FreezeSpecsAndInvariants = value });
-        }
-    }
-
     public bool RequireFullTraceability
     {
         get => shown.RequireFullTraceability;
@@ -353,7 +339,6 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         OnPropertyChanged(nameof(IsWorkspaceScope));
         OnPropertyChanged(nameof(IsHybrid));
         OnPropertyChanged(nameof(IsFormalE2E));
-        OnPropertyChanged(nameof(FreezeSpecsAndInvariants));
         OnPropertyChanged(nameof(RequireFullTraceability));
         OnPropertyChanged(nameof(RejectVacuousProofs));
         OnPropertyChanged(nameof(ExemptLegacyUnitTests));

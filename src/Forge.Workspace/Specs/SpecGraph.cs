@@ -252,6 +252,27 @@ public sealed class SpecGraph
         await EnsureLoadedAsync(ct).ConfigureAwait(false);
         var issues = new List<SpecIssue>();
 
+        foreach (var entry in snapshot.Ordered)
+        {
+            var status = entry.Frontmatter.Status;
+            if (string.IsNullOrWhiteSpace(status))
+            {
+                issues.Add(new SpecIssue(
+                    SpecIssueCode.MissingStatus,
+                    $"Spec '{entry.Id}' has no status line; declare `status: draft`, `active` or `deprecated`.",
+                    entry.Id,
+                    entry.RelativePath));
+            }
+            else if (!SpecStatuses.IsCanonical(status))
+            {
+                issues.Add(new SpecIssue(
+                    SpecIssueCode.InvalidStatus,
+                    $"Spec '{entry.Id}' has status '{status.Trim()}'; expected draft, active or deprecated.",
+                    entry.Id,
+                    entry.RelativePath));
+            }
+        }
+
         foreach (var group in snapshot.Active
                      .GroupBy(static entry => entry.Id, StringComparer.Ordinal)
                      .Where(static group => group.Count() > 1)

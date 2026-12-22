@@ -39,7 +39,6 @@ public sealed partial class RunCodeService : IAsyncDisposable
 
     private readonly ScriptWorkerSupervisor supervisor;
     private readonly RunCodeApprovalPath? approvalPath;
-    private readonly IToolGuard? toolGuard;
     private readonly TimeProvider timeProvider;
     private readonly Lock runsGate = new();
     private readonly Dictionary<string, RunCodeRun> runs = new(StringComparer.Ordinal);
@@ -50,14 +49,12 @@ public sealed partial class RunCodeService : IAsyncDisposable
     public RunCodeService(
         ScriptWorkerSupervisor supervisor,
         RunCodeApprovalPath? approvalPath = null,
-        TimeProvider? timeProvider = null,
-        IToolGuard? toolGuard = null)
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(supervisor);
         this.supervisor = supervisor;
         this.approvalPath = approvalPath;
         this.timeProvider = timeProvider ?? TimeProvider.System;
-        this.toolGuard = toolGuard;
     }
 
     /// <summary>Creates the AOT-safe <c>run_code</c> tool backed by this service and the given script surface.</summary>

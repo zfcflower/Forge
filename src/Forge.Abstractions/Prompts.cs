@@ -51,7 +51,6 @@ public static class PromptProfiles
         "todo_plan_summary",
         "spec_edit",
         VerificationToolNames.VerifySpecs,
-        VerificationToolNames.ContractChange,
     ];
 
     /// <summary>

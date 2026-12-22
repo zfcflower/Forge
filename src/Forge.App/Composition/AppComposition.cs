@@ -439,11 +439,10 @@ internal sealed class AppComposition : IAsyncDisposable
         //    is created here too: a feature adds its section below, once the service it edits exists.
         var paths = AppPaths.Create();
         var preferences = new PreferencesStore(paths.SettingsPath);
-        // The verification policy source, engine and shared guard exist before the worker/plugin runtimes because their
-        // inner calls must pass the same guard as direct agent calls; the receipt/baseline store lives in user data.
+        // The verification policy source and engine are shared by the settings page, the title-row badge, the spec tools
+        // and the verify_specs tool.
         var verificationPolicies = new VerificationPolicyService(paths.SettingsPath);
-        var verificationEngine = new VerificationEngine(paths.UserDataDirectory);
-        var verificationGuard = new VerificationToolGuard(verificationEngine, workspace => verificationPolicies.EffectiveFor(workspace));
+        var verificationEngine = new VerificationEngine();
 
         // The editor options every open editor reads are a projection of the preferences, so they exist as soon as the
         // preferences do: the first file tab binds them, and the settings section below edits the same instance.
@@ -541,8 +540,7 @@ internal sealed class AppComposition : IAsyncDisposable
                 gcHeapHardLimitBytes: ScriptWorkerGcHeapLimitBytes);
             runCode = new RunCodeService(
                 scriptWorkers,
-                (sessionId, request, ct) => toolRouter.ApproveAsync(sessionId, request, ct),
-                toolGuard: verificationGuard);
+                (sessionId, request, ct) => toolRouter.ApproveAsync(sessionId, request, ct));
 
             try
             {
@@ -555,8 +553,7 @@ internal sealed class AppComposition : IAsyncDisposable
                 pluginTools = new PluginToolCatalog(
                     plugins,
                     toolRouter,
-                    () => ToolPreferences.ReadMaxBytes(preferences.Current),
-                    verificationGuard);
+                    () => ToolPreferences.ReadMaxBytes(preferences.Current));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                 or InvalidDataException or PluginRuntimeException or ArgumentException or NotSupportedException
@@ -723,7 +720,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // The `compaction` section: file edits are picked up when a session next resolves its host.
         var compactionSettings = new CompactionSettingsStore(paths.SettingsPath);
         // The global/workspace verification policy source and engine created in step 0 are shared by the settings page,
-        // the title-row badge, the guard and the verification tools.
+        // the title-row badge, the spec tools and the verification tool.
         // One template service: the settings pages edit it, the runtimes, PR tool and automations resolve it per use.
         var promptTemplates = new PromptTemplateService(AgentRuntimeServices.UserDirectory());
         settings.Add(new SettingsSection(
@@ -877,7 +874,12 @@ internal sealed class AppComposition : IAsyncDisposable
         // next call without rebuilding the tool surface.
         var toolOptions = new Func<ToolOptions>(() => ToolPreferences.From(preferences.Current));
         var fileTools = new FileTools(toolOptions);
-        runtimeServices.FileTools = fileTools.All;
+        runtimeServices.FileTools = fileTools.All
+            .Select(tool => tool.Definition.Name is "write" or "edit"
+                ? (ITool)new SpecModeNoticeTool(tool, workspace => verificationPolicies.EffectiveFor(workspace))
+                : tool)
+            .ToArray();
+        runtimeServices.SpecTools = new SpecTools(workspace => verificationPolicies.EffectiveFor(workspace));
         // The repository map needs no language server, so every session that has file tools gets it.
         runtimeServices.RepoMap = fileTools.RepoMap;
         // The code-intelligence tools ask the editor's own language-server pool, so they exist exactly while that layer does
@@ -955,31 +957,6 @@ internal sealed class AppComposition : IAsyncDisposable
         Func<string, VerificationPolicy> verificationPolicy = workspace => verificationPolicies.EffectiveFor(workspace);
         runtimeServices.Verification = verificationEngine;
         runtimeServices.VerificationPolicy = verificationPolicy;
-        runtimeServices.ToolGuard = verificationGuard;
-        runtimeServices.CompletionGate = new VerificationTurnGate(
-            verificationEngine,
-            verificationPolicy,
-            async (sessionId, workspace, ct) =>
-            {
-                if (verificationEngine.StateFor(workspace).Phase == ContractPhase.Unlocked)
-                {
-                    return true;
-                }
-
-                var items = await todos.ListAsync(sessionId, ct).ConfigureAwait(false);
-                var grouped = items.Where(static item => item.GroupId is not null).ToList();
-                if (grouped.Count == 0)
-                {
-                    return false;
-                }
-
-                // Scope mid-work check to the active group (the group with an in-progress step, or the most recently
-                // updated group) so a dormant pending step in another group never permanently bypasses final verification.
-                var activeGroupId = grouped.FirstOrDefault(static item => item.Status == TodoStatus.InProgress)?.GroupId
-                    ?? grouped.OrderByDescending(static item => item.UpdatedAt).First().GroupId;
-                return grouped.Any(item => string.Equals(item.GroupId, activeGroupId, StringComparison.Ordinal)
-                    && item.Status != TodoStatus.Done);
-            });
         runtimeServices.ToolOutputs = outputs;
         // Late-bound like the step committer above: the window (which runs the root turns and owns the transcripts) is only
         // created after this composition, and the host reads the seam when a delivery actually happens.

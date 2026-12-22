@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <root>
-  <data name="questions.card.title" feature="questions" xml:space="preserve">
-    <value>Questions</value>
-    <comment>The header of an ask_user card in the transcript.</comment>
-  </data>
   <data name="agentSession.menu.new" feature="agentSession" xml:space="preserve">
     <value>New agent session</value>
   </data>
@@ -1105,7 +1101,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo_list, todo_add, todo_update, todo_promote, todo_remove, todo_write, todo_plan_summary, skill, spawn_agent, subagent, message_session, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user_question, todo_list, todo_add, todo_update, todo_promote, todo_remove, todo_write, todo_plan_summary, skill, spawn_agent, subagent, message_session, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -6520,101 +6516,185 @@ Try again once it is idle.</value>
   <data name="providers.section.modelStats" feature="provider" xml:space="preserve">
     <value>All models ({0} shown / {1} total)</value>
   </data>
-  <data name="questions.card.freeText" feature="questions" xml:space="preserve">
-    <value>Type your own answer…</value>
-  </data>
-  <data name="questions.card.about" feature="questions" xml:space="preserve">
-    <value>About: {0}</value>
-  </data>
   <data name="questions.card.note" feature="questions" xml:space="preserve">
-    <value>Add a note (optional)…</value>
+    <value>Add a note for the model…</value>
   </data>
-  <data name="questions.tab.title" feature="questions" xml:space="preserve">
-    <value>Question · {0}</value>
+  <data name="questions.tab.question" feature="questions" xml:space="preserve">
+    <value>Q{0}</value>
   </data>
-  <data name="questions.panel.needsInput" feature="questions" xml:space="preserve">
-    <value>{0} · {1} is waiting for your answer</value>
+  <data name="questions.dock.waiting" feature="questions" xml:space="preserve">
+    <value>Waiting for your answer</value>
   </data>
-  <data name="questions.discuss.button" feature="questions" xml:space="preserve">
-    <value>Discuss first</value>
+  <data name="questions.dock.collapse" feature="questions" xml:space="preserve">
+    <value>Collapse questions</value>
   </data>
-  <data name="questions.discuss.active" feature="questions" xml:space="preserve">
-    <value>Cancel discussion</value>
-  </data>
-  <data name="questions.discuss.banner" feature="questions" xml:space="preserve">
-    <value>The agent will discuss this question with you first, then ask again.</value>
-  </data>
-  <data name="questions.discuss.hint" feature="questions" xml:space="preserve">
-    <value>Raise your doubts; once they are settled the model asks this question and the remaining ones again</value>
-  </data>
-  <data name="questions.discuss.reasonLabel" feature="questions" xml:space="preserve">
-    <value>Reason (pick one, or explain below):</value>
-  </data>
-  <data name="questions.discuss.reason.unclear" feature="questions" xml:space="preserve">
-    <value>Not clear enough</value>
-  </data>
-  <data name="questions.discuss.reason.unrelated" feature="questions" xml:space="preserve">
-    <value>Not relevant</value>
-  </data>
-  <data name="questions.discuss.reason.context" feature="questions" xml:space="preserve">
-    <value>Need more context</value>
-  </data>
-  <data name="questions.discuss.note" feature="questions" xml:space="preserve">
-    <value>What should the agent explain?</value>
-  </data>
-  <data name="questions.discuss.required" feature="questions" xml:space="preserve">
-    <value>Pick a reason or write a note to start the discussion.</value>
-  </data>
-  <data name="questions.card.otherLabel" feature="questions" xml:space="preserve">
-    <value>Other</value>
-  </data>
-  <data name="questions.card.submitDiscuss" feature="questions" xml:space="preserve">
-    <value>Start discussion</value>
-  </data>
-  <data name="questions.panel.previous" feature="questions" xml:space="preserve">
-    <value>Previous</value>
-  </data>
-  <data name="questions.panel.next" feature="questions" xml:space="preserve">
-    <value>Next</value>
-  </data>
-  <data name="questions.transcript.pending" feature="questions" xml:space="preserve">
-    <value>Waiting for an answer</value>
-  </data>
-  <data name="questions.transcript.dismissed" feature="questions" xml:space="preserve">
-    <value>Dismissed</value>
-  </data>
-  <data name="questions.transcript.cancelled" feature="questions" xml:space="preserve">
-    <value>Cancelled</value>
-  </data>
-  <data name="questions.transcript.discussing" feature="questions" xml:space="preserve">
-    <value>To discuss</value>
-  </data>
-  <data name="questions.transcript.answered" feature="questions" xml:space="preserve">
-    <value>Answered</value>
-  </data>
-  <data name="questions.card.multiHint" feature="questions" xml:space="preserve">
-    <value>Select all that apply</value>
+  <data name="questions.dock.expand" feature="questions" xml:space="preserve">
+    <value>Expand questions</value>
   </data>
   <data name="questions.card.waiting" feature="questions" xml:space="preserve">
     <value>{0} more question(s) waiting</value>
   </data>
-  <data name="questions.card.bounds.exact" feature="questions" xml:space="preserve">
-    <value>Select exactly {0}</value>
-  </data>
-  <data name="questions.card.bounds.range" feature="questions" xml:space="preserve">
-    <value>Select {0}–{1}</value>
-  </data>
-  <data name="questions.card.bounds.atLeast" feature="questions" xml:space="preserve">
-    <value>Select at least {0}</value>
-  </data>
-  <data name="questions.card.bounds.atMost" feature="questions" xml:space="preserve">
-    <value>Select at most {0}</value>
+  <data name="questions.card.skip" feature="questions" xml:space="preserve">
+    <value>Skip</value>
   </data>
   <data name="questions.card.submit" feature="questions" xml:space="preserve">
     <value>Submit</value>
   </data>
-  <data name="questions.card.dismiss" feature="questions" xml:space="preserve">
-    <value>Dismiss</value>
+  <data name="questions.card.needsChoice" feature="questions" xml:space="preserve">
+    <value>Choose an option first</value>
+  </data>
+  <data name="questions.panel.next" feature="questions" xml:space="preserve">
+    <value>Next →</value>
+  </data>
+  <data name="questions.own.title" feature="questions" xml:space="preserve">
+    <value>Other — your own answer</value>
+  </data>
+  <data name="questions.own.placeholder" feature="questions" xml:space="preserve">
+    <value>Type your own answer…</value>
+  </data>
+  <data name="questions.own.include" feature="questions" xml:space="preserve">
+    <value>Include your own answer</value>
+  </data>
+  <data name="questions.own.exclude" feature="questions" xml:space="preserve">
+    <value>Exclude your own answer</value>
+  </data>
+  <data name="questions.note.add" feature="questions" xml:space="preserve">
+    <value>Add note</value>
+  </data>
+  <data name="questions.note.addLabel" feature="questions" xml:space="preserve">
+    <value>Add note for {0}</value>
+  </data>
+  <data name="questions.note.editLabel" feature="questions" xml:space="preserve">
+    <value>Edit note for {0}</value>
+  </data>
+  <data name="questions.note.label" feature="questions" xml:space="preserve">
+    <value>Note for {0}</value>
+  </data>
+  <data name="questions.recommended" feature="questions" xml:space="preserve">
+    <value>Recommended</value>
+  </data>
+  <data name="questions.why" feature="questions" xml:space="preserve">
+    <value>Why:</value>
+  </data>
+  <data name="questions.discuss" feature="questions" xml:space="preserve">
+    <value>Discuss</value>
+  </data>
+  <data name="questions.discussing" feature="questions" xml:space="preserve">
+    <value>Discussing</value>
+  </data>
+  <data name="questions.discuss.lead" feature="questions" xml:space="preserve">
+    <value>The agent will talk this question through with you, then ask it again.</value>
+  </data>
+  <data name="questions.discuss.why" feature="questions" xml:space="preserve">
+    <value>Why (optional):</value>
+  </data>
+  <data name="questions.discuss.placeholder" feature="questions" xml:space="preserve">
+    <value>What should the agent explain? (optional)</value>
+  </data>
+  <data name="questions.discuss.hint" feature="questions" xml:space="preserve">
+    <value>Choosing an option or typing your own answer cancels this.</value>
+  </data>
+  <data name="questions.discussReason.unclear" feature="questions" xml:space="preserve">
+    <value>Unclear</value>
+  </data>
+  <data name="questions.discussReason.irrelevant" feature="questions" xml:space="preserve">
+    <value>Not relevant</value>
+  </data>
+  <data name="questions.discussReason.context" feature="questions" xml:space="preserve">
+    <value>Need more context</value>
+  </data>
+  <data name="questions.preview.question" feature="questions" xml:space="preserve">
+    <value>What this question is about</value>
+  </data>
+  <data name="questions.preview.label" feature="questions" xml:space="preserve">
+    <value>Preview · {0}</value>
+  </data>
+  <data name="questions.preview.none" feature="questions" xml:space="preserve">
+    <value>No preview for this option</value>
+  </data>
+  <data name="questions.preview.showAll" feature="questions" xml:space="preserve">
+    <value>Show all</value>
+  </data>
+  <data name="questions.preview.showLess" feature="questions" xml:space="preserve">
+    <value>Show less</value>
+  </data>
+  <data name="questions.preview.openFile" feature="questions" xml:space="preserve">
+    <value>Open file</value>
+  </data>
+  <data name="questions.hint.move" feature="questions" xml:space="preserve">
+    <value>↑↓ move</value>
+  </data>
+  <data name="questions.hint.select" feature="questions" xml:space="preserve">
+    <value>· Enter select</value>
+  </data>
+  <data name="questions.hint.toggle" feature="questions" xml:space="preserve">
+    <value>· Enter toggle</value>
+  </data>
+  <data name="questions.hint.note" feature="questions" xml:space="preserve">
+    <value>· Space note</value>
+  </data>
+  <data name="questions.hint.discuss" feature="questions" xml:space="preserve">
+    <value>· {0} discuss</value>
+  </data>
+  <data name="questions.hint.submit" feature="questions" xml:space="preserve">
+    <value>· {0} submit</value>
+  </data>
+  <data name="questions.hint.questions" feature="questions" xml:space="preserve">
+    <value>· ←→ questions</value>
+  </data>
+  <data name="questions.hint.skip" feature="questions" xml:space="preserve">
+    <value>· {0} skip</value>
+  </data>
+  <data name="questions.hint.escape" feature="questions" xml:space="preserve">
+    <value>· Esc message box</value>
+  </data>
+  <data name="questions.receipt.stub.one" feature="questions" xml:space="preserve">
+    <value>Question from agent · {0} question</value>
+  </data>
+  <data name="questions.receipt.stub.other" feature="questions" xml:space="preserve">
+    <value>Question from agent · {0} questions</value>
+  </data>
+  <data name="questions.receipt.answered.one" feature="questions" xml:space="preserve">
+    <value>Answered {0} question</value>
+  </data>
+  <data name="questions.receipt.answered.other" feature="questions" xml:space="preserve">
+    <value>Answered {0} questions</value>
+  </data>
+  <data name="questions.receipt.answeredOf" feature="questions" xml:space="preserve">
+    <value>Answered {0} of {1} questions</value>
+  </data>
+  <data name="questions.receipt.allDiscuss.one" feature="questions" xml:space="preserve">
+    <value>{0} question to discuss</value>
+  </data>
+  <data name="questions.receipt.allDiscuss.other" feature="questions" xml:space="preserve">
+    <value>{0} questions to discuss</value>
+  </data>
+  <data name="questions.receipt.toDiscuss" feature="questions" xml:space="preserve">
+    <value>· {0} to discuss</value>
+  </data>
+  <data name="questions.receipt.skippedAll" feature="questions" xml:space="preserve">
+    <value>Questions skipped</value>
+  </data>
+  <data name="questions.receipt.skippedQuestion" feature="questions" xml:space="preserve">
+    <value>Skipped</value>
+  </data>
+  <data name="questions.receipt.options" feature="questions" xml:space="preserve">
+    <value>Options</value>
+  </data>
+  <data name="questions.receipt.discussFirst" feature="questions" xml:space="preserve">
+    <value>Let’s discuss first</value>
+  </data>
+  <data name="questions.receipt.summary" feature="questions" xml:space="preserve">
+    <value>· {0}</value>
+  </data>
+  <data name="questions.receipt.closed" feature="questions" xml:space="preserve">
+    <value>Question closed.</value>
+  </data>
+  <data name="questions.receipt.superseded" feature="questions" xml:space="preserve">
+    <value>Superseded — you replied in chat instead of answering these.</value>
+  </data>
+  <data name="questions.transcript.cancelled" feature="questions" xml:space="preserve">
+    <value>Cancelled</value>
   </data>
   <data name="questions.notify.title" feature="questions" xml:space="preserve">
     <value>An agent is waiting for your answer</value>
@@ -8837,9 +8917,6 @@ This folder is not a git repository. Run git init here?</value>
   <data name="verification.intro" feature="verification" xml:space="preserve">
     <value>Choose how work in this workspace is verified. The policy is stored globally in settings.json and can be overridden for the current workspace in .forge/verification.json.</value>
   </data>
-  <data name="verification.phaseNotice" feature="verification" xml:space="preserve">
-    <value>This page persists and hot-refreshes the policy now; tool interception and verification gates are not wired into execution yet.</value>
-  </data>
   <data name="verification.scope" feature="verification" xml:space="preserve">
     <value>Scope</value>
   </data>
@@ -8871,22 +8948,16 @@ This folder is not a git repository. Run git init here?</value>
     <value>Formal + E2E</value>
   </data>
   <data name="verification.mode.formalE2eHint" feature="verification" xml:space="preserve">
-    <value>No new or modified unit tests and no Mock dependencies. Logic moves to formal verification and boundaries to real E2E; legacy unit tests stay frozen and are exempt from the automated gate.</value>
+    <value>No new or modified unit tests and no Mock dependencies. Logic moves to formal verification and boundaries to real E2E; legacy unit tests do not count toward rule coverage.</value>
   </data>
   <data name="verification.guardrails" feature="verification" xml:space="preserve">
     <value>Advanced guardrails</value>
-  </data>
-  <data name="verification.freezeSpecs" feature="verification" xml:space="preserve">
-    <value>Freeze specs and invariants</value>
-  </data>
-  <data name="verification.freezeSpecsHint" feature="verification" xml:space="preserve">
-    <value>During implementation and repair, Spec files and shared invariant modules are read-only; changing them requires an explicit contract-change approval.</value>
   </data>
   <data name="verification.traceability" feature="verification" xml:space="preserve">
     <value>Require full rule traceability</value>
   </data>
   <data name="verification.traceabilityHint" feature="verification" xml:space="preserve">
-    <value>Every non-manual numbered rule must remain bound to an executable check in its allowed verification layer; a missing rule blocks completion.</value>
+    <value>Every non-manual numbered rule must be bound to an executable check in its allowed verification layer; a missing binding fails verify_specs.</value>
   </data>
   <data name="verification.vacuous" feature="verification" xml:space="preserve">
     <value>Reject vacuous verification</value>
@@ -8898,7 +8969,7 @@ This folder is not a git repository. Run git init here?</value>
     <value>Exempt legacy unit tests</value>
   </data>
   <data name="verification.legacyExemptionHint" feature="verification" xml:space="preserve">
-    <value>In Formal+E2E mode, existing unit test projects stay frozen and do not count toward rule coverage; new or touched rules never use the unit layer.</value>
+    <value>In Formal+E2E mode, existing unit test projects do not count toward rule coverage and are exempt from the internal-visibility check; new or touched rules never use the unit layer.</value>
   </data>
   <data name="verification.problem" feature="verification" xml:space="preserve">
     <value>Verification settings problem: {0}</value>

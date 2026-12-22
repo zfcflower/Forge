@@ -1,153 +1,31 @@
 using System.Buffers;
-using System.Security.Cryptography;
-using System.Text;
 using System.Xml.Linq;
 using Forge.IO;
 using Forge.IO.Tools;
 
 namespace Forge.Verification;
 
-/// <summary>The contract role of a workspace-relative path for the tool guard.</summary>
-public enum VerificationPathKind
-{
-    Product,
-    ExistingSpec,
-    SpecCandidate,
-    SpecsProject,
-    FormalTests,
-    E2ETests,
-    UnitTests,
-    LegacyTests,
-    BuildConfig,
-    PolicyFile,
-    WorkspaceScratch,
-}
-
-/// <summary>Path classification rules shared by the guard, the linter and the baseline builder.</summary>
+/// <summary>Well-known verification paths shared by the audit and the workspace file walk.</summary>
 public static class VerificationPaths
 {
     public const string PolicyRelativePath = ".forge/verification.json";
     public const string ContextScratchPrefix = ".forge/context";
 
-    public static VerificationPathKind Classify(string relativePath)
+    /// <summary>True for the session scratch tree under <c>.forge/context</c>, which never takes part in a scan.</summary>
+    public static bool IsScratch(string relativePath)
     {
         var relative = WorkspacePath.NormalizeRelative(relativePath).AsSpan().TrimStart('/');
-        if (relative.Equals(PolicyRelativePath, StringComparison.OrdinalIgnoreCase))
-        {
-            return VerificationPathKind.PolicyFile;
-        }
-
-        if (relative.Equals(ContextScratchPrefix, StringComparison.OrdinalIgnoreCase)
-            || IsUnderNormalizedPrefix(relative, ContextScratchPrefix))
-        {
-            return VerificationPathKind.WorkspaceScratch;
-        }
-
-        // Single-pass segment scan preserving the exact priority order: Specs > FormalTests > E2ETests > UnitTests > LegacyTests.
-        var bestRank = int.MaxValue;
-        var segmentCount = 0;
-        ReadOnlySpan<char> lastSegment = default;
-        var remaining = relative;
-        while (!remaining.IsEmpty)
-        {
-            var slash = remaining.IndexOf('/');
-            ReadOnlySpan<char> segment;
-            if (slash < 0)
-            {
-                segment = remaining;
-                remaining = default;
-            }
-            else
-            {
-                segment = remaining[..slash];
-                remaining = remaining[(slash + 1)..];
-            }
-
-            if (segment.IsEmpty)
-            {
-                continue;
-            }
-
-            segmentCount++;
-            lastSegment = segment;
-            var stem = Path.GetFileNameWithoutExtension(segment);
-            if (EndsWith(segment, ".Specs") || EndsWith(stem, ".Specs"))
-            {
-                return VerificationPathKind.SpecsProject;
-            }
-
-            if (bestRank > 2 && (EndsWith(segment, ".FormalTests") || EndsWith(stem, ".FormalTests")))
-            {
-                bestRank = 2;
-            }
-            else if (bestRank > 3 && (EndsWith(segment, ".E2ETests") || EndsWith(stem, ".E2ETests")))
-            {
-                bestRank = 3;
-            }
-            else if (bestRank > 4 && (EndsWith(segment, ".UnitTests") || EndsWith(stem, ".UnitTests")))
-            {
-                bestRank = 4;
-            }
-            else if (bestRank > 5 && (EndsWith(segment, ".Tests") || EndsWith(stem, ".Tests")))
-            {
-                bestRank = 5;
-            }
-        }
-
-        switch (bestRank)
-        {
-            case 2: return VerificationPathKind.FormalTests;
-            case 3: return VerificationPathKind.E2ETests;
-            case 4: return VerificationPathKind.UnitTests;
-            case 5: return VerificationPathKind.LegacyTests;
-        }
-
-        if (lastSegment.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase)
-            || lastSegment.Equals("Directory.Build.targets", StringComparison.OrdinalIgnoreCase)
-            || lastSegment.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase)
-            || (segmentCount == 1
-                && (relative.Equals("global.json", StringComparison.OrdinalIgnoreCase)
-                    || EndsWith(relative, ".sln") || EndsWith(relative, ".slnx"))))
-        {
-            return VerificationPathKind.BuildConfig;
-        }
-
-        return lastSegment.Equals("SPEC.md", StringComparison.OrdinalIgnoreCase) || EndsWith(lastSegment, ".SPEC.md")
-            ? VerificationPathKind.SpecCandidate
-            : VerificationPathKind.Product;
-    }
-
-    public static bool IsLayerProject(VerificationPathKind kind) => kind is
-        VerificationPathKind.SpecsProject or
-        VerificationPathKind.FormalTests or
-        VerificationPathKind.E2ETests or
-        VerificationPathKind.UnitTests;
-
-    public static bool IsContractPath(VerificationPathKind kind) => IsLayerProject(kind)
-        || kind is VerificationPathKind.ExistingSpec or VerificationPathKind.SpecCandidate;
-
-    public static bool IsUnderDirectory(string relativePath, string directory)
-    {
-        var relative = WorkspacePath.NormalizeRelative(relativePath).AsSpan().TrimStart('/');
-        var prefix = WorkspacePath.NormalizeRelative(directory).AsSpan().Trim("/ ");
-        if (prefix.Length == 0)
-        {
-            return true;
-        }
-
-        return IsUnderNormalizedPrefix(relative, prefix);
+        return relative.Equals(ContextScratchPrefix, StringComparison.OrdinalIgnoreCase)
+            || IsUnderNormalizedPrefix(relative, ContextScratchPrefix);
     }
 
     internal static bool IsUnderNormalizedPrefix(ReadOnlySpan<char> normalizedRelative, ReadOnlySpan<char> normalizedPrefix) =>
         normalizedRelative.Length > normalizedPrefix.Length
         && normalizedRelative[normalizedPrefix.Length] == '/'
         && normalizedRelative.StartsWith(normalizedPrefix, WorkspacePath.Comparison);
-
-    private static bool EndsWith(ReadOnlySpan<char> value, ReadOnlySpan<char> suffix) =>
-        value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>File walking, hashing and MSBuild project discovery shared by the audit, the engine and the guard.</summary>
+/// <summary>File walking and MSBuild project discovery shared by the audit and the engine.</summary>
 public static class WorkspaceFiles
 {
     private static readonly HashSet<string> MockPackages = new(StringComparer.OrdinalIgnoreCase)
@@ -172,7 +50,7 @@ public static class WorkspaceFiles
         {
             if (!entry.IsDirectory
                 && !entry.IsLink
-                && VerificationPaths.Classify(entry.RelativePath) != VerificationPathKind.WorkspaceScratch)
+                && !VerificationPaths.IsScratch(entry.RelativePath))
             {
                 files.Add((entry.RelativePath, entry.FullPath));
             }
@@ -186,95 +64,6 @@ public static class WorkspaceFiles
 
         files.Sort(static (left, right) => string.CompareOrdinal(left.Item1, right.Item1));
         return files;
-    }
-
-    public static string Sha256Hex(ReadOnlySpan<byte> bytes)
-    {
-        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(bytes, digest);
-        return Convert.ToHexStringLower(digest);
-    }
-
-    public static string? HashFile(string fullPath)
-    {
-        try
-        {
-            using var stream = File.OpenRead(fullPath);
-            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
-            SHA256.HashData(stream, digest);
-            return Convert.ToHexStringLower(digest);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return null;
-        }
-    }
-
-    public static string Fingerprint(string workspaceRoot)
-    {
-        var root = WorkspacePath.Normalize(workspaceRoot);
-        var files = Enumerate(root);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        using var fileHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var readBuffer = ArrayPool<byte>.Shared.Rent(65_536);
-        Span<byte> fileDigest = stackalloc byte[SHA256.HashSizeInBytes];
-        Span<byte> pathStack = stackalloc byte[512];
-        ReadOnlySpan<byte> zero = [0];
-        try
-        {
-            foreach (var (relative, fullPath) in files)
-            {
-                try
-                {
-                    using var stream = File.OpenRead(fullPath);
-                    int read;
-                    while ((read = stream.Read(readBuffer, 0, readBuffer.Length)) > 0)
-                    {
-                        fileHash.AppendData(readBuffer.AsSpan(0, read));
-                    }
-
-                    fileHash.TryGetHashAndReset(fileDigest, out _);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-                {
-                    fileHash.TryGetHashAndReset(fileDigest, out _);
-                    var marker = Encoding.UTF8.GetBytes("!unreadable:" + exception.GetType().Name);
-                    SHA256.HashData(marker, fileDigest);
-                }
-
-                var maxPathBytes = Encoding.UTF8.GetMaxByteCount(relative.Length);
-                if (maxPathBytes <= pathStack.Length)
-                {
-                    var written = Encoding.UTF8.GetBytes(relative, pathStack);
-                    hash.AppendData(pathStack[..written]);
-                }
-                else
-                {
-                    var rentedPath = ArrayPool<byte>.Shared.Rent(maxPathBytes);
-                    try
-                    {
-                        var written = Encoding.UTF8.GetBytes(relative, rentedPath);
-                        hash.AppendData(rentedPath.AsSpan(0, written));
-                    }
-                    finally
-                    {
-                        ArrayPool<byte>.Shared.Return(rentedPath);
-                    }
-                }
-
-                hash.AppendData(zero);
-                hash.AppendData(fileDigest);
-                hash.AppendData(zero);
-            }
-
-            Span<byte> finalDigest = stackalloc byte[SHA256.HashSizeInBytes];
-            hash.TryGetHashAndReset(finalDigest, out _);
-            return Convert.ToHexStringLower(finalDigest);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(readBuffer);
-        }
     }
 
     public static WorkspaceScan Discover(string workspaceRoot)

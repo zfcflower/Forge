@@ -26,9 +26,6 @@ public static class SyntheticSources
     public const string Automation = "automation";
 
     public const string Background = "background";
-
-    /// <summary>A gate or verification report injected by the harness after a failed completion gate.</summary>
-    public const string Verification = "verification";
 }
 
 /// <summary>Provider-independent content block.</summary>

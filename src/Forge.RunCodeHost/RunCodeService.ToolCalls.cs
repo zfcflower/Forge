@@ -63,16 +63,6 @@ public sealed partial class RunCodeService
         var scope = sideEffect == ToolSideEffect.ReadOnly
             ? ToolCallScope.InsideWorkspace
             : ToolScopes.Of(tool, toolCall, run.Context.WorkingDirectory);
-        var guard = toolGuard;
-        var guardRequest = guard is not null
-            ? new ToolGuardRequest(
-                call.ToolName,
-                argumentsJson,
-                sideEffect,
-                run.Context.WorkingDirectory,
-                run.Context.SessionId,
-                run.Context.AgentDepth)
-            : null;
         var approval = approvalPath;
         if (approval is null)
         {
@@ -120,21 +110,6 @@ public sealed partial class RunCodeService
                 if (!run.IsActive)
                 {
                     return Record(run, call.ToolName, argumentsJson, number, EndedRunRefusal, InnerCallOutcome.Refused);
-                }
-
-                if (guard is not null)
-                {
-                    var inspected = await guard.BeforeCallAsync(guardRequest!, token).ConfigureAwait(false);
-                    if (!inspected.Allow)
-                    {
-                        return Record(
-                            run,
-                            call.ToolName,
-                            argumentsJson,
-                            number,
-                            inspected.Reason ?? "The verification guard denied this tool call.",
-                            InnerCallOutcome.Refused);
-                    }
                 }
 
                 ApprovalDecision decision;
@@ -254,16 +229,6 @@ public sealed partial class RunCodeService
 
                 var content = result.Content ?? string.Empty;
                 var isError = result.IsError;
-                if (guard is not null)
-                {
-                    var inspectedAfter = await guard.AfterCallAsync(guardRequest!, token).ConfigureAwait(false);
-                    if (!inspectedAfter.Allow)
-                    {
-                        var reason = inspectedAfter.Reason ?? "The verification guard rejected this tool call.";
-                        content = content.Length == 0 ? reason : content + "\n\n" + reason;
-                        isError = true;
-                    }
-                }
 
                 return Record(
                     run,

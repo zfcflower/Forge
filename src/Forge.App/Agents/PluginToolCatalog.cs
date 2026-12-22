@@ -25,7 +25,6 @@ internal sealed class PluginToolCatalog : IDisposable
     private readonly PluginRuntimeService runtime;
     private readonly SessionToolCallRouter router;
     private readonly Func<int> innerResultBytes;
-    private readonly IToolGuard? toolGuard;
     private readonly SemaphoreSlim refreshGate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly Lock runsGate = new();
@@ -39,7 +38,7 @@ internal sealed class PluginToolCatalog : IDisposable
     private int gateDisposed;
     private int activeRefreshes;
 
-    public PluginToolCatalog(PluginRuntimeService runtime, SessionToolCallRouter router, Func<int> innerResultBytes, IToolGuard? toolGuard = null)
+    public PluginToolCatalog(PluginRuntimeService runtime, SessionToolCallRouter router, Func<int> innerResultBytes)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(router);
@@ -47,7 +46,6 @@ internal sealed class PluginToolCatalog : IDisposable
         this.runtime = runtime;
         this.router = router;
         this.innerResultBytes = innerResultBytes;
-        this.toolGuard = toolGuard;
         initialRefresh = RefreshAsync(CancellationToken.None);
     }
 
@@ -333,13 +331,6 @@ internal sealed class PluginToolCatalog : IDisposable
         var scope = sideEffect == ToolSideEffect.ReadOnly
             ? ToolCallScope.InsideWorkspace
             : ToolScopes.Of(tool, toolCall, run.Context.WorkingDirectory);
-        var guardRequest = new ToolGuardRequest(
-            call.ToolName,
-            argumentsJson,
-            sideEffect,
-            run.Context.WorkingDirectory,
-            run.Context.SessionId,
-            run.Context.AgentDepth);
 
         if (!run.TryLease())
         {
@@ -366,15 +357,6 @@ internal sealed class PluginToolCatalog : IDisposable
                 if (!run.IsActive)
                 {
                     return Refused("The execution that made this call already ended; the call was refused.");
-                }
-
-                if (toolGuard is { } guard)
-                {
-                    var before = await guard.BeforeCallAsync(guardRequest, callToken).ConfigureAwait(false);
-                    if (!before.Allow)
-                    {
-                        return Refused(before.Reason ?? "The verification guard denied this tool call.");
-                    }
                 }
 
                 ApprovalDecision decision;
@@ -440,16 +422,6 @@ internal sealed class PluginToolCatalog : IDisposable
 
                 var content = result.Content ?? string.Empty;
                 var isError = result.IsError;
-                if (toolGuard is { } afterGuard)
-                {
-                    var after = await afterGuard.AfterCallAsync(guardRequest, callToken).ConfigureAwait(false);
-                    if (!after.Allow)
-                    {
-                        var reason = after.Reason ?? "The verification guard rejected this tool call.";
-                        content = content.Length == 0 ? reason : content + "\n\n" + reason;
-                        isError = true;
-                    }
-                }
 
                 return new ToolCallResponse
                 {

@@ -135,56 +135,6 @@ public sealed record VerificationReport(
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    /// <summary>The short structured text injected back to the model when a gate denies a finish.</summary>
-    public string ToFeedback()
-    {
-        var text = new StringBuilder();
-        text.Append("Verification gate failed at ").Append(StageName(Stage))
-            .Append(" (mode ").Append(Mode == VerificationMode.FormalE2E ? "FormalE2E" : "Hybrid").Append("). ")
-            .Append("Rules covered ").Append(RulesCovered).Append('/').Append(RulesTotal).Append('.');
-        if (Gaps.Count > 0)
-        {
-            text.Append(" Gaps: ").Append(string.Join(", ", Gaps)).Append('.');
-        }
-
-        foreach (var diagnostic in Diagnostics.Take(8))
-        {
-            text.Append("\n- [").Append(diagnostic.Code).Append("] ");
-            if (diagnostic.RuleId is { Length: > 0 } rule)
-            {
-                text.Append(rule).Append(": ");
-            }
-
-            text.Append(diagnostic.Message);
-            if (diagnostic.Path is { Length: > 0 } path)
-            {
-                text.Append(" (").Append(path).Append(')');
-            }
-        }
-
-        if (Diagnostics.Count > 8)
-        {
-            text.Append("\n- … ").Append(Diagnostics.Count - 8).Append(" more diagnostics in verify_specs output.");
-        }
-
-        foreach (var run in Runs.Where(static run => !run.Passed))
-        {
-            text.Append("\n- ").Append(LayerName(run.Layer)).Append(" project ").Append(run.Project).Append(" failed.");
-            foreach (var line in run.Counterexamples.Take(3))
-            {
-                text.Append("\n  ").Append(line);
-            }
-
-            foreach (var line in run.OutputTail.Take(3))
-            {
-                text.Append("\n  ").Append(line);
-            }
-        }
-
-        text.Append("\nNext: ").Append(NextStep);
-        return text.ToString();
-    }
-
     private static void WriteStrings(Utf8JsonWriter writer, string name, IReadOnlyList<string> values)
     {
         writer.WriteStartArray(name);
@@ -218,49 +168,6 @@ public sealed record VerificationReport(
 public sealed record VerificationRequest(
     IReadOnlyList<string>? Rules = null,
     string? Seed = null);
-
-/// <summary>The operation result of a contract lock/unlock.</summary>
-public sealed record ContractOperationResult(bool Succeeded, VerificationReport Report);
-
-/// <summary>The harness-owned contract phase of one workspace.</summary>
-public enum ContractPhase
-{
-    Unlocked,
-    Locked,
-    Tampered,
-}
-
-/// <summary>A verification receipt is valid only for the exact workspace fingerprint and policy snapshot that produced it.</summary>
-public sealed record VerificationReceipt(
-    string Fingerprint,
-    VerificationPolicy Policy,
-    IReadOnlyList<string> RuleIds,
-    string CompletedAt);
-
-/// <summary>Everything persisted for one workspace's contract state.</summary>
-public sealed record ContractState(
-    ContractPhase Phase,
-    string? Reason,
-    IReadOnlyDictionary<string, string> ContractFiles,
-    IReadOnlyList<string> ContractDirectories,
-    IReadOnlyDictionary<string, string> LegacyTestFiles,
-    IReadOnlyList<string> LegacyTestDirectories,
-    VerificationReceipt? Receipt,
-    string? LockedFingerprint)
-{
-    public static ContractState Unlocked { get; } = new(
-        ContractPhase.Unlocked,
-        null,
-        new Dictionary<string, string>(StringComparer.Ordinal),
-        [],
-        new Dictionary<string, string>(StringComparer.Ordinal),
-        [],
-        null,
-        null);
-}
-
-/// <summary>The outcome of comparing a workspace against a locked contract baseline.</summary>
-public sealed record ContractIntegrityResult(bool Intact, IReadOnlyList<string> DriftedPaths);
 
 /// <summary>One discovered project in a workspace, classified by filename and test packages.</summary>
 public enum VerificationProjectKind

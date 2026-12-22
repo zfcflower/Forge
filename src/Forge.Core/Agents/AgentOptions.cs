@@ -19,12 +19,6 @@ public sealed record AgentOptions
     public int NoEvidenceTurnLimit { get; init; } = 3;
 
     /// <summary>
-    /// How many times a denied turn-completion gate may feed its compact report back to the model automatically before
-    /// the harness stops and hands the decision to the user. Zero means the first denial stops immediately.
-    /// </summary>
-    public int CompletionGateMaxRepairRounds { get; init; } = 3;
-
-    /// <summary>
     /// How many agents may be actively running at once, counted over the whole spawn tree rather than per
     /// depth: an agent is active while it streams a model turn or executes tools. An agent that is only
     /// waiting for the results of its own spawn_agent calls gives its slot back and takes it again before

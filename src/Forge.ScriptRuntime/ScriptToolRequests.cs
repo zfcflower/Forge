@@ -281,7 +281,6 @@ internal static class BuiltInToolSlots
     internal const int GitSync = 28;
     internal const int Models = 29;
     internal const int VerifySpecs = 30;
-    internal const int ContractChange = 31;
     internal const int ReviewComments = 32;
     internal const int ReviewCommentResolve = 33;
 
@@ -318,7 +317,6 @@ internal static class BuiltInToolSlots
         "git_sync" => GitSync,
         "models" => Models,
         "verify_specs" => VerifySpecs,
-        "contract_change" => ContractChange,
         "review_comments" => ReviewComments,
         "review_comment_resolve" => ReviewCommentResolve,
         _ => -1,
@@ -1423,9 +1421,9 @@ public readonly record struct VerifySpecsRequest(
 
     public string? Validate()
     {
-        if (action is not null && action.Trim().ToLowerInvariant() is not ("verify" or "contract" or "lock"))
+        if (action is not null && action.Trim().ToLowerInvariant() is not ("verify" or "audit"))
         {
-            return "verify_specs: 'action' must be verify, contract or lock.";
+            return "verify_specs: 'action' must be verify or audit.";
         }
 
         if (rules is null)
@@ -1465,54 +1463,6 @@ public readonly record struct VerifySpecsRequest(
         if (seed is not null)
         {
             writer.WriteString("seed"u8, seed);
-        }
-    }
-}
-
-public readonly record struct ContractChangeRequest(string reason, IReadOnlyList<string>? rules = null)
-    : IScriptToolRequest
-{
-    public static string ToolName => "contract_change";
-    public static int BuiltInSlot => BuiltInToolSlots.ContractChange;
-    public string? Subject => null;
-
-    public string? Validate()
-    {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return "contract_change requires a non-empty 'reason'.";
-        }
-
-        if (rules is null)
-        {
-            return null;
-        }
-
-        // Checked here, not only in the tool: WriteArguments trims each entry, so a null or blank one would leave
-        // Validate's answer as the only place that can still refuse it.
-        for (var i = 0; i < rules.Count; i++)
-        {
-            if (string.IsNullOrWhiteSpace(rules[i]))
-            {
-                return "contract_change: 'rules' must contain non-empty strings.";
-            }
-        }
-
-        return null;
-    }
-
-    public void WriteArguments(Utf8JsonWriter writer)
-    {
-        writer.WriteString("reason"u8, reason.Trim());
-        if (rules is not null)
-        {
-            writer.WriteStartArray("rules"u8);
-            for (var i = 0; i < rules.Count; i++)
-            {
-                writer.WriteStringValue(rules[i].Trim());
-            }
-
-            writer.WriteEndArray();
         }
     }
 }

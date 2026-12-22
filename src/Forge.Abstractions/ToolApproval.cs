@@ -35,12 +35,6 @@ public sealed record ApprovalRequest(
     /// grant - the arguments are another agent's own tool input and do not bound what it reaches.
     /// </summary>
     public ToolCallSource Source { get; init; }
-
-    /// <summary>
-    /// Explicit target paths reported by a loop-owning provider (for example ACP <c>locations[].path</c>), when available.
-    /// Used by the verification guard to enforce policy and frozen-contract checks before execution.
-    /// </summary>
-    public IReadOnlyList<string>? TargetPaths { get; init; }
 }
 
 /// <summary>Pure policy evaluation; configurable per tool/directory in settings.</summary>

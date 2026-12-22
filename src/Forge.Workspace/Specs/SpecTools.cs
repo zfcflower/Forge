@@ -10,9 +10,10 @@ namespace Forge.Workspace;
 public sealed class SpecTools
 {
     private readonly Func<string, SpecGraph> resolve;
+    private readonly Func<string, VerificationPolicy?>? policyFor;
 
     public SpecTools()
-        : this(CreateCachingFactory())
+        : this(CreateCachingFactory(), null)
     {
     }
 
@@ -22,25 +23,43 @@ public sealed class SpecTools
     /// part of the project.
     /// </summary>
     public SpecTools(IReadOnlyList<string> ignoredDirectories)
-        : this(CreateCachingFactory(ignoredDirectories))
+        : this(CreateCachingFactory(ignoredDirectories), null)
     {
     }
 
     public SpecTools(SpecGraph graph)
-        : this(FixedFactory(graph))
+        : this(FixedFactory(graph), null)
     {
     }
 
     public SpecTools(Func<string, SpecGraph> graphFactory)
+        : this(graphFactory, null)
+    {
+    }
+
+    /// <summary>A surface over the default workspace graphs that reports the verification mode in force for each working directory.</summary>
+    public SpecTools(Func<string, VerificationPolicy?> policyForWorkspace)
+        : this(CreateCachingFactory(), policyForWorkspace)
+    {
+    }
+
+    public SpecTools(SpecGraph graph, Func<string, VerificationPolicy?> policyForWorkspace)
+        : this(FixedFactory(graph), policyForWorkspace)
+    {
+    }
+
+    /// <summary>The full surface; <paramref name="policyForWorkspace"/> is null when the host wires no verification policy.</summary>
+    public SpecTools(Func<string, SpecGraph> graphFactory, Func<string, VerificationPolicy?>? policyForWorkspace)
     {
         ArgumentNullException.ThrowIfNull(graphFactory);
         resolve = graphFactory;
+        policyFor = policyForWorkspace;
 
         Get = new SpecGetTool(graphFactory);
         Graph = new SpecGraphTool(graphFactory);
         Search = new SpecSearchTool(graphFactory);
-        Edit = new SpecEditTool(graphFactory);
-        Validate = new SpecValidateTool(graphFactory);
+        Edit = new SpecEditTool(graphFactory, policyFor);
+        Validate = new SpecValidateTool(graphFactory, policyFor);
 
         All = [Get, Graph, Search, Validate, Edit];
     }
@@ -495,11 +514,12 @@ public sealed class SpecTools
         }
     }
 
-    private sealed class SpecEditTool(Func<string, SpecGraph> resolve) : SpecToolBase(
+    private sealed class SpecEditTool(Func<string, SpecGraph> resolve, Func<string, VerificationPolicy?>? policyFor) : SpecToolBase(
         resolve,
         "spec_edit",
         "Create, update or delete a spec. `create` writes a new spec file from its frontmatter plus a heading-only body stub for "
-        + "its `type` (fails when the file exists or the id is in use, whatever its status). `update` edits frontmatter only — "
+        + "its `type` (fails when the file exists or the id is in use, whatever its status); it always writes a status line "
+        + "(default draft). `update` edits frontmatter only — "
         + "`set` scalars, `remove` fields, `addList`/`removeList` list entries; `set: {\"id\": …}` renames the spec and rewrites "
         + "every `<old-id>-<n>` citation (spec bodies, tests, sources) and link to the new id. `delete` removes the file and "
         + "reports its rule ids still cited elsewhere. Write prose with `write`/`edit`.",
@@ -529,8 +549,8 @@ public sealed class SpecTools
             var type = RequiredString(arguments, "type")!;
             var title = RequiredString(arguments, "title")!;
             var path = RequiredString(arguments, "path")!;
-            var status = SpecToolJson.String(arguments, "status");
-            if (status is not null && StatusError(status) is { } statusError)
+            var status = SpecToolJson.String(arguments, "status") ?? "draft";
+            if (StatusError(status) is { } statusError)
             {
                 return new ToolResult($"{Definition.Name}: {statusError}", IsError: true);
             }
@@ -555,11 +575,8 @@ public sealed class SpecTools
             {
                 new(SpecFrontmatter.IdField, [id]),
                 new(SpecFrontmatter.TypeField, [type]),
+                new(SpecFrontmatter.StatusField, [status]),
             };
-            if (status is not null)
-            {
-                fields.Add(new SpecField(SpecFrontmatter.StatusField, [status]));
-            }
 
             fields.Add(new SpecField(SpecFrontmatter.TitleField, [title]));
             if (SpecToolJson.String(arguments, "parent") is { } parent)
@@ -584,12 +601,14 @@ public sealed class SpecTools
             }
 
             await graph.RefreshAsync(force: true, ct).ConfigureAwait(false);
-            return Success(new Dictionary<string, object?>
+            var created = new Dictionary<string, object?>
             {
                 ["id"] = id,
                 ["path"] = relative,
                 ["status"] = SpecStatuses.Name(SpecStatuses.Parse(status)),
-            });
+            };
+            SpecToolJson.AddModeNote(created, graph, policyFor);
+            return Success(created);
         }
 
         private async Task<ToolResult> UpdateAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
@@ -691,6 +710,7 @@ public sealed class SpecTools
                 payload["relinked"] = relinked;
             }
 
+            SpecToolJson.AddModeNote(payload, graph, policyFor);
             return Success(payload);
         }
 
@@ -918,11 +938,11 @@ public sealed class SpecTools
         }
     }
 
-    private sealed class SpecValidateTool(Func<string, SpecGraph> resolve) : SpecToolBase(
+    private sealed class SpecValidateTool(Func<string, SpecGraph> resolve, Func<string, VerificationPolicy?>? policyFor) : SpecToolBase(
         resolve,
         "spec_validate",
-        "Validate the active specs: duplicate ids, missing parents, dangling links, parent cycles, and rule ids in spec bodies "
-        + "(`<spec-id>-<n>` prefix, unique numbers).",
+        "Validate the specs: duplicate ids, missing parents, dangling links, parent cycles, every spec's status line "
+        + "(`draft`, `active` or `deprecated`), and rule ids in spec bodies (`<spec-id>-<n>` prefix, unique numbers, valid tag).",
         """{"type":"object","properties":{},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
@@ -930,7 +950,7 @@ public sealed class SpecTools
         {
             await RefreshAsync(graph, ct).ConfigureAwait(false);
             var result = await graph.ValidateAsync(ct).ConfigureAwait(false);
-            return Success(new Dictionary<string, object?>
+            var payload = new Dictionary<string, object?>
             {
                 ["valid"] = result.IsValid,
                 ["issues"] = result.Issues
@@ -942,7 +962,9 @@ public sealed class SpecTools
                         ["message"] = issue.Message,
                     })
                     .ToArray(),
-            });
+            };
+            SpecToolJson.AddModeNote(payload, graph, policyFor);
+            return Success(payload);
         }
     }
 
@@ -951,6 +973,21 @@ public sealed class SpecTools
 internal static class SpecToolJson
 {
     public static string Serialize(object payload) => JsonPayload.Serialize(payload);
+
+    /// <summary>Adds the verification mode in force and its tag routing to a spec tool payload, when a policy is wired.</summary>
+    public static void AddModeNote(
+        Dictionary<string, object?> payload,
+        SpecGraph graph,
+        Func<string, VerificationPolicy?>? policyFor)
+    {
+        if (policyFor?.Invoke(graph.WorkspaceRoot) is not { } policy)
+        {
+            return;
+        }
+
+        payload["mode"] = VerificationModeGuide.Name(policy.Mode);
+        payload["modeNote"] = VerificationModeGuide.Describe(policy.Mode);
+    }
 
     /// <summary>An optional string argument; blank counts as absent, so the schema's default applies.</summary>
     public static string? String(JsonElement root, string name)
@@ -1145,6 +1182,8 @@ internal static class SpecToolJson
         SpecIssueCode.DuplicateRuleId => "duplicate-rule-id",
         SpecIssueCode.MissingRuleTag => "missing-rule-tag",
         SpecIssueCode.InvalidRuleTag => "invalid-rule-tag",
+        SpecIssueCode.MissingStatus => "missing-status",
+        SpecIssueCode.InvalidStatus => "invalid-status",
         _ => "unknown",
     };
 

@@ -32,7 +32,9 @@ public static class SpecAuditor
 
         foreach (var issue in validation.Issues)
         {
-            if (issue.SpecId is { Length: > 0 } specId && !knownActive.Contains(specId))
+            if (issue.Code is not (SpecIssueCode.MissingStatus or SpecIssueCode.InvalidStatus)
+                && issue.SpecId is { Length: > 0 } specId
+                && !knownActive.Contains(specId))
             {
                 continue;
             }
@@ -98,6 +100,8 @@ public static class SpecAuditor
         SpecIssueCode.DuplicateRuleId => "duplicate-rule-id",
         SpecIssueCode.MissingRuleTag => "missing-rule-tag",
         SpecIssueCode.InvalidRuleTag => "invalid-rule-tag",
+        SpecIssueCode.MissingStatus => "missing-status",
+        SpecIssueCode.InvalidStatus => "invalid-status",
         _ => code.ToString().ToLowerInvariant(),
     };
 }

@@ -260,8 +260,8 @@ internal sealed record AgentRuntimeServices(
     /// The spec-graph tools (<c>spec_get</c>, <c>spec_graph</c>, <c>spec_search</c>, <c>spec_validate</c>, and the writing
     /// <c>spec_edit</c>). Stateless across sessions
     /// like <see cref="FileTools"/>: every call resolves the graph of its <see cref="ToolContext"/> directory, and the resolver
-    /// caches one index per directory for the whole app. Handed to a host only while the session's workspace has specs (or the
-    /// orchestration is on); the <c>tools</c> page lists it regardless, because its switch is global.
+    /// caches one index per directory for the whole app. A host without specs gets only <c>spec_edit</c> and
+    /// <c>spec_validate</c>; the <c>tools</c> page lists the family regardless, because its switch is global.
     /// </summary>
     public SpecTools SpecTools { get; set; } = new();
 
@@ -296,17 +296,11 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public SessionToolCallRouter? ToolRouter { get; set; }
 
-    /// <summary>The shared verification engine: Spec/static audit, layer runner, contract lock and receipt store.</summary>
+    /// <summary>The shared verification engine: Spec/static audit and the layer test runner.</summary>
     public VerificationEngine? Verification { get; set; }
 
     /// <summary>The live effective verification policy for a workspace path; reread on every request/call.</summary>
     public Func<string, VerificationPolicy>? VerificationPolicy { get; set; }
-
-    /// <summary>The shared pre/post tool guard applied to direct, script, plugin and provider-owned calls.</summary>
-    public IToolGuard? ToolGuard { get; set; }
-
-    /// <summary>The root-turn completion gate: requires a matching verification receipt after workspace changes.</summary>
-    public ITurnCompletionGate? CompletionGate { get; set; }
 
     /// <summary>
     /// Names of the tools the user switched off in the Tools settings section; read before every turn and handed to
@@ -466,8 +460,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private string chatRendering = string.Empty;
 
     /// <summary>
-    /// Whether the read-only spec tools are offered to this host: decided once per host build (the tool definitions are bytes
-    /// of the cached prefix), true when the orchestration is on or the workspace already holds specs with an id.
+    /// Whether this host offers the full spec tool surface: decided once per host build (the tool definitions are bytes of
+    /// the cached prefix), true when the workspace already holds specs with an id. Without one, only <c>spec_edit</c> and
+    /// <c>spec_validate</c> are offered so the first spec can still be created and checked.
     /// </summary>
     private bool specToolsOn;
 
@@ -490,8 +485,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private SkillTool? skillTool;
 
     private ITool? verifySpecsTool;
-
-    private ITool? contractChangeTool;
 
     /// <summary>
     /// The skills of the host being built (discovered - disabled - gated), kept for the index, the decorating of agent kinds and
@@ -808,62 +801,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return parts.Count == 0 ? null : string.Join("\n", parts);
     }
 
-    /// <summary>
-    /// The stable verification contract appended to the prompt prefix of agents that can act on it: the main root,
-    /// mutating agent kinds, and Reviewer (which gets the read-only coverage-check block for the same mode and phase). It
-    /// changes only when the workspace contract mode, freeze setting or phase changes, so the ordinary tool loop keeps a
-    /// byte-identical cached prefix without per-request tail messages.
-    /// </summary>
+    /// <summary>The stable suffix appended to an agent's prompt prefix: the MCP server instructions, when a server supplies any.</summary>
     internal string? StableContext(AgentInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        return StableContext(instance.WorkingDirectory, instance.Definition, BuiltHostProfile(instance.Definition, instance.Depth));
-    }
-
-    /// <summary>The profile of one agent as its selected tool surface decides it: the live host's selection when built, else the definition's policy.</summary>
-    private PromptProfile BuiltHostProfile(AgentDefinition? definition, int depth)
-    {
-        AgentHost? current;
-        lock (gate)
-        {
-            current = disposed ? null : builtHost;
-        }
-
-        if (current is null)
-        {
-            return PromptProfiles.Of(definition);
-        }
-
-        var selected = current.SelectTools(definition, depth);
-        return PromptProfiles.Of(selected.Tools, selected.Scripted);
-    }
-
-    private string? StableContext(string directory, AgentDefinition? definition, PromptProfile profile)
-    {
-        string? verificationText = null;
-        if (!string.IsNullOrWhiteSpace(directory)
-            && services.Verification is { } verification
-            && services.VerificationPolicy is { } policySource
-            && verification.IsActive(directory))
-        {
-            var reviewer = string.Equals(definition?.Name, BuiltInAgents.Reviewer.Name, StringComparison.OrdinalIgnoreCase);
-            if (reviewer || profile == PromptProfile.Coding)
-            {
-                var policy = policySource(directory);
-                var phase = verification.StateFor(directory).Phase;
-                verificationText = reviewer
-                    ? VerificationPrompt.ReviewRouting(policy, phase)
-                    : VerificationPrompt.Routing(policy, phase);
-            }
-        }
-
-        var mcpInstructions = BuildMcpInstructionsBlock();
-        if (verificationText is null)
-        {
-            return mcpInstructions;
-        }
-
-        return mcpInstructions is null ? verificationText : verificationText + "\n\n" + mcpInstructions;
+        return BuildMcpInstructionsBlock();
     }
 
     private string? BuildMcpInstructionsBlock()
@@ -1408,27 +1350,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         return display.Length > 0 ? display : message.SkillName ?? string.Empty;
-    }
-
-    /// <summary>Asks the session user to approve a contract lock/unlock; unattended sessions are denied by the handler.</summary>
-    private async ValueTask<bool> ApproveVerificationAsync(string toolName, string argumentsJson, CancellationToken ct)
-    {
-        SessionApprovalHandler? handler;
-        lock (gate)
-        {
-            handler = disposed ? null : approvalHandler;
-        }
-
-        if (handler is null)
-        {
-            return false;
-        }
-
-        var decision = await handler.RequestAsync(
-                new ApprovalRequest(toolName, argumentsJson, ToolSideEffect.Write, WorkingDirectory, ToolCallScope.InsideWorkspace),
-                ct)
-            .ConfigureAwait(false);
-        return decision == ApprovalDecision.Allow;
     }
 
     private async ValueTask<bool> TryWriteTitleAsync(string sessionId, string title, string source, CancellationToken ct)
@@ -2039,8 +1960,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>
     /// The role prompt text the resource-usage row reports: the agent's own prompt, then the always-on TODO rule when the
-    /// root holds the todo tools (<c>WithOrchestration</c>), then the stable suffix - verification contract and MCP server
-    /// instructions (<c>AgentInstance.SetStableSuffix</c>). Assembled in that order so the row describes exactly the text
+    /// root holds the todo tools (<c>WithOrchestration</c>), then the stable suffix - the MCP server instructions
+    /// (<c>AgentInstance.SetStableSuffix</c>). Assembled in that order so the row describes exactly the text
     /// the agent runs.
     /// </summary>
     internal static string RolePromptForUsage(string? ownPrompt, string? stableContext, bool withTodoRule)
@@ -3308,11 +3229,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 ModelFallback = services.ModelFallback,
                 // The shell's dynamic context: a chronological system update persisted in history when the worktree state changes.
                 DynamicContext = DynamicContext,
-                // Stable verification routing for agents that can change or verify the workspace; refreshed only when
-                // the contract state changes so the ordinary tool loop keeps its cached prefix.
+                // Stable suffix: the MCP server instructions, when a server supplies any.
                 StableContext = StableContext,
-                ToolGuard = services.ToolGuard,
-                CompletionGate = services.CompletionGate,
                 Options = new AgentOptions
                 {
                     DefaultModel = mainModel,
@@ -3421,6 +3339,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         PromptsStaleChanged?.Invoke();
         return true;
     }
+
+    /// <summary>
+    /// Supersedes this session's waiting question cards because the user replied in chat: the tool returns the deferred
+    /// acknowledgement and ends the turn. UI thread only.
+    /// </summary>
+    public bool TrySupersedeQuestion() => questionHandler?.SupersedeOnUiThread() > 0;
 
     /// <summary>True once the first turn built a host (before that there is nothing to reload).</summary>
     internal bool HasHost
@@ -3622,11 +3546,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // The agent's own definition text is a prompt layer like any other; the root's is empty unless the user picked a kind.
         var own = kindIndex.Text.Length == 0 ? definition : original;
         // The role row is the agent's own prompt, then the always-on TODO rule (root holding the todo tools), then the
-        // stable suffix (verification contract and MCP server instructions) - the order WithOrchestration and
-        // AgentInstance.SetStableSuffix append them to the running prompt.
+        // stable suffix (MCP server instructions) - the order WithOrchestration and AgentInstance.SetStableSuffix append
+        // them to the running prompt.
         var rolePrompt = RolePromptForUsage(
             own?.Prompt,
-            StableContext(WorkingDirectory, definition, profile),
+            BuildMcpInstructionsBlock(),
             scope.Depth == 0 && OrchestrationPrompt.CanUseTodos(definition));
 
         var role = rolePrompt.Length > 0
@@ -3748,8 +3672,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         if (services.Verification is { } verification && services.VerificationPolicy is { } verificationPolicy)
         {
-            fixedTools.Add(verifySpecsTool ??= new VerifySpecsTool(verification, verificationPolicy, ApproveVerificationAsync));
-            fixedTools.Add(contractChangeTool ??= new ContractChangeTool(verification, ApproveVerificationAsync));
+            fixedTools.Add(verifySpecsTool ??= new VerifySpecsTool(verification, verificationPolicy));
         }
         if (services.PluginTools is not null && services.Approvals?.Extensions is { } extensions)
         {
@@ -3768,6 +3691,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         if (specToolsOn)
         {
             specTools = services.SpecTools.All;
+            conditional.AddRange(specTools);
+        }
+        else
+        {
+            // A workspace without any spec yet still gets the two tools that create and validate the first one.
+            specTools = [services.SpecTools.Edit, services.SpecTools.Validate];
             conditional.AddRange(specTools);
         }
 
@@ -3908,7 +3837,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
         reserved.Add(VerificationToolNames.VerifySpecs);
-        reserved.Add(VerificationToolNames.ContractChange);
         if (services.RepoMap is { } repoMap)
         {
             reserved.Add(repoMap.Definition.Name);
