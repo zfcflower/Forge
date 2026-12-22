@@ -16,6 +16,7 @@ using Forge.App.Terminal;
 using Forge.App.Git;
 using Forge.App.Workbench;
 using Forge.App.Lifecycle;
+using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Forge.Editor.Lsp;
 using Forge.Workspace;
@@ -535,9 +536,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 Status.Verification.Refresh();
                 terminals.OnActiveSessionChanged(activeSession?.SessionId, activeSession?.WorkDir);
                 SyncBackgroundJobsTab();
-                if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
+                var memoryLevel = MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes);
+                if (memoryLevel != MemoryPressureLevel.Normal)
                 {
-                    RelieveMemoryPressure();
+                    RelieveMemoryPressure(memoryLevel);
                 }
             }
         }
@@ -578,19 +580,24 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// </summary>
     internal void RelieveMemoryOnDeactivation()
     {
-        if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
+        var level = MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes);
+        if (level != MemoryPressureLevel.Normal)
         {
-            RelieveMemoryPressure();
+            RelieveMemoryPressure(level);
         }
     }
 
     /// <summary>
-    /// Under memory pressure, drops the replayed history of read-only session tabs that are not on screen and the idle
-    /// reusable sub-agent histories of every open session runtime. Session messages stay in the store; the next activation
-    /// or spawn rebuilds from it (SessionWorkspaceViewModel.UnloadHistoryForReuse, AgentHost.TrimIdleSubAgents). Live tabs
-    /// are never cleared: they append to the transcript and own the conversation in memory.
+    /// Under memory pressure, drops the replayed history of read-only session tabs that are not on screen and trims idle
+    /// sub-agent histories of every open session runtime down to the pressure's allowance. Session messages stay in the
+    /// store; the next activation or spawn rebuilds from it (SessionWorkspaceViewModel.UnloadHistoryForReuse,
+    /// AgentHost.TrimIdleSubAgents). Live tabs are never cleared: they append to the transcript and own the conversation in
+    /// memory. Sub-agents dropped here are still continuable: at <see cref="MemoryPressureLevel.Elevated"/> each owning
+    /// session keeps its most recent <see cref="AgentOptions.DefaultSubAgentIdleLimit"/> idle children, at
+    /// <see cref="MemoryPressureLevel.High"/> the idle pool is emptied; either way a later spawn or a <c>resumeId</c>
+    /// rebuilds the chosen child from its stored state.
     /// </summary>
-    private void RelieveMemoryPressure()
+    private void RelieveMemoryPressure(MemoryPressureLevel level)
     {
         var onScreen = SessionsOnScreen().ToHashSet();
         foreach (var session in sessions.Values)
@@ -601,10 +608,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             }
         }
 
-        // Core keeps finished sub-agent histories for reuse; under pressure they are the first large idle retention to go.
+        // Finished sub-agent histories are the largest idle retention the scheduler holds; under pressure they shrink to the
+        // allowance instead of being dropped from the reuse pool: a trimmed child stays continuable from its stored state.
+        var keep = level == MemoryPressureLevel.High ? 0 : AgentOptions.DefaultSubAgentIdleLimit;
         foreach (var session in sessions.Values)
         {
-            session.TrimIdleSubAgents();
+            session.TrimIdleSubAgents(keep);
         }
     }
 
@@ -2373,9 +2382,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         GitSync.NotifyTurnCompleted(session.SessionId);
         Todos.NotifyTurnCompleted(session.SessionId);
         HeapReadout.Row("turn-completed");
-        if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
+        var turnMemoryLevel = MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes);
+        if (turnMemoryLevel != MemoryPressureLevel.Normal)
         {
-            RelieveMemoryPressure();
+            RelieveMemoryPressure(turnMemoryLevel);
         }
 
         HeapSettle.OnQuietMoment("turn-completed");
@@ -3694,7 +3704,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
             MemoryGovernor.ReclaimRebuildableCaches(level);
             if (level != MemoryPressureLevel.Normal)
             {
-                RelieveMemoryPressure();
+                RelieveMemoryPressure(level);
             }
         }
     }

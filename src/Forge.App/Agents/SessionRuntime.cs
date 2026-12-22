@@ -1899,10 +1899,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// Drops idle model-owned sub-agents kept for reuse when the process is under memory pressure. A running child and a
-    /// user-driven session stay; the next spawn simply starts a fresh child. Returns how many were dropped.
+    /// Drops idle model-owned sub-agents beyond <paramref name="keepPerSession"/> most recently finished per owning session
+    /// when the process is under memory pressure. A running child and a user-driven session stay; a dropped child stays
+    /// continuable from its stored state, so the next spawn or an explicit <c>resumeId</c> rebuilds it. Returns how many were
+    /// dropped.
     /// </summary>
-    internal int TrimIdleSubAgents()
+    internal int TrimIdleSubAgents(int keepPerSession = 0)
     {
         AgentHost? current;
         lock (gate)
@@ -1910,7 +1912,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             current = disposed ? null : host;
         }
 
-        return current?.TrimIdleSubAgents() ?? 0;
+        return current?.TrimIdleSubAgents(keepPerSession) ?? 0;
     }
 
     /// <summary>Whether this runtime's scheduler can still hand the sub-agent another task (it holds it for reuse).</summary>

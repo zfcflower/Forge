@@ -552,11 +552,12 @@ public sealed class AgentHost : IDisposable
     public ISubAgentControl SubAgentControl => scheduler;
 
     /// <summary>
-    /// Releases the idle sub-agents kept only for reuse when the process is under memory pressure. A user-driven session
-    /// and a running child stay; the next <c>spawn_agent</c> simply starts a fresh child instead of continuing one.
+    /// Releases idle sub-agents beyond <paramref name="keepPerSession"/> most recently finished per owning session when the
+    /// process is under memory pressure. A user-driven session and a running child stay, and a dropped child stays
+    /// continuable from its stored state: the next <c>spawn_agent</c> or an explicit <c>resumeId</c> rebuilds it on demand.
     /// Returns how many idle instances were dropped.
     /// </summary>
-    public int TrimIdleSubAgents() => scheduler.TrimIdleModelSubAgents();
+    public int TrimIdleSubAgents(int keepPerSession = 0) => scheduler.TrimIdleModelSubAgents(keepPerSession);
 
     /// <summary>Whether the scheduler still holds this idle model-owned child for reuse within its window.</summary>
     public bool IsSubAgentResumable(string agentId) => scheduler.IsSubAgentResumable(agentId);

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using TextBlock = Avalonia.Controls.TextBlock;
 using Forge.Abstractions;
@@ -457,17 +458,23 @@ public sealed class SyntheticNoticeTests
                 (ReviewVerdict.RequestChanges, "StatusWarningBrush"),
                 (ReviewVerdict.Unstructured, "TextSecondaryBrush"),
             };
-            foreach (var (verdict, brushKey) in expectations)
+            foreach (var variant in new[] { ThemeVariant.Light, ThemeVariant.Dark })
             {
-                var matches = details.Where(block => block.Text == PlanStrings.ReviewLine(verdict, 0)).ToList();
-                Assert.Equal(2, matches.Count);
-                Assert.True(window.TryFindResource(brushKey, window.ActualThemeVariant, out var expected), "missing resource: " + brushKey);
-                Assert.All(matches, block => Assert.Same(expected, block.Foreground));
-            }
+                window.RequestedThemeVariant = variant;
+                SharedUi.Settle(window);
+                Assert.Equal(variant, window.ActualThemeVariant);
+                foreach (var (verdict, brushKey) in expectations)
+                {
+                    var matches = details.Where(block => block.Text == PlanStrings.ReviewLine(verdict, 0)).ToList();
+                    Assert.Equal(2, matches.Count);
+                    Assert.True(window.TryFindResource(brushKey, variant, out var expected), "missing resource: " + brushKey);
+                    Assert.All(matches, block => Assert.Same(expected, block.Foreground));
+                }
 
-            var shellDetail = details.Single(block => block.Text == "echo hi");
-            Assert.True(window.TryFindResource("TextMutedBrush", window.ActualThemeVariant, out var muted));
-            Assert.Same(muted, shellDetail.Foreground);
+                var shellDetail = details.Single(block => block.Text == "echo hi");
+                Assert.True(window.TryFindResource("TextMutedBrush", variant, out var muted));
+                Assert.Same(muted, shellDetail.Foreground);
+            }
         }
         finally
         {

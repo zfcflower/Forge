@@ -2651,13 +2651,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// Under memory pressure, drops the root runtime's idle reusable sub-agent histories and retires the finished children
-    /// from the live roster into the finished menu with their transcripts unloaded. Their sessions stay in the store; a
-    /// later spawn simply starts a fresh child. Running children and user-driven sessions stay.
+    /// Under memory pressure, releases the root runtime's idle sub-agent histories beyond <paramref name="keepPerSession"/>
+    /// most recently finished per owning session and retires the children the scheduler no longer holds from the live
+    /// roster into the finished menu with their transcripts unloaded. Their sessions stay in the store and their stored
+    /// state stays reusable: a later spawn rebuilds the chosen child from it. Running children and user-driven sessions stay.
     /// </summary>
-    internal void TrimIdleSubAgents()
+    internal void TrimIdleSubAgents(int keepPerSession)
     {
-        if (runtime?.TrimIdleSubAgents() is not > 0)
+        if (runtime is not { } live || live.TrimIdleSubAgents(keepPerSession) is not > 0)
         {
             return;
         }
@@ -2666,7 +2667,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         for (var index = subAgents.Count - 1; index >= 0; index--)
         {
             var agent = subAgents[index];
-            if (!agent.IsFinished)
+            if (!agent.IsFinished || live.IsSubAgentResumable(agent.AgentId))
             {
                 continue;
             }
