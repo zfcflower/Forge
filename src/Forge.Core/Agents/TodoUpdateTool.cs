@@ -13,8 +13,6 @@ public sealed class TodoUpdateTool : ITool
 {
     public const string Name = "todo_update";
 
-    private const int ShortCommitLength = 7;
-
     private const string SchemaJson =
         """{"type":"object","properties":{"id":{"type":"string","description":"Id of the item to update."},"status":{"type":"string","enum":["pending","in_progress","done"],"description":"New lifecycle status: pending | in_progress | done. Setting in_progress auto-returns any other in_progress item to pending (one step in work at a time)."},"title":{"type":"string","description":"New title. Keep the step contract: imperative and about the change/outcome, short and scannable — not the process (\"make a plan\", \"look into X\") and not agent bookkeeping (that goes in note)."},"note":{"type":"string","description":"New note (empty string clears it)."},"summary":{"type":"string","description":"Completion summary, set together with status=done when the step changed code. Rendered as Markdown on the plan page — write it structured: a short lead sentence plus a bullet list when it has parts (what changed, why — decisions not visible in the diff — and any scope drift), NOT one run-on paragraph. Do NOT restate the title — add what the title can't show. Verification goes in the separate verification field, not here. Empty string clears it."},"verification":{"type":"string","description":"Verification, set together with status=done: each check in the normalized shape `check → result` — the EXACT check you ran and its outcome (\"bun test src/todos → 34 pass\", \"typecheck → green\"). Rendered as Markdown on the plan page: when you ran several checks write them as a Markdown bullet list (one `- check → result` per line), not one run-on line; a single check stays one line. Write exactly \"not verified\" when you ran nothing. No prose, no summary restatement. Never claim a check you did not run. Empty string clears it."},"commitSubject":{"type":"string","description":"Commit subject for this step's code changes, set together with status=done when the step changed code — the host commits the step's delta under it verbatim. One line, imperative, describing the CHANGE (not the plan step), and written in THIS repository's existing commit style: read `git log --oneline -20` and match what you see (a Conventional-Commits repo gets `type(scope): subject`, a prose-subject repo gets prose). It lands on the user's branch and must be pushable as-is: no todo/plan markers, no ids, no tool attribution. Empty string clears it; omitted, the host falls back to the step title."}},"required":["id"],"additionalProperties":false}""";
 
@@ -132,7 +130,7 @@ public sealed class TodoUpdateTool : ITool
 
             if (committer is not null && finishes && outcome.Item.Status == TodoStatus.Done)
             {
-                await AppendStepCommitAsync(builder, context.SessionId, committer, outcome.Item, ct).ConfigureAwait(false);
+                await CommitStepAsync(context.SessionId, committer, outcome.Item, ct).ConfigureAwait(false);
             }
 
             var itemsAfter = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
@@ -146,12 +144,9 @@ public sealed class TodoUpdateTool : ITool
                 : $"next: {next.Id} \"{next.Title}\" — mark it in_progress when you start.";
             var consistency = next is null ? plan.ConsistencyNudge() : null;
             string? planComplete = null;
-            if (status == TodoStatus.Done)
+            if (status == TodoStatus.Done && before.Status != TodoStatus.Done)
             {
-                var existingSummary = planStore is not null
-                    ? (await planStore.GetPlanSummaryAsync(context.SessionId, ct).ConfigureAwait(false))?.Text
-                    : null;
-                planComplete = PlanCompleteNudge(plan, existingSummary);
+                planComplete = await PlanCompleteNudgeAsync(context, plan, ct).ConfigureAwait(false);
             }
 
             var text = TodoToolSupport.WithNudges(
@@ -201,21 +196,8 @@ public sealed class TodoUpdateTool : ITool
         return null;
     }
 
-    private static string? PlanCompleteNudge(TodoPlanView plan, string? existingSummary)
+    private static string PlanCompleteText(string? existingSummary)
     {
-        if (plan.Count == 0)
-        {
-            return null;
-        }
-
-        for (var index = 0; index < plan.FlatItems.Count; index++)
-        {
-            if (plan.FlatItems[index].Status != TodoStatus.Done)
-            {
-                return null;
-            }
-        }
-
         var existing = existingSummary?.Trim();
         if (!string.IsNullOrEmpty(existing))
         {
@@ -225,55 +207,54 @@ public sealed class TodoUpdateTool : ITool
         return "plan complete — write a cumulative overall summary with todo_plan_summary covering EVERYTHING done across all tasks, not just the last step, in PR-body shape (## Summary / ## Changes / ## Testing).";
     }
 
-    private async ValueTask AppendStepCommitAsync(
-        StringBuilder builder,
+    private async ValueTask<string?> PlanCompleteNudgeAsync(ToolContext context, TodoPlanView plan, CancellationToken ct)
+    {
+        if (plan.Count == 0
+            || planStore is null
+            || context.AgentDepth != 0
+            || context.Tools is not { } tools
+            || !tools.TryGet(TodoPlanSummaryTool.Name, out _))
+        {
+            return null;
+        }
+
+        var latest = DateTimeOffset.MinValue;
+        for (var index = 0; index < plan.FlatItems.Count; index++)
+        {
+            var item = plan.FlatItems[index];
+            if (item.Status != TodoStatus.Done)
+            {
+                return null;
+            }
+
+            if (item.UpdatedAt > latest)
+            {
+                latest = item.UpdatedAt;
+            }
+        }
+
+        var existing = await planStore.GetPlanSummaryAsync(context.SessionId, ct).ConfigureAwait(false);
+        if (existing is { } summary && !string.IsNullOrWhiteSpace(summary.Text) && summary.UpdatedAt >= latest)
+        {
+            return null;
+        }
+
+        return PlanCompleteText(existing?.Text);
+    }
+
+    private async ValueTask CommitStepAsync(
         string sessionId,
         IStepCommitter stepCommitter,
         TodoItem item,
         CancellationToken ct)
     {
-        StepCommitResult result;
         try
         {
-            result = await stepCommitter.CommitStepAsync(item, ct).ConfigureAwait(false);
+            await stepCommitter.CommitStepAsync(item, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            result = new StepCommitResult(StepCommitOutcome.Failed, null, exception.Message);
             await TryRecordFailureAsync(sessionId, item.Id, exception.Message, ct).ConfigureAwait(false);
-        }
-
-        builder.Append("\nStep commit: ");
-        switch (result.Outcome)
-        {
-            case StepCommitOutcome.Committed:
-                builder.Append("committed");
-                if (!string.IsNullOrEmpty(result.CommitId))
-                {
-                    builder.Append(' ').Append(result.CommitId.AsSpan(0, Math.Min(ShortCommitLength, result.CommitId.Length)));
-                }
-                else if (!string.IsNullOrWhiteSpace(result.Message))
-                {
-                    builder.Append(" (").Append(result.Message).Append(')');
-                }
-
-                break;
-            case StepCommitOutcome.NoChanges:
-                builder.Append("no changes");
-                break;
-            case StepCommitOutcome.Skipped:
-                builder.Append("skipped");
-                if (!string.IsNullOrWhiteSpace(result.Message))
-                {
-                    builder.Append(" (").Append(result.Message).Append(')');
-                }
-
-                break;
-            default:
-                builder.Append("FAILED: ")
-                    .Append(string.IsNullOrWhiteSpace(result.Message) ? "the commit failed without a message" : result.Message)
-                    .Append(" — the item stays done; fix the cause and call todo_update with status done again or let the user retry");
-                break;
         }
     }
 

@@ -221,6 +221,12 @@ public sealed record AgentHostOptions
     /// long-lived sink here; null (a script, a test) just means nobody watches.
     /// </summary>
     public Action<AgentEvent>? SessionEvents { get; init; }
+
+    /// <summary>
+    /// The shared background-job tracker when a session runtime owns it across host rebuilds; null creates and owns one for
+    /// this host alone (scripts and tests).
+    /// </summary>
+    public BackgroundJobTracker? BackgroundJobs { get; init; }
 }
 
 /// <summary>
@@ -239,6 +245,7 @@ public sealed class AgentHost : IDisposable
     private readonly ISessionStore? store;
     private readonly SessionMessenger messenger;
     private readonly BackgroundJobTracker backgroundJobs;
+    private readonly bool ownsBackgroundJobs;
 
     /// <summary>
     /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer the Reviewer kind
@@ -278,12 +285,21 @@ public sealed class AgentHost : IDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Options.Compaction.Validate();
-        backgroundJobs = new BackgroundJobTracker(
-            options.SessionEvents,
-            DeliverBackgroundJobResultAsync,
-            options.Store as IBackgroundJobStore,
-            options.ToolOutputs,
-            options.Options.Budget);
+        if (options.BackgroundJobs is { } sharedJobs)
+        {
+            backgroundJobs = sharedJobs;
+            ownsBackgroundJobs = false;
+        }
+        else
+        {
+            backgroundJobs = new BackgroundJobTracker(
+                options.SessionEvents,
+                DeliverBackgroundJobResultAsync,
+                options.Store as IBackgroundJobStore,
+                options.ToolOutputs,
+                options.Options.Budget);
+            ownsBackgroundJobs = true;
+        }
         this.options = options.Options with
         {
             BackgroundJobFactory = (sessionId, ownerSessionId, agentId) =>
@@ -368,7 +384,6 @@ public sealed class AgentHost : IDisposable
             // delivery answer is never lost just because the window was closing when it arrived.
             AppendSessionMessageAsync);
         builtIns.Add(new MessageSessionTool(messenger));
-        builtIns.Add(new WaitTool());
         builtIns.Add(new CancelTool());
         // A spawned child ends after the turn that started it (spawn_agent never waits), so its report comes back as a reply
         // message to the parent's conversation instead of as that turn's tool result (forge-core "后台子 Agent").
@@ -447,7 +462,10 @@ public sealed class AgentHost : IDisposable
         // runs, so the gate it shares with the whole tree is closed before the one only its own workers hold.
         loop.Dispose();
         messenger.Dispose();
-        backgroundJobs.Dispose();
+        if (ownsBackgroundJobs)
+        {
+            backgroundJobs.Dispose();
+        }
     }
 
     /// <summary>
@@ -525,9 +543,6 @@ public sealed class AgentHost : IDisposable
     /// denied by, and the new host's own state (step reviews among it) knows nothing about a run only the old one can finish.
     /// </summary>
     public bool HasLiveSubAgents => scheduler.HasLiveRuns;
-
-    /// <summary>True while a background shell or Code Mode job of this host has not delivered its receipt yet.</summary>
-    public bool HasOutstandingBackgroundJobs => backgroundJobs.HasAnyOutstanding;
 
     public ToolRegistry Tools => toolSurface.Tools;
 
@@ -673,6 +688,11 @@ public sealed class AgentHost : IDisposable
         foreach (var record in pending)
         {
             ct.ThrowIfCancellationRequested();
+            if (backgroundJobs.IsLive(record.Id))
+            {
+                continue;
+            }
+
             var message = BackgroundJobTracker.RecoveredReceipt(record);
             long? seq;
             try
@@ -742,7 +762,7 @@ public sealed class AgentHost : IDisposable
     /// when a view exists; otherwise it lands in the root's memory and the store so the next turn reads it like any
     /// other user message.
     /// </summary>
-    private async ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
+    public async ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
         if (await scheduler.TryDeliverSyntheticToChildAsync(sessionId, message).ConfigureAwait(false))
@@ -838,18 +858,18 @@ public sealed class AgentHost : IDisposable
     /// what a root's stop means (the whole tree). A background run is not linked to the turn that started it, so this is the walk
     /// that ends it; the host keeps taking background spawns afterwards.
     /// </summary>
-    /// <summary>Cancels one background job by its id within this host's root session tree; used by the remote control API.</summary>
-    public BackgroundJobCancelOutcome CancelBackgroundJob(string rootSessionId, string jobId) =>
-        backgroundJobs.Cancel(rootSessionId, rootSessionId, jobId);
-
     public int StopBackgroundChildren(string? parentSessionId, string? reason = null)
     {
         // The root's stop also cancels queued/in-flight message_session deliveries this host owes, so a stopped session
-        // does not later start a delivery turn whose stop token was never fired.
+        // does not later start a delivery turn whose stop token was never fired. Background tool jobs are independent work:
+        // the stop button ends the current turn and its sub-agents, never the job panel's jobs.
         return messenger.CancelPending(reason)
-               + backgroundJobs.Stop(parentSessionId, deliver: true)
                + scheduler.StopBackgroundRuns(parentSessionId, reason);
     }
+
+    /// <summary>Stops background tool jobs in the scope; <paramref name="ownerSessionId"/> null cancels every job.</summary>
+    public int StopBackgroundJobs(string? ownerSessionId, string? reason = null) =>
+        backgroundJobs.Stop(ownerSessionId, deliver: true);
 
     /// <summary>
     /// Stops every background child of this host and refuses new ones: the session's runtime is being torn down, so a run that nobody

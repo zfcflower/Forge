@@ -35,6 +35,10 @@ internal enum TabKind
 
     /// <summary>An interactive terminal of the active session; it lives in the bottom group and is never persisted.</summary>
     Terminal,
+
+    /// <summary>The active session's singleton background-job panel tab; never persisted.</summary>
+    BackgroundJobs,
+
     Git,
 
     /// <summary>An <c>ask_user</c> question card of the active session; it lives in the bottom group and is never persisted.</summary>
@@ -85,6 +89,9 @@ internal static class WorkbenchIds
 
     /// <summary>An <c>ask_user</c> question card; the suffix is the card id and is not written to <c>open-tabs</c>.</summary>
     public const string QuestionTabPrefix = "question:";
+
+    /// <summary>The bottom group's singleton background-job panel tab for the active session.</summary>
+    public const string BackgroundJobsTab = "background-jobs";
 
     /// <summary>A preview tab the user opened with "open in new tab"; the suffix is the file path.</summary>
     public const string PinnedFileTabPrefix = "file:";

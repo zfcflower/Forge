@@ -43,6 +43,7 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
     private Rect viewport;
     private bool hasViewport;
     private bool checkQueued;
+    private bool selectionRefreshQueued;
     private double measuredWidth = double.NaN;
 
     public MarkdownBlockPanel()
@@ -125,7 +126,7 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         }
 
         InvalidateMeasure();
-        RefreshCardSelection();
+        QueueSelectionRefresh();
         QueueRealizationCheck();
     }
 
@@ -170,7 +171,7 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         if (changed)
         {
             InvalidateMeasure();
-            RefreshCardSelection();
+            QueueSelectionRefresh();
         }
     }
 
@@ -330,8 +331,9 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
             checkQueued = true;
         }
 
-        if (realizedAny)
+        if (selectionRefreshQueued || realizedAny)
         {
+            selectionRefreshQueued = false;
             RefreshCardSelection();
         }
 
@@ -499,7 +501,7 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         if (changed)
         {
             InvalidateMeasure();
-            RefreshCardSelection();
+            QueueSelectionRefresh();
         }
     }
 
@@ -554,6 +556,12 @@ public sealed class MarkdownBlockPanel : StackPanel, ISelectableBlockSource
         entry.Control = null;
         Children.Remove(control);
         ControlReclaimer?.Invoke(entry, control);
+    }
+
+    private void QueueSelectionRefresh()
+    {
+        selectionRefreshQueued = true;
+        InvalidateMeasure();
     }
 
     private void RefreshCardSelection()

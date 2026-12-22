@@ -505,7 +505,9 @@ internal sealed partial class MainWindowViewModel
                 }
                 else
                 {
+                    ClearDeferredBackgroundRelease(member.Id);
                     composition.Runtimes.Release(member.Id);
+                    SyncBackgroundJobsTab();
                 }
             }
 

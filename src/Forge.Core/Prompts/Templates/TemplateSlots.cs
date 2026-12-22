@@ -48,7 +48,7 @@ internal static partial class TemplatePlaceholderPattern
 /// </summary>
 public static class TemplateSlots
 {
-    private const string ArgumentsMarker = "?arguments?";
+    private const string ArgumentsMarker = "arguments";
 
     public static ParsedPromptTemplate Parse(string body, string? argumentHint = null)
     {
@@ -90,7 +90,7 @@ public static class TemplateSlots
                 var simple = match.Groups[5].Value;
                 var marker = simple is "ARGUMENTS" or "@"
                     ? ArgumentsMarker
-                    : "?" + HintMarkerWord(argumentHint, simple) + "?";
+                    : HintMarkerWord(argumentHint, simple);
                 var start = text.Length;
                 text.Append(marker);
                 var key = simple is "ARGUMENTS" or "@" ? "args" : "pos:" + simple;
@@ -132,6 +132,15 @@ public static class TemplateSlots
         for (var index = 0; index < slots.Count; index++)
         {
             var slot = slots[index];
+            if (slot.Start == slot.End)
+            {
+                var position = removedLen == 0 && insertedLen > 0 && slot.Start == editStart
+                    ? editStart + insertedLen
+                    : MapPoint(slot.Start, editStart, editEnd, insertedLen);
+                result[index] = slot with { Start = position, End = position };
+                continue;
+            }
+
             result[index] = slot with
             {
                 Start = MapOffset(slot.Start, editStart, editEnd, insertedLen, isSlotStart: true),
@@ -164,9 +173,27 @@ public static class TemplateSlots
             }
 
             var sibling = nextSlots[index];
-            if (sibling.Group != source.Group ||
-                string.Equals(nextValue[sibling.Start..sibling.End], replacement, StringComparison.Ordinal))
+            if (sibling.Group != source.Group)
             {
+                continue;
+            }
+
+            if (string.Equals(nextValue[sibling.Start..sibling.End], replacement, StringComparison.Ordinal))
+            {
+                if (!sibling.Filled)
+                {
+                    var filledSiblings = new TemplateSlot[nextSlots.Count];
+                    for (var slotIndex = 0; slotIndex < nextSlots.Count; slotIndex++)
+                    {
+                        filledSiblings[slotIndex] = slotIndex == index
+                            ? nextSlots[slotIndex] with { Filled = true }
+                            : nextSlots[slotIndex];
+                    }
+
+                    nextSlots = filledSiblings;
+                    changed = true;
+                }
+
                 continue;
             }
 
@@ -175,7 +202,14 @@ public static class TemplateSlots
             var filled = new TemplateSlot[shifted.Count];
             for (var slotIndex = 0; slotIndex < shifted.Count; slotIndex++)
             {
-                filled[slotIndex] = slotIndex == index ? shifted[slotIndex] with { Filled = true } : shifted[slotIndex];
+                filled[slotIndex] = slotIndex == index
+                    ? shifted[slotIndex] with
+                    {
+                        Start = sibling.Start,
+                        End = sibling.Start + replacement.Length,
+                        Filled = true,
+                    }
+                    : shifted[slotIndex];
             }
 
             nextSlots = filled;
@@ -228,7 +262,7 @@ public static class TemplateSlots
         ArgumentNullException.ThrowIfNull(newValue);
         ArgumentNullException.ThrowIfNull(session);
         var (editStart, removedLen, insertedLen) = DiffValues(oldValue, newValue, newCaret);
-        if (editStart == 0 && removedLen == oldValue.Length)
+        if (oldValue.Length > 0 && editStart == 0 && removedLen == oldValue.Length)
         {
             return null;
         }
@@ -237,6 +271,7 @@ public static class TemplateSlots
         var active = session.ActiveIndex >= 0 && session.ActiveIndex < session.Slots.Count
             ? session.Slots[session.ActiveIndex]
             : null;
+        var activeEmpty = active is not null && active.Start == active.End;
         var growing = removedLen == 0 && insertedLen > 0 && active is not null && active.End == editStart;
         var shifted = Shift(session.Slots, editStart, removedLen, insertedLen);
         var slots = new TemplateSlot[shifted.Count];
@@ -245,7 +280,9 @@ public static class TemplateSlots
             var slot = shifted[index];
             if (growing && index == session.ActiveIndex)
             {
-                slot = slot with { End = slot.End + insertedLen, Filled = true, Edited = true };
+                slot = activeEmpty
+                    ? slot with { Start = editStart, End = editStart + insertedLen, Filled = true, Edited = true }
+                    : slot with { End = slot.End + insertedLen, Filled = true, Edited = true };
             }
 
             var original = session.Slots[index];
@@ -386,6 +423,11 @@ public static class TemplateSlots
             return position + insertedLen;
         }
 
+        return MapPoint(position, editStart, editEnd, insertedLen);
+    }
+
+    private static int MapPoint(int position, int editStart, int editEnd, int insertedLen)
+    {
         if (position <= editStart)
         {
             return position;

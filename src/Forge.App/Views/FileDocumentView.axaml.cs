@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.Editing;
 using Forge.App.Editing;
@@ -42,6 +43,7 @@ public partial class FileDocumentView : UserControl
     private ForgeEditorBridge? bridge;
     private ReviewOverlay? review;
     private bool attached;
+    private bool removalPending;
 
     /// <summary>The thread this view was attached on; a language notification from another one is not ours.</summary>
     private int attachedThread;
@@ -94,6 +96,7 @@ public partial class FileDocumentView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         attached = false;
+        removalPending = false;
         Editor.ActualThemeVariantChanged -= OnThemeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         KeymapApplier.Changed -= OnKeymapChanged;
@@ -248,16 +251,6 @@ public partial class FileDocumentView : UserControl
     {
         var source = model?.IsSourceVisible == true;
         var markdown = model?.IsMarkdownPreview == true;
-        if (!source)
-        {
-            BodyGrid.Children.Remove(Editor);
-        }
-
-        if (!markdown)
-        {
-            BodyGrid.Children.Remove(MarkdownPreview);
-        }
-
         if (source && !BodyGrid.Children.Contains(Editor))
         {
             BodyGrid.Children.Insert(0, Editor);
@@ -266,6 +259,61 @@ public partial class FileDocumentView : UserControl
         if (markdown && !BodyGrid.Children.Contains(MarkdownPreview))
         {
             BodyGrid.Children.Insert(0, MarkdownPreview);
+        }
+
+        if ((!source && BodyGrid.Children.Contains(Editor)) || (!markdown && BodyGrid.Children.Contains(MarkdownPreview)))
+        {
+            ScheduleBranchRemoval();
+        }
+    }
+
+    /// <summary>
+    /// Removes the inactive branch after a rendered frame. A control unparented in the same UI turn as it is detached
+    /// leaves its slot in the outgoing composition visual (Avalonia syncs the child visual list on render), pinning the
+    /// hidden editor or preview blocks that the branch released. One frame lets that sync run while the branch is still
+    /// attached; the branch is already hidden, so nothing flashes.
+    /// </summary>
+    private void ScheduleBranchRemoval()
+    {
+        if (removalPending)
+        {
+            return;
+        }
+
+        if (!attached || TopLevel.GetTopLevel(this) is not { } top)
+        {
+            ApplyBranchRemoval();
+            return;
+        }
+
+        removalPending = true;
+        top.RequestAnimationFrame(_ => Dispatcher.UIThread.Post(CompleteBranchRemoval, DispatcherPriority.Background));
+    }
+
+    private void CompleteBranchRemoval()
+    {
+        if (!removalPending)
+        {
+            return;
+        }
+
+        removalPending = false;
+        if (attached)
+        {
+            ApplyBranchRemoval();
+        }
+    }
+
+    private void ApplyBranchRemoval()
+    {
+        if (model?.IsSourceVisible != true)
+        {
+            BodyGrid.Children.Remove(Editor);
+        }
+
+        if (model?.IsMarkdownPreview != true)
+        {
+            BodyGrid.Children.Remove(MarkdownPreview);
         }
     }
 

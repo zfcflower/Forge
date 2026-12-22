@@ -89,8 +89,53 @@
               </Border>
             </StackPanel>
 
-            <!-- A tool call: arguments, then the output it produced (or the tail it is producing). -->
+            <!-- A tool call: a background job's live state and controls, then the arguments, then the output it produced. -->
             <StackPanel Spacing="9" IsVisible="{Binding IsSingleTool}">
+              <!-- A background tool call's segment opens this section: status, live/result output and cancel. -->
+              <StackPanel Spacing="4" IsVisible="{Binding IsBackgroundJob}">
+                <TextBlock FontFamily="{DynamicResource FontMono}"
+                           FontSize="10"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           Text="{Binding BackgroundJobSectionLabel}"
+                           AutomationProperties.AutomationId="turn-bar-background-label" />
+                <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        CornerRadius="{StaticResource RadiusSm}"
+                        Padding="8,6">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0"
+                                 FontSize="11.5"
+                                 FontWeight="SemiBold"
+                                 VerticalAlignment="Center"
+                                 Text="{Binding BackgroundJobStatusText}"
+                                 AutomationProperties.AutomationId="turn-bar-background-status" />
+                      <Button Grid.Column="1"
+                              Classes="link"
+                              IsVisible="{Binding CanCancelBackgroundJob}"
+                              Command="{Binding CancelBackgroundJobCommand}"
+                              Content="{Binding CancelBackgroundJobLabel}"
+                              AutomationProperties.AutomationId="turn-bar-background-cancel" />
+                    </Grid>
+                    <StackPanel Spacing="3" IsVisible="{Binding HasBackgroundJobOutput}">
+                      <TextBlock FontFamily="{DynamicResource FontMono}"
+                                 FontSize="10"
+                                 Foreground="{DynamicResource TextSecondaryBrush}"
+                                 Text="{Binding BackgroundJobOutputLabel}" />
+                      <views:SelectableBlock Text="{Binding BackgroundJobOutput}"
+                                             TextWrapping="Wrap"
+                                             FontSize="12"
+                                             LineHeight="18"
+                                             AutomationProperties.AutomationId="turn-bar-background-output" />
+                    </StackPanel>
+                    <TextBlock FontSize="11"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Text="{Binding BackgroundJobEmptyText}"
+                               IsVisible="{Binding !HasBackgroundJobOutput}" />
+                  </StackPanel>
+                </Border>
+              </StackPanel>
               <StackPanel Spacing="4" IsVisible="{Binding !IsQuestion}">
                 <TextBlock FontFamily="{DynamicResource FontMono}"
                            FontSize="10"
@@ -132,7 +177,7 @@
                 </ItemsControl>
               </StackPanel>
 
-              <StackPanel Spacing="4" IsVisible="{Binding HasOutput}">
+              <StackPanel Spacing="4" IsVisible="{Binding HasToolOutput}">
                 <TextBlock FontFamily="{DynamicResource FontMono}"
                            FontSize="10"
                            Foreground="{DynamicResource TextSecondaryBrush}"

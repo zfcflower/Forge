@@ -90,9 +90,10 @@ public sealed class RunCodeTool : ITool
             var handle = await context.BackgroundJobs.StartAsync(
                 BackgroundJobKinds.CodeMode,
                 "Code Mode script",
-                async token =>
+                call.Id,
+                async (reportOutput, token) =>
                 {
-                    var jobContext = context with { BackgroundJobs = null, Progress = null, YieldSlot = null };
+                    var jobContext = context with { BackgroundJobs = null, Progress = reportOutput, YieldSlot = null };
                     var completed = await service
                         .InvokeCodeAsync(registry, execution, code, declarations, timeout, jobContext, token)
                         .ConfigureAwait(false);

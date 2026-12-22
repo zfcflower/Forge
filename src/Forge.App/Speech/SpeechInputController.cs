@@ -212,10 +212,11 @@ internal sealed class SpeechInputController : IDisposable
         // while a slow device opens then hits the Recording state instead of falling into the idle no-op.
         Publish(id, SpeechInputState.Recording, null, 0f);
 
-        var starting = created.StartAsync(device);
-        startTask = starting;
+        Task? starting = null;
         try
         {
+            starting = created.StartAsync(device);
+            startTask = starting;
             await starting.ConfigureAwait(true);
         }
         catch (SpeechRecordingException exception)
@@ -239,7 +240,7 @@ internal sealed class SpeechInputController : IDisposable
         }
         finally
         {
-            if (ReferenceEquals(startTask, starting))
+            if (starting is not null && ReferenceEquals(startTask, starting))
             {
                 startTask = null;
             }

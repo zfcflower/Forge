@@ -438,6 +438,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 {
     private readonly AgentRuntimeServices services;
     private readonly Lock gate = new();
+    private readonly SemaphoreSlim hostGate = new(1, 1);
+    private readonly BackgroundJobTracker backgroundJobs;
     private AgentHost? host;
     private SessionInfo session;
     private int localCommandBusy;
@@ -634,6 +636,77 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         currentTitle = session.Title;
         currentAgentKind = session.AgentKind;
         selectedRootModel = session.Model ?? services.AgentDefaults?.Invoke(AgentIds.Main) ?? services.Model;
+        backgroundJobs = new BackgroundJobTracker(
+            OnBackgroundJobEvent,
+            DeliverBackgroundResultAsync,
+            services.Store as IBackgroundJobStore,
+            services.ToolOutputs,
+            () => OutputBudget.Create(services.OutputInlineBytes?.Invoke() ?? OutputBudget.DefaultInlineBytes));
+        backgroundJobs.MembershipChanged += OnBackgroundJobsMembershipChanged;
+    }
+
+    /// <summary>Raised (on any thread) when a tracked background job leaves the live set.</summary>
+    public event Action? BackgroundJobsChanged;
+
+    /// <summary>True while this session's runtime still tracks a running background job.</summary>
+    public bool HasOutstandingBackgroundJobs => backgroundJobs.HasOutstanding(SessionId);
+
+    /// <summary>Snapshots of this session's running background jobs, for a reopened view.</summary>
+    public IReadOnlyList<BackgroundJobSnapshot> RunningBackgroundJobs()
+    {
+        var tracked = backgroundJobs.SnapshotJobs(SessionId);
+        if (tracked.Count == 0)
+        {
+            return [];
+        }
+
+        List<BackgroundJobSnapshot>? running = null;
+        foreach (var snapshot in tracked)
+        {
+            if (snapshot.State == BackgroundJobState.Running)
+            {
+                (running ??= []).Add(snapshot);
+            }
+        }
+
+        return running ?? (IReadOnlyList<BackgroundJobSnapshot>)[];
+    }
+
+    /// <summary>Snapshots of every tracked job owned by this runtime, running or settled but not yet removed, for a reopened tab.</summary>
+    public IReadOnlyList<BackgroundJobSnapshot> TrackedBackgroundJobs() => backgroundJobs.SnapshotJobs(SessionId);
+
+    private void OnBackgroundJobEvent(AgentEvent value) => OnSessionOwnedEvent(value);
+
+    private void OnBackgroundJobsMembershipChanged() => BackgroundJobsChanged?.Invoke();
+
+    private async ValueTask DeliverBackgroundResultAsync(string sessionId, ChatMessage message)
+    {
+        // A host rebuild disposes the old host and publishes the new one under this gate: a receipt arriving in that
+        // window waits here instead of landing in the outgoing host's root/scheduler and getting lost on the swap.
+        await hostGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            AgentHost? current;
+            lock (gate)
+            {
+                current = disposed ? null : host;
+            }
+
+            if (current is not null)
+            {
+                await current.DeliverBackgroundJobResultAsync(sessionId, message).ConfigureAwait(false);
+                return;
+            }
+
+            if (services.Store is { } store)
+            {
+                await store.AppendAsync(sessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            hostGate.Release();
+        }
     }
 
     public SessionInfo Session => Volatile.Read(ref session);
@@ -1791,17 +1864,22 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return built?.StopBackgroundChildren(parentSessionId, reason) ?? 0;
     }
 
-    /// <summary>Cancels one running background job owned by this host tree (remote API #30).</summary>
     internal BackgroundJobCancelOutcome CancelBackgroundJob(string rootSessionId, string jobId)
     {
-        AgentHost? built;
         lock (gate)
         {
-            built = host;
+            if (disposed)
+            {
+                return BackgroundJobCancelOutcome.Missing;
+            }
         }
 
-        return built?.CancelBackgroundJob(rootSessionId, jobId) ?? BackgroundJobCancelOutcome.Missing;
+        return backgroundJobs.Cancel(rootSessionId, rootSessionId, jobId);
     }
+
+    /// <summary>Stops background tool jobs owned by this runtime; null stops every job of the session tree.</summary>
+    internal int StopBackgroundJobs(string? ownerSessionId, string reason) =>
+        backgroundJobs.Stop(ownerSessionId ?? SessionId, deliver: true);
 
     /// <summary>
     /// Stops every background child of this host and refuses new ones: the runtime is being torn down (a released session, a closed
@@ -2511,6 +2589,24 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             return reused;
         }
 
+        await hostGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (await ReuseBuiltAsync().ConfigureAwait(false) is { } raced)
+            {
+                return raced;
+            }
+
+            return await ResolveCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            hostGate.Release();
+        }
+    }
+
+    private async Task<(AgentHost Host, AgentInstance Agent)> ResolveCoreAsync()
+    {
         AgentHost built;
         AgentInstance agent;
         AgentDefinition? definition;
@@ -3103,11 +3199,16 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // Armed before the sources are read: an edit made while this build runs marks the snapshot stale instead of getting lost.
         StartPromptWatch();
         var workingDirectory = WorkingDirectory;
-        var handler = services.Approvals?.CreateHandler(Session, IsUnattendedTurn);
+        // The approval handler is session-scoped: a background script can be waiting on one of its cards while a prompt
+        // reload rebuilds the host, so the same handler (and its pending cards) survives host replacement and is disposed
+        // only with the runtime.
+        var handler = approvalHandler;
+        if (handler is null)
+        {
+            handler = services.Approvals?.CreateHandler(Session, IsUnattendedTurn);
+            approvalHandler = handler;
+        }
 
-        // A retried build (the first resume failed) replaces the handler; the old one must not keep a dead wait alive.
-        approvalHandler?.Dispose();
-        approvalHandler = handler;
         questionHandler?.Dispose();
         questionHandler = services.Approvals?.CreateQuestionHandler(Session, IsUnattendedTurn);
 
@@ -3196,6 +3297,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 StepReviewStore = services.StepReviewStore,
                 ToolOutputs = services.ToolOutputs,
                 SessionMessages = services.SessionMessages,
+                // Background tool jobs live in the session's shared tracker, which outlives a host rebuilt by a prompt reload.
+                BackgroundJobs = backgroundJobs,
                 // A background child outlives the turn that started it, so its events go to the session's own funnel rather than to
                 // this turn's channel (which is completed as soon as the turn ends). The funnel registers the tree and delivers each
                 // event once to the tab that owns it.
@@ -3305,8 +3408,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 || activeRoot is not null
                 || compactionOperations.Count > 0
                 || Volatile.Read(ref outsideChildren) > 0
-                || host.HasLiveSubAgents
-                || host.HasOutstandingBackgroundJobs)
+                || host.HasLiveSubAgents)
             {
                 return false;
             }
@@ -3344,8 +3446,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                        && activeRoot is null
                        && compactionOperations.Count == 0
                        && Volatile.Read(ref outsideChildren) == 0
-                       && !host.HasLiveSubAgents
-                       && !host.HasOutstandingBackgroundJobs;
+                       && !host.HasLiveSubAgents;
             }
         }
     }
@@ -4276,6 +4377,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // and only then hands its gate over. Both fields usually name the same host; disposing it twice is a no-op.
         hostToRelease?.Dispose();
         builtToRelease?.Dispose();
+        backgroundJobs.Dispose();
+        backgroundJobs.MembershipChanged -= OnBackgroundJobsMembershipChanged;
 
         // The ACP conversations go with the session too: their child process trees are killed and occupancy claims dropped.
         foreach (var channel in acpToRelease)

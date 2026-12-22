@@ -51,11 +51,10 @@ internal sealed class PromptFrontmatter
         var scalars = new Dictionary<string, string>(StringComparer.Ordinal);
         var lists = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var keys = new List<string>();
-        var start = text.Length > 0 && text[0] == '﻿' ? 1 : 0;
-        var position = start;
+        var position = 0;
         if (!TryReadLine(text, ref position, out var first) || !IsDelimiter(first))
         {
-            return new PromptFrontmatter(scalars, lists, keys, text[start..], unclosed: false);
+            return new PromptFrontmatter(scalars, lists, keys, text, unclosed: false);
         }
 
         string? listKey = null;
@@ -119,7 +118,7 @@ internal sealed class PromptFrontmatter
         }
 
         // Unclosed: nothing above was frontmatter after all.
-        return new PromptFrontmatter([], [], [], text[start..], unclosed: true);
+        return new PromptFrontmatter([], [], [], text, unclosed: true);
     }
 
     /// <summary>Renders frontmatter + body back to text, LF line endings; used by the editor to build new files.</summary>

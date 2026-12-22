@@ -408,7 +408,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
 
         // Step 1A (Group 1, order 0) is already approved. Even though Step 2C has order 0 in Group 2,
         // Group 1's Step 1B (order 1) MUST be selected before Group 2's Step 2C.
-        await reviews.SaveStepVerdictAsync(new StepVerdictRow(Session, step1A.Id, (int)ReviewVerdict.Approve, "aaa111", DateTimeOffset.UtcNow, "T1", 0), ct);
+        await reviews.SaveStepVerdictAsync(new StepVerdictRow(Session, step1A.Id, (int)ReviewVerdict.Approve, "aaa111", DateTimeOffset.UtcNow, 0), ct);
 
         var startedSteps = new List<string>();
         var seam = new StepReviewSeam(

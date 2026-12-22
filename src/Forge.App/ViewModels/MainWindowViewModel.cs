@@ -187,6 +187,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private PanelToolButton? newGeneralSessionTool;
     private SessionWorkspaceViewModel? activeSession;
     private FinishedSubAgentsViewModel? watchedFinishedMenu;
+    private readonly Dictionary<string, (SessionRuntime Runtime, Action Handler)> deferredBackgroundReleases = new(StringComparer.Ordinal);
 
     /// <summary>The session whose menu <see cref="watchedFinishedMenu"/> is; its live roster keeps the group's title bar alive.</summary>
     private SessionWorkspaceViewModel? watchedMenuSession;
@@ -536,6 +537,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 Status.Verification.Refresh();
                 terminals.OnActiveSessionChanged(activeSession?.SessionId, activeSession?.WorkDir);
                 questionPanels?.OnActiveSessionChanged(activeSession?.SessionId);
+                SyncBackgroundJobsTab();
                 if (MemoryGovernor.LevelFor(GC.GetGCMemoryInfo().TotalCommittedBytes) != MemoryPressureLevel.Normal)
                 {
                     RelieveMemoryPressure();
@@ -1290,7 +1292,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         view.TabTitleChanged -= OnSessionTabTitleChanged;
         view.TitleChanged -= OnSessionTitleChanged;
         view.WorkspaceDirectoryChanged -= OnSessionWorkspaceDirectoryChanged;
+        view.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
         UnhookAutomations(view);
+        ClearDeferredBackgroundRelease(view.SessionId);
         view.Dispose();
         if (wasActive)
         {
@@ -1308,6 +1312,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private SessionWorkspaceViewModel BuildSession(SessionInfo info, bool readOnly, ComposerCarry? carried)
     {
         var catalog = composition.Catalog;
+        if (readOnly)
+        {
+            // A read-only view never owns a runtime: a deferred runtime left by a closed live tab must be cancelled and
+            // released instead of being orphaned behind a cleared deferred hook.
+            ClearDeferredBackgroundRelease(info.Id);
+            composition.Runtimes.Release(info.Id);
+        }
+
         SessionWorkspaceViewModel? created = null;
         var session = new SessionWorkspaceViewModel(
             info,
@@ -1348,8 +1360,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         session.SubAgentsChanged += OnSubAgentsChanged;
         session.SubAgentRegionRevealRequested += OnSubAgentRegionReveal;
         session.AgentTreeChanged += OnAgentTreeChanged;
+        session.BackgroundJobsChanged += OnSessionBackgroundJobsChanged;
         session.OpenForkedSession = OpenForkedSessionAsync;
         sessions[info.Id] = session;
+        if (!readOnly)
+        {
+            // The live view now owns the runtime and its event sink is installed; drop the closed-tab release hook only
+            // after that handover so a job settling during construction cannot be lost or release the runtime under it.
+            ClearDeferredBackgroundRelease(info.Id);
+        }
+
         // The constructor's first fill runs before `created` is assigned and can only answer empty: ask again now that the
         // view is registered and can name itself, so a freshly opened (or role-rebuilt) tab starts on the @ picker its role gives it.
         session.RefreshSessionMentions();
@@ -2371,8 +2391,65 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         // A persisted unread flag survives the closed tab: the row keeps its dot from the stored session row.
         UnhookRemoteSessionEvents(session);
         UnhookAutomations(session);
+        session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
         session.Dispose();
-        composition.Runtimes.Release(session.SessionId);
+        var sessionId = session.SessionId;
+        var runtime = session.Runtime;
+        if (runtime is { HasOutstandingBackgroundJobs: true })
+        {
+            // A background job outlives the view: keep its runtime alive until the job settles, then release it if the
+            // session still has no open tab.
+            if (!deferredBackgroundReleases.ContainsKey(sessionId))
+            {
+                Action handler = () => Dispatcher.UIThread.Post(() => CompleteDeferredBackgroundRelease(sessionId));
+                deferredBackgroundReleases[sessionId] = (runtime, handler);
+                runtime.BackgroundJobsChanged += handler;
+                // Close the window between the check above and the subscription: the last job may have left already.
+                if (!runtime.HasOutstandingBackgroundJobs)
+                {
+                    ClearDeferredBackgroundRelease(sessionId);
+                    composition.Runtimes.Release(sessionId);
+                }
+            }
+
+            SyncBackgroundJobsTab();
+            return;
+        }
+
+        composition.Runtimes.Release(sessionId);
+        SyncBackgroundJobsTab();
+    }
+
+    /// <summary>Removes a pending deferred-release hook when the session gets a live view again or is deliberately ended.</summary>
+    private void ClearDeferredBackgroundRelease(string sessionId)
+    {
+        if (deferredBackgroundReleases.Remove(sessionId, out var pending))
+        {
+            pending.Runtime.BackgroundJobsChanged -= pending.Handler;
+        }
+    }
+
+    /// <summary>Releases a closed session's runtime once its last background job settles; UI thread.</summary>
+    private void CompleteDeferredBackgroundRelease(string sessionId)
+    {
+        if (!deferredBackgroundReleases.TryGetValue(sessionId, out var pending))
+        {
+            return;
+        }
+
+        if (sessions.ContainsKey(sessionId))
+        {
+            ClearDeferredBackgroundRelease(sessionId);
+            return;
+        }
+
+        if (pending.Runtime.HasOutstandingBackgroundJobs)
+        {
+            return;
+        }
+
+        ClearDeferredBackgroundRelease(sessionId);
+        composition.Runtimes.Release(sessionId);
     }
 
     /// <summary>
@@ -2397,9 +2474,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             sessions.Remove(sessionId);
             UnhookRemoteSessionEvents(session);
             UnhookAutomations(session);
+            session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
             session.Dispose();
         }
 
+        ClearDeferredBackgroundRelease(sessionId);
         composition.Runtimes.Release(sessionId);
     }
     private async Task RefreshAfterTurnAsync(SessionWorkspaceViewModel session)
@@ -2424,6 +2503,44 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         SyncSubAgentRegion();
         RefreshTreeAgents();
+    }
+
+    private void OnSessionBackgroundJobsChanged() => SyncBackgroundJobsTab();
+
+    /// <summary>
+    /// Mirrors the active session's job list onto the bottom group's one background-jobs tab: docked without stealing the
+    /// active tab while the session has running or retained jobs, removed when none remain. The transcript segment stays
+    /// the primary entry; this singleton tab is the panel-level one.
+    /// </summary>
+    private void SyncBackgroundJobsTab()
+    {
+        var session = activeSession;
+        var panel = session?.BackgroundJobsPanel;
+        var existing = Workbench.FindTab(WorkbenchIds.BackgroundJobsTab);
+        if (session is null || panel is null || !session.HasBackgroundJobs)
+        {
+            if (existing is not null)
+            {
+                Workbench.CloseTab(existing);
+            }
+
+            return;
+        }
+
+        var title = panel.Title;
+        if (existing is not null && ReferenceEquals(existing.Content, panel) && string.Equals(existing.Title, title, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Workbench.OpenTab(
+            Workbench.BottomTabs,
+            WorkbenchIds.BackgroundJobsTab,
+            TabKind.BackgroundJobs,
+            panel,
+            title,
+            activate: false,
+            closable: false);
     }
 
     /// <summary>
@@ -3576,6 +3693,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         // The bottom group's "new terminal" tool carries its tooltip as a plain string too; rebuild it and re-sync the row.
         newTerminalButton = CreateNewTerminalButton();
         SyncFinishedMenu(activeSession);
+        SyncBackgroundJobsTab();
         OnPropertyChanged(nameof(TerminalButtonText));
     }
 
@@ -3678,8 +3796,16 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         foreach (var session in sessions.Values)
         {
             UnhookAutomations(session);
+            session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
             session.Dispose();
         }
+
+        foreach (var pending in deferredBackgroundReleases.Values)
+        {
+            pending.Runtime.BackgroundJobsChanged -= pending.Handler;
+        }
+
+        deferredBackgroundReleases.Clear();
 
         // An archived session leaves the tree together with its tab.
         openTabs.Clear();

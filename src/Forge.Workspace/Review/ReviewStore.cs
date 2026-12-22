@@ -5,13 +5,9 @@ using Microsoft.Data.Sqlite;
 namespace Forge.Workspace;
 
 /// <summary>
-/// Review comments, review marks and review conclusions for every workspace in one SQLite database (WAL, outside the
-/// repository). Writes are short transactions on pooled connections, so concurrent sessions do not serialize on a shared
-/// writer. The schema is one idempotent script (<c>CREATE TABLE IF NOT EXISTS</c>), so a table added by a later wave appears
-/// on the next open of an existing database and no version number has to be bumped. A column added by a later wave is
-/// appended by <c>ALTER TABLE ... ADD COLUMN</c> only when <c>PRAGMA table_info</c> does not list it yet, so a database
-/// written by an older build still opens and its rows read back with the defaults those columns declare; nothing here
-/// drops, renames or rewrites a column.
+/// Review comments, review marks, review conclusions, guides and step verdicts for every workspace in one SQLite
+/// database (WAL, outside the repository). The schema is one idempotent script (<c>CREATE TABLE IF NOT EXISTS</c>) run
+/// when the store first opens; it creates the complete current shape and performs no legacy-schema repair.
 /// </summary>
 public sealed partial class ReviewStore : IDisposable
 {
@@ -27,29 +23,6 @@ public sealed partial class ReviewStore : IDisposable
 
     private const string Columns =
         "id, workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved, created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text, author, severity, step_id, state, resolved_by, kind, side, archived_at, region_json";
-
-    /// <summary>
-    /// The columns later waves added to <c>review_comments</c>, each as a complete <c>ADD COLUMN</c> clause. The definitions
-    /// are kept identical to the <see cref="SchemaSql"/> ones, so a database that was migrated and one that was created
-    /// fresh end up with the same shape. The defaults are what a row written before the column existed reads back as: the
-    /// author is the user, the severity is <see cref="ReviewSeverity.Major"/> (nobody read a severity then, and an old row
-    /// must not silently become a note), the state is <see cref="ReviewCommentState.None"/> and nothing is dismissed or
-    /// resolved by anybody. An old row has no <c>step_id</c>, so it never enters a step's blocking set. It also has no
-    /// <c>kind</c> or <c>side</c>, so it reads back as a line comment on the worktree side — which is what every row written
-    /// before those columns existed is — and no <c>archived_at</c>, so an old row is never hidden from a query.
-    /// </summary>
-    private static readonly (string Name, string Definition)[] AddedCommentColumns =
-    [
-        ("author", "author TEXT NOT NULL DEFAULT 'user'"),
-        ("severity", "severity INTEGER NOT NULL DEFAULT 2"),
-        ("step_id", "step_id TEXT NULL"),
-        ("state", "state INTEGER NOT NULL DEFAULT 0"),
-        ("resolved_by", "resolved_by TEXT NULL"),
-        ("kind", "kind INTEGER NOT NULL DEFAULT 0"),
-        ("side", "side INTEGER NOT NULL DEFAULT 0"),
-        ("archived_at", "archived_at TEXT NULL"),
-        ("region_json", "region_json TEXT NULL"),
-    ];
 
     private const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS review_comments (
@@ -81,6 +54,7 @@ public sealed partial class ReviewStore : IDisposable
         );
         CREATE INDEX IF NOT EXISTS ix_review_comments_scope ON review_comments (workspace_path, session_id, status);
         CREATE INDEX IF NOT EXISTS ix_review_comments_file ON review_comments (workspace_path, session_id, file_path);
+        CREATE INDEX IF NOT EXISTS ix_review_comments_step ON review_comments (session_id, step_id);
         CREATE TABLE IF NOT EXISTS review_marks (
             workspace_path TEXT NOT NULL,
             session_id TEXT NOT NULL,
@@ -96,7 +70,6 @@ public sealed partial class ReviewStore : IDisposable
             verdict INTEGER NOT NULL,
             commit_id TEXT NULL,
             at TEXT NOT NULL,
-            tree TEXT NULL,
             rounds INTEGER NOT NULL DEFAULT 0,
             reviewed_shas_json TEXT NULL,
             PRIMARY KEY (session_id, step_id)
@@ -1300,8 +1273,6 @@ public sealed partial class ReviewStore : IDisposable
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 command.CommandText = SchemaSql;
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                await AddMissingCommentColumnsAsync(connection, ct).ConfigureAwait(false);
-                await AddMissingStepVerdictColumnsAsync(connection, ct).ConfigureAwait(false);
                 initialized = true;
             }
             finally
@@ -1426,59 +1397,6 @@ public sealed partial class ReviewStore : IDisposable
         return scopes;
     }
 
-    /// <summary>
-    /// Brings a database written by an earlier build up to the current shape of <c>review_comments</c>: every column
-    /// <see cref="AddedCommentColumns"/> lists that <c>PRAGMA table_info</c> does not show is appended with the default its old
-    /// rows read back as. <c>ALTER TABLE ... ADD COLUMN</c> has no <c>IF NOT EXISTS</c>, so the columns are read first; a
-    /// duplicate-column failure means another store of this process migrated the same file in between, which is the same
-    /// outcome.
-    /// </summary>
-    private static async Task AddMissingCommentColumnsAsync(SqliteConnection connection, CancellationToken ct)
-    {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using (var info = connection.CreateCommand())
-        {
-            info.CommandText = "PRAGMA table_info(review_comments)";
-            await using var reader = await info.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                existing.Add(reader.GetString(1));
-            }
-        }
-
-        foreach (var (name, definition) in AddedCommentColumns)
-        {
-            if (existing.Contains(name))
-            {
-                continue;
-            }
-
-            await using var alter = connection.CreateCommand();
-            alter.CommandText = $"ALTER TABLE review_comments ADD COLUMN {definition}";
-            try
-            {
-                await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-            catch (SqliteException exception) when (exception.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
-            {
-                // Another store won the race for the same column: the shape is the one this call wanted.
-            }
-        }
-        // Built here, not in SchemaSql: a database made before the step_id wave has no such column yet, and an index over a
-        // missing column fails the whole script before the ALTERs above could add it.
-        await using var index = connection.CreateCommand();
-        index.CommandText = "CREATE INDEX IF NOT EXISTS ix_review_comments_step ON review_comments (session_id, step_id);";
-        await index.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-        // A branch-level comment is always a note (nothing reads it as blocking any more), so a row written before that rule kept
-        // a heavy severity would claim to hold something back while gating nothing. The clamp runs after the ALTERs, because
-        // step_id and severity are both added columns on an old database, and it is idempotent: a row it already lowered matches
-        // nothing on the next open.
-        await using var clamp = connection.CreateCommand();
-        clamp.CommandText =
-            "UPDATE review_comments SET severity = 0 WHERE (step_id IS NULL OR step_id = '') AND severity <> 0;";
-        await clamp.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-    }
 }
 
 /// <summary>

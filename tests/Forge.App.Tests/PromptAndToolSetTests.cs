@@ -103,11 +103,13 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
-    public void The_read_only_system_states_wait_and_report_wake_semantics()
+    public void The_system_prompts_state_background_receipt_wake_semantics_without_a_wait_tool()
     {
-        Assert.Contains("`wait` blocks on background jobs only", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
-        Assert.Contains("a sub-agent or review report arrives on its own", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
-        Assert.DoesNotContain("call `wait` only when idle", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
+        Assert.Contains("`<background-result>`", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
+        Assert.Contains("arrives on its own after your turn ends and starts your next turn", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
+        Assert.DoesNotContain("`wait`", BuiltInPrompts.ReadOnlySystem, StringComparison.Ordinal);
+        Assert.DoesNotContain("`wait`", BuiltInPrompts.System, StringComparison.Ordinal);
+        Assert.Contains("a sub-agent or review report arrives on its own", BuiltInPrompts.System, StringComparison.Ordinal);
     }
 
     [Theory]

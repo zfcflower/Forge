@@ -80,7 +80,8 @@ internal sealed class TurnDurationBar : Control
     /// <summary>How many <see cref="StepFamily"/> values there are: one face per value, indexed by the enum.</summary>
     private static readonly int Families = Enum.GetValues<StepFamily>().Length;
 
-    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static Cursor? handCursor;
+    private static Cursor HandCursor => handCursor ??= new Cursor(StandardCursorType.Hand);
     private static readonly Typeface DefaultTypeface = new(FontFamily.Default);
     private static readonly object PaletteGate = new();
     private static readonly Dictionary<ThemeVariant, Palette> SharedPalettes = [];
@@ -330,7 +331,9 @@ internal sealed class TurnDurationBar : Control
         {
             var step = steps[index];
             durations[index] = step.Duration.TotalMilliseconds;
-            flags[index] = (byte)((step.IsError ? TurnBarLayout.FlagError : 0) | (step.IsRunning ? TurnBarLayout.FlagActive : 0));
+            flags[index] = (byte)((step.SegmentIsError ? TurnBarLayout.FlagError : 0)
+                                  | (step.SegmentIsLive ? TurnBarLayout.FlagActive : 0)
+                                  | (step.IsBackgroundJob ? TurnBarLayout.FlagFixed : 0));
         }
     }
 
@@ -420,12 +423,12 @@ internal sealed class TurnDurationBar : Control
 
             // Hover and the open selection lift a closed segment to full opacity; the running one is already there. Failure keeps
             // the family's fill and only turns its edge red - there is no success colour to lose.
-            var full = current || slot == hotSlot || step.IsRunning;
+            var full = current || slot == hotSlot || step.SegmentIsLive;
             var fill = full ? face.Fill : face.DoneFill;
-            var edge = step.IsError ? activePalette.ErrorPen : full ? face.EdgePen : face.DoneEdgePen;
+            var edge = step.SegmentIsError ? activePalette.ErrorPen : full ? face.EdgePen : face.DoneEdgePen;
             context.DrawRectangle(fill, edge, rect, Radius, Radius);
 
-            if (step.IsRunning && !step.ExcludesWait && face.PulseBrushes[pulseBucket] is { } wash)
+            if (step.SegmentIsLive && !step.ExcludesWait && face.PulseBrushes[pulseBucket] is { } wash)
             {
                 // The pulse: a wash of the family's own ink breathing over the fill, with the growing width as the real hint.
                 context.DrawRectangle(wash, null, rect, Radius, Radius);
@@ -498,8 +501,8 @@ internal sealed class TurnDurationBar : Control
     {
         var widthBucket = (int)Math.Floor(rect.Width);
         ref var cache = ref labels[stepIndex];
-        var frozen = !step.IsRunning;
-        var stamp = frozen ? default : TextFormat.DurationStampOf(step.Duration);
+        var frozen = !step.SegmentIsLive;
+        var stamp = frozen ? default : step.SegmentDurationStamp;
         if (cache.FittedWidthBucket == widthBucket
             && ReferenceEquals(cache.Step, step)
             && ReferenceEquals(cache.Palette, activePalette)
@@ -522,7 +525,7 @@ internal sealed class TurnDurationBar : Control
         Rect rect)
     {
         var label = step.Label;
-        var duration = step.DurationText;
+        var duration = step.SegmentDurationText;
         var compact = CompactSegmentLabel(label);
 
         if (!string.Equals(compact, label, StringComparison.Ordinal))
@@ -687,8 +690,8 @@ internal sealed class TurnDurationBar : Control
         }
 
         ref var cache = ref labels[stepIndex];
-        var frozen = !step.IsRunning;
-        var stamp = frozen ? default : TextFormat.DurationStampOf(step.Duration);
+        var frozen = !step.SegmentIsLive;
+        var stamp = frozen ? default : step.SegmentDurationStamp;
         if (cache.Full is { } existing
             && ReferenceEquals(cache.Step, step)
             && ReferenceEquals(cache.Palette, activePalette)
@@ -698,8 +701,9 @@ internal sealed class TurnDurationBar : Control
             return existing;
         }
 
-        // `bash 2.4s` on a single segment: the label says which step it was and how long it took.
-        var full = Text(string.Concat(step.Label, " ", step.DurationText), face.Ink, activePalette.Culture);
+        // `bash 2.4s` on a single segment: the label says which step it was and how long it took (a background job uses its
+        // own elapsed time).
+        var full = Text(string.Concat(step.Label, " ", step.SegmentDurationText), face.Ink, activePalette.Culture);
         cache.Step = step;
         cache.Palette = activePalette;
         cache.Closed = frozen;

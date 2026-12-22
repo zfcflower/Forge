@@ -21,8 +21,6 @@ public sealed class AgentInstance
     private readonly Lock interjectionGate = new();
     private List<Interjection>? interjections;
     private int pendingInterjections;
-    private int pendingInputInterrupts;
-    private TaskCompletionSource inputSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private HashSet<string>? answeredSessions;
     private string lastText = string.Empty;
     private int running;
@@ -390,11 +388,6 @@ public sealed class AgentInstance
 
             pending.RemoveAt(index);
             Volatile.Write(ref pendingInterjections, pending.Count);
-            if (InterruptsWait(interjection) && pendingInputInterrupts > 0)
-            {
-                pendingInputInterrupts--;
-            }
-
             return true;
         }
     }
@@ -412,22 +405,6 @@ public sealed class AgentInstance
             var taken = interjections;
             interjections = null;
             Volatile.Write(ref pendingInterjections, 0);
-            if (taken is not null)
-            {
-                foreach (var interjection in taken)
-                {
-                    if (InterruptsWait(interjection) && pendingInputInterrupts > 0)
-                    {
-                        pendingInputInterrupts--;
-                    }
-                }
-
-                if (pendingInputInterrupts == 0)
-                {
-                    inputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                }
-            }
-
             return taken is null ? [] : taken;
         }
     }
@@ -463,34 +440,7 @@ public sealed class AgentInstance
             }
 
             Volatile.Write(ref pendingInterjections, interjections.Count);
-            foreach (var interjection in returned)
-            {
-                if (!InterruptsWait(interjection))
-                {
-                    continue;
-                }
-
-                pendingInputInterrupts++;
-                var previous = inputSignal;
-                inputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                previous.TrySetResult();
-            }
         }
-    }
-
-    /// <summary>
-    /// Completes when a person's message (or an automation prompt) has been queued for this instance; a synthetic background
-    /// receipt does not count. A waiting tool returns early on it so the message can be delivered at the next boundary.
-    /// </summary>
-    public Task WaitForInputAsync(CancellationToken ct)
-    {
-        Task signal;
-        lock (interjectionGate)
-        {
-            signal = pendingInputInterrupts > 0 ? Task.CompletedTask : inputSignal.Task;
-        }
-
-        return signal.WaitAsync(ct);
     }
 
     private Interjection Enqueue(Interjection interjection)
@@ -499,22 +449,9 @@ public sealed class AgentInstance
         {
             (interjections ??= []).Add(interjection);
             Volatile.Write(ref pendingInterjections, interjections.Count);
-            if (InterruptsWait(interjection))
-            {
-                pendingInputInterrupts++;
-                var previous = inputSignal;
-                inputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                previous.TrySetResult();
-            }
-
             return interjection;
         }
     }
-
-    private static bool InterruptsWait(Interjection interjection) =>
-        interjection.Kind == MessageKind.Standard
-        || (interjection.Kind == MessageKind.Synthetic
-            && string.Equals(interjection.Source, SyntheticSources.Automation, StringComparison.Ordinal));
 
     internal bool TryAcquire()
     {

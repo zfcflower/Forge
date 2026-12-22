@@ -27,7 +27,7 @@ internal sealed class SpeechTextTargetTracker
     public void Attach(Window window)
     {
         ArgumentNullException.ThrowIfNull(window);
-        window.AddHandler(InputElement.GotFocusEvent, OnGotFocus, RoutingStrategies.Bubble);
+        window.AddHandler(InputElement.GotFocusEvent, OnGotFocus, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     /// <summary>

@@ -213,11 +213,49 @@ public sealed record CompactionRetryRequest(
 /// <summary>Whether to resend the same compaction request after <see cref="Delay"/>; a null decision lets the failure stand.</summary>
 public sealed record CompactionRetryDecision(bool Retry, TimeSpan Delay = default);
 
-/// <summary>A background tool job (shell or Code Mode script) started and now outlives its tool call.</summary>
-public sealed record AgentBackgroundJobStarted(string AgentId, string JobId, string Kind, string Description, string SessionId) : AgentEvent(AgentId);
+public sealed record AgentBackgroundJobStarted(
+    string AgentId,
+    string JobId,
+    string Kind,
+    string Description,
+    string SessionId,
+    string OwnerSessionId = "",
+    string? CallId = null,
+    DateTimeOffset StartedAt = default)
+    : AgentEvent(AgentId)
+{
+    /// <summary>The root session that owns the job tree; falls back to the starting session for older callers.</summary>
+    public string ResolvedOwnerSessionId => OwnerSessionId.Length > 0 ? OwnerSessionId : SessionId;
+}
 
-/// <summary>A background tool job settled; its result is delivered separately as a background receipt.</summary>
-public sealed record AgentBackgroundJobFinished(string AgentId, string JobId, string Kind, bool IsError, string Description) : AgentEvent(AgentId);
+/// <summary>One bounded output tail snapshot of a running background job.</summary>
+public sealed record AgentBackgroundJobProgress(
+    string AgentId,
+    string JobId,
+    string Kind,
+    string Description,
+    string SessionId,
+    string OwnerSessionId,
+    string Tail)
+    : AgentEvent(AgentId);
+
+/// <summary>A background tool job settled (or was cancelled); its result was delivered separately as a background receipt.</summary>
+public sealed record AgentBackgroundJobFinished(
+    string AgentId,
+    string JobId,
+    string Kind,
+    bool IsError,
+    string Description,
+    string SessionId = "",
+    string OwnerSessionId = "",
+    string? CallId = null,
+    BackgroundJobState State = BackgroundJobState.Completed,
+    TimeSpan Elapsed = default,
+    string? Body = null)
+    : AgentEvent(AgentId)
+{
+    public string ResolvedOwnerSessionId => OwnerSessionId.Length > 0 ? OwnerSessionId : SessionId;
+}
 /// <summary>Emitted by the parent when it spawns or resumes a child, before the child waits for a run slot.</summary>
 /// <param name="ProviderId">Which connected provider serves the child's model; null means the default one, the same
 /// resolution <c>ModelSettings.ProviderId</c> carries. The App's per-child readings price and match against it.</param>

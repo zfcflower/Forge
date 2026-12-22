@@ -578,11 +578,11 @@ internal sealed partial class SessionWorkspaceViewModel
                 return (false, running.Count, 0, false);
             }
             case "background":
-                return (false, 0, runtime?.StopBackgroundChildren(parentSessionId: null, reason) ?? 0, false);
+                return (false, 0, runtime?.StopBackgroundJobs(null, reason) ?? 0, false);
             default:
             {
                 var subagents = subAgents.Count(static agent => CountsAsRunning(agent));
-                var background = runtime?.StopBackgroundChildren(parentSessionId: null, reason) ?? 0;
+                var background = runtime?.StopBackgroundJobs(null, reason) ?? 0;
                 var compaction = IsCompacting;
                 Cancel(allowTakeBack: false);
                 return (hadTurn, subagents, background, compaction);

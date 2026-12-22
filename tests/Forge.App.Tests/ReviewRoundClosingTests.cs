@@ -102,65 +102,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Empty(await reviews.OpenBlockingAsync(Session, Step, ct));
     }
 
-    //  — a database written before the rule keeps rows that were blocking without a step; opening it has to
-    // lower them once, and opening it again must not write anything further.
-    [Fact]
-    public async Task Opening_an_older_database_lowers_step_less_blocking_rows_once()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var path = Path.Combine(dir, "reviews.db");
-        Directory.CreateDirectory(dir);
-        await using (var connection = new SqliteConnection($"Data Source={path}"))
-        {
-            await connection.OpenAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE review_comments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    workspace_path TEXT NOT NULL,
-                    session_id TEXT NOT NULL,
-                    file_path TEXT NOT NULL,
-                    new_line_start INTEGER NOT NULL,
-                    new_line_end INTEGER NOT NULL,
-                    body TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    is_resolved INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    sent_at TEXT NULL,
-                    base_commit TEXT NULL,
-                    anchor_json TEXT NULL,
-                    reply_verdict TEXT NULL,
-                    reply_text TEXT NULL,
-                    author TEXT NOT NULL DEFAULT 'user',
-                    severity INTEGER NOT NULL DEFAULT 2,
-                    step_id TEXT NULL
-                );
-                INSERT INTO review_comments
-                    (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                     created_at, updated_at, sent_at, severity, step_id)
-                VALUES
-                    ('D:/work/repo', 's1', 'a.cs', 4, 4, 'legacy branch finding', 'sent', 0, '2025-01-01', '2025-01-01',
-                     '2025-01-01', 3, NULL),
-                    ('D:/work/repo', 's1', 'a.cs', 8, 8, 'legacy step finding', 'sent', 0, '2025-01-01', '2025-01-01',
-                     '2025-01-01', 3, 'step-1');
-                """;
-            await command.ExecuteNonQueryAsync(ct);
-        }
-
-        SqliteConnection.ClearAllPools();
-        var reviews = new ReviewStore(dir);
-        var all = await reviews.QueryAsync(
-            new ReviewQuery { WorkspacePath = Workspace, SessionId = Session, Limit = 10 },
-            ct);
-
-        var branch = Assert.Single(all, comment => comment.NewLineStart == 4);
-        Assert.Equal(ReviewSeverity.Note, branch.Severity);
-        var step = Assert.Single(all, comment => comment.NewLineStart == 8);
-        Assert.Equal(ReviewSeverity.Blocking, step.Severity);
-        Assert.Single(await reviews.OpenBlockingAsync(Session, Step, ct));
-    }
-
     // forge-workspace — the guide (summary and reading order) is a per-review record, keyed by the target it belongs to: a
     // step's or the branch's, whichever the review covered.
     [Fact]

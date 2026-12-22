@@ -77,6 +77,7 @@ internal sealed class TurnStepViewModel : ObservableObject
     private readonly StepFamily family;
     private readonly bool excludesWait;
     private TurnBarViewModel? owner;
+    private BackgroundJobViewModel? backgroundJob;
     private TurnStepStatus status = TurnStepStatus.Ok;
     private DateTimeOffset endedAt;
     private string? cachedDurationText;
@@ -100,6 +101,78 @@ internal sealed class TurnStepViewModel : ObservableObject
     /// <summary>A tool call: the row keeps its facts and live tail; the drawer reads dropped text back from the store.</summary>
     public TurnStepViewModel(int index, ToolRowViewModel tool, DateTimeOffset startedAt)
         : this(index, TurnStepKind.Tool, tool.Name, tool.CallId, startedAt) => Tool = tool;
+
+    /// <summary>The background job this tool call started; null on a replayed call or before the job event arrives.</summary>
+    public BackgroundJobViewModel? BackgroundJob => backgroundJob;
+
+    /// <summary>True for a tool call that asked to run in the background; its segment is fixed-width and opens the job controls.</summary>
+    public bool IsBackgroundJob => backgroundJob is not null || Tool is { IsBackgroundToolCall: true };
+
+    /// <summary>Attaches the live job to this step so the fixed segment shows the job's own elapsed time and status.</summary>
+    internal void AttachBackgroundJob(BackgroundJobViewModel job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        if (ReferenceEquals(backgroundJob, job))
+        {
+            return;
+        }
+
+        var wasBackground = IsBackgroundJob;
+        if (backgroundJob is not null)
+        {
+            backgroundJob.PropertyChanged -= OnBackgroundJobChanged;
+        }
+
+        backgroundJob = job;
+        job.PropertyChanged += OnBackgroundJobChanged;
+        OnPropertyChanged(nameof(IsBackgroundJob));
+        OnPropertyChanged(nameof(BackgroundJob));
+        OnPropertyChanged(nameof(SegmentDuration));
+        OnPropertyChanged(nameof(SegmentDurationText));
+        OnPropertyChanged(nameof(SegmentDurationStamp));
+        OnPropertyChanged(nameof(SegmentIsLive));
+        OnPropertyChanged(nameof(SegmentIsError));
+        OnPropertyChanged(nameof(DurationText));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(StateText));
+        if (wasBackground != IsBackgroundJob)
+        {
+            owner?.OnBackgroundFlagChanged(this);
+        }
+        else
+        {
+            owner?.OnBackgroundStepChanged(this);
+        }
+    }
+
+    private void OnBackgroundJobChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(DurationText));
+        OnPropertyChanged(nameof(SegmentDuration));
+        OnPropertyChanged(nameof(SegmentDurationText));
+        OnPropertyChanged(nameof(SegmentDurationStamp));
+        OnPropertyChanged(nameof(SegmentIsLive));
+        OnPropertyChanged(nameof(SegmentIsError));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(StateText));
+        owner?.OnBackgroundStepChanged(this);
+    }
+
+    /// <summary>
+    /// What the segment label prints: a background job's own elapsed time, or the tool call's duration for every other step.
+    /// The step's <see cref="Duration"/> still measures the tool call so the stage total never includes background waiting.
+    /// </summary>
+    public TimeSpan SegmentDuration => backgroundJob is { } job ? job.Elapsed : Duration;
+
+    public string SegmentDurationText => DurationText;
+
+    public TextFormat.DurationStamp SegmentDurationStamp => TextFormat.DurationStampOf(SegmentDuration);
+
+    /// <summary>True while the fixed segment's visible elapsed time is still moving (its background job, or the call without one).</summary>
+    public bool SegmentIsLive => backgroundJob is { } job ? job.IsRunning : IsRunning;
+
+    /// <summary>Whether the segment wears the error edge: a failed background job, or a failed tool call without one.</summary>
+    public bool SegmentIsError => backgroundJob is { } job ? job.IsError : IsError;
 
     internal bool ExcludesWait => excludesWait;
 
@@ -167,9 +240,11 @@ internal sealed class TurnStepViewModel : ObservableObject
         return duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
     }
 
-    public string DurationText => IsRunning
-        ? TextFormat.Duration(Duration)
-        : (cachedDurationText ??= TextFormat.Duration(Duration));
+    public string DurationText => backgroundJob is { } job
+        ? job.ElapsedText
+        : IsRunning
+            ? TextFormat.Duration(Duration)
+            : (cachedDurationText ??= TextFormat.Duration(Duration));
 
     /// <summary>The label the segment, the tooltip and the drawer use: the tool's name, or the word for reasoning.</summary>
     public string Label => Kind == TurnStepKind.Tool ? Name : TurnBarText.Thinking;
@@ -242,6 +317,7 @@ internal sealed class TurnStepViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(Status));
         OnPropertyChanged(nameof(IsError));
+        OnPropertyChanged(nameof(SegmentIsError));
     }
 
     /// <summary>
@@ -255,20 +331,22 @@ internal sealed class TurnStepViewModel : ObservableObject
     public string IndexText => cachedIndexText ??= "#" + Index.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The tip's first line: <c>#12 bash · 2.4s · 完成</c> — what ran, how long it took and how it ended, on one line.</summary>
-    public string Title => "#" + Index.ToString(CultureInfo.InvariantCulture) + " " + Label + " · " + DurationText + " · " + StateText;
+    public string Title => "#" + Index.ToString(CultureInfo.InvariantCulture) + " " + Label + " · " + SegmentDurationText + " · " + StateText;
 
     /// <summary>The tip's second line: what the step was asked to do (see <see cref="Summary"/>).</summary>
     public string Detail => Summary;
 
     /// <summary>How the step stands: the running word while it runs, otherwise the outcome's own word.</summary>
-    public string StateText => IsRunning
-        ? TurnBarText.RunningPill
-        : status switch
-        {
-            TurnStepStatus.Error => SessionStrings.TurnStatusText(TurnEndStatus.Failed),
-            TurnStepStatus.Denied => SessionStrings.TurnStatusText(TurnEndStatus.Stopped),
-            _ => SessionStrings.TurnStatusText(TurnEndStatus.Completed),
-        };
+    public string StateText => backgroundJob is { } job
+        ? job.StatusText
+        : IsRunning
+            ? TurnBarText.RunningPill
+            : status switch
+            {
+                TurnStepStatus.Error => SessionStrings.TurnStatusText(TurnEndStatus.Failed),
+                TurnStepStatus.Denied => SessionStrings.TurnStatusText(TurnEndStatus.Stopped),
+                _ => SessionStrings.TurnStatusText(TurnEndStatus.Completed),
+            };
 
     internal void RaiseTooltip()
     {
@@ -523,6 +601,25 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
         closedDurationTicks += step.Duration.Ticks;
         layoutVersion++;
+        VisualInvalidated?.Invoke();
+    }
+
+    /// <summary>A step became (or stopped being) a fixed-width background segment: the bar's layout must be recomputed.</summary>
+    internal void OnBackgroundFlagChanged(TurnStepViewModel step)
+    {
+        layoutVersion++;
+        OnBackgroundStepChanged(step);
+        RaiseHeader();
+    }
+
+    /// <summary>A linked background job moved (progress, elapsed tick, settled): repaint its segment and the drawer if open.</summary>
+    internal void OnBackgroundStepChanged(TurnStepViewModel step)
+    {
+        if (ReferenceEquals(selected, step))
+        {
+            RaiseDrawer();
+        }
+
         VisualInvalidated?.Invoke();
     }
 
@@ -821,6 +918,32 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
             ? TurnBarText.Cluster
             : "#" + selected.Index.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>Whether the selected step is a live background job: its drawer shows the job status, output and cancel action.</summary>
+    public bool IsBackgroundJob => selected?.BackgroundJob is not null;
+
+    /// <summary>True while the drawer's selected step is not a background job: the ordinary output block applies.</summary>
+    public bool HasToolOutput => HasOutput && !IsBackgroundJob;
+
+    public BackgroundJobViewModel? BackgroundJob => selected?.BackgroundJob;
+
+    public string BackgroundJobSectionLabel => Loc.Instance["session.backgroundJobs.section"];
+
+    public string BackgroundJobStatusText => selected?.BackgroundJob?.StatusText ?? selected?.StateText ?? string.Empty;
+
+    public string BackgroundJobOutputLabel => selected?.BackgroundJob?.OutputLabel ?? Loc.Instance["session.backgroundJobs.output.result"];
+
+    public string BackgroundJobOutput => selected?.BackgroundJob?.OutputText ?? string.Empty;
+
+    public bool HasBackgroundJobOutput => BackgroundJobOutput.Length > 0;
+
+    public string BackgroundJobEmptyText => Loc.Instance["session.backgroundJobs.output.empty"];
+
+    public bool CanCancelBackgroundJob => selected?.BackgroundJob is { IsRunning: true };
+
+    public RelayCommand? CancelBackgroundJobCommand => selected?.BackgroundJob?.CancelCommand;
+
+    public string CancelBackgroundJobLabel => Loc.Instance["session.backgroundJobs.cancel"];
+
     /// <summary>The step's name on the drawer's title line: the tool, the word for reasoning, or the run's span.</summary>
     public string DrawerName => selected is null
         ? string.Empty
@@ -950,11 +1073,14 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         : false;
 
     /// <summary>The connection failed or was refused: the output block wears the danger edge.</summary>
-    public bool IsFailedStep => Selected is { IsError: true };
+    public bool IsFailedStep => Selected is { } step
+        && (step.BackgroundJob is { } job ? job.IsError : step.IsError);
 
-    public bool IsCompletedStep => Selected is { IsError: false, IsRunning: false };
+    public bool IsCompletedStep => Selected is { IsRunning: false } && !IsFailedStep
+        && (Selected.BackgroundJob is null || Selected.BackgroundJob.IsFinished);
 
-    public bool IsRunningStep => Selected is { IsRunning: true };
+    public bool IsRunningStep => Selected is { } step
+        && (step.IsRunning || step.BackgroundJob is { IsRunning: true });
 
     /// <summary>A replayed ask_user call draws its question card in place of arguments and output.</summary>
     public bool IsQuestion => Selected?.Tool is { IsQuestionCard: true };
@@ -996,7 +1122,7 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 
             if (!IsCluster)
             {
-                return selected.DurationText;
+                return selected.SegmentDurationText;
             }
 
             var total = TimeSpan.Zero;
@@ -1017,9 +1143,11 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         ? string.Empty
         : IsCluster
             ? TurnBarText.Cluster
-            : step.IsRunning
-                ? TurnBarText.RunningPill
-                : step.IsError ? SessionStrings.TurnStatusText(TurnEndStatus.Failed) : SessionStrings.TurnStatusText(TurnEndStatus.Completed);
+            : step.BackgroundJob is { } job
+                ? job.StatusText
+                : step.IsRunning
+                    ? TurnBarText.RunningPill
+                    : step.IsError ? SessionStrings.TurnStatusText(TurnEndStatus.Failed) : SessionStrings.TurnStatusText(TurnEndStatus.Completed);
 
     public bool CanGoBack => slotCount > 1 && selected is not null && !IsCluster;
 
@@ -1410,6 +1538,18 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
         OnPropertyChanged(nameof(IsRunningStep));
         OnPropertyChanged(nameof(IsQuestion));
         OnPropertyChanged(nameof(HasImages));
+        OnPropertyChanged(nameof(IsBackgroundJob));
+        OnPropertyChanged(nameof(HasToolOutput));
+        OnPropertyChanged(nameof(BackgroundJob));
+        OnPropertyChanged(nameof(BackgroundJobSectionLabel));
+        OnPropertyChanged(nameof(BackgroundJobStatusText));
+        OnPropertyChanged(nameof(BackgroundJobOutputLabel));
+        OnPropertyChanged(nameof(BackgroundJobOutput));
+        OnPropertyChanged(nameof(HasBackgroundJobOutput));
+        OnPropertyChanged(nameof(BackgroundJobEmptyText));
+        OnPropertyChanged(nameof(CanCancelBackgroundJob));
+        OnPropertyChanged(nameof(CancelBackgroundJobCommand));
+        OnPropertyChanged(nameof(CancelBackgroundJobLabel));
         OnPropertyChanged(nameof(HasScriptCalls));
         OnPropertyChanged(nameof(FailedCalls));
         OnPropertyChanged(nameof(CallGroups));
@@ -1571,8 +1711,17 @@ internal static class TurnBarLayout
     /// <summary>The running step keeps a width a thumb can find.</summary>
     public const double ActiveMin = 18;
 
+    /// <summary>
+    /// Width of a background job's segment: fixed so its label (tool name and job elapsed) stays readable and the job never
+    /// changes how wide the other time-proportional segments are.
+    /// </summary>
+    public const double FixedWidth = 104;
+
     public const byte FlagError = 1;
     public const byte FlagActive = 2;
+
+    /// <summary>A fixed-width segment (a background tool job): excluded from duration weighting and never clustered.</summary>
+    public const byte FlagFixed = 4;
 
     /// <summary>
     /// Lays out one bar. <paramref name="durations"/> and <paramref name="flags"/> are parallel and index the bar's steps;
@@ -1596,20 +1745,28 @@ internal static class TurnBarLayout
         }
 
         var total = 0d;
+        var fixedCount = 0;
         for (var index = 0; index < count; index++)
         {
+            if ((flags[index] & FlagFixed) != 0)
+            {
+                fixedCount++;
+                continue;
+            }
+
             total += Weight(durations[index]);
         }
 
-        var usable = Math.Max(0, width - Gap * (count - 1));
-        var natural = usable / total;
+        var usable = Math.Max(0, width - Gap * (count - 1) - fixedCount * FixedWidth);
+        var natural = total > 0 ? usable / total : 0;
 
         var slotCount = 0;
         var open = -1;
         for (var index = 0; index < count; index++)
         {
-            var isExempt = (flags[index] & (FlagError | FlagActive)) != 0;
-            var tooNarrow = Weight(durations[index]) * natural < MergeBelow;
+            var isFixed = (flags[index] & FlagFixed) != 0;
+            var isExempt = isFixed || (flags[index] & (FlagError | FlagActive)) != 0;
+            var tooNarrow = !isFixed && Weight(durations[index]) * natural < MergeBelow;
             if (!isExempt && tooNarrow)
             {
                 if (open < 0)
@@ -1637,14 +1794,41 @@ internal static class TurnBarLayout
         }
 
         // Every step belongs to one slot, so the sum of slot weights equals total without a third pass.
-        var available = Math.Max(0, width - Gap * (slotCount - 1));
-        var invTotal = total > 0 ? available / total : 0d;
+        var totalAvailable = Math.Max(0, width - Gap * (slotCount - 1));
+        var fixedSlotCount = 0;
+        for (var slot = 0; slot < slotCount; slot++)
+        {
+            ref var geometry = ref slots[slot];
+            if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
+            {
+                fixedSlotCount++;
+            }
+        }
+
+        // A fixed segment keeps its full width while the bar has room; only a bar too narrow for all fixed segments shares
+        // what it has between them, so the proportional steps never make a background segment shrink.
+        var fixedWidth = FixedWidth;
+        if (fixedSlotCount > 0 && fixedSlotCount * FixedWidth > totalAvailable)
+        {
+            fixedWidth = totalAvailable / fixedSlotCount;
+        }
+
+        var fixedTotal = fixedSlotCount * fixedWidth;
+        var weightedAvailable = Math.Max(0, totalAvailable - fixedTotal);
+        var invTotal = total > 0 ? weightedAvailable / total : 0d;
         var sumWidths = 0d;
         var minimumTotal = 0d;
         var slack = 0d;
         for (var slot = 0; slot < slotCount; slot++)
         {
             ref var geometry = ref slots[slot];
+            if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
+            {
+                geometry.Width = fixedWidth;
+                geometry.IsCluster = false;
+                continue;
+            }
+
             var floor = Floor(geometry, flags);
             var share = SlotWeight(durations, geometry.First, geometry.Count) * invTotal;
             var own = share > floor ? share : floor;
@@ -1658,22 +1842,32 @@ internal static class TurnBarLayout
             }
         }
 
-        if (sumWidths > available)
+        if (sumWidths > weightedAvailable)
         {
-            if (minimumTotal >= available)
+            if (minimumTotal >= weightedAvailable)
             {
-                var scale = sumWidths > 0 ? available / sumWidths : 0d;
+                var scale = sumWidths > 0 ? weightedAvailable / sumWidths : 0d;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
+                    if (slots[slot].Count == 1 && (flags[slots[slot].First] & FlagFixed) != 0)
+                    {
+                        continue;
+                    }
+
                     slots[slot].Width = Math.Max(0, slots[slot].Width * scale);
                 }
             }
             else
             {
-                var shrink = slack > 0 ? (sumWidths - available) / slack : 0d;
+                var shrink = slack > 0 ? (sumWidths - weightedAvailable) / slack : 0d;
                 for (var slot = 0; slot < slotCount; slot++)
                 {
                     ref var geometry = ref slots[slot];
+                    if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
+                    {
+                        continue;
+                    }
+
                     var floor = Floor(geometry, flags);
                     if (geometry.Width > floor)
                     {

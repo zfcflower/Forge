@@ -93,6 +93,11 @@
       <ap:QuestionPanelView />
     </DataTemplate>
 
+    <!-- Background jobs: the tab body of the bottom group's singleton job panel. -->
+    <DataTemplate DataType="vm:BackgroundJobsPanelViewModel" x:DataType="vm:BackgroundJobsPanelViewModel">
+      <views:BackgroundJobsView />
+    </DataTemplate>
+
 
     <!-- Settings sections added by later waves: registered through SectionViewTemplate.Register from their composition module. -->
     <views:SectionViewTemplate />

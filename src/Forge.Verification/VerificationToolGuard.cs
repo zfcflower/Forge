@@ -23,7 +23,7 @@ public sealed class VerificationToolGuard(VerificationEngine engine, Func<string
         "spawn_agent", "subagent",
         "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
         "ask_user", "skill", "message_session",
-        "wait", "cancel", "models",
+        "cancel", "models",
     };
 
     public async ValueTask<ToolGuardDecision> BeforeCallAsync(ToolGuardRequest request, CancellationToken ct = default)

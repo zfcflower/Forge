@@ -859,6 +859,33 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     }
 
     /// <summary>
+    /// Marks the active slot edited when text input replaces its selection with the same text (plain markers have no
+    /// delimiters, so typing the keyword verbatim leaves the draft text unchanged while still filling the slot).
+    /// </summary>
+    internal void MarkSlotTyped(int selectionStart, int selectionEnd, string? inputText)
+    {
+        if (slotSession is null || string.IsNullOrEmpty(inputText)
+            || slotSession.ActiveIndex < 0 || slotSession.ActiveIndex >= slotSession.Slots.Count)
+        {
+            return;
+        }
+
+        var start = Math.Min(selectionStart, selectionEnd);
+        var end = Math.Max(selectionStart, selectionEnd);
+        var slot = slotSession.Slots[slotSession.ActiveIndex];
+        if (slot.Start != start || slot.End != end || end > lastText.Length
+            || !string.Equals(lastText[slot.Start..slot.End], inputText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var slots = slotSession.Slots.ToArray();
+        slots[slotSession.ActiveIndex] = slots[slotSession.ActiveIndex] with { Filled = true, Edited = true };
+        slotSession = slotSession with { Slots = slots };
+        NotifySlotChanged();
+    }
+
+    /// <summary>
     /// Moves the template placeholder selection to the next (or previous, with <paramref name="direction"/> -1) slot,
     /// mirroring an edited slot's text into its group. Returns the new text and selected range, or null when no session
     /// is active.

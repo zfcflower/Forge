@@ -28,8 +28,34 @@ internal sealed partial class ToolRowViewModel(
 {
     private const int SummaryLimit = 160;
 
+    /// <summary>Whether this call asked the shell or script tool to run in the background.</summary>
+    private readonly bool isBackgroundRequest = IsBackgroundRequest(name, argumentsJson);
+
+    /// <summary>True for a <c>shell</c>/<c>run_code</c> call whose arguments request a background job.</summary>
+    public bool IsBackgroundToolCall => isBackgroundRequest;
+
     /// <summary>The keys a call's own file link is read from.</summary>
     private static readonly string[] PathKeys = ["file_path", "filePath", "path"];
+
+    internal static bool IsBackgroundRequest(string name, string argumentsJson)
+    {
+        if (name is not ("shell" or "run_code") || string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                   && document.RootElement.TryGetProperty("background", out var background)
+                   && background.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>The stored arguments JSON until the row drops it; null once dropped (read back by the drawer).</summary>
     private string? inlineArguments = argumentsJson;

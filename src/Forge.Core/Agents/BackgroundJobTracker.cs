@@ -8,15 +8,17 @@ using Forge.Logging;
 namespace Forge.Core.Agents;
 
 /// <summary>
-/// Tracks background shell and Code Mode jobs of one host, delivers each completed result as a
-/// <c>&lt;background-result&gt;</c> receipt and lists the running ones in compaction metadata. A <c>wait</c> call claims a
-/// job that settles while it holds it, so that job's result returns inline and its receipt is not sent a second time.
+/// Tracks background shell and Code Mode jobs of one session runtime, delivers each completed result as a
+/// <c>&lt;background-result&gt;</c> receipt, exposes live snapshots for the job panel, and journals running jobs for
+/// restart recovery. One tracker outlives the agent hosts rebuilt by a prompt reload; it is owned by the session runtime
+/// and disposed only when the session itself ends.
 /// </summary>
-internal sealed class BackgroundJobTracker : IDisposable
+public sealed class BackgroundJobTracker : IDisposable
 {
     private const int MaxMetadataJobs = 20;
     private const int MaxCommandChars = 200;
     private const int MaxJobsPerOwner = 16;
+    private const int MaxTailChars = 16 * 1024;
 
     private readonly Lock gate = new();
     private readonly Dictionary<string, Job> jobs = new(StringComparer.Ordinal);
@@ -24,10 +26,12 @@ internal sealed class BackgroundJobTracker : IDisposable
     private readonly Func<string, ChatMessage, ValueTask> deliver;
     private readonly IBackgroundJobStore? store;
     private readonly IToolOutputStore? outputs;
-    private readonly OutputBudget budget;
-    private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Func<OutputBudget> budget;
     private long sequence;
     private bool disposed;
+
+    /// <summary>Raised (on any thread) when a job leaves the live set; the session shell uses it to release a closed tab once idle.</summary>
+    public event Action? MembershipChanged;
 
     public BackgroundJobTracker(
         Action<AgentEvent>? events,
@@ -35,7 +39,18 @@ internal sealed class BackgroundJobTracker : IDisposable
         IBackgroundJobStore? store,
         IToolOutputStore? outputs,
         OutputBudget budget)
+        : this(events, deliver, store, outputs, () => budget)
     {
+    }
+
+    public BackgroundJobTracker(
+        Action<AgentEvent>? events,
+        Func<string, ChatMessage, ValueTask> deliver,
+        IBackgroundJobStore? store,
+        IToolOutputStore? outputs,
+        Func<OutputBudget> budget)
+    {
+        ArgumentNullException.ThrowIfNull(budget);
         this.events = events;
         this.deliver = deliver;
         this.store = store;
@@ -52,10 +67,12 @@ internal sealed class BackgroundJobTracker : IDisposable
         string? agentId,
         string kind,
         string description,
-        Func<CancellationToken, Task<BackgroundJobResult>> run)
+        string? callId,
+        Func<Action<string>, CancellationToken, Task<BackgroundJobResult>> run)
     {
         ArgumentNullException.ThrowIfNull(run);
         var id = string.Concat(kind, "-", Interlocked.Increment(ref sequence).ToString(CultureInfo.InvariantCulture));
+        var startedAt = DateTimeOffset.UtcNow;
         Job job;
         lock (gate)
         {
@@ -83,10 +100,10 @@ internal sealed class BackgroundJobTracker : IDisposable
                     agentId,
                     kind,
                     description,
-                    DateTimeOffset.UtcNow),
+                    startedAt),
+                callId,
                 new CancellationTokenSource());
             jobs[id] = job;
-            SignalChangedLocked();
         }
 
         if (store is not null)
@@ -97,31 +114,59 @@ internal sealed class BackgroundJobTracker : IDisposable
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
+                var removed = false;
                 lock (gate)
                 {
-                    // A wait that started while the row was being written already holds this Job: settle it instead of
-                    // leaving it Running with no run left to ever complete it.
-                    job.Result = new BackgroundJobResult(
-                        true,
-                        job.Kind == BackgroundJobKinds.Shell ? "Command cancelled." : "Script cancelled.");
-                    job.State = BackgroundJobState.Cancelled;
-                    job.Snapshot = Snapshot(job, BackgroundJobState.Cancelled, job.Result);
                     job.SuppressDelivery = true;
-                    job.DeliveryStarted = true;
                     if (jobs.TryGetValue(id, out var current) && ReferenceEquals(current, job))
                     {
                         jobs.Remove(id);
+                        removed = true;
                     }
-
-                    SignalChangedLocked();
                 }
 
                 job.Cancellation.Dispose();
+                if (removed)
+                {
+                    NotifyMembershipChanged();
+                }
+
                 throw;
             }
         }
 
-        Emit(new AgentBackgroundJobStarted(agentId ?? "root", id, kind, description, sessionId));
+        // The store write is the start's commit point: until it lands a snapshot or a cancel must not see the job. After
+        // it lands, re-check the gate so a teardown that raced the write never emits Started or launches a run.
+        bool published;
+        bool disposedBeforePublish;
+        lock (gate)
+        {
+            disposedBeforePublish = disposed;
+            published = !disposed && jobs.TryGetValue(id, out var current) && ReferenceEquals(current, job);
+            if (published)
+            {
+                job.Exposed = true;
+            }
+        }
+
+        if (!published)
+        {
+            job.SuppressDelivery = true;
+            await RemoveStoredRowAsync(job).ConfigureAwait(false);
+            job.Cancellation.Dispose();
+            ObjectDisposedException.ThrowIf(disposedBeforePublish, this);
+            throw new InvalidOperationException("The background job was stopped before it started.");
+        }
+
+        Emit(new AgentBackgroundJobStarted(
+            agentId ?? "root",
+            id,
+            kind,
+            description,
+            sessionId,
+            ownerSessionId,
+            callId,
+            startedAt));
         _ = Task.Run(() => RunAsync(job, run), CancellationToken.None);
         return new BackgroundJobHandle(id, kind, description);
     }
@@ -143,89 +188,153 @@ internal sealed class BackgroundJobTracker : IDisposable
         }
     }
 
-    private async Task RunAsync(Job job, Func<CancellationToken, Task<BackgroundJobResult>> run)
+    private void ReportOutput(Job job, string? tail)
+    {
+        if (tail is null)
+        {
+            return;
+        }
+
+        var bounded = tail.Length <= MaxTailChars ? tail : TrimTail(tail, MaxTailChars);
+        lock (gate)
+        {
+            if (disposed || job.State != BackgroundJobState.Running || string.Equals(job.Tail, bounded, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            job.Tail = bounded;
+        }
+
+        Emit(new AgentBackgroundJobProgress(
+            job.AgentId ?? "root",
+            job.Id,
+            job.Kind,
+            job.Description,
+            job.SessionId,
+            job.OwnerSessionId,
+            bounded));
+    }
+
+    private static string TrimTail(string text, int maxChars)
+    {
+        var start = text.Length - maxChars;
+        if (start < text.Length && char.IsLowSurrogate(text[start]))
+        {
+            start++;
+        }
+
+        return text[start..];
+    }
+
+    private async Task RunAsync(Job job, Func<Action<string>, CancellationToken, Task<BackgroundJobResult>> run)
     {
         try
         {
             BackgroundJobResult result;
-            BackgroundJobState state;
             try
             {
-                result = await run(job.Cancellation.Token).ConfigureAwait(false);
-                state = job.Cancellation.IsCancellationRequested
-                    ? BackgroundJobState.Cancelled
-                    : result.IsError ? BackgroundJobState.Error : BackgroundJobState.Completed;
+                result = await run(tail => ReportOutput(job, tail), job.Cancellation.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (job.Cancellation.IsCancellationRequested)
             {
                 result = new BackgroundJobResult(true, job.Kind == BackgroundJobKinds.Shell ? "Command cancelled." : "Script cancelled.");
-                state = BackgroundJobState.Cancelled;
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 result = new BackgroundJobResult(true, exception.Message);
-                state = BackgroundJobState.Error;
             }
 
-            if (!result.SelfBounded && result.Body is { } body && OutputText.Exceeds(body, budget.InlineBytes, budget.MaxLines))
+            // Once the run has returned it is finished: mark the terminal state under the gate before any async spill or
+            // delivery work, so a cancel/stop that arrives later sees Finished instead of suppressing a completed result.
+            BackgroundJobState state;
+            lock (gate)
+            {
+                state = job.CancellationRequested || job.Cancellation.IsCancellationRequested
+                    ? BackgroundJobState.Cancelled
+                    : result.IsError ? BackgroundJobState.Error : BackgroundJobState.Completed;
+                job.State = state;
+            }
+
+            var activeBudget = budget();
+            if (!result.SelfBounded && result.Body is { } body && OutputText.Exceeds(body, activeBudget.InlineBytes, activeBudget.MaxLines))
             {
                 result = result with
                 {
-                    Body = await SpillNote.SpillTextAsync(body, budget, outputs, CancellationToken.None)
+                    Body = await SpillNote.SpillTextAsync(body, activeBudget, outputs, CancellationToken.None)
                         .ConfigureAwait(false),
                 };
             }
 
-            Emit(new AgentBackgroundJobFinished(
-                job.AgentId ?? "root", job.Id, job.Kind, state is BackgroundJobState.Error or BackgroundJobState.Cancelled, job.Description));
-
             var snapshot = Snapshot(job, state, result);
-            bool deliverNow;
             bool suppressDelivery;
             lock (gate)
             {
-                job.State = state;
                 job.Result = result;
                 job.Snapshot = snapshot;
                 suppressDelivery = job.SuppressDelivery;
-                deliverNow = job.Waiters == 0 && !job.WaitClaimed && !suppressDelivery && !job.DeliveryStarted;
-                if (deliverNow)
-                {
-                    job.DeliveryStarted = true;
-                }
-
-                SignalChangedLocked();
             }
 
-            if (deliverNow)
+            Emit(new AgentBackgroundJobFinished(
+                job.AgentId ?? "root",
+                job.Id,
+                job.Kind,
+                state is BackgroundJobState.Error or BackgroundJobState.Cancelled,
+                job.Description,
+                job.SessionId,
+                job.OwnerSessionId,
+                job.CallId,
+                state,
+                snapshot.Elapsed,
+                snapshot.Body));
+
+            if (suppressDelivery)
             {
-                // The stored row outlives a failed delivery so the next resume reports the result as restart-cancelled
-                // instead of forgetting it entirely.
-                if (await DeliverAsync(job, snapshot).ConfigureAwait(false))
-                {
-                    await RemoveStoredRowAsync(job).ConfigureAwait(false);
-                }
+                await RemoveStoredRowAsync(job).ConfigureAwait(false);
+                return;
             }
-            else if (suppressDelivery)
+
+            // The stored row outlives a failed delivery so the next resume reports the result as restart-cancelled
+            // instead of forgetting it entirely.
+            if (await DeliverAsync(job, snapshot).ConfigureAwait(false))
             {
                 await RemoveStoredRowAsync(job).ConfigureAwait(false);
             }
         }
         finally
         {
-            // Keep the job registered until its receipt delivery attempt finished: HasOutstanding/CompactionMetadata/Stop
-            // must still see it, and a host reload must not swap out the tracker while its result is on the way. A wait
-            // that already holds this job keeps its own snapshot reference after the entry is removed.
+            var removed = false;
             lock (gate)
             {
                 if (jobs.TryGetValue(job.Id, out var current) && ReferenceEquals(current, job))
                 {
                     jobs.Remove(job.Id);
-                    SignalChangedLocked();
+                    removed = true;
                 }
             }
 
             job.Cancellation.Dispose();
+            if (removed)
+            {
+                NotifyMembershipChanged();
+            }
+        }
+    }
+
+    private void NotifyMembershipChanged()
+    {
+        if (MembershipChanged is not { } changed)
+        {
+            return;
+        }
+
+        try
+        {
+            changed();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("background-job", $"background job membership notification failed: {exception.Message}");
         }
     }
 
@@ -264,148 +373,6 @@ internal sealed class BackgroundJobTracker : IDisposable
         }
     }
 
-    private async Task RemoveStoredRowsAsync(IReadOnlyList<Job> jobs)
-    {
-        foreach (var job in jobs)
-        {
-            await RemoveStoredRowAsync(job).ConfigureAwait(false);
-        }
-    }
-
-    private async Task<BackgroundJobWaitResult> WaitCoreAsync(
-        List<Job> watched,
-        TimeSpan timeout,
-        CancellationToken ct)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-        var finished = new List<BackgroundJobSnapshot>();
-        var claimed = new List<Job>();
-        try
-        {
-            while (true)
-            {
-                BackgroundJobWaitResult? immediate = null;
-                Task changedTask = Task.CompletedTask;
-                lock (gate)
-                {
-                    var running = false;
-                    foreach (var job in watched)
-                    {
-                        if (job.State == BackgroundJobState.Running)
-                        {
-                            running = true;
-                            continue;
-                        }
-
-                        if (!job.WaitClaimed)
-                        {
-                            job.WaitClaimed = true;
-                            claimed.Add(job);
-                            finished.Add(job.Snapshot!);
-                        }
-                    }
-
-                    if (finished.Count > 0)
-                    {
-                        immediate = new BackgroundJobWaitResult(finished, RunningSnapshotsLocked(watched), TimedOut: false);
-                    }
-                    else if (!running)
-                    {
-                        // Another wait that shared these jobs already claimed every one that settled: this wait has nothing
-                        // left to wait for, and neither a receipt nor the other call's result belongs to it.
-                        immediate = new BackgroundJobWaitResult([], [], TimedOut: false);
-                    }
-                    else
-                    {
-                        changedTask = changed.Task;
-                    }
-                }
-
-                if (immediate is not null)
-                {
-                    return await FinishWaitAsync(claimed, immediate).ConfigureAwait(false);
-                }
-
-                try
-                {
-                    await changedTask.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    // The wait budget ran out; report finished jobs that raced the timeout and every job still running.
-                    lock (gate)
-                    {
-                        foreach (var job in watched)
-                        {
-                            if (job.State != BackgroundJobState.Running && !job.WaitClaimed)
-                            {
-                                job.WaitClaimed = true;
-                                claimed.Add(job);
-                                finished.Add(job.Snapshot!);
-                            }
-                        }
-
-                        var running = RunningSnapshotsLocked(watched);
-                        immediate = finished.Count > 0
-                            ? new BackgroundJobWaitResult(finished, running, TimedOut: false)
-                            : running.Count > 0
-                                ? new BackgroundJobWaitResult([], running, TimedOut: true)
-                                : new BackgroundJobWaitResult([], [], TimedOut: false);
-                    }
-
-                    return await FinishWaitAsync(claimed, immediate).ConfigureAwait(false);
-                }
-            }
-        }
-        finally
-        {
-            List<Job> orphaned = [];
-            lock (gate)
-            {
-                foreach (var job in watched)
-                {
-                    if (job.Waiters > 0)
-                    {
-                        job.Waiters--;
-                    }
-
-                    // A job that settled while this wait held it, but whose result the caller never received (its token
-                    // cancelled the wait between settlement and claim), still owes its receipt: deliver it once now.
-                    if (job.State != BackgroundJobState.Running
-                        && !job.WaitClaimed
-                        && !job.DeliveryStarted
-                        && !job.SuppressDelivery
-                        && job.Waiters == 0
-                        && job.Snapshot is { } snapshot)
-                    {
-                        job.WaitClaimed = true;
-                        job.DeliveryStarted = true;
-                        orphaned.Add(job);
-                    }
-                }
-            }
-
-            foreach (var job in orphaned)
-            {
-                if (await DeliverAsync(job, job.Snapshot!).ConfigureAwait(false))
-                {
-                    await RemoveStoredRowAsync(job).ConfigureAwait(false);
-                }
-            }
-        }
-    }
-
-    private async Task<BackgroundJobWaitResult> FinishWaitAsync(
-        IReadOnlyList<Job> claimed,
-        BackgroundJobWaitResult result)
-    {
-        // A job claimed by wait returns inline, so this is its one delivery: only after the claim succeeds may its stored
-        // row go. A store failure is logged and leaves a row restart recovery can report instead of forgetting it.
-        await RemoveStoredRowsAsync(claimed).ConfigureAwait(false);
-        return result;
-    }
-
     private static BackgroundJobSnapshot Snapshot(Job job, BackgroundJobState state, BackgroundJobResult result)
     {
         var body = result.Body ?? string.Empty;
@@ -414,27 +381,34 @@ internal sealed class BackgroundJobTracker : IDisposable
             body = body.Length == 0 ? result.Footer : body + "\n\n" + result.Footer;
         }
 
-        return new BackgroundJobSnapshot(job.Id, job.Kind, job.Description, state, Stopwatch.GetElapsedTime(job.StartedAt), body);
+        return new BackgroundJobSnapshot(
+            job.Id,
+            job.Kind,
+            job.Description,
+            state,
+            Stopwatch.GetElapsedTime(job.StartedAt),
+            body)
+        {
+            SessionId = job.SessionId,
+            OwnerSessionId = job.OwnerSessionId,
+            AgentId = job.AgentId,
+            CallId = job.CallId,
+            StartedAt = job.Record.StartedAt,
+        };
     }
 
     private static BackgroundJobSnapshot RunningSnapshot(Job job) =>
-        new(job.Id, job.Kind, job.Description, BackgroundJobState.Running, Stopwatch.GetElapsedTime(job.StartedAt));
-
-    private static IReadOnlyList<BackgroundJobSnapshot> RunningSnapshotsLocked(List<Job> watched)
-    {
-        List<BackgroundJobSnapshot>? running = null;
-        foreach (var job in watched)
+        new(job.Id, job.Kind, job.Description, BackgroundJobState.Running, Stopwatch.GetElapsedTime(job.StartedAt))
         {
-            if (job.State == BackgroundJobState.Running)
-            {
-                (running ??= []).Add(RunningSnapshot(job));
-            }
-        }
+            SessionId = job.SessionId,
+            OwnerSessionId = job.OwnerSessionId,
+            AgentId = job.AgentId,
+            CallId = job.CallId,
+            StartedAt = job.Record.StartedAt,
+            Tail = job.Tail,
+        };
 
-        return running ?? (IReadOnlyList<BackgroundJobSnapshot>)[];
-    }
-
-    private static string RenderReceipt(Job job, BackgroundJobSnapshot snapshot)
+    internal static string RenderReceipt(Job job, BackgroundJobSnapshot snapshot)
     {
         var state = snapshot.State switch
         {
@@ -554,55 +528,48 @@ internal sealed class BackgroundJobTracker : IDisposable
         return builder.ToString();
     }
 
-    private void SignalChangedLocked()
-    {
-        var previous = changed;
-        changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        previous.TrySetResult();
-    }
-
     private static bool InScope(Job job, string sessionId, string ownerSessionId) =>
         string.Equals(job.SessionId, sessionId, StringComparison.Ordinal)
         || (string.Equals(sessionId, ownerSessionId, StringComparison.Ordinal)
             && string.Equals(job.OwnerSessionId, ownerSessionId, StringComparison.Ordinal));
 
-    public IReadOnlyList<BackgroundJobSnapshot> Running(string sessionId, string ownerSessionId)
+    /// <summary>Snapshots of every tracked job owned by <paramref name="ownerSessionId"/>, oldest first; for a reopened view.</summary>
+    public IReadOnlyList<BackgroundJobSnapshot> SnapshotJobs(string ownerSessionId)
     {
         lock (gate)
         {
-            List<BackgroundJobSnapshot>? running = null;
+            List<BackgroundJobSnapshot>? list = null;
             foreach (var job in jobs.Values)
             {
-                if (job.State == BackgroundJobState.Running && InScope(job, sessionId, ownerSessionId))
+                if (!job.Exposed
+                    || !string.Equals(job.OwnerSessionId, ownerSessionId, StringComparison.Ordinal))
                 {
-                    (running ??= []).Add(RunningSnapshot(job));
+                    continue;
+                }
+
+                if (job.State == BackgroundJobState.Running)
+                {
+                    (list ??= []).Add(RunningSnapshot(job));
+                }
+                else if (job.Snapshot is { } settled)
+                {
+                    // A settled job stays in the map until its receipt delivery finishes; a tab reopened in that window
+                    // must still see it, since the Started/Finished events already passed its empty sink.
+                    (list ??= []).Add(settled);
                 }
             }
 
-            return running ?? (IReadOnlyList<BackgroundJobSnapshot>)[];
+            return list ?? (IReadOnlyList<BackgroundJobSnapshot>)[];
         }
     }
 
-    public Task<BackgroundJobWaitResult> WaitAsync(string sessionId, string ownerSessionId, TimeSpan timeout, CancellationToken ct)
+    /// <summary>True while the exact job id is live in this tracker; used to skip restart recovery for a live job.</summary>
+    public bool IsLive(string jobId)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
-        List<Job> watched;
         lock (gate)
         {
-            watched = [];
-            foreach (var job in jobs.Values)
-            {
-                if (job.State == BackgroundJobState.Running && InScope(job, sessionId, ownerSessionId))
-                {
-                    job.Waiters++;
-                    watched.Add(job);
-                }
-            }
+            return jobs.ContainsKey(jobId);
         }
-
-        return watched.Count == 0
-            ? Task.FromResult(new BackgroundJobWaitResult([], [], TimedOut: false))
-            : WaitCoreAsync(watched, timeout, ct);
     }
 
     public BackgroundJobCancelOutcome Cancel(string sessionId, string ownerSessionId, string jobId)
@@ -611,7 +578,7 @@ internal sealed class BackgroundJobTracker : IDisposable
         BackgroundJobCancelOutcome outcome;
         lock (gate)
         {
-            if (!jobs.TryGetValue(jobId, out var job) || !InScope(job, sessionId, ownerSessionId))
+            if (!jobs.TryGetValue(jobId, out var job) || !job.Exposed || !InScope(job, sessionId, ownerSessionId))
             {
                 return BackgroundJobCancelOutcome.Missing;
             }
@@ -622,6 +589,7 @@ internal sealed class BackgroundJobTracker : IDisposable
             }
             else
             {
+                job.CancellationRequested = true;
                 job.SuppressDelivery = true;
                 victim = job;
                 outcome = BackgroundJobCancelOutcome.Cancelled;
@@ -659,8 +627,9 @@ internal sealed class BackgroundJobTracker : IDisposable
         {
             foreach (var job in jobs.Values)
             {
-                if (string.Equals(job.SessionId, sessionId, StringComparison.Ordinal)
-                    || string.Equals(job.OwnerSessionId, sessionId, StringComparison.Ordinal))
+                if (job.Exposed
+                    && (string.Equals(job.SessionId, sessionId, StringComparison.Ordinal)
+                        || string.Equals(job.OwnerSessionId, sessionId, StringComparison.Ordinal)))
                 {
                     return true;
                 }
@@ -676,7 +645,15 @@ internal sealed class BackgroundJobTracker : IDisposable
         {
             lock (gate)
             {
-                return jobs.Count > 0;
+                foreach (var job in jobs.Values)
+                {
+                    if (job.Exposed)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
         }
     }
@@ -689,7 +666,7 @@ internal sealed class BackgroundJobTracker : IDisposable
         {
             foreach (var job in jobs.Values)
             {
-                if (job.State != BackgroundJobState.Running || !InScope(job, sessionId, ownerSessionId))
+                if (!job.Exposed || job.State != BackgroundJobState.Running || !InScope(job, sessionId, ownerSessionId))
                 {
                     continue;
                 }
@@ -711,7 +688,7 @@ internal sealed class BackgroundJobTracker : IDisposable
         {
             foreach (var job in jobs.Values)
             {
-                if (job.State != BackgroundJobState.Running)
+                if (!job.Exposed || job.State != BackgroundJobState.Running)
                 {
                     continue;
                 }
@@ -777,9 +754,10 @@ internal sealed class BackgroundJobTracker : IDisposable
         {
             foreach (var job in jobs.Values)
             {
-                if (ownerSessionId is not null
-                    && !string.Equals(job.OwnerSessionId, ownerSessionId, StringComparison.Ordinal)
-                    && !string.Equals(job.SessionId, ownerSessionId, StringComparison.Ordinal))
+                if (job.State != BackgroundJobState.Running
+                    || (ownerSessionId is not null
+                        && !string.Equals(job.OwnerSessionId, ownerSessionId, StringComparison.Ordinal)
+                        && !string.Equals(job.SessionId, ownerSessionId, StringComparison.Ordinal)))
                 {
                     continue;
                 }
@@ -789,6 +767,7 @@ internal sealed class BackgroundJobTracker : IDisposable
                     job.SuppressDelivery = true;
                 }
 
+                job.CancellationRequested = true;
                 victims.Add(job);
             }
         }
@@ -805,7 +784,7 @@ internal sealed class BackgroundJobTracker : IDisposable
 
     public void Dispose()
     {
-        List<Job> remaining;
+        List<Job> remaining = [];
         lock (gate)
         {
             if (disposed)
@@ -816,12 +795,15 @@ internal sealed class BackgroundJobTracker : IDisposable
             disposed = true;
             foreach (var job in jobs.Values)
             {
-                job.SuppressDelivery = true;
+                if (job.State == BackgroundJobState.Running)
+                {
+                    job.CancellationRequested = true;
+                    job.SuppressDelivery = true;
+                    remaining.Add(job);
+                }
             }
 
-            remaining = [.. jobs.Values];
             jobs.Clear();
-            SignalChangedLocked();
         }
 
         foreach (var job in remaining)
@@ -837,19 +819,20 @@ internal sealed class BackgroundJobTracker : IDisposable
         string? agentId) : IBackgroundJobSink
     {
         public Task<BackgroundJobHandle> StartAsync(string kind, string description, Func<CancellationToken, Task<BackgroundJobResult>> run) =>
-            tracker.StartAsync(sessionId, ownerSessionId, agentId, kind, description, run);
+            tracker.StartAsync(sessionId, ownerSessionId, agentId, kind, description, null, (_, ct) => run(ct));
 
-        public IReadOnlyList<BackgroundJobSnapshot> Running() =>
-            tracker.Running(sessionId, ownerSessionId);
-
-        public Task<BackgroundJobWaitResult> WaitAsync(TimeSpan timeout, CancellationToken ct) =>
-            tracker.WaitAsync(sessionId, ownerSessionId, timeout, ct);
+        public Task<BackgroundJobHandle> StartAsync(
+            string kind,
+            string description,
+            string? callId,
+            Func<Action<string>, CancellationToken, Task<BackgroundJobResult>> run) =>
+            tracker.StartAsync(sessionId, ownerSessionId, agentId, kind, description, callId, run);
 
         public BackgroundJobCancelOutcome Cancel(string jobId) =>
             tracker.Cancel(sessionId, ownerSessionId, jobId);
     }
 
-    private sealed class Job(BackgroundJobRecord record, CancellationTokenSource cancellation)
+    internal sealed class Job(BackgroundJobRecord record, string? callId, CancellationTokenSource cancellation)
     {
         public BackgroundJobRecord Record { get; } = record;
 
@@ -865,6 +848,12 @@ internal sealed class BackgroundJobTracker : IDisposable
 
         public string? AgentId => Record.AgentId;
 
+        public string? CallId { get; } = callId;
+
+        public bool Exposed { get; set; }
+
+        public bool CancellationRequested { get; set; }
+
         public long StartedAt { get; } = Stopwatch.GetTimestamp();
 
         public CancellationTokenSource Cancellation { get; } = cancellation;
@@ -875,11 +864,7 @@ internal sealed class BackgroundJobTracker : IDisposable
 
         public BackgroundJobSnapshot? Snapshot { get; set; }
 
-        public int Waiters { get; set; }
-
-        public bool WaitClaimed { get; set; }
-
-        public bool DeliveryStarted { get; set; }
+        public string? Tail { get; set; }
 
         public bool SuppressDelivery { get; set; }
     }

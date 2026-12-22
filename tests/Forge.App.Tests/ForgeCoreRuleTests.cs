@@ -38,13 +38,14 @@ public sealed class ForgeCoreRuleTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
-    /// Core depends on <c>Forge.Abstractions</c>, the BCL and Microsoft.Data.Sqlite, and on nothing else -
-    /// no UI, no git, no MCP, no plugin loading. The assembly's own reference table is the closure a compile creates, so a
-    /// project reference added to Forge.Core.csproj shows up here even when no source file mentions it yet, and "the BCL"
-    /// is settled by what the runtime itself ships rather than by a hand-copied list of its assembly names.
+    /// Core depends on <c>Forge.Abstractions</c>, the shared <c>Forge.Logging</c> writer, the BCL and
+    /// Microsoft.Data.Sqlite, and on nothing else - no UI, no git, no MCP, no plugin loading. The assembly's own
+    /// reference table is the closure a compile creates, so a project reference added to Forge.Core.csproj shows up here
+    /// even when no source file mentions it yet, and "the BCL" is settled by what the runtime itself ships rather than by
+    /// a hand-copied list of its assembly names.
     /// </summary>
     [Fact]
-    public void Core_references_only_abstractions_the_framework_and_sqlite()
+    public void Core_references_only_abstractions_logging_the_framework_and_sqlite()
     {
         var references = typeof(AgentLoop).Assembly.GetReferencedAssemblies()
             .Select(static reference => reference.Name ?? "")
@@ -58,15 +59,17 @@ public sealed class ForgeCoreRuleTests : IDisposable
         var outside = references
             .Where(name => !framework.Contains(name))
             .Where(static name => !string.Equals(name, "Forge.Abstractions", StringComparison.Ordinal))
+            .Where(static name => !string.Equals(name, "Forge.Logging", StringComparison.Ordinal))
             .Where(static name => !name.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal))
             .ToArray();
 
         Assert.True(
             outside.Length == 0,
-            $"forge-core references {string.Join(", ", outside)}, which is neither the BCL, Forge.Abstractions nor Microsoft.Data.Sqlite. The whole table: {string.Join(", ", references)}");
+            $"forge-core references {string.Join(", ", outside)}, which is neither the BCL, Forge.Abstractions, Forge.Logging nor Microsoft.Data.Sqlite. The whole table: {string.Join(", ", references)}");
 
-        // The two allowed dependencies are really there: a filter that only rejects things would also pass an empty list.
+        // The allowed dependencies are really there: a filter that only rejects things would also pass an empty list.
         Assert.Contains("Forge.Abstractions", references);
+        Assert.Contains("Forge.Logging", references);
         Assert.Contains(references, static name => name.StartsWith("Microsoft.Data.Sqlite", StringComparison.Ordinal));
     }
 

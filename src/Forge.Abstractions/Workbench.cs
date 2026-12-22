@@ -315,7 +315,7 @@ public enum StepCommitOutcome
     Failed,
 }
 
-/// <summary><paramref name="Message"/> is a short English sentence for the tool result and the TODO row.</summary>
+/// <summary><paramref name="Message"/> is a short English sentence describing the outcome for callers.</summary>
 public sealed record StepCommitResult(StepCommitOutcome Outcome, string? CommitId, string Message);
 
 /// <summary>

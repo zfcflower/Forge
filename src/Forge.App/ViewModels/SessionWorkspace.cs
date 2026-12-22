@@ -98,6 +98,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private readonly Dictionary<string, TimeSpan> agentStream = new(StringComparer.Ordinal);
     private readonly ObservableCollection<SubAgentViewModel> finished = [];
     private readonly FinishedSubAgentsViewModel finishedMenu = new();
+    /// <summary>Set when a live view turns read-only; queued background-job events after that must not revive live rows.</summary>
+    private bool backgroundJobsClosed;
+
+    private readonly ObservableCollection<BackgroundJobViewModel> backgroundJobs = [];
+    private readonly Dictionary<string, BackgroundJobViewModel> backgroundJobsById = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string AgentId, string CallId), BackgroundJobViewModel> backgroundJobLinks = new();
+    private readonly BackgroundJobsPanelViewModel backgroundJobsPanel;
     private readonly FrameCoalescer<AgentEvent> coalescer;
 
     /// <summary>Text of a child agent that arrived before its <c>AgentSubAgentStarted</c> reached the dispatcher.</summary>
@@ -434,6 +441,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     {
         Info = session;
         this.runtime = runtime;
+        backgroundJobsPanel = new BackgroundJobsPanelViewModel(this);
         isReadOnlyView = runtime is null;
         this.checkpoints = checkpoints;
         this.store = store;
@@ -844,6 +852,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // The suffix is per instance: the root tab answers for the root, an agent-session tab for its own child. It never
         // enters the cached prefix.
         runtime.SetDynamicContext(this, DynamicContext);
+        runtime.SetSessionSink(OnAgentEvent);
+        SeedBackgroundJobsFromRuntime();
         // The write finishes on a store thread and the model's own call runs on the agent's: the tab, the tree and the @
         // popup this lands in are all UI-owned collections.
         runtime.TitleNamed += OnTitleNamed;
@@ -893,8 +903,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         Info = current;
         isReadOnlyView = true;
+        backgroundJobsClosed = true;
         DetachRuntime(runtime);
         runtime = null;
+        CancelLiveBackgroundJobsForReadOnly();
         OnPropertyChanged(nameof(IsReadOnlyView));
         Transcript.RefreshUserActions();
         RefreshCanSend();
@@ -903,7 +915,37 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         BecameReadOnly?.Invoke(this);
     }
 
+    /// <summary>Marks this view's running jobs cancelled before its runtime is released, so no stale live controls remain.</summary>
+    private void CancelLiveBackgroundJobsForReadOnly()
+    {
+        var changed = false;
+        var now = DateTimeOffset.Now;
+        foreach (var job in backgroundJobs)
+        {
+            if (!job.IsRunning)
+            {
+                continue;
+            }
+
+            var elapsed = now > job.StartedAt ? now - job.StartedAt : TimeSpan.Zero;
+            job.ApplyFinished(
+                BackgroundJobState.Cancelled,
+                elapsed > job.Elapsed ? elapsed : job.Elapsed,
+                finalBody: null);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            backgroundJobsPanel.NotifyJobStateChanged();
+            RaiseBackgroundJobsChanged();
+        }
+    }
+
     public RelayCommand ToggleSubAgentsCommand { get; }
+
+    /// <summary>The active session's live runtime; null for a read-only view. The shell asks it when a closed tab defers release for running jobs.</summary>
+    internal SessionRuntime? Runtime => runtime;
 
     /// <summary>The tab label (title plus unread mark) changed; the shell updates the tab header alone.</summary>
     public event EventHandler? TabTitleChanged;
@@ -1891,6 +1933,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 historySeeded = true;
             }
 
+            // A job started before this tab ever ran its first turn is seeded from the runtime snapshot; link it after the
+            // replayed steps exist so its transcript segment gets the live job when the tab is reopened mid-run.
+            LinkPendingBackgroundJobs();
+
             // The clock, the stream time, the tool count, the outcome and the model are not in the stored messages: the
             // replay pairs each round with its own metrics row by the row's recorded seq, inside the one funnel every
             // loading path shares. The same rows also restore the composer's last model below.
@@ -1913,6 +1959,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             if (initial)
             {
                 await RestoreSubAgentsAsync(SessionId, "root", ct).ConfigureAwait(true);
+                LinkPendingBackgroundJobs();
                 subAgentsRestored = true;
                 SyncFinishedMenu();
 
@@ -2297,6 +2344,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // The root transcript's own clock: its meta line's steps, stages and wall clock, and the running stage's numbers, move
         // on the same beat as everything else in the tab.
         Transcript.TickTurnClock();
+        backgroundJobsPanel.Tick(DateTimeOffset.Now);
         TickLiveTools();
     }
 
@@ -2642,6 +2690,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         try
         {
             var replay = await agent.ReplayHistoryAsync(store, instrumentSources.TurnMetrics, CancellationToken.None).ConfigureAwait(true);
+            LinkPendingBackgroundJobs();
             if (agent.Transcript.IsEmpty)
             {
                 // The store kept nothing for this child: the tab says so rather than showing an empty timeline.
@@ -2905,7 +2954,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>The composer command that compacts the root context now instead of sending a message.</summary>
     public const string CompactCommandText = "/compact";
 
-    /// <summary>True while a turn, child, background job or compaction holds the host; a local composer command waits for none of them.</summary>
+    /// <summary>True while a local composer command is running; background tool jobs do not hold the host.</summary>
     private bool localCommandRunning;
 
     private CancellationTokenSource? localCommandCancellation;
@@ -4746,6 +4795,344 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
+    /// <summary>This session's background tool jobs, running and retained recent ones, for the bottom panel and transcript.</summary>
+    public ObservableCollection<BackgroundJobViewModel> BackgroundJobs => backgroundJobs;
+
+    /// <summary>The singleton bottom tab's view model for this session.</summary>
+    public BackgroundJobsPanelViewModel BackgroundJobsPanel => backgroundJobsPanel;
+
+    public bool HasBackgroundJobs => backgroundJobs.Count > 0;
+
+    public int RunningBackgroundJobCount
+    {
+        get
+        {
+            var count = 0;
+            for (var index = 0; index < backgroundJobs.Count; index++)
+            {
+                if (backgroundJobs[index].IsRunning)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+    }
+
+    /// <summary>Raised on the UI thread when a job starts, settles or is cleared, so the shell can sync the bottom tab.</summary>
+    internal event Action? BackgroundJobsChanged;
+
+    private const int MaxRetainedFinishedBackgroundJobs = 20;
+
+    private void RaiseBackgroundJobsChanged()
+    {
+        OnPropertyChanged(nameof(HasBackgroundJobs));
+        OnPropertyChanged(nameof(RunningBackgroundJobCount));
+        BackgroundJobsChanged?.Invoke();
+    }
+
+    private BackgroundJobViewModel EnsureBackgroundJob(
+        string id,
+        string kind,
+        string description,
+        string sessionId,
+        string ownerSessionId,
+        string? agentId,
+        string? callId,
+        DateTimeOffset startedAt,
+        TimeSpan elapsed,
+        BackgroundJobState state,
+        string? tail,
+        string? body)
+    {
+        if (backgroundJobsById.TryGetValue(id, out var existing))
+        {
+            existing.ApplyDescription(description);
+            return existing;
+        }
+
+        var job = new BackgroundJobViewModel(
+            this,
+            id,
+            kind,
+            description,
+            sessionId,
+            ownerSessionId,
+            agentId,
+            callId,
+            startedAt,
+            elapsed,
+            state,
+            tail,
+            body);
+        backgroundJobsById[id] = job;
+        backgroundJobs.Add(job);
+        return job;
+    }
+
+    private void SeedBackgroundJobsFromRuntime()
+    {
+        if (runtime is null)
+        {
+            return;
+        }
+
+        foreach (var snapshot in runtime.TrackedBackgroundJobs())
+        {
+            var job = EnsureBackgroundJob(
+                snapshot.Id,
+                snapshot.Kind,
+                snapshot.Description,
+                snapshot.SessionId,
+                snapshot.OwnerSessionId.Length > 0 ? snapshot.OwnerSessionId : SessionId,
+                snapshot.AgentId,
+                snapshot.CallId,
+                snapshot.StartedAt,
+                snapshot.Elapsed,
+                snapshot.State,
+                snapshot.Tail,
+                snapshot.Body);
+            if (!string.IsNullOrEmpty(snapshot.CallId))
+            {
+                backgroundJobLinks[(snapshot.AgentId ?? "root", snapshot.CallId)] = job;
+                AttachBackgroundJobToStep(job);
+            }
+        }
+    }
+
+    private void StartBackgroundJob(AgentBackgroundJobStarted started)
+    {
+        if (backgroundJobsClosed)
+        {
+            return;
+        }
+
+        var startedAt = started.StartedAt == default ? DateTimeOffset.UtcNow : started.StartedAt;
+        var elapsed = DateTimeOffset.UtcNow - startedAt;
+        var job = EnsureBackgroundJob(
+            started.JobId,
+            started.Kind,
+            started.Description,
+            started.SessionId,
+            started.ResolvedOwnerSessionId,
+            started.AgentId,
+            started.CallId,
+            startedAt,
+            elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero,
+            BackgroundJobState.Running,
+            tail: null,
+            body: null);
+        if (!string.IsNullOrEmpty(started.CallId))
+        {
+            backgroundJobLinks[(started.AgentId, started.CallId)] = job;
+            AttachBackgroundJobToStep(job);
+        }
+
+        RaiseBackgroundJobsChanged();
+    }
+
+    private void ProgressBackgroundJob(AgentBackgroundJobProgress progress)
+    {
+        if (backgroundJobsById.TryGetValue(progress.JobId, out var job))
+        {
+            job.ApplyProgress(progress.Tail);
+        }
+    }
+
+    private void FinishBackgroundJob(AgentBackgroundJobFinished finished)
+    {
+        if (backgroundJobsClosed && !backgroundJobsById.ContainsKey(finished.JobId))
+        {
+            return;
+        }
+
+        var state = finished.State;
+        if (finished.IsError && state == BackgroundJobState.Completed)
+        {
+            state = BackgroundJobState.Error;
+        }
+
+        var job = EnsureBackgroundJob(
+            finished.JobId,
+            finished.Kind,
+            finished.Description,
+            finished.SessionId,
+            finished.ResolvedOwnerSessionId,
+            finished.AgentId,
+            finished.CallId,
+            DateTimeOffset.UtcNow - finished.Elapsed,
+            finished.Elapsed,
+            state,
+            tail: null,
+            body: finished.Body);
+        job.ApplyFinished(state, finished.Elapsed, finished.Body);
+        backgroundJobsPanel.NotifyJobStateChanged();
+        if (!string.IsNullOrEmpty(finished.CallId))
+        {
+            backgroundJobLinks[(finished.AgentId, finished.CallId)] = job;
+            AttachBackgroundJobToStep(job);
+        }
+
+        TrimRetainedBackgroundJobs();
+        RaiseBackgroundJobsChanged();
+    }
+
+    private void ForgetBackgroundJob(BackgroundJobViewModel job)
+    {
+        backgroundJobsById.Remove(job.Id);
+        if (backgroundJobLinks.Count == 0)
+        {
+            return;
+        }
+
+        List<(string AgentId, string CallId)>? stale = null;
+        foreach (var entry in backgroundJobLinks)
+        {
+            if (ReferenceEquals(entry.Value, job))
+            {
+                (stale ??= []).Add(entry.Key);
+            }
+        }
+
+        if (stale is not null)
+        {
+            foreach (var key in stale)
+            {
+                backgroundJobLinks.Remove(key);
+            }
+        }
+    }
+
+    private void TrimRetainedBackgroundJobs()
+    {
+        var finishedCount = 0;
+        for (var index = 0; index < backgroundJobs.Count; index++)
+        {
+            if (backgroundJobs[index].IsFinished)
+            {
+                finishedCount++;
+            }
+        }
+
+        if (finishedCount <= MaxRetainedFinishedBackgroundJobs)
+        {
+            return;
+        }
+
+        for (var index = 0; index < backgroundJobs.Count && finishedCount > MaxRetainedFinishedBackgroundJobs;)
+        {
+            var job = backgroundJobs[index];
+            if (!job.IsFinished)
+            {
+                index++;
+                continue;
+            }
+
+            backgroundJobs.RemoveAt(index);
+            ForgetBackgroundJob(job);
+            finishedCount--;
+        }
+    }
+
+    private void AttachBackgroundJobToStep(BackgroundJobViewModel job)
+    {
+        if (string.IsNullOrEmpty(job.CallId))
+        {
+            return;
+        }
+
+        if (TranscriptForBackgroundJob(job)?.FindStep(job.CallId) is { } step)
+        {
+            step.AttachBackgroundJob(job);
+        }
+    }
+
+    private TranscriptViewModel? TranscriptForBackgroundJob(BackgroundJobViewModel job)
+    {
+        if (string.Equals(job.SessionId, SessionId, StringComparison.Ordinal)
+            || string.Equals(job.AgentId, "root", StringComparison.Ordinal))
+        {
+            return Transcript;
+        }
+
+        foreach (var agent in subAgentById.Values)
+        {
+            if (MatchesBackgroundJob(agent, job))
+            {
+                return agent.Transcript;
+            }
+        }
+
+        foreach (var agent in finished)
+        {
+            if (MatchesBackgroundJob(agent, job))
+            {
+                return agent.Transcript;
+            }
+        }
+
+        foreach (var agent in subAgents)
+        {
+            if (MatchesBackgroundJob(agent, job))
+            {
+                return agent.Transcript;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesBackgroundJob(SubAgentViewModel agent, BackgroundJobViewModel job) =>
+        (!string.IsNullOrEmpty(job.AgentId) && string.Equals(agent.AgentId, job.AgentId, StringComparison.Ordinal))
+        || (!string.IsNullOrEmpty(job.SessionId) && string.Equals(agent.ChildSessionId, job.SessionId, StringComparison.Ordinal));
+
+    private void LinkBackgroundJobForCall(string agentId, string callId)
+    {
+        if (callId.Length > 0 && backgroundJobLinks.TryGetValue((agentId, callId), out var job))
+        {
+            AttachBackgroundJobToStep(job);
+        }
+    }
+
+    internal void LinkPendingBackgroundJobs()
+    {
+        foreach (var job in backgroundJobLinks.Values)
+        {
+            AttachBackgroundJobToStep(job);
+        }
+    }
+
+    internal void CancelBackgroundJob(BackgroundJobViewModel job)
+    {
+        if (runtime is not null)
+        {
+            runtime.CancelBackgroundJob(SessionId, job.Id);
+        }
+    }
+
+    internal void ClearCompletedBackgroundJobs()
+    {
+        var removed = false;
+        for (var index = backgroundJobs.Count - 1; index >= 0; index--)
+        {
+            var job = backgroundJobs[index];
+            if (!job.IsFinished)
+            {
+                continue;
+            }
+
+            backgroundJobs.RemoveAt(index);
+            ForgetBackgroundJob(job);
+            removed = true;
+        }
+
+        if (removed)
+        {
+            RaiseBackgroundJobsChanged();
+        }
+    }
+
     private void HandleOnUi(AgentEvent value)
     {
         // Every queued event carries the moment its agent produced it; an event that arrived through another path (a test,
@@ -4797,6 +5184,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             case AgentSubAgentFinished subFinished:
                 FinishSubAgent(subFinished);
                 break;
+            case AgentBackgroundJobStarted backgroundStarted:
+                StartBackgroundJob(backgroundStarted);
+                break;
+            case AgentBackgroundJobProgress backgroundProgress:
+                ProgressBackgroundJob(backgroundProgress);
+                break;
+            case AgentBackgroundJobFinished backgroundFinished:
+                FinishBackgroundJob(backgroundFinished);
+                break;
             case AgentToolStarted started:
                 // The row always appears, before the approval gate even runs; the live state only for a call that may still be
                 // running (see TrackTool: the session's own agent needs a turn, a live child does not). A call the policy asked
@@ -4813,6 +5209,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         row.AttachLive(activity);
                     }
                 }
+
+                LinkBackgroundJobForCall(started.AgentId, started.Call.Id);
 
                 // The child's per-turn tool count lives here, on the dispatcher, where the events arrive in order: counting on
                 // the producer thread would let a next turn's first call race ahead of the flush that closes this one.
@@ -5903,6 +6301,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         CancelAutoResume();
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         DetachRuntime(runtime);
+        backgroundJobsPanel.Dispose();
+        backgroundJobs.Clear();
+        backgroundJobsById.Clear();
+        backgroundJobLinks.Clear();
 
         ClearLiveTools();
         ReleaseInspectorListeners();
@@ -5968,6 +6370,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
 
         finishedMenu.RefreshText();
+        backgroundJobsPanel.RefreshText();
         Composer.RefreshText();
         foreach (var message in queued)
         {

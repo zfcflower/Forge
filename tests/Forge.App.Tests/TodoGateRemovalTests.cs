@@ -22,8 +22,14 @@ public sealed class TodoGateRemovalTests : IDisposable
         TempDirectories.Delete(dir);
     }
 
-    private static Task<ToolResult> InvokeAsync(ITool tool, string json, CancellationToken ct) =>
-        tool.InvokeAsync(new ToolCall("c", tool.Definition.Name, json), new ToolContext(Session, "wd"), ct).AsTask();
+    private static Task<ToolResult> InvokeAsync(ITool tool, string json, CancellationToken ct, ToolContext? context = null) =>
+        tool.InvokeAsync(
+            new ToolCall("c", tool.Definition.Name, json),
+            context ?? new ToolContext(Session, "wd"),
+            ct).AsTask();
+
+    private static ToolContext RootContext(SqliteTodoStore todos) =>
+        new(Session, "wd") { Tools = new ToolRegistry([new TodoPlanSummaryTool(todos)]) };
 
     private sealed class RecordingCommitter : IStepCommitter
     {
@@ -78,9 +84,12 @@ public sealed class TodoGateRemovalTests : IDisposable
         var started = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
         Assert.False(started.IsError, started.Content);
 
-        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        var done = await InvokeAsync(tool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct, RootContext(todos));
         Assert.False(done.IsError, done.Content);
-        Assert.Contains("Step commit: committed", done.Content, StringComparison.Ordinal);
+        Assert.Equal(
+            $"Updated: [x] Implement change — {step.Id}\n"
+            + "plan complete — write a cumulative overall summary with todo_plan_summary covering EVERYTHING done across all tasks, not just the last step, in PR-body shape (## Summary / ## Changes / ## Testing).",
+            done.Content);
         Assert.Equal(step.Id, Assert.Single(committer.Committed).Id);
         Assert.Equal(
             TodoStatus.Done,

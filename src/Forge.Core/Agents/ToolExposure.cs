@@ -16,7 +16,7 @@ public static class ToolExposure
         StringComparer.Ordinal,
         [
             // The harness loop writes calls to these pointers and handles directly; they must never be hidden behind a script.
-            "run_code", "session_read", "session_search", "wait", "cancel",
+            "run_code", "session_read", "session_search", "cancel",
             // Root/user conversation and delegation tools (OpenCode: codemode: false).
             "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
             "ask_user", "skill", "spawn_agent", "subagent", "message_session",

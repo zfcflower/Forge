@@ -302,16 +302,17 @@ public sealed class AcpProviderLoopTests : IDisposable
             new AgentDefinition("Root", "Main coding agent.", string.Empty, new ModelSettings("gemini-4-neon", ThinkingEffort.Off, ProviderId: "acp-test")));
         using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        var firstEvents = new List<AgentEvent>();
+        await foreach (var evt in host.RunAsync(root, "first turn", turnCts.Token))
         {
-            await foreach (var evt in host.RunAsync(root, "first turn", turnCts.Token))
+            firstEvents.Add(evt);
+            if (evt is AgentToolStarted)
             {
-                if (evt is AgentToolStarted)
-                {
-                    turnCts.Cancel();
-                }
+                turnCts.Cancel();
             }
-        });
+        }
+
+        Assert.Empty(firstEvents.OfType<AgentFailed>());
 
         await agent.WhenCancelObservedAsync().WaitAsync(ct);
         Assert.True(agent.CancelRequested);
@@ -371,25 +372,28 @@ public sealed class AcpProviderLoopTests : IDisposable
         var sawThinking = false;
         var sawText = false;
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        var firstEvents = new List<AgentEvent>();
+        await foreach (var evt in host.RunAsync(root, "first turn", turnCts.Token))
         {
-            await foreach (var evt in host.RunAsync(root, "first turn", turnCts.Token))
+            firstEvents.Add(evt);
+            if (evt is AgentThinkingDelta)
             {
-                if (evt is AgentThinkingDelta)
-                {
-                    sawThinking = true;
-                }
-                else if (evt is AgentTextDelta)
-                {
-                    sawText = true;
-                }
-
-                if (sawThinking && sawText)
-                {
-                    turnCts.Cancel();
-                }
+                sawThinking = true;
             }
-        });
+            else if (evt is AgentTextDelta)
+            {
+                sawText = true;
+            }
+
+            if (sawThinking && sawText)
+            {
+                turnCts.Cancel();
+            }
+        }
+
+        Assert.True(sawThinking);
+        Assert.True(sawText);
+        Assert.Empty(firstEvents.OfType<AgentFailed>());
 
         Assert.True(agent.CancelRequested);
         Assert.False(channel.HasActivePrompt);
@@ -895,16 +899,17 @@ public sealed class AcpProviderLoopTests : IDisposable
             Assert.Equal("s-1", channel.AgentSessionId);
 
             using var childCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            var childEvents = new List<AgentEvent>();
+            await foreach (var evt in host.RunAsync(child, "hang child", childCts.Token))
             {
-                await foreach (var evt in host.RunAsync(child, "hang child", childCts.Token))
+                childEvents.Add(evt);
+                if (evt is AgentTextDelta { Text: "child-running" })
                 {
-                    if (evt is AgentTextDelta { Text: "child-running" })
-                    {
-                        childCts.Cancel();
-                    }
+                    childCts.Cancel();
                 }
-            });
+            }
+
+            Assert.Empty(childEvents.OfType<AgentFailed>());
 
             await agent.WhenSessionCancelObservedAsync("s-2").WaitAsync(ct);
             Assert.Contains(

@@ -1,12 +1,15 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Forge.App.Input;
 using Forge.App.Localization;
+using Forge.App.Preferences;
 using Forge.App.Providers;
 using Forge.App.Settings;
 using Forge.App.Speech;
@@ -23,8 +26,8 @@ namespace Forge.App.Tests;
 /// <see cref="SpeechSettingsStore"/> on a scratch directory: a stored config loads into the view, an emptied API-key box
 /// leaves the secret alone, a protocol or endpoint edit persists, and a damaged settings file reports its problem without
 /// overwriting anything. The level test runs over a fake recorder so its start / level / stop transitions are exact, and
-/// the header button is checked as the window draws it - the first of the leading row, left of the logo - with one ink
-/// per speech state in both themes.
+/// the header button is checked as the window draws it - directly right of the automations entry - with one ink per
+/// speech state in both themes and the live recording label beside the glyph.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class SpeechSettingsUiTests : IDisposable
@@ -360,7 +363,7 @@ public sealed class SpeechSettingsUiTests : IDisposable
     });
 
     [Fact]
-    public Task The_microphone_button_is_the_first_thing_in_the_title_row() => SharedUi.RunAsync(() =>
+    public Task The_microphone_button_sits_right_of_automations_and_carries_the_recording_label() => SharedUi.RunAsync(() =>
     {
         var window = new MainWindow();
         window.Show();
@@ -368,22 +371,29 @@ public sealed class SpeechSettingsUiTests : IDisposable
         try
         {
             var button = Control<Button>(window, "speech-mic");
+            var automations = Control<Button>(window, "automations-open");
 
-            // The leading lockup's first child, left of the logo: the user asked for the top-left of the window.
+            // The leading row's last entry: directly right of the automations entry.
             var row = Assert.IsType<StackPanel>(button.Parent);
-            Assert.Same(button, row.Children[0]);
-            var logo = window.GetVisualDescendants().OfType<Image>().Single(image => image.Name == "AppLogo");
+            Assert.Same(row, automations.Parent);
+            Assert.Equal(row.Children.IndexOf(automations) + 1, row.Children.IndexOf(button));
             double X(Visual visual) => visual.TranslatePoint(default, window)!.Value.X;
-            Assert.True(X(button) + button.Bounds.Width <= X(logo), "the microphone button sits left of the logo");
+            Assert.True(X(automations) + automations.Bounds.Width <= X(button), "the microphone button sits right of automations");
 
-            // The title row's icon box, holding the microphone glyph from the one icon sheet.
+            // The title row's icon box at rest, holding the microphone glyph and the hidden live label side by side.
             Assert.Equal(30, button.Bounds.Width);
             Assert.Equal(26, button.Bounds.Height);
-            var glyph = Assert.IsType<FluentIcon>(button.Content);
+            var content = Assert.IsType<StackPanel>(button.Content);
+            Assert.Equal(Orientation.Horizontal, content.Orientation);
+            var glyph = Assert.Single(content.Children.OfType<FluentIcon>());
             Assert.Equal(15, glyph.Width);
             Assert.Equal(15, glyph.Height);
             Assert.True(window.TryFindResource("IconMic", window.ActualThemeVariant, out var mic), "missing resource: IconMic");
             Assert.Same(mic, glyph.Data);
+            var label = Control<TextBlock>(button, "speech-recording-label");
+            Assert.Equal(SpeechStrings.SpeechRecordingLabel, label.Text);
+            Assert.Same(glyph, content.Children[0]);
+            Assert.Same(label, content.Children[1]);
 
             // No state flag is on until a data context says so.
             Assert.DoesNotContain("recording", button.Classes);
@@ -410,7 +420,12 @@ public sealed class SpeechSettingsUiTests : IDisposable
             {
                 app.RequestedThemeVariant = variant;
                 var icon = new FluentIcon();
-                var button = new Button { Classes = { "ghost", "icon", "title-box", "speech-mic" }, Content = icon };
+                var label = new TextBlock { Classes = { "caption" }, Text = SpeechStrings.SpeechRecordingLabel };
+                var button = new Button
+                {
+                    Classes = { "ghost", "icon", "speech-mic" },
+                    Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, label } },
+                };
                 var window = Pane(button);
                 try
                 {
@@ -419,7 +434,7 @@ public sealed class SpeechSettingsUiTests : IDisposable
 
                     foreach (var (state, ink) in new[]
                              {
-                                 ("recording", "AccentWarmBrush"),
+                                 ("recording", "BrandActionBrush"),
                                  ("transcribing", "TextMutedBrush"),
                                  ("error", "StatusErrorBrush"),
                              })
@@ -427,6 +442,11 @@ public sealed class SpeechSettingsUiTests : IDisposable
                         button.Classes.Add(state);
                         SharedUi.Settle(window);
                         Check(failures, $"{variant} {state}", Color(Resource(ink, variant)), Color(icon.Foreground));
+                        if (state == "recording")
+                        {
+                            Check(failures, $"{variant} recording label", Color(Resource(ink, variant)), Color(label.Foreground));
+                        }
+
                         button.Classes.Remove(state);
                         SharedUi.Settle(window);
                     }
@@ -454,38 +474,50 @@ public sealed class SpeechSettingsUiTests : IDisposable
         var changed = new List<string>();
         rig.Surface.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
 
-        Assert.True(rig.Surface.IsIdle);
-        Assert.False(rig.Surface.IsRecording);
-        Assert.Equal(SpeechStrings.SpeechTooltipIdle, rig.Surface.Tooltip);
-        Assert.Equal(SpeechStrings.SpeechAutomationName, rig.Surface.AutomationName);
+        var preferences = new AppPreferences();
+        KeymapApplier.Bind(preferences);
+        try
+        {
+            Assert.True(rig.Surface.IsIdle);
+            Assert.False(rig.Surface.IsRecording);
+            Assert.Equal(SpeechStrings.SpeechTooltipIdle("Alt+M"), rig.Surface.Tooltip);
+            Assert.Equal(SpeechStrings.SpeechAutomationName, rig.Surface.AutomationName);
 
-        await rig.Controller.ToggleAsync();
-        Assert.True(rig.Surface.IsRecording);
-        Assert.False(rig.Surface.IsIdle);
-        Assert.Equal(SpeechStrings.SpeechTooltipRecording, rig.Surface.Tooltip);
+            preferences.KeymapOverrides = [KeymapActionIds.ToggleSpeech + AppPreferences.KeymapOverrideSeparator + "Ctrl+Alt+Space"];
+            Assert.Equal(SpeechStrings.SpeechTooltipIdle("Ctrl+Alt+Space"), rig.Surface.Tooltip);
 
-        var transcribing = rig.Controller.ToggleAsync();
-        Assert.True(rig.Surface.IsTranscribing);
-        Assert.Equal(SpeechStrings.SpeechTooltipTranscribing, rig.Surface.Tooltip);
-        Assert.Contains(nameof(SpeechInputViewModel.IsTranscribing), changed);
+            await rig.Controller.ToggleAsync();
+            Assert.True(rig.Surface.IsRecording);
+            Assert.False(rig.Surface.IsIdle);
+            Assert.Equal(SpeechStrings.SpeechTooltipRecording, rig.Surface.Tooltip);
 
-        answer.SetResult("  hello  ");
-        await transcribing;
-        Assert.True(rig.Surface.IsIdle);
-        Assert.Equal(Hello, rig.Inserted);
-        Assert.Contains(nameof(SpeechInputViewModel.Tooltip), changed);
+            var transcribing = rig.Controller.ToggleAsync();
+            Assert.True(rig.Surface.IsTranscribing);
+            Assert.Equal(SpeechStrings.SpeechTooltipTranscribing, rig.Surface.Tooltip);
+            Assert.Contains(nameof(SpeechInputViewModel.IsTranscribing), changed);
 
-        // A failed take is the one state whose tooltip carries the reason.
-        rig.Transcriber.Throw = new SpeechTranscriptionException("quota exhausted", retryable: true);
-        await rig.Controller.ToggleAsync();
-        rig.Recorder.RaiseSilence();
+            answer.SetResult("  hello  ");
+            await transcribing;
+            Assert.True(rig.Surface.IsIdle);
+            Assert.Equal(Hello, rig.Inserted);
+            Assert.Contains(nameof(SpeechInputViewModel.Tooltip), changed);
 
-        Assert.True(rig.Surface.HasError);
-        Assert.Equal(SpeechStrings.SpeechTooltipError("quota exhausted"), rig.Surface.Tooltip);
+            // A failed take is the one state whose tooltip carries the reason.
+            rig.Transcriber.Throw = new SpeechTranscriptionException("quota exhausted", retryable: true);
+            await rig.Controller.ToggleAsync();
+            rig.Recorder.RaiseSilence();
 
-        rig.Controller.Cancel();
-        Assert.True(rig.Surface.IsIdle);
-        Assert.Equal(SpeechStrings.SpeechTooltipIdle, rig.Surface.Tooltip);
+            Assert.True(rig.Surface.HasError);
+            Assert.Equal(SpeechStrings.SpeechTooltipError("quota exhausted"), rig.Surface.Tooltip);
+
+            rig.Controller.Cancel();
+            Assert.True(rig.Surface.IsIdle);
+            Assert.Equal(SpeechStrings.SpeechTooltipIdle("Ctrl+Alt+Space"), rig.Surface.Tooltip);
+        }
+        finally
+        {
+            KeymapApplier.Unbind();
+        }
     });
 
     /// <summary>A window over <paramref name="content"/> with the chrome sheet the section views rely on.</summary>

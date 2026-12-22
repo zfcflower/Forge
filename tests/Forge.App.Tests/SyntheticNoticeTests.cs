@@ -246,7 +246,7 @@ public sealed class SyntheticNoticeTests
                 list.GetVisualDescendants().OfType<Border>(),
                 border => border.Classes.Contains("synthetic-notice"));
             var rail = list.GetVisualDescendants().OfType<Border>()
-                .First(border => border.Classes.Contains("rail"));
+                .First(border => border.Classes.Contains("rail") && border.Bounds.Width > 0);
             var noticeLeft = notice.TranslatePoint(default, window)!.Value.X;
             var railLeft = rail.TranslatePoint(default, window)!.Value.X;
             Assert.True(

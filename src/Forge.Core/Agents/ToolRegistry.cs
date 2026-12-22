@@ -193,10 +193,10 @@ public sealed class ToolRegistry : IToolRegistry
         [SessionReadTool.Name, SessionSearchTool.Name];
 
     /// <summary>
-    /// The background-work control tools: every agent that can start a background job keeps the handle to wait on it or
-    /// cancel it, whatever its permissions say.
+    /// The background-work control tool: every agent that can start a background job keeps the handle to cancel it,
+    /// whatever its permissions say.
     /// </summary>
-    public static IReadOnlyList<string> HarnessBackgroundTools { get; } = [WaitTool.Name, CancelTool.Name];
+    public static IReadOnlyList<string> HarnessBackgroundTools { get; } = [CancelTool.Name];
 }
 
 /// <summary>

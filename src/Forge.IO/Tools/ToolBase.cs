@@ -52,7 +52,7 @@ public abstract class ToolBase(string name, string description, string schema, T
                     return new ToolResult($"{Definition.Name}: {unknown}", IsError: true);
                 }
 
-                return await InvokeCoreAsync(document.RootElement, context, ct).ConfigureAwait(false);
+                return await InvokeCoreAsync(document.RootElement, context with { CallId = call.Id }, ct).ConfigureAwait(false);
             }
             catch (ToolArgumentException exception)
             {

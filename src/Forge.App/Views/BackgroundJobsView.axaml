@@ -1,0 +1,167 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:views="using:Forge.App.Views"
+             xmlns:loc="using:Forge.App.Localization"
+             x:Class="Forge.App.Views.BackgroundJobsView"
+             x:DataType="vm:BackgroundJobsPanelViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,*" Background="Transparent">
+    <Border Grid.Row="0"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="0,0,0,1"
+            Padding="12,7,10,6">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+          <TextBlock FontWeight="SemiBold"
+                     FontSize="{DynamicResource FontSizeSm}"
+                     VerticalAlignment="Center"
+                     Text="{Binding Title}" />
+          <Border Classes="instrument-badge"
+                  IsVisible="{Binding HasRunningJobs}"
+                  ToolTip.Tip="{Binding RunningCount}">
+            <TextBlock Text="{Binding RunningCount}" />
+          </Border>
+        </StackPanel>
+        <Button Grid.Column="1"
+                Classes="link"
+                Command="{Binding ClearCompletedCommand}"
+                Content="{Binding ClearCompletedLabel}"
+                AutomationProperties.AutomationId="background-jobs-clear" />
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="230,*">
+      <Border Grid.Column="0"
+              BorderBrush="{DynamicResource BorderBrush}"
+              BorderThickness="0,0,1,0">
+        <ListBox Classes="problem-list"
+                 ItemsSource="{Binding Jobs}"
+                 SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
+                 Background="Transparent"
+                 BorderThickness="0"
+                 Padding="6,6"
+                 AutomationProperties.AutomationId="background-jobs-list">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:BackgroundJobViewModel">
+              <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+                <Ellipse Grid.Column="0"
+                         Classes="status-dot"
+                         Classes.running="{Binding IsRunning}"
+                         Classes.failed="{Binding IsError}"
+                         VerticalAlignment="Center"
+                         ToolTip.Tip="{Binding StatusText}" />
+                <StackPanel Grid.Column="1" Margin="8,0,8,0" Spacing="1">
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             FontWeight="SemiBold"
+                             TextTrimming="CharacterEllipsis"
+                             Text="{Binding Title}" />
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             Text="{Binding AgentLabel}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <TextBlock FontFamily="{DynamicResource FontMono}"
+                             FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding ElapsedText}" />
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding StatusText}" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <Grid Grid.Column="1">
+        <TextBlock HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   FontSize="{DynamicResource FontSizeSm}"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   Text="{Binding EmptyText}"
+                   IsVisible="{Binding !HasJobs}" />
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="12,10"
+                      IsVisible="{Binding HasJobs}">
+          <StackPanel Spacing="9" IsVisible="{Binding HasSelection}">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           Text="{Binding SelectedJob.Title}" />
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock FontFamily="{DynamicResource FontMono}"
+                             FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding SelectedJob.Id}" />
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="·" />
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding SelectedJob.AgentLabel}" />
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="·" />
+                  <TextBlock FontFamily="{DynamicResource FontMono}"
+                             FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding SelectedJob.ElapsedText}" />
+                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                             Foreground="{DynamicResource TextSecondaryBrush}"
+                             Text="{Binding SelectedJob.StatusText}" />
+                </StackPanel>
+              </StackPanel>
+              <Button Grid.Column="1"
+                      Classes="link"
+                      Command="{Binding SelectedJob.CancelCommand}"
+                      IsVisible="{Binding SelectedJob.CanCancel}"
+                      Content="{Binding [session.backgroundJobs.cancel], Source={x:Static loc:Loc.Instance}}"
+                      AutomationProperties.AutomationId="background-jobs-cancel" />
+            </Grid>
+
+            <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    CornerRadius="{StaticResource RadiusSm}"
+                    Padding="8,6">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="{DynamicResource FontSizeSm}"
+                         TextWrapping="Wrap"
+                         Text="{Binding SelectedJob.Description}" />
+            </Border>
+
+            <StackPanel Spacing="4">
+              <TextBlock FontFamily="{DynamicResource FontMono}"
+                         FontSize="{DynamicResource FontSizeSm}"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding SelectedJob.OutputLabel}" />
+              <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                      BorderThickness="1"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      CornerRadius="{StaticResource RadiusSm}"
+                      Padding="8,6">
+                <views:SelectableBlock Text="{Binding SelectedJob.OutputText}"
+                                       TextWrapping="Wrap"
+                                       FontSize="{DynamicResource FontSizeSm}"
+                                       IsVisible="{Binding SelectedJob.HasOutput}"
+                                       AutomationProperties.AutomationId="background-jobs-output" />
+              </Border>
+              <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Text="{Binding [session.backgroundJobs.output.empty], Source={x:Static loc:Loc.Instance}}"
+                         IsVisible="{Binding !SelectedJob.HasOutput}" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

@@ -1091,7 +1091,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、wait、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、代码智能、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>
@@ -8910,7 +8910,7 @@
     <value>语音输入</value>
   </data>
   <data name="speech.tooltip.idle" feature="speech" xml:space="preserve">
-    <value>开始语音输入</value>
+    <value>开始语音输入（{0}）</value>
   </data>
   <data name="speech.tooltip.recording" feature="speech" xml:space="preserve">
     <value>停止录音并转写</value>
@@ -8920,6 +8920,10 @@
   </data>
   <data name="speech.tooltip.error" feature="speech" xml:space="preserve">
     <value>语音输入失败：{0}</value>
+  </data>
+  <data name="speech.recording.label" feature="speech" xml:space="preserve">
+    <value>录音中...</value>
+    <comment>The live label beside the title row's microphone while a take is recording.</comment>
   </data>
   <data name="speech.settings.title" feature="speech" xml:space="preserve">
     <value>语音</value>
@@ -9008,5 +9012,65 @@
   <data name="speech.settings.problem" feature="speech" xml:space="preserve">
     <value>语音设置出现问题：{0}</value>
     <comment>The speech store's load or save problem, with the technical reason appended.</comment>
+  </data>
+  <data name="session.backgroundJobs.panel.title" feature="session" xml:space="preserve">
+    <value>后台任务</value>
+    <comment>The heading of the background jobs panel.</comment>
+  </data>
+  <data name="session.backgroundJobs.panel.empty" feature="session" xml:space="preserve">
+    <value>当前会话没有后台任务。</value>
+    <comment>The empty hint of the background jobs panel.</comment>
+  </data>
+  <data name="session.backgroundJobs.panel.clearCompleted" feature="session" xml:space="preserve">
+    <value>清除已完成</value>
+    <comment>The button that removes finished jobs from the background jobs panel.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.running" feature="session" xml:space="preserve">
+    <value>运行中</value>
+    <comment>A background job that is still running.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.completed" feature="session" xml:space="preserve">
+    <value>已完成</value>
+    <comment>A background job that completed successfully.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.error" feature="session" xml:space="preserve">
+    <value>失败</value>
+    <comment>A background job that failed.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.cancelled" feature="session" xml:space="preserve">
+    <value>已取消</value>
+    <comment>A background job that was cancelled.</comment>
+  </data>
+  <data name="session.backgroundJobs.kind.shell" feature="session" xml:space="preserve">
+    <value>Shell</value>
+    <comment>The shell background job kind.</comment>
+  </data>
+  <data name="session.backgroundJobs.kind.script" feature="session" xml:space="preserve">
+    <value>脚本</value>
+    <comment>The Code Mode script background job kind.</comment>
+  </data>
+  <data name="session.backgroundJobs.agent.main" feature="session" xml:space="preserve">
+    <value>主 Agent</value>
+    <comment>The agent label for a job started by the root agent.</comment>
+  </data>
+  <data name="session.backgroundJobs.output.live" feature="session" xml:space="preserve">
+    <value>实时输出</value>
+    <comment>The label above a running background job's streamed output tail.</comment>
+  </data>
+  <data name="session.backgroundJobs.output.result" feature="session" xml:space="preserve">
+    <value>输出</value>
+    <comment>The label above a finished background job's result output.</comment>
+  </data>
+  <data name="session.backgroundJobs.output.empty" feature="session" xml:space="preserve">
+    <value>暂无输出。</value>
+    <comment>Shown in a background job detail while it has produced no output.</comment>
+  </data>
+  <data name="session.backgroundJobs.cancel" feature="session" xml:space="preserve">
+    <value>取消任务</value>
+    <comment>The button that cancels a running background job.</comment>
+  </data>
+  <data name="session.backgroundJobs.section" feature="session" xml:space="preserve">
+    <value>后台任务</value>
+    <comment>The heading of the background job section in a transcript tool drawer.</comment>
   </data>
 </root>

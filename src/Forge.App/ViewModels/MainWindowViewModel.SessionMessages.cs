@@ -236,6 +236,19 @@ internal sealed partial class MainWindowViewModel : ISessionMessageEndpoint
             return true;
         }
 
+        // A background job receipt belongs to a job the user can also inspect from the transcript segment and the job
+        // panel: never pull a closed session tab back into the foreground just to deliver it. An open tab still takes it
+        // (and may wake for it as before).
+        if (message.Source is SyntheticSources.Shell or SyntheticSources.CodeMode)
+        {
+            if (sessions.TryGetValue(initiatorSessionId, out var open))
+            {
+                open.AcceptRemoteInboxItem(item);
+            }
+
+            return true;
+        }
+
         var session = await FindOrOpenSessionForDeliveryAsync(initiatorSessionId).ConfigureAwait(true);
         if (session is not null)
         {

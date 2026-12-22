@@ -73,7 +73,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             "Use for builds, tests, package managers and CLIs; prefer built-in tools when held (`read`/`write`/`edit`/`patch`/`ls`/`find`/`grep`/`git_*`/`web_fetch`; non-direct tools such as `copy`/`move`/`delete`/`repo_map` are reached through `run_code` when it is active). " +
             "Git: reads are open; writes: branch/checkout/switch → `git_branch`, pull/push/rebase/merge → `git_sync`, add/commit → `git_commit` when held, other writes need `git_branch`/`git_sync` held; aliases and `gh`/`glab` PR/CI writes are refused. " +
             $"Approval: read-only `|` pipelines (no redirection/`~`/`find` globs) never prompt; others prompt only for out-of-workspace paths (network open); OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused — use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`. " +
-            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`). Set `background: true` to return immediately and receive a <background-result> when it finishes.",
+            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`). Set `background: true` to return immediately and receive a <background-result> when it finishes; the command's transcript segment opens its live details and cancel action.",
             Schema,
             ToolSideEffect.Execute)
     {
@@ -256,9 +256,10 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             var handle = await context.BackgroundJobs.StartAsync(
                 BackgroundJobKinds.Shell,
                 command,
-                async jobToken =>
+                context.CallId,
+                async (reportOutput, jobToken) =>
                 {
-                    var jobContext = context with { Progress = null, YieldSlot = null, BackgroundJobs = null };
+                    var jobContext = context with { Progress = reportOutput, YieldSlot = null, BackgroundJobs = null };
                     var completed = await ExecuteAsync(jobContext, jobToken, includeCommand: false).ConfigureAwait(false);
                     return new BackgroundJobResult(completed.IsError, completed.Content, completed.Footer, completed.SelfBounded);
                 }).ConfigureAwait(false);
@@ -270,7 +271,9 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
 
         async ValueTask<ToolResult> ExecuteAsync(ToolContext runningContext, CancellationToken token, bool includeCommand = true)
         {
-            var currentRequest = request;
+            // The live progress sink belongs to the context this execution runs under: a background job hands its own
+            // tail reporter in place of the foreground tool's progress, which has already returned to the model.
+            var currentRequest = request with { OnOutput = runningContext.Progress };
             var currentMode = mode;
 
             // The workspace lock keeps builds from fighting over obj/ and bin/; a line that only reads takes no part in that.

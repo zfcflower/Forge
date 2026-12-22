@@ -305,8 +305,269 @@ public sealed class LocalCommandRoutingTests : IDisposable
         }
     });
 
+    [Fact]
+    public Task Background_job_survives_local_commands_prompt_reload_and_tab_close() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(directory);
+        var nested = Path.Combine(directory, "nested");
+        Directory.CreateDirectory(nested);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "background lifecycle", ct);
+        using var http = new HttpClient();
+        var runner = new BackgroundGatedRunner();
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var provider = new BackgroundJobProvider();
+        var runtime = Runtime(store, root, _ => provider, shell);
+        var tab = Tab(root, runtime, store, http);
+        SessionWorkspaceViewModel? reopened = null;
+        try
+        {
+            var firstTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var turnCount = 0;
+            tab.TurnCompleted += _ =>
+            {
+                switch (Interlocked.Increment(ref turnCount))
+                {
+                    case 1:
+                        firstTurn.TrySetResult();
+                        break;
+                    case 2:
+                        secondTurn.TrySetResult();
+                        break;
+                }
+            };
+            var jobStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.BackgroundJobsChanged += () =>
+            {
+                if (tab.BackgroundJobs.Count > 0)
+                {
+                    jobStarted.TrySetResult();
+                }
+            };
+
+            tab.Draft = "run the command in the background";
+            tab.SendCommand.Execute(null);
+            await firstTurn.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            await jobStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await runner.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await runner.OutputReported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Dispatcher.UIThread.RunJobs();
+
+            var job = Assert.Single(tab.BackgroundJobs);
+            Assert.True(job.IsRunning);
+            Assert.Equal("live line", job.OutputText);
+            Assert.False(tab.IsRunning);
+            Assert.True(runtime.HasOutstandingBackgroundJobs);
+            Assert.True(runtime.CanHotReload);
+
+            // A background job neither blocks prompt reload nor the next turn that rebuilds the host.
+            Assert.True(runtime.HotReloadPrompts());
+            tab.Draft = "continue while the job runs";
+            tab.SendCommand.Execute(null);
+            await secondTurn.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(job, Assert.Single(tab.BackgroundJobs));
+            Assert.True(job.IsRunning);
+            Assert.Equal(job.Id, Assert.Single(runtime.RunningBackgroundJobs()).Id);
+            Assert.DoesNotContain(
+                await MessagesAsync(store, root.Id),
+                static message => message.Kind == MessageKind.Synthetic && message.Source == SyntheticSources.Shell);
+
+            // Closing the view leaves the job running; reopening the session seeds it from the runtime snapshot.
+            tab.Dispose();
+            Assert.True(runtime.HasOutstandingBackgroundJobs);
+            Assert.Equal(job.Id, Assert.Single(runtime.RunningBackgroundJobs()).Id);
+            reopened = Tab(root, runtime, store, http);
+            var seeded = Assert.Single(reopened.BackgroundJobs);
+            Assert.Equal(job.Id, seeded.Id);
+            Assert.True(seeded.IsRunning);
+            Assert.Equal("live line", seeded.OutputText);
+
+            // A local composer command runs while the job is still live.
+            var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            reopened.WorkspaceDirectoryChanged += _ => moved.TrySetResult();
+            reopened.Draft = "/cd nested";
+            reopened.SendCommand.Execute(null);
+            await moved.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.True(WorkspacePath.SamePath(nested, reopened.WorkDir));
+            Assert.True(seeded.IsRunning);
+
+            var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Action settledHandler = () =>
+            {
+                if (!runtime.HasOutstandingBackgroundJobs)
+                {
+                    settled.TrySetResult();
+                }
+            };
+            runtime.BackgroundJobsChanged += settledHandler;
+            try
+            {
+                runner.Release();
+                await settled.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            }
+            finally
+            {
+                runtime.BackgroundJobsChanged -= settledHandler;
+            }
+
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(seeded.IsFinished);
+            Assert.Equal(BackgroundJobState.Completed, seeded.State);
+            Assert.Contains("background done", seeded.OutputText, StringComparison.Ordinal);
+            var receipt = Assert.Single(
+                await MessagesAsync(store, root.Id),
+                static message => message.Kind == MessageKind.Synthetic && message.Source == SyntheticSources.Shell);
+            var receiptText = string.Join("\n", receipt.Content.OfType<TextBlock>().Select(static block => block.Text));
+            Assert.Contains("state=\"completed\"", receiptText, StringComparison.Ordinal);
+            Assert.Contains("background done", receiptText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            runner.Release();
+            reopened?.Dispose();
+            tab.Dispose();
+            runtime.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Entering_read_only_cancels_the_views_live_background_jobs_without_awaiting_events() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "background read only", ct);
+        using var http = new HttpClient();
+        var runner = new BackgroundGatedRunner();
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var provider = new BackgroundJobProvider();
+        var runtime = Runtime(store, root, _ => provider, shell);
+        var tab = Tab(root, runtime, store, http);
+        try
+        {
+            var jobStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.BackgroundJobsChanged += () =>
+            {
+                if (tab.BackgroundJobs.Count > 0)
+                {
+                    jobStarted.TrySetResult();
+                }
+            };
+            tab.Draft = "run in background";
+            tab.SendCommand.Execute(null);
+            await jobStarted.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            Dispatcher.UIThread.RunJobs();
+            var job = Assert.Single(tab.BackgroundJobs);
+            Assert.True(job.IsRunning);
+
+            tab.EnterReadOnly(root with { Status = SessionStatus.Archived });
+            Assert.True(tab.IsReadOnlyView);
+            Assert.True(job.IsFinished);
+            Assert.Equal(BackgroundJobState.Cancelled, job.State);
+            Assert.False(job.CanCancel);
+            Assert.Equal(0, tab.BackgroundJobsPanel.RunningCount);
+        }
+        finally
+        {
+            runner.Release();
+            tab.Dispose();
+            runtime.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Reopening_a_tab_seeds_a_settled_job_whose_receipt_is_still_pending() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "settled reopen", ct);
+        using var http = new HttpClient();
+        var runner = new BackgroundGatedRunner();
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var provider = new BackgroundJobProvider();
+        var gated = new GatedReceiptStore(store);
+        var runtime = Runtime(store, gated, root, _ => provider, shell);
+        var tab = Tab(root, runtime, store, http);
+        SessionWorkspaceViewModel? reopened = null;
+        try
+        {
+            var firstTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => firstTurn.TrySetResult();
+            var jobStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.BackgroundJobsChanged += () =>
+            {
+                if (tab.BackgroundJobs.Count > 0)
+                {
+                    jobStarted.TrySetResult();
+                }
+            };
+            tab.Draft = "run the command in the background";
+            tab.SendCommand.Execute(null);
+            await firstTurn.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            await jobStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await runner.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Dispatcher.UIThread.RunJobs();
+            var job = Assert.Single(tab.BackgroundJobs);
+            Assert.True(job.IsRunning);
+            tab.Dispose();
+
+            runner.Release();
+            await gated.ReceiptEntered.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            Assert.True(runtime.HasOutstandingBackgroundJobs);
+            var settled = Assert.Single(runtime.TrackedBackgroundJobs());
+            Assert.Equal(job.Id, settled.Id);
+            Assert.Equal(BackgroundJobState.Completed, settled.State);
+            Assert.Contains("background done", settled.Body, StringComparison.Ordinal);
+
+            reopened = Tab(root, runtime, store, http);
+            var seeded = Assert.Single(reopened.BackgroundJobs);
+            Assert.Equal(job.Id, seeded.Id);
+            Assert.True(seeded.IsFinished);
+            Assert.Equal(BackgroundJobState.Completed, seeded.State);
+            Assert.Contains("background done", seeded.OutputText, StringComparison.Ordinal);
+            Assert.Equal(0, reopened.BackgroundJobsPanel.RunningCount);
+
+            var releaseDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Action released = () =>
+            {
+                if (!runtime.HasOutstandingBackgroundJobs)
+                {
+                    releaseDone.TrySetResult();
+                }
+            };
+            runtime.BackgroundJobsChanged += released;
+            try
+            {
+                gated.Release();
+                await releaseDone.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            }
+            finally
+            {
+                runtime.BackgroundJobsChanged -= released;
+            }
+        }
+        finally
+        {
+            gated.Release();
+            runner.Release();
+            reopened?.Dispose();
+            tab.Dispose();
+            runtime.Dispose();
+        }
+    });
+
     private static SessionRuntime Runtime(
         SqliteSessionStore store,
+        SessionInfo row,
+        Func<ModelSettings, IChatProvider> providerFactory,
+        params ITool[] tools) =>
+        Runtime(store, store, row, providerFactory, tools);
+
+    private static SessionRuntime Runtime(
+        SqliteSessionStore catalog,
+        ISessionStore store,
         SessionInfo row,
         Func<ModelSettings, IChatProvider> providerFactory,
         params ITool[] tools)
@@ -315,8 +576,8 @@ public sealed class LocalCommandRoutingTests : IDisposable
             ProviderFactory: providerFactory,
             RunCode: null,
             Store: store,
-            Catalog: store,
-            Todos: TempDirectories.Todos(Path.GetDirectoryName(store.DatabasePath)!),
+            Catalog: catalog,
+            Todos: TempDirectories.Todos(Path.GetDirectoryName(catalog.DatabasePath)!),
             Model: new ModelSettings("test-model"));
         services.FileTools = tools;
         return new SessionRuntime(services, row);
@@ -482,6 +743,104 @@ public sealed class LocalCommandRoutingTests : IDisposable
             false,
             ProcessEndReason.Exited,
             TimeSpan.FromMilliseconds(1));
+
+    private sealed class GatedReceiptStore(ISessionStore inner) : ForwardingSessionStore(inner)
+    {
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReceiptEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => release.TrySetResult();
+
+        public override async Task<long> AppendAsync(
+            string sessionId,
+            ChatMessage message,
+            TokenUsage? usage,
+            CancellationToken ct,
+            string? modelKey = null)
+        {
+            if (message.Kind == MessageKind.Synthetic
+                && string.Equals(message.Source, SyntheticSources.Shell, StringComparison.Ordinal))
+            {
+                ReceiptEntered.TrySetResult();
+                await release.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            return await base.AppendAsync(sessionId, message, usage, ct, modelKey).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class BackgroundGatedRunner : IProcessRunner
+    {
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource OutputReported { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => release.TrySetResult();
+
+        public async Task<ProcessResult> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            request.OnOutput?.Invoke("live line");
+            OutputReported.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            const string output = "live line\nbackground done\n";
+            return new ProcessResult(
+                0,
+                output,
+                string.Empty,
+                output.Length,
+                0,
+                false,
+                false,
+                ProcessEndReason.Exited,
+                TimeSpan.FromMilliseconds(1));
+        }
+    }
+
+    private sealed class BackgroundJobProvider : IChatProvider
+    {
+        private int calls;
+
+        public string Id => "background-sequence";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (request.SystemPrompt.Contains("You name conversations", StringComparison.Ordinal))
+            {
+                await Task.Yield();
+                ct.ThrowIfCancellationRequested();
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("title")]),
+                    TokenUsage.Empty,
+                    StopReason.EndTurn);
+                yield break;
+            }
+
+            var callNumber = Interlocked.Increment(ref calls);
+            await Task.Yield();
+            ct.ThrowIfCancellationRequested();
+            if (callNumber == 1)
+            {
+                yield return new MessageCompleted(
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ToolCallBlock("bg-call", "shell", """{"command":"echo bg","background":true}""")]),
+                    TokenUsage.Empty,
+                    StopReason.ToolUse);
+                yield break;
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
+        }
+    }
 
     private sealed class EndTurnProvider : IChatProvider
     {

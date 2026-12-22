@@ -29,7 +29,6 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
                 (int)entry.Record.Verdict,
                 entry.Record.CommitId,
                 entry.Record.At,
-                null,
                 entry.Rounds,
                 entry.Record.ReviewedShas),
             ct);

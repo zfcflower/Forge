@@ -12,8 +12,8 @@ internal sealed record UserShellOutcome(string Output, bool IsError);
 /// <summary>
 /// Local composer commands that do not start a model turn: <c>/shell</c> executes a command as the user and records a
 /// <see cref="MessageKind.Shell"/> message, and <c>/cd</c> moves the session's working directory and records a
-/// <see cref="MessageKind.LocationSwitched"/> message. Both are admitted only while no turn, child, background job or
-/// compaction holds the runtime.
+/// <see cref="MessageKind.LocationSwitched"/> message. Both are admitted only while no turn, child or compaction holds
+/// the runtime.
 /// </summary>
 internal sealed partial class SessionRuntime
 {
@@ -29,7 +29,7 @@ internal sealed partial class SessionRuntime
                        && !rootIsCompacting
                        && localCommandBusy == 0
                        && Volatile.Read(ref outsideChildren) == 0
-                       && (host is null || (!host.HasLiveSubAgents && !host.HasOutstandingBackgroundJobs));
+                       && (host is null || !host.HasLiveSubAgents);
             }
         }
     }
@@ -152,7 +152,7 @@ internal sealed partial class SessionRuntime
                 || rootIsCompacting
                 || localCommandBusy != 0
                 || Volatile.Read(ref outsideChildren) != 0
-                || (host is { } live && (live.HasLiveSubAgents || live.HasOutstandingBackgroundJobs)))
+                || (host is { } live && live.HasLiveSubAgents))
             {
                 throw new InvalidOperationException("The session is busy; try again when the current work finishes.");
             }

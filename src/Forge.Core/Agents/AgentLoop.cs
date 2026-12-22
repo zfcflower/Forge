@@ -1891,7 +1891,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             AgentName = instance.Definition.Name,
             OwnerSessionId = ownerSessionId,
             BackgroundJobs = services.Options.BackgroundJobFactory?.Invoke(instance.SessionId, ownerSessionId, instance.Id),
-            WaitForInput = instance.WaitForInputAsync,
             MessageSeq = messageSeq,
             ReceiptTurn = instance.ReceiptTurn,
             AnsweredSessionIds = instance.AnsweredSessionIds,

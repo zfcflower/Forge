@@ -33,7 +33,7 @@ Scripts have no direct filesystem, process, or network APIs — every effect goe
 Callable: **only tools your agent holds AND on the script surface** — every tool your agent holds except the never-callable set below (harness tools, `run_code`, `mcp_tool_search`, `git_diff`, `git_commit`, `extension`); the direct-only tools stay callable inside a script for chains and batches. `Tools.Names` is authoritative — calling anything outside it returns `IsSuccess == false` (`Describe` on it throws).
 
 Never callable inside `run_code` (always call directly if held):
-- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `wait`, `cancel`
+- Harness tools: `run_code`, `session_read`, `session_search`, `ask_user`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`
 - `mcp_tool_search` (when held), `git_diff`, `git_commit`, and the `extension` tool (when held).
 
 See `run_code`'s tool description for live limits. Quick notes:

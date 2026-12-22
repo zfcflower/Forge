@@ -1948,6 +1948,25 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     internal ToolRowViewModel? RowOf(string callId) =>
         toolRows is not null && toolRows.TryGetValue(callId, out var row) ? row : null;
 
+    /// <summary>The step of one tool call on this card, including a settled call whose row already left the live map.</summary>
+    internal TurnStepViewModel? FindStep(string callId)
+    {
+        if (string.IsNullOrEmpty(callId))
+        {
+            return null;
+        }
+
+        for (var index = steps.Count - 1; index >= 0; index--)
+        {
+            if (string.Equals(steps[index].CallId, callId, StringComparison.Ordinal))
+            {
+                return steps[index];
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Closes a call the user refused on its own card: a replayed transcript shows the denial as that call's ✗ with the reason,
     /// so the live one does too instead of adding a second line about the same call. A refusal whose call this card never
@@ -2570,6 +2589,25 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// callers that reason about individual rows (the tests and the bench).
     /// </summary>
     internal List<object> FlatRows() => Rounds.SelectMany(round => round.Rows).ToList();
+
+    /// <summary>The background tool step a call opened, searching the newest card first.</summary>
+    internal TurnStepViewModel? FindStep(string callId)
+    {
+        if (string.IsNullOrEmpty(callId))
+        {
+            return null;
+        }
+
+        for (var index = rounds.Count - 1; index >= 0; index--)
+        {
+            if (rounds[index].Card?.FindStep(callId) is { } step)
+            {
+                return step;
+            }
+        }
+
+        return null;
+    }
 
     public bool CollapseOlderTurns { get; }
 

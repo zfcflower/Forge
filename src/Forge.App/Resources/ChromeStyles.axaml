@@ -319,12 +319,24 @@
     <Setter Property="Fill" Value="{DynamicResource StatusErrorBrush}" />
   </Style>
 
-  <!-- The title row's microphone: one ink per speech state, painted on the glyph itself. Idle keeps the icon tier's own
-       ink (no rule here); recording warms it, transcribing mutes it and a failed take names the error. Each state names
+  <!-- The title row's microphone: the 30×26 icon box at rest, growing to hold the live recording label while a take runs.
+       One ink per speech state, painted on the glyph (and the label) itself. Idle keeps the icon tier's own ink (no rule
+       here); recording takes the theme accent, transcribing mutes it and a failed take names the error. Each state names
        the glyph rather than the button: the icon tier paints its own ink onto the button's presenter on hover and press,
        and a state the user has to be able to read must survive the pointer crossing it. -->
+  <Style Selector="Button.speech-mic">
+    <Setter Property="MinWidth" Value="30" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="Padding" Value="7,0" />
+  </Style>
+
   <Style Selector="Button.speech-mic.recording wc|FluentIcon">
-    <Setter Property="Foreground" Value="{DynamicResource AccentWarmBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
+  </Style>
+
+  <Style Selector="Button.speech-mic.recording TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource BrandActionBrush}" />
   </Style>
 
   <Style Selector="Button.speech-mic.transcribing wc|FluentIcon">

@@ -2,6 +2,7 @@ using System.Text;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -52,30 +53,33 @@ public sealed class PromptTemplateSlotTests : IDisposable
         WriteTemplate("slot-defaults", "---\ndescription: Defaults\n---\nReview ${1:-foo} vs ${1:-bar}");
         WriteTemplate("slot-strip", "---\ndescription: Strip\n---\nReview $1 now");
         WriteTemplate("slot-growth", "---\ndescription: Growth\n---\nReview $1 now");
+        WriteTemplate("slot-empty-defaults", "---\ndescription: Empty defaults\n---\nReview ${1:-} vs ${1:-} now");
+        WriteTemplate("slot-adjacent-empty", "---\ndescription: Adjacent empty\n---\n${1:-}${1:-}");
+        WriteTemplate("slot-only-empty", "---\ndescription: Empty only\n---\n${1:-}");
         using var composer = CreateComposer();
 
         composer.UpdateSuggestions("/slot-rename", "/slot-rename".Length);
         var accepted = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-rename"));
         Assert.NotNull(accepted);
         var draft = accepted!.Value;
-        Assert.Equal("Rename ?name? and update every ?name? reference.", draft.Text);
-        Assert.Equal("?name?", draft.Text[draft.SelectionStart..draft.SelectionEnd]);
+        Assert.Equal("Rename name and update every name reference.", draft.Text);
+        Assert.Equal("name", draft.Text[draft.SelectionStart..draft.SelectionEnd]);
         Assert.True(composer.HasSlotSession);
         Assert.Equal(2, composer.SlotCount);
         Assert.Equal(SessionStrings.ComposerSlotHint(1, 2), composer.SlotHintText);
         Assert.Collection(
             composer.SlotSegments,
             static segment => AssertSlot(segment, "Rename ", TemplateSlotVisualState.Plain),
-            static segment => AssertSlot(segment, "?name?", TemplateSlotVisualState.Active),
+            static segment => AssertSlot(segment, "name", TemplateSlotVisualState.Active),
             static segment => AssertSlot(segment, " and update every ", TemplateSlotVisualState.Plain),
-            static segment => AssertSlot(segment, "?name?", TemplateSlotVisualState.Unfilled),
+            static segment => AssertSlot(segment, "name", TemplateSlotVisualState.Unfilled),
             static segment => AssertSlot(segment, " reference.", TemplateSlotVisualState.Plain));
 
         // Typing over the selected marker fills the slot; stepping mirrors the edited text into its group.
         var typed = draft.Text[..draft.SelectionStart] + "Widget" + draft.Text[draft.SelectionEnd..];
         var caret = draft.SelectionStart + "Widget".Length;
         composer.UpdateSuggestions(typed, caret);
-        Assert.Equal("Rename Widget and update every ?name? reference.", typed);
+        Assert.Equal("Rename Widget and update every name reference.", typed);
         Assert.Equal("Widget", composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Active).Text);
         var stepped = composer.StepSlot(typed, caret, 1);
         Assert.NotNull(stepped);
@@ -114,7 +118,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
         composer.UpdateSuggestions("/slot-strip", "/slot-strip".Length);
         var strip = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-strip"));
         Assert.NotNull(strip);
-        Assert.Equal("Review ?arg1? now", strip!.Value.Text);
+        Assert.Equal("Review arg1 now", strip!.Value.Text);
         Assert.Equal("Review now", composer.FinalizeSlotText(strip.Value.Text));
         composer.ClearSlotSession();
 
@@ -125,7 +129,66 @@ public sealed class PromptTemplateSlotTests : IDisposable
         composer.UpdateSuggestions(growth.Value.Text, growth.Value.SelectionEnd);
         var grownText = growth.Value.Text.Insert(growth.Value.SelectionEnd, "server.ts");
         composer.UpdateSuggestions(grownText, growth.Value.SelectionEnd + "server.ts".Length);
-        Assert.Equal("Review ?arg1?server.ts now", composer.FinalizeSlotText(grownText));
+        Assert.Equal("Review arg1server.ts now", composer.FinalizeSlotText(grownText));
+        composer.ClearSlotSession();
+
+        // Empty defaults are zero-length slots that absorb typing and mirror into their group.
+        composer.UpdateSuggestions("/slot-empty-defaults", "/slot-empty-defaults".Length);
+        var emptyDefaults = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-empty-defaults"));
+        Assert.NotNull(emptyDefaults);
+        Assert.Equal("Review  vs  now", emptyDefaults!.Value.Text);
+        Assert.Equal(string.Empty, composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Active).Text);
+        var filledEmpty = emptyDefaults.Value.Text.Insert(emptyDefaults.Value.SelectionStart, "foo");
+        composer.UpdateSuggestions(filledEmpty, emptyDefaults.Value.SelectionStart + "foo".Length);
+        Assert.Equal("foo", composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Active).Text);
+        var mirroredEmpty = composer.StepSlot(filledEmpty, emptyDefaults.Value.SelectionStart + "foo".Length, 1);
+        Assert.NotNull(mirroredEmpty);
+        Assert.Equal("Review foo vs foo now", mirroredEmpty!.Value.Text);
+        Assert.Equal("foo", mirroredEmpty.Value.Text[mirroredEmpty.Value.SelectionStart..mirroredEmpty.Value.SelectionEnd]);
+        composer.ClearSlotSession();
+
+        // Adjacent empty defaults each keep their own range when the first fills, then mirror on step.
+        composer.UpdateSuggestions("/slot-adjacent-empty", "/slot-adjacent-empty".Length);
+        var adjacent = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-adjacent-empty"));
+        Assert.NotNull(adjacent);
+        Assert.Equal(string.Empty, adjacent!.Value.Text);
+        composer.UpdateSuggestions("ab", 2);
+        var adjacentMirrored = composer.StepSlot("ab", 2, 1);
+        Assert.NotNull(adjacentMirrored);
+        Assert.Equal("abab", adjacentMirrored!.Value.Text);
+        Assert.Equal(2, adjacentMirrored.Value.SelectionStart);
+        Assert.Equal(4, adjacentMirrored.Value.SelectionEnd);
+        Assert.Equal("abab", composer.FinalizeSlotText(adjacentMirrored.Value.Text));
+        composer.ClearSlotSession();
+
+        // Deleting the active slot's default mirrors the deletion into its group.
+        composer.UpdateSuggestions("/slot-defaults", "/slot-defaults".Length);
+        var deleteDraft = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-defaults"));
+        Assert.NotNull(deleteDraft);
+        var deleteSecond = composer.StepSlot(deleteDraft!.Value.Text, deleteDraft.Value.SelectionEnd, 1);
+        Assert.NotNull(deleteSecond);
+        Assert.Equal("bar", deleteSecond!.Value.Text[deleteSecond.Value.SelectionStart..deleteSecond.Value.SelectionEnd]);
+        var deletedText = "Review foo vs ";
+        composer.UpdateSuggestions(deletedText, deletedText.Length);
+        var afterDeleteStep = composer.StepSlot(deletedText, deletedText.Length, -1);
+        Assert.NotNull(afterDeleteStep);
+        Assert.Equal("Review  vs ", afterDeleteStep!.Value.Text);
+        Assert.Equal(7, afterDeleteStep.Value.SelectionStart);
+        Assert.Equal(7, afterDeleteStep.Value.SelectionEnd);
+        Assert.Equal("Review vs ", composer.FinalizeSlotText(afterDeleteStep.Value.Text));
+        composer.ClearSlotSession();
+
+        // A template whose only content is an empty default still starts a session and accepts the first character.
+        composer.UpdateSuggestions("/slot-only-empty", "/slot-only-empty".Length);
+        var onlyEmpty = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-only-empty"));
+        Assert.NotNull(onlyEmpty);
+        Assert.Equal(string.Empty, onlyEmpty!.Value.Text);
+        Assert.True(composer.HasSlotSession);
+        composer.UpdateSuggestions("x", 1);
+        Assert.Equal("x", composer.SlotSegments.Single(static segment => segment.State == TemplateSlotVisualState.Active).Text);
+        Assert.Equal("x", composer.FinalizeSlotText("x"));
+        composer.UpdateSuggestions(string.Empty, 0);
+        Assert.False(composer.HasSlotSession);
         composer.ClearSlotSession();
 
         // Direct send mirrors an edited slot without ever stepping off it.
@@ -175,8 +238,8 @@ public sealed class PromptTemplateSlotTests : IDisposable
         var accepted = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-zh"));
 
         Assert.NotNull(accepted);
-        Assert.Equal("\u8bf7\u5904\u7406 ?" + keyword + "? \u548c ?" + scope + "?", accepted!.Value.Text);
-        Assert.Equal("?" + keyword + "?", accepted.Value.Text[accepted.Value.SelectionStart..accepted.Value.SelectionEnd]);
+        Assert.Equal("\u8bf7\u5904\u7406 " + keyword + " \u548c " + scope, accepted!.Value.Text);
+        Assert.Equal(keyword, accepted.Value.Text[accepted.Value.SelectionStart..accepted.Value.SelectionEnd]);
 
         WriteTemplate(
             "slot-zh-escaped",
@@ -185,8 +248,8 @@ public sealed class PromptTemplateSlotTests : IDisposable
         composer.UpdateSuggestions("/slot-zh-escaped", "/slot-zh-escaped".Length);
         var escaped = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-zh-escaped"));
         Assert.NotNull(escaped);
-        Assert.Equal("\u8bf7\u5904\u7406 ?" + keyword + "?", escaped!.Value.Text);
-        Assert.Equal("?" + keyword + "?", escaped.Value.Text[escaped.Value.SelectionStart..escaped.Value.SelectionEnd]);
+        Assert.Equal("\u8bf7\u5904\u7406 " + keyword, escaped!.Value.Text);
+        Assert.Equal(keyword, escaped.Value.Text[escaped.Value.SelectionStart..escaped.Value.SelectionEnd]);
 
         var bomPath = Path.Combine(directory, ".forge", "commands", "slot-zh-bom.md");
         File.WriteAllBytes(
@@ -195,22 +258,22 @@ public sealed class PromptTemplateSlotTests : IDisposable
         composer.UpdateSuggestions("/slot-zh-bom", "/slot-zh-bom".Length);
         var bom = composer.Accept(Assert.Single(composer.Suggestions, static item => item.Value == "slot-zh-bom"));
         Assert.NotNull(bom);
-        Assert.Equal("\u8bf7\u5904\u7406 ?" + keyword + "?", bom!.Value.Text);
-        Assert.Equal("?" + keyword + "?", bom.Value.Text[bom.Value.SelectionStart..bom.Value.SelectionEnd]);
+        Assert.Equal("\u8bf7\u5904\u7406 " + keyword, bom!.Value.Text);
+        Assert.Equal(keyword, bom.Value.Text[bom.Value.SelectionStart..bom.Value.SelectionEnd]);
     }
 
     [Fact]
     public void Highlight_segments_cover_adjacent_slots_without_empty_plain_runs()
     {
         var segments = TemplateSlots.Highlight(
-            "a?b?",
-            [new TemplateSlot(0, 1, 0, Filled: false), new TemplateSlot(1, 4, 1, Filled: true)],
+            "abc",
+            [new TemplateSlot(0, 1, 0, Filled: false), new TemplateSlot(1, 3, 1, Filled: true)],
             activeIndex: 1);
 
         Assert.Collection(
             segments,
             static segment => AssertSlot(segment, "a", TemplateSlotVisualState.Unfilled),
-            static segment => AssertSlot(segment, "?b?", TemplateSlotVisualState.Active));
+            static segment => AssertSlot(segment, "bc", TemplateSlotVisualState.Active));
     }
 
     private static void AssertSlot(TemplateSlotSegment segment, string text, TemplateSlotVisualState state)
@@ -257,13 +320,13 @@ public sealed class PromptTemplateSlotTests : IDisposable
             Assert.NotNull(accepted);
             tab.Draft = accepted.Value.Text;
             tab.Composer.UpdateSuggestions(tab.Draft, accepted.Value.SelectionEnd);
-            Assert.Equal("?arg1?", tab.Draft);
+            Assert.Equal("arg1", tab.Draft);
             Assert.True(tab.Composer.HasSlotSession);
 
             tab.SendCommand.Execute(null);
 
             Assert.False(tab.IsRunning);
-            Assert.Equal("?arg1?", tab.Draft);
+            Assert.Equal("arg1", tab.Draft);
             Assert.True(tab.Composer.HasSlotSession);
             Assert.Empty(provider.Requests);
         }
@@ -315,8 +378,8 @@ public sealed class PromptTemplateSlotTests : IDisposable
 
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             SharedUi.Settle(window);
-            Assert.Equal("Rename ?name? and update every ?name? reference.", input.Text);
-            Assert.Equal("?name?", input.Text[input.SelectionStart..input.SelectionEnd]);
+            Assert.Equal("Rename name and update every name reference.", input.Text);
+            Assert.Equal("name", input.Text[input.SelectionStart..input.SelectionEnd]);
             Assert.True(tab.Composer.HasSlotSession);
             var hint = window.GetVisualDescendants().OfType<Button>()
                 .Single(button => AutomationProperties.GetAutomationId(button) == "composer-slot-hint");
@@ -333,7 +396,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
 
             window.KeyTextInput("Widget");
             SharedUi.Settle(window);
-            Assert.Equal("Rename Widget and update every ?name? reference.", input.Text);
+            Assert.Equal("Rename Widget and update every name reference.", input.Text);
             Assert.Equal(input.Text, mirror.Text);
             window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
             SharedUi.Settle(window);
@@ -361,15 +424,95 @@ public sealed class PromptTemplateSlotTests : IDisposable
             Assert.Empty(mirror.Segments ?? []);
 
             input.Text = "- \u4e2d\u6587 **\u52a0\u7c97**";
+            input.CaretIndex = 2;
             SharedUi.Settle(window);
             Assert.Equal("- \u4e2d\u6587 **\u52a0\u7c97**", input.Text);
             Assert.Equal(input.Text, mirror.Text);
             Assert.True(backdrop.IsVisible);
+            var presenter = input.GetVisualDescendants().OfType<TextPresenter>().Single();
+            presenter.PreeditText = "\u4e2d";
+            SharedUi.Settle(window);
+            Assert.True(backdrop.IsVisible);
+            Assert.True(mirror.IsVisible);
+            Assert.Equal("\u4e2d", mirror.PreeditText);
+            Assert.Equal(2, mirror.CaretIndex);
+            presenter.PreeditText = null;
+            SharedUi.Settle(window);
+            Assert.Null(mirror.PreeditText);
+            Assert.Equal("- \u4e2d\u6587 **\u52a0\u7c97**", input.Text);
+
+            Assert.Equal("\n", input.NewLine);
+            input.Text = "plain";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            window.KeyPress(Key.Enter, RawInputModifiers.Shift, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+            Assert.Equal("plain\n", input.Text);
+            Assert.Equal(input.Text.Length, input.CaretIndex);
+
+            input.Text = "- item";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            window.KeyPress(Key.Enter, RawInputModifiers.Shift, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+            Assert.Equal("- item\n- ", input.Text);
+            Assert.Equal(input.Text.Length, input.CaretIndex);
+            Assert.Equal("- item\n- ", tab.Draft);
+            Assert.Equal(input.Text, mirror.Text);
+            Assert.True(input.CanUndo);
+            input.Undo();
+            SharedUi.Settle(window);
+            Assert.Equal("- item", input.Text);
+            input.Redo();
+            SharedUi.Settle(window);
+            Assert.Equal("- item\n- ", input.Text);
+
+            input.CaretIndex = 4;
+            input.SelectionStart = 2;
+            input.SelectionEnd = 4;
+            SharedUi.Settle(window);
+            window.KeyPress(Key.Enter, RawInputModifiers.Shift, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+            Assert.Equal("- \n- em\n- ", input.Text);
+            Assert.Equal(5, input.CaretIndex);
+
+            input.Text = "- item\n- ";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            window.KeyPress(Key.Enter, RawInputModifiers.Alt, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+            Assert.Equal("- item\n", input.Text);
+            Assert.Equal(7, input.CaretIndex);
+            input.Undo();
+            SharedUi.Settle(window);
+            Assert.Equal("- item\n- ", input.Text);
             var request = Assert.Single(provider.Requests);
             var sent = string.Join(
                 "\n",
                 request[^1].Content.OfType<Forge.Abstractions.TextBlock>().Select(static block => block.Text));
             Assert.Equal("Rename Widget and update every Widget reference.", sent);
+
+            // Typing the exact plain marker keyword still fills it; Tab mirrors and preserves both references.
+            input.Focus();
+            input.Text = "/slot-rename";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            Assert.True(tab.Composer.IsSuggestionOpen);
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+            Assert.Equal("name", input.Text[input.SelectionStart..input.SelectionEnd]);
+            window.KeyTextInput("name");
+            SharedUi.Settle(window);
+            Assert.Equal("Rename name and update every name reference.", input.Text);
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            SharedUi.Settle(window);
+            var typedSegments = tab.Composer.SlotSegments.ToArray();
+            Assert.Equal("Rename ", typedSegments[0].Text);
+            Assert.Equal("name", typedSegments[1].Text);
+            Assert.Equal(TemplateSlotVisualState.Filled, typedSegments[1].State);
+            Assert.Equal(" and update every ", typedSegments[2].Text);
+            Assert.Equal("name", typedSegments[3].Text);
+            Assert.Equal(TemplateSlotVisualState.Active, typedSegments[3].State);
         }
         finally
         {
@@ -418,7 +561,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
             SharedUi.Settle(window);
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             SharedUi.Settle(window);
-            Assert.Equal("Start ?arg1? end", input.Text);
+            Assert.Equal("Start arg1 end", input.Text);
 
             var longText = new string('x', 2000);
             window.KeyTextInput(longText);

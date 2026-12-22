@@ -93,7 +93,6 @@ internal static class ToolFamilies
         [ToolCatalog.AskUser] = StepFamily.Session,
         ["skill"] = StepFamily.Session,
         [SessionReplies.ToolName] = StepFamily.Session,
-        [WaitTool.Name] = StepFamily.Session,
         [CancelTool.Name] = StepFamily.Session,
 
         // Delegation and the tools a parent answers with.

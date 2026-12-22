@@ -1,4 +1,3 @@
-using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -19,12 +18,16 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
 {
     private const double BoldSpread = 0.45;
 
+    [ThreadStatic] private static TextDecorationCollection? underlineDecorations;
+
     private TextLayout? layout;
     private TextLayout? boldLayout;
     private TextLayout? bulletLayout;
     private List<int>? bullets;
     private double cachedWidth = -1;
     private string? cachedText;
+    private string cachedPreedit = string.Empty;
+    private int cachedCaret;
     private IReadOnlyList<TemplateSlotSegment>? cachedSegments;
 
     public static readonly StyledProperty<FontFamily> FontFamilyProperty =
@@ -32,6 +35,27 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
 
     public static readonly StyledProperty<double> FontSizeProperty =
         TextElement.FontSizeProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<FontStyle> FontStyleProperty =
+        TextElement.FontStyleProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<FontWeight> FontWeightProperty =
+        TextElement.FontWeightProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<FontStretch> FontStretchProperty =
+        TextElement.FontStretchProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<FontVariationSettings?> FontVariationsProperty =
+        TextElement.FontVariationsProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<FontFeatureCollection?> FontFeaturesProperty =
+        TextElement.FontFeaturesProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<double> LineHeightProperty =
+        TextBlock.LineHeightProperty.AddOwner<ComposerInputBackdrop>();
+
+    public static readonly StyledProperty<double> LetterSpacingProperty =
+        TextElement.LetterSpacingProperty.AddOwner<ComposerInputBackdrop>();
 
     public static readonly StyledProperty<TextAlignment> TextAlignmentProperty =
         AvaloniaProperty.Register<ComposerInputBackdrop, TextAlignment>(nameof(TextAlignment));
@@ -57,9 +81,29 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
     public static readonly StyledProperty<IReadOnlyList<TemplateSlotSegment>?> SegmentsProperty =
         AvaloniaProperty.Register<ComposerInputBackdrop, IReadOnlyList<TemplateSlotSegment>?>(nameof(Segments));
 
+    public static readonly StyledProperty<string?> PreeditTextProperty =
+        AvaloniaProperty.Register<ComposerInputBackdrop, string?>(nameof(PreeditText));
+
+    public static readonly StyledProperty<int> CaretIndexProperty =
+        AvaloniaProperty.Register<ComposerInputBackdrop, int>(nameof(CaretIndex));
+
     static ComposerInputBackdrop()
     {
-        AffectsMeasure<ComposerInputBackdrop>(TextProperty, SegmentsProperty, FontFamilyProperty, FontSizeProperty, TextAlignmentProperty);
+        AffectsMeasure<ComposerInputBackdrop>(
+            TextProperty,
+            SegmentsProperty,
+            PreeditTextProperty,
+            FontFamilyProperty,
+            FontSizeProperty,
+            FontStyleProperty,
+            FontWeightProperty,
+            FontStretchProperty,
+            FontVariationsProperty,
+            FontFeaturesProperty,
+            LineHeightProperty,
+            LetterSpacingProperty,
+            FlowDirectionProperty,
+            TextAlignmentProperty);
         AffectsRender<ComposerInputBackdrop>(
             ForegroundProperty,
             MarkerForegroundProperty,
@@ -78,6 +122,48 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
     {
         get => GetValue(FontSizeProperty);
         set => SetValue(FontSizeProperty, value);
+    }
+
+    public FontStyle FontStyle
+    {
+        get => GetValue(FontStyleProperty);
+        set => SetValue(FontStyleProperty, value);
+    }
+
+    public FontWeight FontWeight
+    {
+        get => GetValue(FontWeightProperty);
+        set => SetValue(FontWeightProperty, value);
+    }
+
+    public FontStretch FontStretch
+    {
+        get => GetValue(FontStretchProperty);
+        set => SetValue(FontStretchProperty, value);
+    }
+
+    public FontVariationSettings? FontVariations
+    {
+        get => GetValue(FontVariationsProperty);
+        set => SetValue(FontVariationsProperty, value);
+    }
+
+    public FontFeatureCollection? FontFeatures
+    {
+        get => GetValue(FontFeaturesProperty);
+        set => SetValue(FontFeaturesProperty, value);
+    }
+
+    public double LineHeight
+    {
+        get => GetValue(LineHeightProperty);
+        set => SetValue(LineHeightProperty, value);
+    }
+
+    public double LetterSpacing
+    {
+        get => GetValue(LetterSpacingProperty);
+        set => SetValue(LetterSpacingProperty, value);
     }
 
     public TextAlignment TextAlignment
@@ -128,6 +214,18 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
         set => SetValue(SegmentsProperty, value);
     }
 
+    public string? PreeditText
+    {
+        get => GetValue(PreeditTextProperty);
+        set => SetValue(PreeditTextProperty, value);
+    }
+
+    public int CaretIndex
+    {
+        get => GetValue(CaretIndexProperty);
+        set => SetValue(CaretIndexProperty, value);
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var width = double.IsFinite(availableSize.Width) ? Math.Max(1, availableSize.Width) : 4096;
@@ -168,6 +266,8 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
         ClearLayouts();
         cachedText = null;
         cachedSegments = null;
+        cachedPreedit = string.Empty;
+        cachedCaret = 0;
         cachedWidth = -1;
     }
 
@@ -187,9 +287,22 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
             || change.Property == SlotUnfilledBackgroundProperty
             || change.Property == FontFamilyProperty
             || change.Property == FontSizeProperty
-            || change.Property == TextAlignmentProperty)
+            || change.Property == FontStyleProperty
+            || change.Property == FontWeightProperty
+            || change.Property == FontStretchProperty
+            || change.Property == FontVariationsProperty
+            || change.Property == FontFeaturesProperty
+            || change.Property == LineHeightProperty
+            || change.Property == LetterSpacingProperty
+            || change.Property == TextAlignmentProperty
+            || change.Property == FlowDirectionProperty)
         {
             ClearLayouts();
+        }
+        else if (change.Property == CaretIndexProperty && !string.IsNullOrEmpty(PreeditText))
+        {
+            ClearLayouts();
+            InvalidateMeasure();
         }
     }
 
@@ -206,16 +319,27 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
 
     private void EnsureLayout(double width)
     {
-        var text = Text ?? string.Empty;
+        var baseText = Text ?? string.Empty;
+        var preedit = PreeditText ?? string.Empty;
+        var caret = preedit.Length == 0 ? 0 : Math.Clamp(CaretIndex, 0, baseText.Length);
+        var text = preedit.Length == 0
+            ? baseText
+            : string.Concat(baseText.AsSpan(0, caret), preedit, baseText.AsSpan(caret));
         var segments = Segments;
-        if (layout is not null && cachedWidth == width && string.Equals(cachedText, text, StringComparison.Ordinal)
+        if (layout is not null
+            && cachedWidth == width
+            && cachedCaret == caret
+            && string.Equals(cachedPreedit, preedit, StringComparison.Ordinal)
+            && string.Equals(cachedText, baseText, StringComparison.Ordinal)
             && ReferenceEquals(cachedSegments, segments))
         {
             return;
         }
 
         cachedWidth = width;
-        cachedText = text;
+        cachedText = baseText;
+        cachedPreedit = preedit;
+        cachedCaret = caret;
         cachedSegments = segments;
         ClearLayouts();
         if (text.Length == 0)
@@ -223,8 +347,8 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
             return;
         }
 
-        var markdown = ComposerMarkdown.Analyze(text);
-        var slotRanges = SlotRanges(segments, text.Length);
+        var markdown = MapMarkdown(ComposerMarkdown.Analyze(baseText), caret, preedit.Length);
+        var slotRanges = MapSlotRanges(SlotRanges(segments, baseText.Length), caret, preedit.Length);
         var boundaries = new SortedSet<int> { 0, text.Length };
         foreach (var (start, end, _) in slotRanges)
         {
@@ -238,12 +362,18 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
             boundaries.Add(span.End);
         }
 
+        if (preedit.Length > 0)
+        {
+            boundaries.Add(caret);
+            boundaries.Add(caret + preedit.Length);
+        }
+
         var points = boundaries.ToArray();
-        var typeface = new Typeface(FontFamily, FontStyle.Normal, FontWeight.Normal);
+        var typeface = new Typeface(FontFamily, FontStyle, FontWeight, FontStretch, FontVariations);
         var foreground = Foreground ?? Brushes.Black;
         var marker = MarkerForeground ?? foreground;
         var transparent = Brushes.Transparent;
-        var cache = new Dictionary<(IBrush? Foreground, IBrush? Background), GenericTextRunProperties>();
+        var cache = new Dictionary<(IBrush? Foreground, IBrush? Background, bool Underline), GenericTextRunProperties>();
         var overrides = new List<ValueSpan<TextRunProperties>>();
         List<ValueSpan<TextRunProperties>>? boldOverrides = null;
         var bulletStarts = new List<int>();
@@ -257,7 +387,8 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
             }
 
             var slot = SlotState(slotRanges, start);
-            var kind = MarkdownKind(markdown, start);
+            var preeditRange = preedit.Length > 0 && start >= caret && start < caret + preedit.Length;
+            var kind = preeditRange ? null : MarkdownKind(markdown, start);
             var runForeground = kind switch
             {
                 ComposerMarkdownKind.Bullet => transparent,
@@ -272,12 +403,12 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
                 TemplateSlotVisualState.Unfilled => SlotUnfilledBackground,
                 _ => null,
             };
-            if (!ReferenceEquals(runForeground, foreground) || background is not null)
+            if (!ReferenceEquals(runForeground, foreground) || background is not null || preeditRange)
             {
                 overrides.Add(new ValueSpan<TextRunProperties>(
                     start,
                     end - start,
-                    RunProperties(cache, typeface, runForeground, background)));
+                    RunProperties(cache, typeface, runForeground, background, preeditRange)));
             }
 
             if (kind == ComposerMarkdownKind.Bullet && start + 1 == end)
@@ -289,7 +420,7 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
                 (boldOverrides ??= []).Add(new ValueSpan<TextRunProperties>(
                     start,
                     end - start,
-                    RunProperties(cache, typeface, foreground, background: null)));
+                    RunProperties(cache, typeface, foreground, background: null, underline: false)));
             }
         }
 
@@ -300,7 +431,11 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
             foreground: foreground,
             textAlignment: TextAlignment,
             textWrapping: TextWrapping.Wrap,
+            flowDirection: FlowDirection,
             maxWidth: Math.Max(1, width),
+            lineHeight: LineHeight,
+            letterSpacing: LetterSpacing,
+            fontFeatures: FontFeatures,
             textStyleOverrides: overrides.Count > 0 ? overrides : null);
         if (boldOverrides is not null)
         {
@@ -311,7 +446,11 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
                 foreground: transparent,
                 textAlignment: TextAlignment,
                 textWrapping: TextWrapping.Wrap,
+                flowDirection: FlowDirection,
                 maxWidth: Math.Max(1, width),
+                lineHeight: LineHeight,
+                letterSpacing: LetterSpacing,
+                fontFeatures: FontFeatures,
                 textStyleOverrides: boldOverrides);
         }
 
@@ -325,29 +464,129 @@ internal sealed partial class ComposerInputBackdrop : Control, IDisposable
                 foreground: marker,
                 textAlignment: TextAlignment.Left,
                 textWrapping: TextWrapping.NoWrap,
-                maxWidth: Math.Max(FontSize * 2, 16));
+                flowDirection: FlowDirection,
+                maxWidth: Math.Max(FontSize * 2, 16),
+                lineHeight: LineHeight,
+                fontFeatures: FontFeatures);
         }
     }
 
     private GenericTextRunProperties RunProperties(
-        Dictionary<(IBrush? Foreground, IBrush? Background), GenericTextRunProperties> cache,
+        Dictionary<(IBrush? Foreground, IBrush? Background, bool Underline), GenericTextRunProperties> cache,
         Typeface typeface,
         IBrush foreground,
-        IBrush? background)
+        IBrush? background,
+        bool underline)
     {
-        if (!cache.TryGetValue((foreground, background), out var properties))
+        if (!cache.TryGetValue((foreground, background, underline), out var properties))
         {
             properties = new GenericTextRunProperties(
                 typeface,
                 FontSize,
-                textDecorations: null,
+                textDecorations: underline
+                    ? underlineDecorations ??= [new TextDecoration { Location = TextDecorationLocation.Underline }]
+                    : null,
                 foregroundBrush: foreground,
                 backgroundBrush: background,
-                baselineAlignment: BaselineAlignment.Baseline);
-            cache[(foreground, background)] = properties;
+                baselineAlignment: BaselineAlignment.Baseline,
+                fontFeatures: FontFeatures);
+            cache[(foreground, background, underline)] = properties;
         }
 
         return properties;
+    }
+
+    private static IReadOnlyList<ComposerMarkdownSpan> MapMarkdown(
+        IReadOnlyList<ComposerMarkdownSpan> spans,
+        int caret,
+        int preeditLength)
+    {
+        if (preeditLength == 0 || spans.Count == 0)
+        {
+            return spans;
+        }
+
+        var mapped = new List<ComposerMarkdownSpan>(spans.Count + 1);
+        foreach (var span in spans)
+        {
+            var start = span.Start;
+            var end = span.End;
+            if (end <= caret)
+            {
+                mapped.Add(span);
+            }
+            else if (start >= caret)
+            {
+                mapped.Add(new ComposerMarkdownSpan(start + preeditLength, end - start, span.Kind));
+            }
+            else
+            {
+                if (caret > start)
+                {
+                    mapped.Add(new ComposerMarkdownSpan(start, caret - start, span.Kind));
+                }
+
+                var afterStart = caret + preeditLength;
+                var afterEnd = end + preeditLength;
+                if (afterEnd > afterStart)
+                {
+                    mapped.Add(new ComposerMarkdownSpan(afterStart, afterEnd - afterStart, span.Kind));
+                }
+            }
+        }
+
+        return mapped;
+    }
+
+    private static IReadOnlyList<(int Start, int End, TemplateSlotVisualState State)> MapSlotRanges(
+        IReadOnlyList<(int Start, int End, TemplateSlotVisualState State)> ranges,
+        int caret,
+        int preeditLength)
+    {
+        if (preeditLength == 0 || ranges.Count == 0)
+        {
+            return ranges;
+        }
+
+        var mapped = new List<(int Start, int End, TemplateSlotVisualState State)>(ranges.Count + 1);
+        TemplateSlotVisualState? atCaret = null;
+        foreach (var (start, end, state) in ranges)
+        {
+            if (start <= caret && caret <= end && (atCaret is null || state == TemplateSlotVisualState.Active))
+            {
+                atCaret = state;
+            }
+
+            if (end <= caret)
+            {
+                mapped.Add((start, end, state));
+            }
+            else if (start >= caret)
+            {
+                mapped.Add((start + preeditLength, end + preeditLength, state));
+            }
+            else
+            {
+                if (caret > start)
+                {
+                    mapped.Add((start, caret, state));
+                }
+
+                var afterStart = caret + preeditLength;
+                var afterEnd = end + preeditLength;
+                if (afterEnd > afterStart)
+                {
+                    mapped.Add((afterStart, afterEnd, state));
+                }
+            }
+        }
+
+        if (atCaret is { } stateAtCaret)
+        {
+            mapped.Add((caret, caret + preeditLength, stateAtCaret));
+        }
+
+        return mapped;
     }
 
     private static IReadOnlyList<(int Start, int End, TemplateSlotVisualState State)> SlotRanges(

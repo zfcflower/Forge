@@ -1,4 +1,5 @@
 using System.Windows.Input;
+using Forge.App.Input;
 using Forge.App.Localization;
 using Forge.App.Speech;
 
@@ -31,6 +32,7 @@ internal sealed class SpeechInputViewModel : ObservableObject, IDisposable
         CancelCommand = cancelCommand ?? throw new ArgumentNullException(nameof(cancelCommand));
         controller.Changed += OnControllerChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
+        KeymapApplier.Changed += OnKeymapChanged;
     }
 
     /// <summary>Starts a recording, stops and transcribes it, or does nothing while a transcription runs.</summary>
@@ -53,13 +55,13 @@ internal sealed class SpeechInputViewModel : ObservableObject, IDisposable
     /// <summary>The recorder's last peak level, 0 to 1; 0 while nothing is recording.</summary>
     public double Level => controller.Level;
 
-    /// <summary>The state-dependent hover text; an error names what failed.</summary>
+    /// <summary>The state-dependent hover text: idle names the live shortcut, recording and transcribing the action, and an error names what failed.</summary>
     public string Tooltip => controller.State switch
     {
         SpeechInputState.Recording => SpeechStrings.SpeechTooltipRecording,
         SpeechInputState.Transcribing => SpeechStrings.SpeechTooltipTranscribing,
         SpeechInputState.Error => SpeechStrings.SpeechTooltipError(controller.ErrorText ?? string.Empty),
-        _ => SpeechStrings.SpeechTooltipIdle,
+        _ => SpeechStrings.SpeechTooltipIdle(KeymapApplier.DisplayGesture(KeymapActionIds.ToggleSpeech)),
     };
 
     /// <summary>The accessible name of the control.</summary>
@@ -75,11 +77,14 @@ internal sealed class SpeechInputViewModel : ObservableObject, IDisposable
         disposed = true;
         controller.Changed -= OnControllerChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
+        KeymapApplier.Changed -= OnKeymapChanged;
     }
 
     private void OnControllerChanged() => postToUi(RaiseState);
 
     private void OnLanguageChanged(object? sender, EventArgs e) => postToUi(RaiseText);
+
+    private void OnKeymapChanged() => postToUi(RaiseTooltip);
 
     private void RaiseState()
     {
@@ -106,5 +111,15 @@ internal sealed class SpeechInputViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Tooltip));
         OnPropertyChanged(nameof(AutomationName));
+    }
+
+    private void RaiseTooltip()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        OnPropertyChanged(nameof(Tooltip));
     }
 }

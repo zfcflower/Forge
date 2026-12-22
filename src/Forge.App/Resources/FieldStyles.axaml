@@ -595,8 +595,8 @@
   <!-- 2. The session's message box: a body-size multi-line field that sits borderless on the composer card, grows to 180
        before it scrolls, and starts at 44 so one empty line still looks like a place to type. -->
   <Style Selector="TextBox.composer-input">
-    <!-- The visible text is drawn by ComposerInputBackdrop (slot backgrounds and live Markdown styling); the text box
-         keeps editing, caret and selection and switches its own ink back while an IME preedit is composing. -->
+    <!-- The visible text is drawn by ComposerInputBackdrop (slot backgrounds, live Markdown styling and IME preedit);
+         the text box keeps editing, caret and selection. -->
     <Setter Property="Foreground" Value="Transparent" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -609,9 +609,6 @@
     <Setter Property="AcceptsReturn" Value="True" />
     <Setter Property="TextWrapping" Value="Wrap" />
     <Setter Property="VerticalContentAlignment" Value="Top" />
-  </Style>
-  <Style Selector="TextBox.composer-input.ime-composing">
-    <Setter Property="Foreground" Value="{DynamicResource TextControlForeground}" />
   </Style>
 
   <!-- Both borderless variants share one mechanic: Fluent's own :pointerover / :focus rules ink the frame again, so each has

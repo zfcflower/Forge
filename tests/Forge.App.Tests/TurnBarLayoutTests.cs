@@ -169,6 +169,38 @@ public sealed class TurnBarLayoutTests
     }
 
     [Fact]
+    public void A_background_job_segment_is_fixed_width_and_excluded_from_duration_shares()
+    {
+        // 1s + 9s + 2s at 506px with the middle step a fixed background job: the 104px job slot is reserved, and the two
+        // timed steps share only the remaining width in their 1:2 duration ratio.
+        var (count, slots) = Compute(
+            [1000, 9000, 2000],
+            [0, TurnBarLayout.FlagFixed, 0],
+            506);
+
+        Assert.Equal(3, count);
+        Assert.Equal(TurnBarLayout.FixedWidth, slots[1].Width, 3);
+        Assert.False(slots[1].IsCluster);
+        Assert.Equal(1, slots[1].Count);
+        Assert.Equal(1, slots[1].First);
+
+        var remaining = 506 - (TurnBarLayout.Gap * 2) - TurnBarLayout.FixedWidth;
+        Assert.Equal(remaining / 3, slots[0].Width, 3);
+        Assert.Equal(remaining * 2 / 3, slots[2].Width, 3);
+        Assert.Equal(506, Span(count, slots), 3);
+
+        // A background segment is never absorbed into a narrow cluster even when its call took almost no time.
+        var (narrowCount, narrowSlots) = Compute(
+            [1000, 1, 1, 1000],
+            [0, TurnBarLayout.FlagFixed, 0, 0],
+            240);
+        Assert.True(narrowCount >= 3);
+        Assert.Equal(TurnBarLayout.FixedWidth, narrowSlots[1].Width, 3);
+        Assert.Equal(1, narrowSlots[1].Count);
+        Assert.Equal(240, Span(narrowCount, narrowSlots), 3);
+    }
+
+    [Fact]
     public void Stage_name_picks_highest_frequency_tool_and_breaks_interleaved_ties_by_first_appearance()
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);

@@ -182,7 +182,7 @@ public static class RunCodeDescription
         "run_code", "session_read", "session_search",
         "ask_user", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
         "skill", "spawn_agent",
-        "subagent", "message_session", "wait", "cancel",
+        "subagent", "message_session", "cancel",
     ];
 
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)

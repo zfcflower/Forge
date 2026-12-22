@@ -43,7 +43,6 @@ internal static class ToolCatalog
         (SpawnAgentTool.Name, ToolGroups.Agents),
         (SubAgentControlTool.Name, ToolGroups.Agents),
         (Forge.Abstractions.SessionReplies.ToolName, ToolGroups.Session),
-        (WaitTool.Name, ToolGroups.Session),
         (CancelTool.Name, ToolGroups.Session),
     ];
 

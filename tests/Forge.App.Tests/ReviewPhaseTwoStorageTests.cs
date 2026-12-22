@@ -7,8 +7,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// The second wave of the review storage: a comment may be about the review instead of a line, may sit on the old side of
 /// the diff, and may be archived (hidden, not deleted) once it is done with. Plus the two batch actions the panel needs —
-/// archive what is resolved or dismissed, delete what never left the draft section — and a database written by an earlier
-/// build, which has none of these columns and must still open and read back the defaults they declare.
+/// archive what is resolved or dismissed, delete what never left the draft section.
 /// </summary>
 public sealed class ReviewPhaseTwoStorageTests : IDisposable
 {
@@ -239,96 +238,6 @@ public sealed class ReviewPhaseTwoStorageTests : IDisposable
         Assert.Equal(ReviewCommentStatus.Sent, kept.Status);
         Assert.Equal(Session, Assert.Single(events).SessionId);
         Assert.Empty(await reviews.GetDraftsAsync(Workspace, Session, ct));
-    }
-
-    /// <summary>
-    /// A database written before these three columns existed still opens: the schema script creates only what is missing and
-    /// the columns are appended with the defaults their old rows read back as — a line comment on the worktree side that is
-    /// nothing special and is not archived. Opening twice changes nothing.
-    /// </summary>
-    [Fact]
-    public async Task A_database_written_before_the_new_columns_reads_back_their_defaults()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var path = Path.Combine(dir, ReviewStore.DatabaseFileName);
-        await using (var connection = new SqliteConnection($"Data Source={path}"))
-        {
-            await connection.OpenAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE review_comments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    workspace_path TEXT NOT NULL,
-                    session_id TEXT NOT NULL,
-                    file_path TEXT NOT NULL,
-                    new_line_start INTEGER NOT NULL,
-                    new_line_end INTEGER NOT NULL,
-                    body TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    is_resolved INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    sent_at TEXT NULL,
-                    base_commit TEXT NULL,
-                    anchor_json TEXT NULL,
-                    reply_verdict TEXT NULL,
-                    reply_text TEXT NULL,
-                    author TEXT NOT NULL DEFAULT 'user',
-                    severity INTEGER NOT NULL DEFAULT 2,
-                    step_id TEXT NULL,
-                    state INTEGER NOT NULL DEFAULT 0,
-                    resolved_by TEXT NULL
-                );
-                INSERT INTO review_comments
-                    (workspace_path, session_id, file_path, new_line_start, new_line_end, body, status, is_resolved,
-                     created_at, updated_at, sent_at, base_commit, anchor_json, reply_verdict, reply_text,
-                     author, severity, step_id, state, resolved_by)
-                VALUES ('D:/work/repo', 's1', 'a.cs', 4, 6, 'written by an older build', 'sent', 0,
-                        '2026-01-02T03:04:05.0000000+00:00', '2026-01-02T03:04:05.0000000+00:00',
-                        '2026-01-02T03:04:05.0000000+00:00', NULL, NULL, NULL, NULL,
-                        'user', 2, 'step-1', 0, NULL);
-                """;
-            await command.ExecuteNonQueryAsync(ct);
-        }
-
-        SqliteConnection.ClearAllPools();
-
-        var reviews = new ReviewStore(dir);
-        var old = (await reviews.GetAsync(1, ct))!;
-
-        Assert.Equal(ReviewCommentKind.Line, old.Kind);
-        Assert.Equal(ReviewCommentSide.Worktree, old.Side);
-        Assert.Null(old.ArchivedAt);
-        Assert.False(old.IsArchived);
-        Assert.Equal("written by an older build", old.Body);
-        Assert.Equal(4, old.NewLineStart);
-        Assert.Equal(6, old.NewLineEnd);
-        Assert.Equal(ReviewAuthor.User, old.Author);
-        Assert.Equal(ReviewSeverity.Major, old.Severity);
-        Assert.Equal(ReviewCommentState.None, old.State);
-        Assert.Equal(Step, old.StepId);
-        Assert.Single(await reviews.QueryAsync(new ReviewQuery { WorkspacePath = Workspace, SessionId = Session }, ct));
-
-        // A second open runs the same script and the same column probe again: nothing is appended twice.
-        var reopened = new ReviewStore(dir);
-        Assert.Equal(old.Id, (await reopened.GetAsync(1, ct))!.Id);
-
-        await using var raw = new SqliteConnection($"Data Source={path}");
-        await raw.OpenAsync(ct);
-        await using var info = raw.CreateCommand();
-        info.CommandText = "PRAGMA table_info(review_comments)";
-        var names = new List<string>();
-        await using (var reader = await info.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                names.Add(reader.GetString(1));
-            }
-        }
-
-        Assert.Equal(1, names.Count(static name => name == "kind"));
-        Assert.Equal(1, names.Count(static name => name == "side"));
-        Assert.Equal(1, names.Count(static name => name == "archived_at"));
     }
 
     [Fact]

@@ -28,8 +28,18 @@ public sealed class TodoToolsTests : IDisposable
 
     private SqliteTodoStore CreateStore() => new(Path.Combine(dir, "forge.db"));
 
-    private static async Task<ToolResult> InvokeAsync(ITool tool, string json, CancellationToken ct) =>
-        await tool.InvokeAsync(new ToolCall("c", tool.Definition.Name, json), new ToolContext(Session, Workspace), ct);
+    private static async Task<ToolResult> InvokeAsync(
+        ITool tool,
+        string json,
+        CancellationToken ct,
+        ToolContext? context = null) =>
+        await tool.InvokeAsync(
+            new ToolCall("c", tool.Definition.Name, json),
+            context ?? new ToolContext(Session, Workspace),
+            ct);
+
+    private static ToolContext RootContext(SqliteTodoStore store) =>
+        new(Session, Workspace) { Tools = new ToolRegistry([new TodoPlanSummaryTool(store)]) };
 
     private static string FirstLine(ToolResult result) => result.Content.Split('\n')[0];
 
@@ -363,9 +373,10 @@ public sealed class TodoToolsTests : IDisposable
         var first = await todos.AddAsync(new TodoAddRequest(Session, "First", GroupId: group.Id), ct);
         var second = await todos.AddAsync(new TodoAddRequest(Session, "Second", GroupId: group.Id), ct);
         var update = new TodoUpdateTool(todos);
+        var context = RootContext(todos);
 
-        await InvokeAsync(update, $$"""{"id":"{{first.Id}}","status":"in_progress"}""", ct);
-        var doneFirst = await InvokeAsync(update, $$"""{"id":"{{first.Id}}","status":"done"}""", ct);
+        await InvokeAsync(update, $$"""{"id":"{{first.Id}}","status":"in_progress"}""", ct, context);
+        var doneFirst = await InvokeAsync(update, $$"""{"id":"{{first.Id}}","status":"done"}""", ct, context);
         Assert.Equal(
             [
                 $"Updated: [x] First — {first.Id}",
@@ -373,8 +384,8 @@ public sealed class TodoToolsTests : IDisposable
             ],
             doneFirst.Content.Split('\n'));
 
-        await InvokeAsync(update, $$"""{"id":"{{second.Id}}","status":"in_progress"}""", ct);
-        var doneLast = await InvokeAsync(update, $$"""{"id":"{{second.Id}}","status":"done"}""", ct);
+        await InvokeAsync(update, $$"""{"id":"{{second.Id}}","status":"in_progress"}""", ct, context);
+        var doneLast = await InvokeAsync(update, $$"""{"id":"{{second.Id}}","status":"done"}""", ct, context);
         Assert.Equal(
             [
                 $"Updated: [x] Second — {second.Id}",
@@ -392,9 +403,10 @@ public sealed class TodoToolsTests : IDisposable
         var step = await todos.AddAsync(new TodoAddRequest(Session, "Only", GroupId: group.Id), ct);
         await todos.SetPlanSummaryAsync(Session, "## Summary\nEarlier work.", ct);
         var update = new TodoUpdateTool(todos);
+        var context = RootContext(todos);
 
-        await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
-        var done = await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
+        await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct, context);
+        var done = await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"done"}""", ct, context);
         var lines = done.Content.Split('\n');
         Assert.Equal($"Updated: [x] Only — {step.Id}", lines[0]);
         Assert.Equal(
@@ -462,19 +474,22 @@ public sealed class TodoToolsTests : IDisposable
 
         var failing = new RecordingCommitter(todos, new StepCommitResult(StepCommitOutcome.Failed, null, "hook said no"));
         var update = new TodoUpdateTool(todos, failing);
-        await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct);
-        var failed = await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
-        Assert.Contains(
-            "Step commit: FAILED: hook said no — the item stays done; fix the cause and call todo_update with status done again or let the user retry",
-            failed.Content,
-            StringComparison.Ordinal);
-        Assert.Equal(TodoStatus.Done, Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == step.Id).Status);
+        var context = RootContext(todos);
+        await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"in_progress"}""", ct, context);
+        var failed = await InvokeAsync(update, $$"""{"id":"{{step.Id}}","status":"done"}""", ct, context);
+        var firstDone = $"Updated: [x] Commit me — {step.Id}\n"
+            + "plan complete — write a cumulative overall summary with todo_plan_summary covering EVERYTHING done across all tasks, not just the last step, in PR-body shape (## Summary / ## Changes / ## Testing).";
+        Assert.Equal(firstDone, failed.Content);
+        var failedItem = Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == step.Id);
+        Assert.Equal(TodoStatus.Done, failedItem.Status);
+        Assert.Equal("hook said no", failedItem.CommitError);
+        Assert.Null(failedItem.CommitId);
         Assert.Single(failing.Committed);
 
         var succeeding = new RecordingCommitter(todos, new StepCommitResult(StepCommitOutcome.Committed, "abc1234def5678", "Committed."));
         var retryTool = new TodoUpdateTool(todos, succeeding);
-        var retried = await InvokeAsync(retryTool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct);
-        Assert.Contains("Step commit: committed abc1234", retried.Content, StringComparison.Ordinal);
+        var retried = await InvokeAsync(retryTool, $$"""{"id":"{{step.Id}}","status":"done"}""", ct, context);
+        Assert.Equal($"Updated: [x] Commit me — {step.Id}", retried.Content);
         Assert.Single(succeeding.Committed);
         var committed = Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == step.Id);
         Assert.Equal("abc1234def5678", committed.CommitId);
@@ -714,5 +729,163 @@ public sealed class TodoToolsTests : IDisposable
         var cleared = await InvokeAsync(tool, """{"summary":"   "}""", ct);
         Assert.Equal("Plan summary cleared.", cleared.Content);
         Assert.Null(await todos.GetPlanSummaryAsync(Session, ct));
+    }
+
+    [Fact]
+    public async Task Todo_tools_decode_agent_escaped_unicode_and_structural_markdown_newlines()
+    {
+        await using var todos = CreateStore();
+        var ct = TestContext.Current.CancellationToken;
+        var add = new TodoAddTool(todos);
+        var added = await InvokeAsync(add, JsonSerializer.Serialize(new
+        {
+            title = @"\u0411\u041b\u041e\u041a",
+            group = @"\u0413\u0440\u0443\u043f\u043f\u0430",
+            note = @"\u043d\u043e\u0442\u0435",
+        }), ct);
+        Assert.False(added.IsError, added.Content);
+        var step = Assert.Single(await todos.ListAsync(Session, ct));
+        Assert.Equal("БЛОК", step.Title);
+        Assert.Equal("ноте", step.Note);
+        Assert.Equal("Группа", Assert.Single(await todos.ListGroupsAsync(Session, ct)).Title);
+        Assert.Equal($"Added: [ ] БЛОК — {step.Id}\n{ConsistencyNudge}", added.Content);
+
+        var update = new TodoUpdateTool(todos);
+        var updated = await InvokeAsync(update, JsonSerializer.Serialize(new
+        {
+            id = step.Id,
+            status = "done",
+            title = @"  Fix \u2705  bug ",
+            note = @"\u0031\u0032",
+            summary = @"Lead\u0021\n\n- one",
+            verification = @"- unit \u2192 pass\n- lint \u2192 pass\ngrep '\n' src/foo.ts \u2192 2 matches",
+            commitSubject = @"feat: \u0411",
+        }), ct);
+        Assert.False(updated.IsError, updated.Content);
+        Assert.Equal($"Updated: [x] Fix ✅ bug — {step.Id}", updated.Content);
+        var stored = Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == step.Id);
+        Assert.Equal("Fix ✅ bug", stored.Title);
+        Assert.Equal("12", stored.Note);
+        Assert.Equal("Lead!\n\n- one", stored.Summary);
+        Assert.Equal("- unit → pass\n- lint → pass\\ngrep '\\n' src/foo.ts → 2 matches", stored.Verification);
+        Assert.Equal("feat: Б", stored.CommitSubject);
+    }
+
+    [Fact]
+    public async Task Todo_write_promote_plan_summary_decode_agent_escapes_and_user_text_stays_verbatim()
+    {
+        await using var todos = CreateStore();
+        var ct = TestContext.Current.CancellationToken;
+
+        var user = await todos.AddAsync(
+            new TodoAddRequest(Session, @"about \u0041", Note: @"\u0042", Origin: TodoOrigin.User),
+            ct);
+        Assert.Equal(@"about \u0041", user.Title);
+        Assert.Equal(@"\u0042", user.Note);
+        await todos.UpdateAsync(user.Id, @"still \u0043", null, @"note \u0044", ct);
+        var updatedUser = Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == user.Id);
+        Assert.Equal(@"still \u0043", updatedUser.Title);
+        Assert.Equal(@"note \u0044", updatedUser.Note);
+
+        var write = new TodoWriteTool(todos);
+        var written = await InvokeAsync(write, JsonSerializer.Serialize(new
+        {
+            groups = new[]
+            {
+                new
+                {
+                    title = @"\u0422\u0430\u0441\u043a",
+                    todos = new[]
+                    {
+                        new { title = @"\u0428\u0430\u0433", note = @"\u0437\u0430\u043c" },
+                    },
+                },
+            },
+        }), ct);
+        Assert.False(written.IsError, written.Content);
+        var step = Assert.Single(await todos.ListAsync(Session, ct), item => item.Origin == TodoOrigin.Agent);
+        Assert.Equal("Шаг", step.Title);
+        Assert.Equal("зам", step.Note);
+        Assert.Equal("Таск", Assert.Single(await todos.ListGroupsAsync(Session, ct)).Title);
+
+        var rewritten = await InvokeAsync(write, JsonSerializer.Serialize(new
+        {
+            groups = new[]
+            {
+                new
+                {
+                    title = @"\u0422\u0430\u0441\u043a",
+                    todos = new[]
+                    {
+                        new { title = @"\u0428\u0430\u0433", status = "done", note = @"\u043d\u043e\u0432" },
+                    },
+                },
+            },
+        }), ct);
+        Assert.False(rewritten.IsError, rewritten.Content);
+        var matched = Assert.Single(await todos.ListAsync(Session, ct), item => item.Id == step.Id);
+        Assert.Equal(TodoStatus.Pending, matched.Status);
+        Assert.Equal("нов", matched.Note);
+
+        var loose = await todos.AddAsync(new TodoAddRequest(Session, "loose ask"), ct);
+        var promoted = await InvokeAsync(
+            new TodoPromoteTool(todos),
+            JsonSerializer.Serialize(new { id = loose.Id, title = @"\u2705 Group" }),
+            ct);
+        Assert.False(promoted.IsError, promoted.Content);
+        Assert.Contains(await todos.ListGroupsAsync(Session, ct), group => group.Title == "✅ Group");
+
+        var summary = await InvokeAsync(
+            new TodoPlanSummaryTool(todos),
+            JsonSerializer.Serialize(new { summary = @"Lead\u0021\n\n- one\n- two" }),
+            ct);
+        Assert.False(summary.IsError, summary.Content);
+        Assert.Equal("Lead!\n\n- one\n- two", (await todos.GetPlanSummaryAsync(Session, ct))?.Text);
+    }
+
+    [Fact]
+    public async Task Plan_complete_reminder_requires_root_summary_tool_and_fires_once_per_completion()
+    {
+        await using var todos = CreateStore();
+        var ct = TestContext.Current.CancellationToken;
+        var update = new TodoUpdateTool(todos);
+        var group = await todos.FindOrCreateGroupAsync(Session, "Plan", ct);
+        var writePrompt = "plan complete — write a cumulative overall summary with todo_plan_summary covering EVERYTHING done across all tasks, not just the last step, in PR-body shape (## Summary / ## Changes / ## Testing).";
+        var extendPrompt = "plan complete — a summary from an earlier completion is still here; EXTEND it with todo_plan_summary so it keeps covering EVERYTHING done across the whole plan (carry the earlier points forward, add the new work) — do not rewrite it down to only the latest step. Current summary to build on:\n## Summary\nEarlier.";
+
+        // No agent tool registry (a direct/script call): no reminder.
+        var first = await todos.AddAsync(new TodoAddRequest(Session, "One", GroupId: group.Id), ct);
+        var firstDone = await InvokeAsync(update, $$"""{"id":"{{first.Id}}","status":"done"}""", ct);
+        Assert.Equal($"Updated: [x] One — {first.Id}", firstDone.Content);
+
+        // A child agent or a root without todo_plan_summary: no reminder.
+        var second = await todos.AddAsync(new TodoAddRequest(Session, "Two", GroupId: group.Id), ct);
+        var childContext = new ToolContext(Session, Workspace, AgentDepth: 1)
+        {
+            Tools = new ToolRegistry([new TodoPlanSummaryTool(todos)]),
+        };
+        var secondDone = await InvokeAsync(update, $$"""{"id":"{{second.Id}}","status":"done"}""", ct, childContext);
+        Assert.Equal($"Updated: [x] Two — {second.Id}", secondDone.Content);
+
+        var third = await todos.AddAsync(new TodoAddRequest(Session, "Three", GroupId: group.Id), ct);
+        var noSummaryTool = new ToolContext(Session, Workspace) { Tools = new ToolRegistry([]) };
+        var thirdDone = await InvokeAsync(update, $$"""{"id":"{{third.Id}}","status":"done"}""", ct, noSummaryTool);
+        Assert.Equal($"Updated: [x] Three — {third.Id}", thirdDone.Content);
+
+        // Root with todo_plan_summary and no plan summary: one reminder on the final done flip.
+        var rootContext = RootContext(todos);
+        var fourth = await todos.AddAsync(new TodoAddRequest(Session, "Four", GroupId: group.Id), ct);
+        var fourthDone = await InvokeAsync(update, $$"""{"id":"{{fourth.Id}}","status":"done"}""", ct, rootContext);
+        Assert.Equal($"Updated: [x] Four — {fourth.Id}\n{writePrompt}", fourthDone.Content);
+
+        // Repeating done on the already-done item does not remind a second time.
+        var repeated = await InvokeAsync(update, $$"""{"id":"{{fourth.Id}}","status":"done"}""", ct, rootContext);
+        Assert.Equal($"Updated: [x] Four — {fourth.Id}", repeated.Content);
+
+        // A summary older than the newly finished step is echoed for extension.
+        var fifth = await todos.AddAsync(new TodoAddRequest(Session, "Five", GroupId: group.Id), ct);
+        await todos.SetPlanSummaryAsync(Session, "## Summary\nEarlier.", ct);
+        var fifthDone = await InvokeAsync(update, $$"""{"id":"{{fifth.Id}}","status":"done"}""", ct, rootContext);
+        Assert.Equal($"Updated: [x] Five — {fifth.Id}\n{extendPrompt}", fifthDone.Content);
     }
 }

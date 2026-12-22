@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Forge.Abstractions;
 using Microsoft.Data.Sqlite;
 
@@ -15,7 +17,7 @@ namespace Forge.Core.Storage;
 /// whichever entry wrote it. <see cref="Changed"/> is raised after the commit, outside the writer lock, so a subscriber
 /// cannot deadlock the store or observe a row that is not durable yet.
 /// </summary>
-public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, IAsyncDisposable, IDisposable
 {
     private const string InsertColumns =
         "id, session_id, title, status, note, order_index, updated_at, group_id, origin";
@@ -91,13 +93,13 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     {
         ArgumentNullException.ThrowIfNull(request);
         StoragePaths.SafeSegment(request.SessionId, nameof(request));
-        var title = FlattenTitle(request.Title);
+        var title = FlattenTitle(DecodeIfAgent(request.Title, request.Origin));
         if (title.Length == 0)
         {
             throw new ArgumentException("A todo requires a non-empty title.", nameof(request));
         }
 
-        var note = string.IsNullOrEmpty(request.Note) ? null : request.Note;
+        var note = string.IsNullOrEmpty(request.Note) ? null : DecodeIfAgent(request.Note, request.Origin);
         var item = await _writer.WriteAsync(
             async (connection, transaction) =>
             {
@@ -203,12 +205,14 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                 var artifacts = MergeArtifacts(existing.Artifacts, step?.Artifacts);
                 var item = existing with
                 {
-                    Title = title is null ? existing.Title : FlattenTitle(title),
+                    Title = title is null ? existing.Title : FlattenTitle(DecodeIfAgent(title, existing.Origin)),
                     Status = status ?? existing.Status,
-                    Note = note is null ? existing.Note : note.Length == 0 ? null : note,
-                    CommitSubject = MergeStepField(step?.CommitSubject, leavingDone ? null : existing.CommitSubject),
-                    Summary = MergeStepField(step?.Summary, leavingDone ? null : existing.Summary),
-                    Verification = MergeStepField(step?.Verification, leavingDone ? null : existing.Verification),
+                    Note = note is null
+                        ? existing.Note
+                        : note.Length == 0 ? null : DecodeIfAgent(note, existing.Origin),
+                    CommitSubject = MergeStepField(step?.CommitSubject, leavingDone ? null : existing.CommitSubject, existing.Origin, markdown: false),
+                    Summary = MergeStepField(step?.Summary, leavingDone ? null : existing.Summary, existing.Origin, markdown: true),
+                    Verification = MergeStepField(step?.Verification, leavingDone ? null : existing.Verification, existing.Origin, markdown: true),
                     CommitId = leavingDone ? null : existing.CommitId,
                     CommitError = leavingDone ? null : existing.CommitError,
                     Artifacts = artifacts,
@@ -396,7 +400,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                 throw new ArgumentException("A todo write group cannot be null.", nameof(groups));
             }
 
-            var title = FlattenTitle(group.Title ?? string.Empty);
+            var title = FlattenTitle(DecodeUnicode(group.Title ?? string.Empty));
             if (title.Length == 0)
             {
                 throw new ArgumentException("A todo write group requires a non-empty title.", nameof(groups));
@@ -415,7 +419,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     throw new ArgumentException($"todo write group '{title}' has a null item.", nameof(groups));
                 }
 
-                var itemTitle = FlattenTitle(item.Title ?? string.Empty);
+                var itemTitle = FlattenTitle(DecodeUnicode(item.Title ?? string.Empty));
                 if (itemTitle.Length == 0)
                 {
                     throw new ArgumentException($"todo write group '{title}' has an item without a title.", nameof(groups));
@@ -516,9 +520,10 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                             var merged = hit with { GroupId = freshId };
                             if (write.Note is not null)
                             {
+                                var note = DecodeUnicode(write.Note);
                                 merged = merged with
                                 {
-                                    Note = write.Note.Length == 0 ? null : write.Note,
+                                    Note = note.Length == 0 ? null : note,
                                     UpdatedAt = now,
                                 };
                             }
@@ -532,11 +537,11 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                                 sessionId,
                                 itemTitle,
                                 write.Status ?? TodoStatus.Pending,
-                                string.IsNullOrEmpty(write.Note) ? null : write.Note,
+                                string.IsNullOrEmpty(write.Note) ? null : DecodeUnicode(write.Note),
                                 0,
                                 now,
-                                Summary: string.IsNullOrEmpty(write.Summary) ? null : write.Summary,
-                                Verification: string.IsNullOrEmpty(write.Verification) ? null : write.Verification,
+                                Summary: string.IsNullOrEmpty(write.Summary) ? null : DecodeMarkdown(write.Summary),
+                                Verification: string.IsNullOrEmpty(write.Verification) ? null : DecodeMarkdown(write.Verification),
                                 GroupId: freshId,
                                 Origin: TodoOrigin.Agent,
                                 Artifacts: MergeArtifacts(null, write.Artifacts)));
@@ -752,7 +757,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        var normalized = text.Trim();
+        var normalized = DecodeMarkdown(text.Trim());
         var summary = await _writer.WriteAsync(
             async (connection, transaction) =>
             {
@@ -823,7 +828,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
     public async Task<TodoGroup> FindOrCreateGroupAsync(string sessionId, string title, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
-        var wanted = FlattenTitle(title);
+        var wanted = FlattenTitle(DecodeUnicode(title));
         if (wanted.Length == 0)
         {
             throw new ArgumentException("A todo group requires a non-empty title.", nameof(title));
@@ -888,7 +893,7 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                     return (TodoPromoteResult.Failed(TodoPromoteFailure.GroupedStep), (string?)null);
                 }
 
-                var groupTitle = FlattenTitle(title ?? existing.Title);
+                var groupTitle = FlattenTitle(title is null ? existing.Title : DecodeUnicode(title));
                 if (groupTitle.Length == 0)
                 {
                     return (TodoPromoteResult.Failed(TodoPromoteFailure.EmptyTitle), (string?)null);
@@ -1261,9 +1266,11 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
                 row));
     }
 
-    /// <summary>Null keeps the stored value, an empty string clears it, anything else replaces it.</summary>
-    private static string? MergeStepField(string? incoming, string? existing) =>
-        incoming is null ? existing : incoming.Length == 0 ? null : incoming;
+    /// <summary>Null keeps the stored value, an empty string clears it, anything else replaces it after decoding.</summary>
+    private static string? MergeStepField(string? incoming, string? existing, TodoOrigin origin, bool markdown) =>
+        incoming is null ? existing
+        : incoming.Length == 0 ? null
+        : markdown ? DecodeMarkdownIfAgent(incoming, origin) : DecodeIfAgent(incoming, origin);
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
@@ -1371,6 +1378,49 @@ public sealed class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlanStore, I
             ("$commit", item.CommitId ?? (object)DBNull.Value),
             ("$error", item.CommitError ?? (object)DBNull.Value),
             ("$artifacts", SerializeArtifacts(item.Artifacts) ?? (object)DBNull.Value));
+
+    private static string DecodeIfAgent(string value, TodoOrigin origin) =>
+        origin == TodoOrigin.Agent ? DecodeUnicode(value) : value;
+
+    private static string DecodeMarkdownIfAgent(string value, TodoOrigin origin) =>
+        origin == TodoOrigin.Agent ? DecodeMarkdown(value) : value;
+
+    /// <summary>
+    /// ThinkRail's write-time rescue for agent-authored Markdown: <c>\uXXXX</c> everywhere, plus literal <c>\n</c>
+    /// only before a Markdown separator so paths and regexes stay verbatim.
+    /// </summary>
+    private static string DecodeMarkdown(string value)
+    {
+        var decoded = DecodeUnicode(value);
+        if (!decoded.Contains("\\n", StringComparison.Ordinal))
+        {
+            return decoded;
+        }
+
+        decoded = MarkdownParagraphBreakRegex().Replace(decoded, "\n\n");
+        return MarkdownStructureBreakRegex().Replace(decoded, "\n");
+    }
+
+    private static string DecodeUnicode(string value)
+    {
+        if (!value.Contains("\\u", StringComparison.Ordinal))
+        {
+            return value;
+        }
+
+        return UnicodeEscapeRegex().Replace(
+            value,
+            static match => ((char)int.Parse(match.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
+    }
+
+    [GeneratedRegex(@"(?<!\\)\\u([0-9a-fA-F]{4})", RegexOptions.CultureInvariant)]
+    private static partial Regex UnicodeEscapeRegex();
+
+    [GeneratedRegex(@"(?<!\\)\\n\\n", RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownParagraphBreakRegex();
+
+    [GeneratedRegex(@"(?<!\\)\\n(?=[-*+] |[0-9]+\. |#{1,6} |> |```|-{3,}|={3,})", RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownStructureBreakRegex();
 
     private static string FlattenTitle(string title)
     {

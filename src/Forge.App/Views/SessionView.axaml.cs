@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.App.Workbench.Controls;
 
@@ -29,15 +30,16 @@ public partial class SessionView : UserControl
             composerInput = input;
             inputBackdrop = this.FindControl<ComposerInputBackdrop>("InputBackdrop");
             input.TemplateApplied += (_, _) => AttachTextPresenter(input);
+            input.Loaded += (_, _) => AttachTextPresenter(input);
             // Tunnel, so Enter, Tab and the arrows reach the pickers before the text box consumes them.
             input.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
             // A text box selects a word on a double click; the third click selects the whole draft, the way an editor does.
             input.AddHandler(PointerPressedEvent, OnInputPointerPressed, RoutingStrategies.Tunnel);
+            input.AddHandler(TextInputEvent, OnInputTextInput, RoutingStrategies.Tunnel);
             input.AddHandler(ScrollViewer.ScrollChangedEvent, OnInputScrollChanged, RoutingStrategies.Bubble, handledEventsToo: true);
             input.PropertyChanged += OnInputPropertyChanged;
             input.LostFocus += OnInputLostFocus;
             AttachImageInput(input);
-            AttachTextPresenter(input);
         }
 
         if (this.FindControl<TranscriptListView>("Transcript") is { } transcript)
@@ -159,11 +161,6 @@ public partial class SessionView : UserControl
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (composerInput is not null)
-        {
-            AttachTextPresenter(composerInput);
-        }
-
         ScrollToEnd();
     }
 
@@ -184,7 +181,7 @@ public partial class SessionView : UserControl
 
         inputPresenter = presenter;
         inputPresenter.PropertyChanged += OnInputPresenterPropertyChanged;
-        UpdateComposerTextVisibility();
+        SyncComposerPreedit();
         SyncSlotBackdropScroll();
     }
 
@@ -192,22 +189,15 @@ public partial class SessionView : UserControl
     {
         if (e.Property == TextPresenter.PreeditTextProperty)
         {
-            UpdateComposerTextVisibility();
+            SyncComposerPreedit();
         }
     }
 
-    private void UpdateComposerTextVisibility()
+    private void SyncComposerPreedit()
     {
-        if (composerInput is null)
-        {
-            return;
-        }
-
-        var composing = inputPresenter?.PreeditText is { Length: > 0 };
-        composerInput.Classes.Set("ime-composing", composing);
         if (inputBackdrop is not null)
         {
-            inputBackdrop.IsVisible = !composing;
+            inputBackdrop.PreeditText = inputPresenter?.PreeditText;
         }
     }
 
@@ -323,6 +313,13 @@ public partial class SessionView : UserControl
         }
         else
         {
+            if (modifiers is KeyModifiers.Shift or KeyModifiers.Alt
+                && composerInput is { } input
+                && TryContinueComposerList(input))
+            {
+                e.Handled = true;
+            }
+
             return;
         }
 
@@ -330,6 +327,38 @@ public partial class SessionView : UserControl
         if (command.CanExecute(null))
         {
             command.Execute(null);
+        }
+    }
+
+    private bool TryContinueComposerList(TextBox input)
+    {
+        if (inputPresenter?.PreeditText is { Length: > 0 })
+        {
+            return false;
+        }
+
+        var start = Math.Min(input.SelectionStart, input.SelectionEnd);
+        var end = Math.Max(input.SelectionStart, input.SelectionEnd);
+        if (ComposerMarkdown.ContinueList(input.Text, start, end) is not { } edit)
+        {
+            return false;
+        }
+
+        input.CaretIndex = edit.Start + edit.Length;
+        input.SelectionStart = edit.Start;
+        input.SelectionEnd = edit.Start + edit.Length;
+        input.SelectedText = edit.Replacement;
+
+        return true;
+    }
+
+    private void OnInputTextInput(object? sender, TextInputEventArgs e)
+    {
+        if (!e.Handled
+            && sender is TextBox input
+            && viewModel?.Composer is { HasSlotSession: true } composer)
+        {
+            composer.MarkSlotTyped(input.SelectionStart, input.SelectionEnd, e.Text);
         }
     }
 

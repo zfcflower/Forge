@@ -39,20 +39,6 @@
                  leading row's subtree: a sheet applied to the whole window would cost every control a match. -->
             <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
           </StackPanel.Styles>
-          <!-- Speech input: the shell's one microphone control, first on the row so it reads as a thing of the window
-               rather than one of the tools on the right. The button is pure binding - the state flags come from
-               Speech (MainWindowViewModel.Speech), the click runs the same toggle Alt+M runs, and the tooltip is the
-               state's own sentence. Recording warms the glyph, transcribing mutes it, a failure names the error. -->
-          <Button Classes="ghost icon title-box speech-mic"
-                  Classes.recording="{Binding Speech.IsRecording}"
-                  Classes.transcribing="{Binding Speech.IsTranscribing}"
-                  Classes.error="{Binding Speech.HasError}"
-                  Command="{Binding ToggleSpeechCommand}"
-                  ToolTip.Tip="{Binding Speech.Tooltip}"
-                  AutomationProperties.AutomationId="speech-mic"
-                  AutomationProperties.Name="{Binding Speech.AutomationName}">
-            <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
-          </Button>
           <!-- The title row carries the logo lockup only: the project tree on the left already shows the open session
           and its branch, so repeating them here was redundant. The wordmark is the product's own name, so it is
           not translated. -->
@@ -139,6 +125,28 @@
                       AutomationProperties.AutomationId="automations-running">
                 <TextBlock Text="{Binding AutomationsRunningText}" />
               </Border>
+            </StackPanel>
+          </Button>
+          <!-- Speech input: the shell's one microphone control, beside the automations entry. The button is pure binding -
+               the state flags come from Speech (MainWindowViewModel.Speech), the click runs the same toggle the shortcut
+               runs, and the tooltip is the state's own sentence (idle names the shortcut, recording names what to do).
+               Recording paints the glyph and its live "recording" label in the theme accent, transcribing mutes it, and a
+               failure names the error. -->
+          <Button Classes="ghost icon speech-mic"
+                  Margin="10,0,0,0"
+                  Classes.recording="{Binding Speech.IsRecording}"
+                  Classes.transcribing="{Binding Speech.IsTranscribing}"
+                  Classes.error="{Binding Speech.HasError}"
+                  Command="{Binding ToggleSpeechCommand}"
+                  ToolTip.Tip="{Binding Speech.Tooltip}"
+                  AutomationProperties.AutomationId="speech-mic"
+                  AutomationProperties.Name="{Binding Speech.AutomationName}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
+              <TextBlock Classes="caption"
+                         IsVisible="{Binding Speech.IsRecording, FallbackValue=False}"
+                         Text="{Binding [speech.recording.label], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="speech-recording-label" />
             </StackPanel>
           </Button>
         </StackPanel>

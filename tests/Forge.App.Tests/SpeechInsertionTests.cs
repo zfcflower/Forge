@@ -90,7 +90,7 @@ public sealed class SpeechInsertionTests
         {
             var tracker = new SpeechTextTargetTracker();
             tracker.Attach(window);
-            editor.Focus();
+            editor.TextArea.Focus();
             SharedUi.Settle(window);
 
             editor.Select(1, 1);

@@ -137,11 +137,20 @@ public sealed class TurnOverloadWiringTests
         using var session = await OverloadSession.StartAsync(provider);
         var turns = 0;
         var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bannerShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         session.Tab.TurnCompleted += _ =>
         {
             if (Interlocked.Increment(ref turns) == 2)
             {
                 resumed.TrySetResult();
+            }
+        };
+        session.Tab.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SessionWorkspaceViewModel.HasAutomationBanner)
+                && session.Tab.HasAutomationBanner)
+            {
+                bannerShown.TrySetResult();
             }
         };
         session.Tab.AutoResumeDelay = TimeSpan.Zero;
@@ -158,6 +167,7 @@ public sealed class TurnOverloadWiringTests
 
             provider.ReleaseFirstMain.TrySetResult();
             await provider.CompactionStarted.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            await bannerShown.Task.WaitAsync(TimeSpan.FromMinutes(1));
 
             Assert.True(session.Tab.HasAutomationBanner);
             provider.ReleaseCompaction.TrySetResult();

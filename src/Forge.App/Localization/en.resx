@@ -1105,7 +1105,7 @@
     <value>Script tools (run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo_list, todo_add, todo_update, todo_promote, todo_remove, todo_write, todo_plan_summary, skill, spawn_agent, subagent, message_session, wait, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
+    <value>Scripts can call every tool their agent holds except the harness tools (run_code itself, session_read, session_search, ask_user, todo_list, todo_add, todo_update, todo_promote, todo_remove, todo_write, todo_plan_summary, skill, spawn_agent, subagent, message_session, cancel), mcp_tool_search, git_diff, git_commit and the extension authoring tool. While run_code is available, an agent holding it gets the direct runtime tools (read, write, edit, patch, ls, find, grep, shell, web_fetch, web_search — a GPT-5+ model edits with patch instead of edit/write), conversation/harness tools and the Forge contracts it holds (extension, git_diff, git_commit, mcp_tool_search) directly; other tools (copy, move, delete, repo_map, code-intelligence, spec, git branch/sync/fetch/status/log, models, MCP and plugins) move into run_code's script catalog. Each call is approved exactly like a direct one.</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>Concurrent calls</value>
@@ -8926,7 +8926,7 @@ Workspace: {1}</value>
     <value>Speech input</value>
   </data>
   <data name="speech.tooltip.idle" feature="speech" xml:space="preserve">
-    <value>Start speech input</value>
+    <value>Start speech input ({0})</value>
   </data>
   <data name="speech.tooltip.recording" feature="speech" xml:space="preserve">
     <value>Stop recording and transcribe</value>
@@ -8936,6 +8936,10 @@ Workspace: {1}</value>
   </data>
   <data name="speech.tooltip.error" feature="speech" xml:space="preserve">
     <value>Speech input failed: {0}</value>
+  </data>
+  <data name="speech.recording.label" feature="speech" xml:space="preserve">
+    <value>Recording...</value>
+    <comment>The live label beside the title row's microphone while a take is recording.</comment>
   </data>
   <data name="speech.settings.title" feature="speech" xml:space="preserve">
     <value>Speech</value>
@@ -9024,5 +9028,65 @@ Workspace: {1}</value>
   <data name="speech.settings.problem" feature="speech" xml:space="preserve">
     <value>Speech settings problem: {0}</value>
     <comment>The speech store's load or save problem, with the technical reason appended.</comment>
+  </data>
+  <data name="session.backgroundJobs.panel.title" feature="session" xml:space="preserve">
+    <value>Background jobs</value>
+    <comment>The heading of the background jobs panel.</comment>
+  </data>
+  <data name="session.backgroundJobs.panel.empty" feature="session" xml:space="preserve">
+    <value>No background jobs in this session.</value>
+    <comment>The empty hint of the background jobs panel.</comment>
+  </data>
+  <data name="session.backgroundJobs.panel.clearCompleted" feature="session" xml:space="preserve">
+    <value>Clear finished</value>
+    <comment>The button that removes finished jobs from the background jobs panel.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.running" feature="session" xml:space="preserve">
+    <value>Running</value>
+    <comment>A background job that is still running.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.completed" feature="session" xml:space="preserve">
+    <value>Completed</value>
+    <comment>A background job that completed successfully.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.error" feature="session" xml:space="preserve">
+    <value>Failed</value>
+    <comment>A background job that failed.</comment>
+  </data>
+  <data name="session.backgroundJobs.status.cancelled" feature="session" xml:space="preserve">
+    <value>Cancelled</value>
+    <comment>A background job that was cancelled.</comment>
+  </data>
+  <data name="session.backgroundJobs.kind.shell" feature="session" xml:space="preserve">
+    <value>Shell</value>
+    <comment>The shell background job kind.</comment>
+  </data>
+  <data name="session.backgroundJobs.kind.script" feature="session" xml:space="preserve">
+    <value>Script</value>
+    <comment>The Code Mode script background job kind.</comment>
+  </data>
+  <data name="session.backgroundJobs.agent.main" feature="session" xml:space="preserve">
+    <value>Main agent</value>
+    <comment>The agent label for a job started by the root agent.</comment>
+  </data>
+  <data name="session.backgroundJobs.output.live" feature="session" xml:space="preserve">
+    <value>Live output</value>
+    <comment>The label above a running background job's streamed output tail.</comment>
+  </data>
+  <data name="session.backgroundJobs.output.result" feature="session" xml:space="preserve">
+    <value>Output</value>
+    <comment>The label above a finished background job's result output.</comment>
+  </data>
+  <data name="session.backgroundJobs.output.empty" feature="session" xml:space="preserve">
+    <value>No output yet.</value>
+    <comment>Shown in a background job detail while it has produced no output.</comment>
+  </data>
+  <data name="session.backgroundJobs.cancel" feature="session" xml:space="preserve">
+    <value>Cancel job</value>
+    <comment>The button that cancels a running background job.</comment>
+  </data>
+  <data name="session.backgroundJobs.section" feature="session" xml:space="preserve">
+    <value>Background job</value>
+    <comment>The heading of the background job section in a transcript tool drawer.</comment>
   </data>
 </root>

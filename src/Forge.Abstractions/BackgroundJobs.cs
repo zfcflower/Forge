@@ -53,23 +53,32 @@ public enum BackgroundJobState
     Cancelled,
 }
 
-/// <summary>What one background job looked like at a point in time, for wait results and running lists.</summary>
+/// <summary>What one background job looked like at a point in time, for the job panel and a reopened session tab.</summary>
 public sealed record BackgroundJobSnapshot(
     string Id,
     string Kind,
     string Description,
     BackgroundJobState State,
     TimeSpan Elapsed,
-    string? Body = null);
+    string? Body = null)
+{
+    /// <summary>The session that started the job (a child session id when a sub-agent started it).</summary>
+    public string SessionId { get; init; } = string.Empty;
 
-/// <summary>
-/// The result of one wait call: the jobs that settled while it held them (their receipts are not sent again), the jobs still
-/// running, and whether the wait budget ran out instead of a job finishing.
-/// </summary>
-public sealed record BackgroundJobWaitResult(
-    IReadOnlyList<BackgroundJobSnapshot> Finished,
-    IReadOnlyList<BackgroundJobSnapshot> Running,
-    bool TimedOut);
+    /// <summary>The main session that owns the job tree; the job panel groups by it.</summary>
+    public string OwnerSessionId { get; init; } = string.Empty;
+
+    /// <summary>The agent instance that started the job, or null for the root agent.</summary>
+    public string? AgentId { get; init; }
+
+    /// <summary>The tool call that started the job, used to attach its transcript segment.</summary>
+    public string? CallId { get; init; }
+
+    public DateTimeOffset StartedAt { get; init; }
+
+    /// <summary>The bounded live output tail while the job runs; null once settled (see <see cref="Body"/>).</summary>
+    public string? Tail { get; init; }
+}
 
 /// <summary>How one cancel request ended.</summary>
 public enum BackgroundJobCancelOutcome
@@ -81,21 +90,22 @@ public enum BackgroundJobCancelOutcome
 
 /// <summary>
 /// A tool's way to start work that outlives the tool call and the turn. The runner owns cancellation, progress, completion
-/// notices and the wait/cancel handshakes; the tool only supplies the work delegate.
+/// notices and the restart journal; the tool only supplies the work delegate.
 /// </summary>
 public interface IBackgroundJobSink
 {
     Task<BackgroundJobHandle> StartAsync(string kind, string description, Func<CancellationToken, Task<BackgroundJobResult>> run);
 
-    /// <summary>Snapshots of this caller's running background jobs, oldest first.</summary>
-    IReadOnlyList<BackgroundJobSnapshot> Running();
-
     /// <summary>
-    /// Waits up to <paramref name="timeout"/> for one of this caller's running background jobs to settle. A job that settles
-    /// while the wait holds it is claimed by the wait: its result is returned inline and no background receipt is sent for it.
-    /// Jobs still running when the wait ends keep their normal receipts.
+    /// Starts a job whose output tail is forwarded through <c>report</c> as the tool produces bounded snapshots.
+    /// <paramref name="callId"/> is the tool call that started it, so the transcript can attach the job's segment.
     /// </summary>
-    Task<BackgroundJobWaitResult> WaitAsync(TimeSpan timeout, CancellationToken ct);
+    Task<BackgroundJobHandle> StartAsync(
+        string kind,
+        string description,
+        string? callId,
+        Func<Action<string>, CancellationToken, Task<BackgroundJobResult>> run) =>
+        StartAsync(kind, description, token => run(static _ => { }, token));
 
     /// <summary>
     /// Cancels one running background job of this caller; a cancelled job sends no receipt, because this call's answer is the

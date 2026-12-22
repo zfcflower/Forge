@@ -89,13 +89,11 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// <summary>Starts a background tool job; null where background work is unavailable (e.g. nested script calls).</summary>
     public IBackgroundJobSink? BackgroundJobs { get; init; }
 
-    /// <summary>
-    /// Completes when new user/automation input has been queued for the running agent, so a blocking tool such as <c>wait</c>
-    /// can return early and let the loop deliver that input at its next boundary. Null outside an agent loop.
-    /// </summary>
-    public Func<CancellationToken, Task>? WaitForInput { get; init; }
     /// <summary>The calling agent instance's id; null when the caller is not an agent loop (a script, a plugin bridge).</summary>
     public string? AgentId { get; init; }
+
+    /// <summary>The provider's id for this tool call; used to bind background job events to the transcript's tool step.</summary>
+    public string? CallId { get; init; }
 
     /// <summary>The calling agent's display name (its definition name, e.g. "main", "scout"); null like <see cref="AgentId"/>.</summary>
     public string? AgentName { get; init; }
