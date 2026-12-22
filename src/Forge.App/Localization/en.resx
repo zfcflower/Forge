@@ -4248,7 +4248,7 @@ Try again once it is idle.</value>
     <value>Initial reconnect delay (s)</value>
   </data>
   <data name="settings.mcp.pref.reconnectDelayHint" feature="mcpSettings" xml:space="preserve">
-    <value>1-60, default 1: the first reconnect wait after a server fails.</value>
+    <value>1-60, default 3: the first reconnect wait after a server fails.</value>
   </data>
   <data name="settings.mcp.pref.toolLimit" feature="mcpSettings" xml:space="preserve">
     <value>Tool limit per turn</value>

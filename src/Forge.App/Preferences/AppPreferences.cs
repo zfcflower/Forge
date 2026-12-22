@@ -162,7 +162,7 @@ internal sealed class AppPreferences : ObservableObject
     public const int DefaultMcpRequestTimeoutSeconds = 60;
     public const int MinMcpReconnectInitialDelaySeconds = 1;
     public const int MaxMcpReconnectInitialDelaySeconds = 60;
-    public const int DefaultMcpReconnectInitialDelaySeconds = 1;
+    public const int DefaultMcpReconnectInitialDelaySeconds = 3;
     public const int MinMcpToolSearchLimit = 0;
     public const int MaxMcpToolSearchLimit = 1000;
     public const int DefaultMcpToolSearchLimit = 0;

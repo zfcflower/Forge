@@ -4257,7 +4257,7 @@
     <value>重连初始间隔（秒）</value>
   </data>
   <data name="settings.mcp.pref.reconnectDelayHint" feature="mcpSettings" xml:space="preserve">
-    <value>1–60，默认 1：服务器失败后的第一次重连等待时间。</value>
+    <value>1–60，默认 3：服务器失败后的第一次重连等待时间。</value>
   </data>
   <data name="settings.mcp.pref.toolLimit" feature="mcpSettings" xml:space="preserve">
     <value>每回合工具数上限</value>
