@@ -70,6 +70,9 @@
   <!-- The tail of a surface that ends inside a RadiusMd card: the card draws its 1px outline on top of the surface, so the
        surface's own corner has to be one pixel tighter or it would paint over the arc. -->
   <CornerRadius x:Key="RadiusMdInset">0,0,7,7</CornerRadius>
+  <!-- RadiusMd on the top two corners only: the question sheet's brand line rides over the sheet's own outline, so its arcs
+       have to be the sheet's radius (RadiusMd = 8) or the two curves drift apart. -->
+  <CornerRadius x:Key="RadiusMdTop">8,8,0,0</CornerRadius>
   <!-- A capsule: large enough that every edge is a half circle whatever the control's height, so the track and its chosen
        segment are round ends rather than "rounded rectangles of some radius". -->
   <CornerRadius x:Key="RadiusPill">999</CornerRadius>

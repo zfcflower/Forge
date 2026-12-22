@@ -3371,6 +3371,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 {
                     DefaultModel = mainModel,
                     MaxParallelSubAgents = subAgents.MaxParallel,
+                    DefaultProviderId = () => services.Providers?.Invoke().Default?.Id,
                     // The policy belongs to the provider this session is pointed at; "auto" is resolved per request afterwards.
                     CacheTtl = services.PromptCacheTtl?.Invoke(mainModel.ProviderId),
                     // Compaction follows OpenCode's settings: auto/background, keep.tokens and buffer relative to each

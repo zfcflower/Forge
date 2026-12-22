@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
+using TextBlock = Avalonia.Controls.TextBlock;
 using Forge.Abstractions;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
@@ -175,6 +176,9 @@ public sealed class SyntheticNoticeTests
         Assert.NotNull(content);
         Assert.Equal(verdict, content.ReviewVerdict);
         Assert.Equal(PlanStrings.ReviewLine(verdict, 0), content.Detail);
+        Assert.Equal(verdict == ReviewVerdict.Approve, content.IsReviewApproved);
+        Assert.Equal(verdict == ReviewVerdict.RequestChanges, content.IsReviewChangesRequested);
+        Assert.Equal(verdict == ReviewVerdict.Unstructured, content.IsReviewUnstructured);
         Assert.True(content.HasDetail);
     }
 
@@ -398,4 +402,78 @@ public sealed class SyntheticNoticeTests
         Assert.Empty(transcript.Rounds.SelectMany(static round => round.Rows).OfType<TurnMetaViewModel>());
         Assert.Null(transcript.Current);
     }
+
+    [Fact]
+    public Task Reviewer_verdict_status_texts_carry_their_status_colors() => SharedUi.RunAsync(() =>
+    {
+        static SyntheticNoticeContent Notice(string verdictLine)
+        {
+            var text = SessionReplies.BuildChildReport(
+                "child-review",
+                BuiltInAgents.Reviewer.Name,
+                SessionReplyStatus.Completed,
+                reason: null,
+                verdictLine + "\nreviewed: abc12345 · 1 file\n\nsummary");
+            return SyntheticNotice.TryCreate(text, SyntheticSources.Subagent, BuiltInAgents.Reviewer.Name)!;
+        }
+
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddSyntheticNotice(Notice("verdict: approve"));
+        transcript.AddSyntheticNotice(Notice("verdict: request changes"));
+        transcript.AddSyntheticNotice(Notice("verdict: unstructured"));
+        var shell = SyntheticNotice.TryCreate(
+            "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"echo hi\">\nhi\n</background-result>",
+            SyntheticSources.Shell,
+            "echo hi")!;
+        transcript.AddSyntheticNotice(shell);
+
+        var card = transcript.BeginTurn(At.AddSeconds(1));
+        var approvedRow = card.AddSyntheticNotice(Notice("verdict: approve"));
+        var changesRow = card.AddSyntheticNotice(Notice("verdict: request changes"));
+        var unstructuredRow = card.AddSyntheticNotice(Notice("verdict: unstructured"));
+        card.AppendText("done");
+        card.Finish(TimeSpan.FromSeconds(1), null);
+
+        Assert.True(approvedRow.IsReviewApproved);
+        Assert.False(approvedRow.IsReviewChangesRequested);
+        Assert.False(approvedRow.IsReviewUnstructured);
+        Assert.True(changesRow.IsReviewChangesRequested);
+        Assert.True(unstructuredRow.IsReviewUnstructured);
+
+        var list = new TranscriptListView { Padding = new Thickness(12), ItemsSource = transcript.Rows };
+        var window = new Window { Width = 900, Height = 1200, Content = list };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+
+            var details = window.GetVisualDescendants().OfType<TextBlock>()
+                .Where(static block => block.Classes.Contains("synthetic-detail") && block.IsEffectivelyVisible)
+                .ToList();
+            Assert.Equal(7, details.Count);
+            var expectations = new (ReviewVerdict Verdict, string BrushKey)[]
+            {
+                (ReviewVerdict.Approve, "StatusSuccessBrush"),
+                (ReviewVerdict.RequestChanges, "StatusWarningBrush"),
+                (ReviewVerdict.Unstructured, "TextSecondaryBrush"),
+            };
+            foreach (var (verdict, brushKey) in expectations)
+            {
+                var matches = details.Where(block => block.Text == PlanStrings.ReviewLine(verdict, 0)).ToList();
+                Assert.Equal(2, matches.Count);
+                Assert.True(window.TryFindResource(brushKey, window.ActualThemeVariant, out var expected), "missing resource: " + brushKey);
+                Assert.All(matches, block => Assert.Same(expected, block.Foreground));
+            }
+
+            var shellDetail = details.Single(block => block.Text == "echo hi");
+            Assert.True(window.TryFindResource("TextMutedBrush", window.ActualThemeVariant, out var muted));
+            Assert.Same(muted, shellDetail.Foreground);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
 }

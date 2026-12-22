@@ -379,13 +379,16 @@ public sealed class ComposerBarStyleTests : IDisposable
         double Top(Visual visual) => visual.TranslatePoint(default, window)!.Value.Y;
         double Bottom(Visual visual) => visual.TranslatePoint(new Point(0, visual.Bounds.Height), window)!.Value.Y;
 
-        // The sheet's 1px bottom margin is the whole seam: the composer gives up its 12px top inset while the sheet is docked.
+        // The sheet's 1px bottom margin is the whole seam: the composer gives up its 12px top inset while the sheet is docked,
+        // and keeps the other three sides where they were.
         Assert.Equal(1d, Top(composer) - Bottom(sheet), 3);
+        var row = composer.GetVisualAncestors().OfType<Grid>().First();
+        Assert.Equal(new Thickness(12, 0, 12, 12), row.Margin);
 
         // Without a question the composer keeps its resting margin on all four sides.
         session.SetPendingQuestion(null);
         SharedUi.Settle(window);
-        Assert.Equal(new Thickness(12), composer.GetVisualAncestors().OfType<Grid>().First().Margin);
+        Assert.Equal(new Thickness(12), row.Margin);
 
         session.Dispose();
         window.Close();

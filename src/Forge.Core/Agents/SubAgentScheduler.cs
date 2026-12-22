@@ -2150,8 +2150,19 @@ public sealed class SubAgentScheduler : ISubAgentControl
         return ordered;
     }
 
-    /// <summary>Whether two model settings name the same sub-agent reuse identity.</summary>
-    private static bool SameModel(ModelSettings left, ModelSettings right) => left.Equals(right);
+    /// <summary>
+    /// Whether two model settings name the same sub-agent reuse identity: the same provider (a null
+    /// <see cref="ModelSettings.ProviderId"/> counts as <see cref="AgentOptions.DefaultProviderId"/>), model id and
+    /// thinking step. The output cap is not part of it - a changed wire cap does not make a continued conversation the
+    /// wrong model, and the resumed child keeps the settings it started with.
+    /// </summary>
+    private bool SameModel(ModelSettings left, ModelSettings right) =>
+        left.Thinking == right.Thinking
+        && string.Equals(left.Model, right.Model, StringComparison.Ordinal)
+        && string.Equals(ProviderIdentity(left.ProviderId), ProviderIdentity(right.ProviderId), StringComparison.OrdinalIgnoreCase);
+
+    private string? ProviderIdentity(string? providerId) =>
+        string.IsNullOrWhiteSpace(providerId) ? options.DefaultProviderId?.Invoke() : providerId.Trim();
 
     /// <summary>
     /// The idle child a spawn of <paramref name="definition"/> continues when the in-memory roster holds none: idle children

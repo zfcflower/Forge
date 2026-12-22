@@ -500,6 +500,8 @@ public sealed class FormControlGeometryTests
         Assert.Equal(sheet.Bounds.Width, accent.Bounds.Width);
         Assert.Equal(2, accent.Bounds.Height);
         Assert.Equal(TopY(window, sheet), TopY(window, accent));
+        Assert.Equal(LeftX(window, sheet), LeftX(window, accent));
+        Assert.False(accent.IsHitTestVisible);
 
         window.Close();
         return Task.CompletedTask;

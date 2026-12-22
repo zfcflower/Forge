@@ -59,6 +59,13 @@ public sealed record AgentOptions
     public int SubAgentIdleLimit { get; init; } = DefaultSubAgentIdleLimit;
 
     /// <summary>
+    /// The provider a <see cref="ModelSettings.ProviderId"/> of null means (the connected default provider), asked when
+    /// two settings are compared as the same sub-agent reuse identity. Null when the host has no provider catalogue to
+    /// answer: an unset provider then only matches another unset one.
+    /// </summary>
+    public Func<string?>? DefaultProviderId { get; init; }
+
+    /// <summary>
     /// When automatic compaction runs, relative to each model's window. Without a <see cref="CompactionPolicy.ContextWindow"/>
     /// resolver no window is known and only the overflow fallback and manual compaction apply.
     /// </summary>

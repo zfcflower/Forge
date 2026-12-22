@@ -14,14 +14,13 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
-      <Setter Property="ClipToBounds" Value="True" />
     </Style>
     <!-- The 2px brand top line is its own element: one Border paints every edge with one brush, so the brand edge cannot share
-         the sheet's grey outline. Its top corners take the sheet's radius (RadiusMd = 8) so the line follows the arcs. -->
+         the sheet's grey outline. Its top corners wear RadiusMdTop (RadiusMd = 8) so the line follows the sheet's arcs. -->
     <Style Selector="Border.question-accent">
       <Setter Property="BorderBrush" Value="{DynamicResource BrandActionBrush}" />
       <Setter Property="BorderThickness" Value="0,2,0,0" />
-      <Setter Property="CornerRadius" Value="8,8,0,0" />
+      <Setter Property="CornerRadius" Value="{StaticResource RadiusMdTop}" />
       <Setter Property="VerticalAlignment" Value="Top" />
       <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
