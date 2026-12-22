@@ -75,12 +75,18 @@ public sealed class ProviderRowActionsTests : IDisposable
             Assert.Equal(ProviderStrings.ProvidersRowDelete, ToolTip.GetTip(delete));
             Assert.Equal(ProviderStrings.ProvidersRowDelete, AutomationProperties.GetName(delete));
 
-            // Both sit at the right end of the row, in edit-then-delete order after the model list action.
+            // Both sit at the right end of the row, in edit-then-delete order after the model list action, and delete's
+            // right edge meets the row's padded edge: nothing trails the actions.
             var editX = edit.TranslatePoint(default, window)!.Value.X;
             var deleteX = delete.TranslatePoint(default, window)!.Value.X;
             var modelsX = models.TranslatePoint(default, window)!.Value.X;
             Assert.True(editX > modelsX, $"edit ({editX}) should be right of models ({modelsX})");
             Assert.True(deleteX > editX, $"delete ({deleteX}) should be right of edit ({editX})");
+            var rowBorder = delete.GetVisualAncestors().OfType<Border>()
+                .First(border => border.Classes.Contains("provider-row"));
+            var rowRight = rowBorder.TranslatePoint(new Point(rowBorder.Bounds.Width, 0), window)!.Value.X;
+            var deleteRight = delete.TranslatePoint(new Point(delete.Bounds.Width, 0), window)!.Value.X;
+            Assert.InRange(Math.Abs(deleteRight - (rowRight - rowBorder.Padding.Right)), 0, 1);
 
             // The first click asks; cancelling leaves the provider in place.
             delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -97,7 +103,16 @@ public sealed class ProviderRowActionsTests : IDisposable
             Assert.Single(page.Rows);
             Assert.Contains("gateway", await File.ReadAllTextAsync(settingsPath, ct).ConfigureAwait(true), StringComparison.Ordinal);
 
-            // The second click confirms; the provider leaves the page and the stored file.
+            // Closing the dialog without an answer (Esc / the close box) is not a confirmation either.
+            delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            SharedUi.Settle(window);
+            Assert.Single(window.OwnedWindows).Close();
+            SharedUi.Settle(window);
+            Assert.Empty(window.OwnedWindows);
+            Assert.Single(page.Rows);
+            Assert.Contains("gateway", await File.ReadAllTextAsync(settingsPath, ct).ConfigureAwait(true), StringComparison.Ordinal);
+
+            // The next click confirms; the provider leaves the page and the stored file.
             var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnChanged(object? sender, EventArgs e) => changed.TrySetResult();
             services.Changed += OnChanged;

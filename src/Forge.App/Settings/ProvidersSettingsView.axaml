@@ -176,12 +176,14 @@
 
                   <Button Grid.Column="7"
                           Classes="ghost icon"
-                          Foreground="{DynamicResource StatusErrorBrush}"
                           Click="OnDeleteClick"
                           ToolTip.Tip="{Binding DeleteText}"
                           AutomationProperties.Name="{Binding DeleteText}"
                           AutomationProperties.AutomationId="{Binding Id, StringFormat=provider-delete-{0}}">
-                    <wc:FluentIcon Data="{StaticResource IconTrash}" Width="14" Height="14" />
+                    <wc:FluentIcon Data="{StaticResource IconTrash}"
+                                   Width="14"
+                                   Height="14"
+                                   Foreground="{DynamicResource StatusErrorBrush}" />
                   </Button>
                 </Grid>
               </Border>
