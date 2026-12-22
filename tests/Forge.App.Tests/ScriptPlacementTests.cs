@@ -75,7 +75,7 @@ public sealed class ScriptPlacementTests
             .Content.OfType<ToolResultBlock>());
         Assert.True(result.IsError);
         Assert.Equal(
-            "'copy' is only callable inside `run_code`: for built-ins use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` \u2192 `WebSearchRequest`); for MCP/plugin tools use `(await Tools.CallExternalAsync(\"copy\", new { ... })).ValueOrThrow()` with the schema from sync `Tools.Describe(\"copy\")` (no `await`).",
+            "'copy' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` \u2192 `WebSearchRequest`); for MCP/plugin tools (no request object) use `(await Tools.CallExternalAsync(\"<tool_name>\", new { ... })).ValueOrThrow()` with the schema from sync `Tools.Describe(\"<tool_name>\")` (no `await`).",
             Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
     }
 

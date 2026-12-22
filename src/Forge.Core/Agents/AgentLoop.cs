@@ -1377,7 +1377,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     internal static string ScriptOnlyMessage(string name) =>
-        $"'{name}' is only callable inside `run_code`: for built-ins use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for MCP/plugin tools use `(await Tools.CallExternalAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with the schema from sync `Tools.Describe(\"{name}\")` (no `await`).";
+        $"'{name}' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for MCP/plugin tools (no request object) use `(await Tools.CallExternalAsync(\"<tool_name>\", new {{ ... }})).ValueOrThrow()` with the schema from sync `Tools.Describe(\"<tool_name>\")` (no `await`).";
 
     /// <summary>
     /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call

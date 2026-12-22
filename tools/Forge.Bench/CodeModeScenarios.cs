@@ -44,7 +44,7 @@ internal static class CodeModeScenarios
         Heavy: false,
         PrepareAsync: _ =>
         {
-            var call = new ToolCall("bench-cold", "run_code", """{"code":"await Tools.CallAsync(\"noop\", new { n = 0 })"}""");
+            var call = new ToolCall("bench-cold", "run_code", """{"code":"await Tools.CallExternalAsync(\"noop\", new { n = 0 })"}""");
             return Task.FromResult(new BenchCase
             {
                 Warmup = 0,
@@ -78,7 +78,7 @@ internal static class CodeModeScenarios
         PrepareAsync: async ct =>
         {
             var host = ScriptBenchHost.Start(fixtures, "warmhit");
-            var call = new ToolCall("bench-warm", "run_code", """{"code":"await Tools.CallAsync(\"noop\", new { n = 0 })"}""");
+            var call = new ToolCall("bench-warm", "run_code", """{"code":"await Tools.CallExternalAsync(\"noop\", new { n = 0 })"}""");
             try
             {
                 // Prime the prewarmed pool, then pause 500 ms to simulate the gap between LLM-paced turns.
@@ -139,7 +139,7 @@ internal static class CodeModeScenarios
                 Run = async token =>
                 {
                     var id = repeated ? 0 : Interlocked.Increment(ref sequence);
-                    var args = $$"""{"code":"await Tools.CallAsync(\"noop\", new { n = {{id}} })"}""";
+                    var args = $$"""{"code":"await Tools.CallExternalAsync(\"noop\", new { n = {{id}} })"}""";
                     var result = await host.RunCode.InvokeAsync(new ToolCall("bench", "run_code", args), host.Context, token).ConfigureAwait(false);
                     if (result.IsError)
                     {
@@ -151,7 +151,7 @@ internal static class CodeModeScenarios
             };
         });
 
-    /// <summary>Cached real script making 50 inner <c>Tools.CallAsync("noop", new { n = i })</c> calls through the worker.</summary>
+    /// <summary>Cached real script making 50 inner <c>Tools.CallExternalAsync("noop", new { n = i })</c> calls through the worker.</summary>
     private static BenchScenario EndToEndInner50(Fixtures fixtures) => new(
         "codemode.e2e.inner50",
         "codemode",
@@ -162,7 +162,7 @@ internal static class CodeModeScenarios
             var call = new ToolCall(
                 "bench-inner50",
                 "run_code",
-                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.CallAsync(\"noop\", new { n = i }); total += r.ValueOrThrow().Length; } return total;"}""");
+                """{"code":"var total = 0; for (var i = 0; i < 50; i++) { var r = await Tools.CallExternalAsync(\"noop\", new { n = i }); total += r.ValueOrThrow().Length; } return total;"}""");
             return new BenchCase
             {
                 Warmup = 2,
