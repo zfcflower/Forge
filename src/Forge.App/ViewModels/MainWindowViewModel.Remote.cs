@@ -443,14 +443,14 @@ internal sealed partial class MainWindowViewModel
         }
     }
 
-    internal void NotifyRemoteTurnDone(SessionWorkspaceViewModel session)
+    internal void NotifyRemoteTurnDone(string sessionId, string title)
     {
         RemoteNotify(
-            session.SessionId,
+            sessionId,
             "turn",
             "Turn completed",
-            session.Title,
-            "turn-done:" + session.SessionId + ":" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            title,
+            "turn-done:" + sessionId + ":" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
     // ---------------------------------------------------------------- UI-thread authority methods

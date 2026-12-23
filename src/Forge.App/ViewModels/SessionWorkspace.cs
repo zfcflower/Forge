@@ -1016,7 +1016,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// job and scheduled continuation is gone (see <see cref="IsQuiescent"/>). Fires on the edge only - a later work source
     /// that starts and ends raises it again, while a session nothing was running on never raises it at all.
     /// </summary>
-    internal event Action? BecameQuiescent;
+    internal event Action<SessionWorkspaceViewModel>? BecameQuiescent;
 
     /// <summary>A turn passed the gate and started; the flag is true for a turn an automation delivered.</summary>
     public event Action<SessionWorkspaceViewModel, bool>? TurnStarted;
@@ -1537,7 +1537,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         if (quiescent && !wasQuiescent)
         {
             wasQuiescent = true;
-            BecameQuiescent?.Invoke();
+            BecameQuiescent?.Invoke(this);
             return;
         }
 

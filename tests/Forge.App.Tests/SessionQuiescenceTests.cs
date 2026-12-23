@@ -41,7 +41,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 {
                     events.Add("turn-completed:" + tab.IsQuiescent + ":" + tab.HasActiveTurn);
                 };
-                tab.BecameQuiescent += () =>
+                tab.BecameQuiescent += _ =>
                 {
                     events.Add("quiescent");
                     quiescent.TrySetResult();
@@ -79,7 +79,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 var count = 0;
                 var completedAt = new List<bool>();
                 tab.TurnCompleted += _ => completedAt.Add(tab.IsQuiescent);
-                tab.BecameQuiescent += () =>
+                tab.BecameQuiescent += _ =>
                 {
                     Interlocked.Increment(ref count);
                     quiescent.TrySetResult();
@@ -122,7 +122,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 var quiescent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var count = 0;
-                tab.BecameQuiescent += () =>
+                tab.BecameQuiescent += _ =>
                 {
                     Interlocked.Increment(ref count);
                     quiescent.TrySetResult();
@@ -167,7 +167,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var count = 0;
-                tab.BecameQuiescent += () =>
+                tab.BecameQuiescent += _ =>
                 {
                     var edge = Interlocked.Increment(ref count);
                     if (edge == 1)
@@ -216,7 +216,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 var quiescent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var count = 0;
-                tab.BecameQuiescent += () =>
+                tab.BecameQuiescent += _ =>
                 {
                     Interlocked.Increment(ref count);
                     quiescent.TrySetResult();
@@ -276,7 +276,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 };
                 var quiescent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var count = 0;
-                reopened.BecameQuiescent += () =>
+                reopened.BecameQuiescent += _ =>
                 {
                     Interlocked.Increment(ref count);
                     quiescent.TrySetResult();
@@ -324,7 +324,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                 reopened = await OpenTabAsync(store, root, runtime);
                 var quiescent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var count = 0;
-                reopened.BecameQuiescent += () =>
+                reopened.BecameQuiescent += _ =>
                 {
                     Interlocked.Increment(ref count);
                     quiescent.TrySetResult();
@@ -358,7 +358,7 @@ public sealed class SessionQuiescenceTests : IDisposable
             {
                 var quiescent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var count = 0;
-                tab.BecameQuiescent += () =>
+                tab.BecameQuiescent += _ =>
                 {
                     Interlocked.Increment(ref count);
                     quiescent.TrySetResult();

@@ -552,6 +552,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>Children started outside a turn (<see cref="SpawnChildAsync"/>) that are still running; they hold the host like a turn does.</summary>
     private int outsideChildren;
+
+    /// <summary>Receipt deliveries in flight; the tracker drops its job only after delivery returns, and the run a delivery wakes registers later still.</summary>
+    private int pendingDeliveries;
     private CompactionSettings? appliedCompaction;
     private string? appliedCodeModeVisibility;
     // Built eagerly / published once: the turn thread (RefreshMcpTools) and a tool thread (the search callback) both reach them,
@@ -683,7 +686,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     {
         get
         {
-            if (Volatile.Read(ref outsideChildren) > 0)
+            if (Volatile.Read(ref outsideChildren) > 0 || Volatile.Read(ref pendingDeliveries) > 0)
             {
                 return true;
             }
@@ -731,31 +734,43 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     private async ValueTask DeliverBackgroundResultAsync(string sessionId, ChatMessage message)
     {
-        // A host rebuild disposes the old host and publishes the new one under this gate: a receipt arriving in that
-        // window waits here instead of landing in the outgoing host's root/scheduler and getting lost on the swap.
-        await hostGate.WaitAsync().ConfigureAwait(false);
+        // The job tracker drops the job after this returns, while a wake or report the delivery schedules registers its
+        // own run later: counting the delivery itself keeps the runtime reading busy across the whole handover.
+        Interlocked.Increment(ref pendingDeliveries);
+        NotifyLiveSubAgentsChanged();
         try
         {
-            AgentHost? current;
-            lock (gate)
+            // A host rebuild disposes the old host and publishes the new one under this gate: a receipt arriving in that
+            // window waits here instead of landing in the outgoing host's root/scheduler and getting lost on the swap.
+            await hostGate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                current = disposed ? null : host;
-            }
+                AgentHost? current;
+                lock (gate)
+                {
+                    current = disposed ? null : host;
+                }
 
-            if (current is not null)
-            {
-                await current.DeliverBackgroundJobResultAsync(sessionId, message).ConfigureAwait(false);
-                return;
-            }
+                if (current is not null)
+                {
+                    await current.DeliverBackgroundJobResultAsync(sessionId, message).ConfigureAwait(false);
+                    return;
+                }
 
-            if (services.Store is { } store)
+                if (services.Store is { } store)
+                {
+                    await store.AppendAsync(sessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            finally
             {
-                await store.AppendAsync(sessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+                hostGate.Release();
             }
         }
         finally
         {
-            hostGate.Release();
+            Interlocked.Decrement(ref pendingDeliveries);
+            NotifyLiveSubAgentsChanged();
         }
     }
 

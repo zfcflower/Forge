@@ -187,7 +187,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private PanelToolButton? newGeneralSessionTool;
     private SessionWorkspaceViewModel? activeSession;
     private FinishedSubAgentsViewModel? watchedFinishedMenu;
-    private readonly Dictionary<string, (SessionRuntime Runtime, Action Handler)> deferredBackgroundReleases = new(StringComparer.Ordinal);
+    /// <summary>Keeps a closed tab's runtime alive until its last job or child settles.</summary>
+    private readonly DeferredRuntimeRelease deferredReleases;
+
+    /// <summary>Holds turn-done announcements until the session has actually finished its work.</summary>
+    private readonly TurnDoneNotifier turnDone;
 
     /// <summary>The session whose menu <see cref="watchedFinishedMenu"/> is; its live roster keeps the group's title bar alive.</summary>
     private SessionWorkspaceViewModel? watchedMenuSession;
@@ -205,6 +209,11 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public MainWindowViewModel(AppComposition composition)
     {
         this.composition = composition;
+        turnDone = new TurnDoneNotifier(IsOnScreen, AnnounceTurnDone);
+        deferredReleases = new DeferredRuntimeRelease(
+            sessionId => sessions.ContainsKey(sessionId),
+            sessionId => composition.Runtimes.Release(sessionId),
+            sessionId => turnDone.AnnouncePending(sessionId));
         // The session hosts read this when a message_session delivery happens; installing it before any runtime exists means
         // the very first host already has the seam.
         InitializeSessionMessages();
@@ -1327,7 +1336,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         view.WorkspaceDirectoryChanged -= OnSessionWorkspaceDirectoryChanged;
         view.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
         UnhookAutomations(view);
-        ClearDeferredBackgroundRelease(view.SessionId);
+        turnDone.Detach(view);
+        turnDone.Clear(view.SessionId);
+        deferredReleases.Clear(view.SessionId);
         view.Dispose();
         if (wasActive)
         {
@@ -1349,7 +1360,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             // A read-only view never owns a runtime: a deferred runtime left by a closed live tab must be cancelled and
             // released instead of being orphaned behind a cleared deferred hook.
-            ClearDeferredBackgroundRelease(info.Id);
+            deferredReleases.Clear(info.Id);
             composition.Runtimes.Release(info.Id);
         }
 
@@ -1381,6 +1392,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             session.TurnGate = token => CheckTurnAsync(session, token);
         }
 
+        turnDone.Attach(session);
         session.BecameReadOnly += OnSessionBecameReadOnly;
         session.TurnCompleted += OnTurnCompleted;
         session.WorkspaceDirectoryChanged += OnSessionWorkspaceDirectoryChanged;
@@ -1401,7 +1413,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         {
             // The live view now owns the runtime and its event sink is installed; drop the closed-tab release hook only
             // after that handover so a job settling during construction cannot be lost or release the runtime under it.
-            ClearDeferredBackgroundRelease(info.Id);
+            deferredReleases.Clear(info.Id);
         }
 
         // The constructor's first fill runs before `created` is assigned and can only answer empty: ask again now that the
@@ -1412,6 +1424,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             session.RestoreComposerState(state);
         }
 
+        // A closed tab can leave an announcement pending while its runtime keeps working; a view rebuilt over it once the
+        // session is already quiet announces it here instead of waiting for a pulse that already happened.
+        turnDone.Flush(session);
         return session;
     }
 
@@ -1548,6 +1563,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// <summary>A live tab found taken over at turn start: its runtime goes, the tab stays as a read-only view.</summary>
     private void OnSessionBecameReadOnly(SessionWorkspaceViewModel session)
     {
+        turnDone.Detach(session);
+        turnDone.Clear(session.SessionId);
+        deferredReleases.Clear(session.SessionId);
         composition.Runtimes.Release(session.SessionId);
         _ = RefreshTreesAfterLifecycleAsync();
     }
@@ -2369,7 +2387,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private void OnTurnCompleted(SessionWorkspaceViewModel session)
     {
         SetTreeRunning(session.SessionId, false);
-        NoteTurnEndedForReader(session);
         PublishTurnCompletedEvent(session);
         NotifyAutomationsTurnCompleted(session);
         if (!openTabs.Contains(session.SessionId))
@@ -2391,27 +2408,25 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     }
 
     /// <summary>
-    /// A session's whole turn ended. If the user was not looking at that transcript, the row carries the unread mark and one
-    /// toast says the answer is waiting - the turn is the unit both belong to: a sub-agent finishing, a receipt landing or any
-    /// other part of a running turn raises neither. A turn that failed or was stopped is left alone: its reason already
-    /// arrived as its own red notification, and there is no answer to read.
+    /// Says the answer is waiting: unread mark (tab, tree row, stored flag), remote push and the turn-done toast. The live
+    /// view is null when the announcement outlived a closed tab whose runtime kept running for its last work; the
+    /// <see cref="TurnDoneNotifier"/> has already checked the turn outcome and whether the user is looking.
     /// </summary>
-    private void NoteTurnEndedForReader(SessionWorkspaceViewModel session)
+    private void AnnounceTurnDone(string sessionId, string title, SessionWorkspaceViewModel? session)
     {
-        if (session.LastTurnFailed || IsOnScreen(session))
+        if (session is not null)
         {
-            return;
+            session.HasUnread = true;
         }
 
-        session.HasUnread = true;
-        SetSessionUnread(session.SessionId, unread: true);
-        PersistUnread(session.SessionId, unread: true, "turn");
-        NotifyRemoteTurnDone(session);
+        SetSessionUnread(sessionId, unread: true);
+        PersistUnread(sessionId, unread: true, "turn");
+        NotifyRemoteTurnDone(sessionId, title);
         composition.Notifications.Notify(
             NotificationLevel.Success,
             NotificationsStrings.NotificationsTitleTurnDoneText(),
-            NotificationsStrings.NotificationsBodyTurnDoneText(session.Title),
-            "turn-done:" + session.SessionId);
+            NotificationsStrings.NotificationsBodyTurnDoneText(title),
+            "turn-done:" + sessionId);
     }
 
     /// <summary>A tab closed while its turn ran keeps running; once the turn ends nothing references it any more.</summary>
@@ -2427,64 +2442,23 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         UnhookRemoteSessionEvents(session);
         UnhookAutomations(session);
         session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+        turnDone.Detach(session);
         session.Dispose();
         var sessionId = session.SessionId;
         var runtime = session.Runtime;
-        if (runtime is { HasOutstandingBackgroundJobs: true })
+        if (runtime is not null && DeferredRuntimeRelease.IsWorking(runtime))
         {
-            // A background job outlives the view: keep its runtime alive until the job settles, then release it if the
-            // session still has no open tab.
-            if (!deferredBackgroundReleases.ContainsKey(sessionId))
-            {
-                Action handler = () => Dispatcher.UIThread.Post(() => CompleteDeferredBackgroundRelease(sessionId));
-                deferredBackgroundReleases[sessionId] = (runtime, handler);
-                runtime.BackgroundJobsChanged += handler;
-                // Close the window between the check above and the subscription: the last job may have left already.
-                if (!runtime.HasOutstandingBackgroundJobs)
-                {
-                    ClearDeferredBackgroundRelease(sessionId);
-                    composition.Runtimes.Release(sessionId);
-                }
-            }
-
+            // Work outlives the view: keep its runtime alive until the last job or child settles, then release it if the
+            // session still has no open tab - and only then settle the held turn-done announcement.
+            deferredReleases.Defer(sessionId, runtime);
             SyncBackgroundJobsTab();
             return;
         }
 
+        // Nothing is left that could keep the work going: a held announcement goes with the released runtime.
+        turnDone.Clear(sessionId);
         composition.Runtimes.Release(sessionId);
         SyncBackgroundJobsTab();
-    }
-
-    /// <summary>Removes a pending deferred-release hook when the session gets a live view again or is deliberately ended.</summary>
-    private void ClearDeferredBackgroundRelease(string sessionId)
-    {
-        if (deferredBackgroundReleases.Remove(sessionId, out var pending))
-        {
-            pending.Runtime.BackgroundJobsChanged -= pending.Handler;
-        }
-    }
-
-    /// <summary>Releases a closed session's runtime once its last background job settles; UI thread.</summary>
-    private void CompleteDeferredBackgroundRelease(string sessionId)
-    {
-        if (!deferredBackgroundReleases.TryGetValue(sessionId, out var pending))
-        {
-            return;
-        }
-
-        if (sessions.ContainsKey(sessionId))
-        {
-            ClearDeferredBackgroundRelease(sessionId);
-            return;
-        }
-
-        if (pending.Runtime.HasOutstandingBackgroundJobs)
-        {
-            return;
-        }
-
-        ClearDeferredBackgroundRelease(sessionId);
-        composition.Runtimes.Release(sessionId);
     }
 
     /// <summary>
@@ -2510,10 +2484,12 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             UnhookRemoteSessionEvents(session);
             UnhookAutomations(session);
             session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+            turnDone.Detach(session);
             session.Dispose();
         }
 
-        ClearDeferredBackgroundRelease(sessionId);
+        turnDone.Clear(sessionId);
+        deferredReleases.Clear(sessionId);
         composition.Runtimes.Release(sessionId);
     }
     private async Task RefreshAfterTurnAsync(SessionWorkspaceViewModel session)
@@ -3842,15 +3818,12 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         {
             UnhookAutomations(session);
             session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+            turnDone.Detach(session);
             session.Dispose();
         }
 
-        foreach (var pending in deferredBackgroundReleases.Values)
-        {
-            pending.Runtime.BackgroundJobsChanged -= pending.Handler;
-        }
-
-        deferredBackgroundReleases.Clear();
+        deferredReleases.ClearAll();
+        turnDone.ClearAll();
 
         // An archived session leaves the tree together with its tab.
         openTabs.Clear();
