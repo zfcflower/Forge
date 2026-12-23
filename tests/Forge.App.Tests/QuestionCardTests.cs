@@ -618,18 +618,30 @@ public sealed class QuestionPanelViewTests
     });
 
     [Fact]
-    public Task Shift_escape_in_a_note_box_still_skips_the_question() => SharedUi.RunAsync(() =>
+    public Task The_previous_button_walks_back_a_page_and_hides_on_the_first_page() => SharedUi.RunAsync(() =>
     {
-        var card = Card(out var view, out var window);
-        var options = OptionToggles(view);
-        options[0].Focus();
-        SharedUi.Settle(window);
-        Press(window, Key.Space, RawInputModifiers.None);
-        Assert.True(Assert.Single(NoteBoxes(view)).IsFocused);
+        var card = Card(
+            new UserQuestionRequest("session", null, "main",
+            [
+                new UserQuestion("One", "Which files?", [new UserQuestionOption("Only the diff", "Review what changed")]),
+                new UserQuestion("Two", "Which branch?", [new UserQuestionOption("main", "")]),
+            ]),
+            out var view,
+            out var window);
 
-        Press(window, Key.Escape, RawInputModifiers.Shift);
+        Button? Previous() => view.GetVisualDescendants()
+            .OfType<Button>()
+            .SingleOrDefault(button => button.IsEffectivelyVisible && AutomationProperties.GetAutomationId(button) == "question-previous");
 
-        Assert.True(card.IsDecided);
+        Assert.Null(Previous());
+        Click(window, view.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetAutomationId(button) == "question-next"));
+        Assert.Equal(1, card.CurrentIndex);
+        var previous = Assert.IsType<Button>(Previous());
+
+        Click(window, previous);
+
+        Assert.Equal(0, card.CurrentIndex);
+        Assert.Null(Previous());
         window.Close();
         return Task.CompletedTask;
     });
@@ -815,5 +827,14 @@ public sealed class QuestionPanelViewTests
         var centre = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);
         Assert.NotNull(centre);
         return centre!.Value;
+    }
+
+    /// <summary>One left click at the control's centre, the gesture a person makes on a header button.</summary>
+    private static void Click(Window window, Control control)
+    {
+        var centre = Centre(window, control);
+        window.MouseDown(centre, MouseButton.Left);
+        window.MouseUp(centre, MouseButton.Left);
+        SharedUi.Settle(window);
     }
 }

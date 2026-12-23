@@ -10,7 +10,7 @@ namespace Forge.App.Approval;
 
 /// <summary>
 /// The live question sheet docked above the session's composer. The card owns all state; this view adds the roving keyboard
-/// model (↑↓ move, Enter pick, Space note, D discuss, ←→ pages, Ctrl+Enter submit, Shift+Esc skip), field handling and the
+/// model (↑↓ move, Enter pick, Space note, D discuss, ←→ pages, Ctrl+Enter submit), field handling and the
 /// one-shot initial focus claim. Mouse clicks and binding still do the same work for every control.
 /// </summary>
 public partial class QuestionPanelView : UserControl
@@ -121,7 +121,7 @@ public partial class QuestionPanelView : UserControl
             }
 
             var id = AutomationIdOf(control);
-            if (id is "question-option" or "question-other-text" or "question-dismiss" or "question-next" or "question-submit")
+            if (id is "question-option" or "question-other-text" or "question-previous" or "question-next" or "question-submit")
             {
                 list.Add(control);
             }
@@ -173,7 +173,7 @@ public partial class QuestionPanelView : UserControl
         var sourceBox = e.Source is Visual visual ? visual.FindAncestorOfType<TextBox>(includeSelf: true) : null;
         if (sourceBox?.DataContext is QuestionOptionViewModel noteOption)
         {
-            // A plain Escape/Enter parks the note box on its option; Shift+Esc still skips the question below.
+            // A plain Escape/Enter parks the note box on its option.
             if (e.KeyModifiers == KeyModifiers.None && (e.Key is Key.Escape or Key.Enter))
             {
                 e.Handled = true;
@@ -191,14 +191,6 @@ public partial class QuestionPanelView : UserControl
                 card.FocusComposer?.Invoke();
             }
 
-            return;
-        }
-
-        if (e.Key == Key.Escape && (e.KeyModifiers & KeyModifiers.Shift) != 0 && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0)
-        {
-            e.Handled = true;
-            card.DismissCommand.Execute(null);
-            card.FocusComposer?.Invoke();
             return;
         }
 
@@ -362,22 +354,16 @@ public partial class QuestionPanelView : UserControl
     {
         var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control;
         var id = focused is null ? null : AutomationIdOf(focused);
-        if (id is "question-dismiss" or "question-next" or "question-submit")
+        if (id is "question-previous" or "question-next" or "question-submit")
         {
             var choices = Choices();
-            var target = id == "question-dismiss"
-                ? choices.FirstOrDefault(control => AutomationIdOf(control) is "question-next" or "question-submit")
-                : choices.FirstOrDefault(control => AutomationIdOf(control) == "question-dismiss");
-            if (direction > 0 && id != "question-dismiss")
-            {
-                return;
-            }
-
-            if (direction < 0 && id == "question-dismiss")
-            {
-                return;
-            }
-
+            var target = id == "question-previous"
+                ? direction > 0
+                    ? choices.FirstOrDefault(control => AutomationIdOf(control) is "question-next" or "question-submit")
+                    : null
+                : direction < 0
+                    ? choices.FirstOrDefault(control => AutomationIdOf(control) == "question-previous")
+                    : null;
             target?.Focus(NavigationMethod.Tab);
             return;
         }

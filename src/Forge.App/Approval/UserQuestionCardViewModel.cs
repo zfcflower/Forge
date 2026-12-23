@@ -978,7 +978,7 @@ internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel
         Questions = [.. request.Questions.Select((question, index) => new QuestionItemViewModel(question, index, this))];
         current = Questions[0];
         current.IsCurrent = true;
-        DismissCommand = new RelayCommand(Dismiss, () => !IsDecided);
+        PreviousCommand = new RelayCommand(() => MovePage(-1), () => !IsDecided && !IsFirstPage);
         NextCommand = new RelayCommand(Next, () => !IsDecided && HasNext);
         SubmitCommand = new RelayCommand(Submit, () => CanSubmit);
         ToggleCollapseCommand = new RelayCommand(() => IsCollapsed = !IsCollapsed);
@@ -997,13 +997,15 @@ internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel
 
     public RelayCommand SubmitCommand { get; }
 
-    public RelayCommand DismissCommand { get; }
+    public RelayCommand PreviousCommand { get; }
 
     public RelayCommand NextCommand { get; }
 
     public RelayCommand ToggleCollapseCommand { get; }
 
     public bool HasNext => IndexOfCurrent() < Questions.Count - 1;
+
+    public bool ShowsPrevious => !IsFirstPage;
 
     public bool ShowsNext => HasNext;
 
@@ -1054,7 +1056,6 @@ internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel
                 parts.Add(QuestionsStrings.QuestionsHintQuestions);
             }
 
-            parts.Add(QuestionsStrings.QuestionsHintSkip("Shift+Esc"));
             parts.Add(QuestionsStrings.QuestionsHintEscape);
             return string.Join(" ", parts);
         }
@@ -1207,8 +1208,6 @@ internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel
         }
     }
 
-    private void Dismiss() => TryComplete(ApprovalCardOutcome.Deny);
-
     private int IndexOfCurrent()
     {
         for (var i = 0; i < Questions.Count; i++)
@@ -1224,8 +1223,10 @@ internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel
 
     private void RaiseStepChanged()
     {
+        PreviousCommand.NotifyCanExecuteChanged();
         NextCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasNext));
+        OnPropertyChanged(nameof(ShowsPrevious));
         OnPropertyChanged(nameof(ShowsNext));
         OnPropertyChanged(nameof(ShowsSubmit));
     }

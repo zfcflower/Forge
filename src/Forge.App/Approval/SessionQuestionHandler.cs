@@ -107,7 +107,6 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         outcome.Decision switch
         {
             ApprovalCardDecision.Allow when card.Response is { } answered => answered,
-            ApprovalCardDecision.Deny => UserQuestionResponse.Declined,
             ApprovalCardDecision.Superseded => UserQuestionResponse.Deferred,
             _ => UserQuestionResponse.Abandoned,
         };

@@ -37,23 +37,6 @@ public sealed class AskUserFlowTests
     }
 
     [Fact]
-    public async Task Skip_is_reported_as_a_declined_answered_outcome()
-    {
-        var queue = new ApprovalQueue(new InlineDispatcher());
-        using var handler = new SessionQuestionHandler(queue, new SessionInfo("session", ".", "Title", DateTimeOffset.UnixEpoch));
-        var asked = handler.AskAsync(Request(), TestContext.Current.CancellationToken).AsTask();
-        var card = Assert.Single(queue.Questions);
-
-        card.DismissCommand.Execute(null);
-        var response = await asked;
-
-        Assert.Equal(UserQuestionOutcome.Answered, response.Outcome);
-        Assert.True(response.Cancelled);
-        Assert.Empty(response.Answers);
-        Assert.Empty(queue.Questions);
-    }
-
-    [Fact]
     public async Task A_submit_accepted_before_stop_wins_over_the_stop()
     {
         var queue = new ApprovalQueue(new InlineDispatcher());

@@ -147,14 +147,11 @@ public sealed class ReviewToolViewTests : IDisposable
             ct);
         await File.WriteAllTextAsync(file, "one\nTWO changed\nthree", ct);
 
-        var reviewSeam = new StepReviewSeam(
-            todos,
-            static (_, _) => Task.FromResult(ReviewStartResult.Empty));
         using var panel = new ReviewPanelViewModel(
             store,
             static _ => { },
             static () => null,
-            stepReviews: reviewSeam);
+            todos: todos);
         panel.Attach(new PanelContext(SessionId, workspace, null));
         await panel.RefreshAsync(ct);
 
@@ -184,8 +181,7 @@ public sealed class ReviewToolViewTests : IDisposable
         await store.MarkSentAsync([added.Id], ct);
         var todos = TempDirectories.Todos(Path.Combine(root, "todos-plan-fail"));
         await todos.DisposeAsync();
-        var seam = new StepReviewSeam(todos, static (_, _) => Task.FromResult(ReviewStartResult.Empty));
-        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
+        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null, todos);
         panel.Attach(new PanelContext(SessionId, workspace, null));
 
         await panel.RefreshAsync(ct);
@@ -195,96 +191,70 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.Single(panel.Files.Single(group => group.Path == "src/A.cs").Open);
     });
 
+    /// <summary>
+    /// The panel is the comments list and nothing else: an empty session draws the blank state with no buttons at all, and a
+    /// session with comments (and even a saved review guide) shows only the file cards and the batch bar - no guide block,
+    /// no "Review all" and no overall-comment composer. Those live in Changes and the plan panel.
+    /// </summary>
     [Fact]
-    public Task Guide_row_review_all_overall_comment_and_buttons_follow_the_card_layout() => SharedUi.RunAsync(async () =>
+    public Task The_review_panel_shows_only_comments_without_guide_review_all_or_overall_controls() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
-        using var store = new ReviewStore(Path.Combine(root, "data-layout"));
-        await store.AddAsync(Comment("src/A.cs", 2, "a draft"), ct);
-        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-layout"));
-        var seam = new StepReviewSeam(todos, static (_, _) => Task.FromResult(ReviewStartResult.Empty));
+        using var store = new ReviewStore(Path.Combine(root, "data-controls"));
 
-        // No guide yet: the header row still carries the right-aligned "全部评审" button; no guide toggle or card is drawn.
-        var noGuidePanel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
-        noGuidePanel.Attach(new PanelContext(SessionId, workspace, null));
-        await noGuidePanel.RefreshAsync(ct);
-        var noGuideWindow = new Window { Width = 480, Height = 720, Content = new ReviewToolView { DataContext = noGuidePanel } };
-        noGuideWindow.Show();
-        SharedUi.Settle(noGuideWindow);
+        using (var empty = new ReviewPanelViewModel(store, static _ => { }, static () => null))
+        {
+            empty.Attach(new PanelContext(SessionId, workspace, null));
+            await empty.RefreshAsync(ct);
+            var emptyWindow = new Window { Width = 480, Height = 720, Content = new ReviewToolView { DataContext = empty } };
+            emptyWindow.Show();
+            SharedUi.Settle(emptyWindow);
 
-        Assert.False(noGuidePanel.HasGuide);
-        Assert.True(noGuidePanel.ShowGuideHeader);
-        Assert.False(noGuidePanel.ShowGuideContent);
-        var noGuideReviewAll = Assert.IsType<Button>(FindAll(noGuideWindow, "review-all-steps").Single());
-        Assert.True(noGuideReviewAll.IsEffectivelyVisible);
-        Assert.Contains("tinted", noGuideReviewAll.Classes);
-        Assert.Equal(28, noGuideReviewAll.Bounds.Height);
-        Assert.False(FindAll(noGuideWindow, "review-guide-toggle").Single().IsEffectivelyVisible);
-        Assert.False(noGuidePanel.Files.Single(group => group.Path == "src/A.cs").IsExpanded);
-        noGuideWindow.Close();
-        noGuidePanel.Dispose();
+            Assert.True(FindAll(emptyWindow, "review-empty").Single().IsEffectivelyVisible);
+            Assert.Empty(VisibleButtons(emptyWindow));
+            Assert.Empty(FindAll(emptyWindow, "review-guide-header"));
+            Assert.Empty(FindAll(emptyWindow, "review-all-steps"));
+            Assert.Empty(FindAll(emptyWindow, "review-overall-comment"));
+            Assert.Empty(FindAll(emptyWindow, "review-overall-editor"));
+            emptyWindow.Close();
+        }
 
-        // Save a guide while no panel listens, then a fresh panel reads it: the toggle appears with a real FluentIcon chevron
-        // and the review-all button stays right of the title.
+        var draft = await store.AddAsync(Comment("src/A.cs", 2, "a draft"), ct);
+        var finding = await store.AddAsync(Comment("src/A.cs", 5, "a finding", ReviewSeverity.Blocking, "step-1", ReviewAuthor.Reviewer), ct);
+        await store.MarkSentAsync([finding.Id], ct);
         await store.SaveGuideAsync(
             workspace,
             SessionId,
             null,
-            new ReviewGuideContent("The guide summary.", [new Forge.Workspace.ReviewReadingStep("src/A.cs", "start here")]),
+            new ReviewGuideContent("Guide summary.", [new Forge.Workspace.ReviewReadingStep("src/A.cs", "start here")]),
             null,
             ct);
-        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null, seam);
+        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null);
         panel.Attach(new PanelContext(SessionId, workspace, null));
         await panel.RefreshAsync(ct);
+
         var window = new Window { Width = 480, Height = 720, Content = new ReviewToolView { DataContext = panel } };
         window.Show();
         SharedUi.Settle(window);
 
-        Assert.True(panel.HasGuide);
-        var toggle = Assert.IsType<Button>(FindAll(window, "review-guide-toggle").Single());
-        Assert.True(toggle.IsEffectivelyVisible);
-        Assert.Contains("icon", toggle.Classes);
-        Assert.True(FindAll(window, "review-guide-chevron-right").Single().IsEffectivelyVisible);
-        Assert.False(FindAll(window, "review-guide-chevron-down").Single().IsEffectivelyVisible);
-        var title = window.GetVisualDescendants().OfType<TextBlock>().Single(static block => block.Classes.Contains("review-section-title"));
-        var reviewAll = Assert.IsType<Button>(FindAll(window, "review-all-steps").Single());
-        Assert.True(toggle.Bounds.X < title.Bounds.X);
-        Assert.True(reviewAll.Bounds.X > title.Bounds.X);
-
-        // The guide expands into a card carrying the summary; the chevron flips to Down.
-        panel.ToggleGuideCommand.Execute(null);
-        SharedUi.Settle(window);
-        Assert.True(panel.ShowGuideContent);
-        Assert.False(FindAll(window, "review-guide-chevron-right").Single().IsEffectivelyVisible);
-        Assert.True(FindAll(window, "review-guide-chevron-down").Single().IsEffectivelyVisible);
-        var summary = FindText(window, "The guide summary.").Single(static text => text.IsEffectivelyVisible);
-        Assert.Contains(summary.GetVisualAncestors().OfType<Border>(), static border => border.Classes.Contains("card"));
-
-        // "整体评论" is a right-aligned tinted button above the file cards.
-        var overall = Assert.IsType<Button>(FindAll(window, "review-overall-comment").Single());
-        Assert.True(overall.IsEffectivelyVisible);
-        Assert.Contains("tinted", overall.Classes);
-        Assert.Equal(HorizontalAlignment.Right, overall.HorizontalAlignment);
-        Assert.Equal(28, overall.Bounds.Height);
-
-        // Open the overall editor and unfold/tick the draft so every button kind is on screen, then check the 28px geometry.
-        panel.OpenOverallCommentCommand.Execute(null);
         var group = panel.Files.Single(entry => entry.Path == "src/A.cs");
         group.IsExpanded = true;
         group.Drafts.Single().IsSelected = true;
         SharedUi.Settle(window);
 
-        var editor = Assert.IsType<Border>(FindAll(window, "review-overall-editor").Single());
-        Assert.True(editor.IsEffectivelyVisible);
-        Assert.Contains("card", editor.Classes);
+        Assert.Equal(draft.Id, group.Drafts.Single().Id);
         var fileOpen = FindAll(window, "review-file-open").Single();
+        Assert.True(fileOpen.IsEffectivelyVisible);
         Assert.Contains(fileOpen.GetVisualAncestors().OfType<Border>(), static border => border.Classes.Contains("card"));
-        var visibleButtons = window.GetVisualDescendants()
-            .OfType<Button>()
-            .Where(static button => button is not CheckBox && button.IsEffectivelyVisible)
-            .ToList();
-        Assert.NotEmpty(visibleButtons);
-        Assert.All(visibleButtons, static button => Assert.Equal(28, button.Bounds.Height));
+        var buttons = VisibleButtons(window);
+        Assert.NotEmpty(buttons);
+        Assert.All(buttons, static button => Assert.Equal(28, button.Bounds.Height));
+        Assert.Empty(FindAll(window, "review-guide-header"));
+        Assert.Empty(FindAll(window, "review-guide-toggle"));
+        Assert.Empty(FindAll(window, "review-all-steps"));
+        Assert.Empty(FindAll(window, "review-overall-comment"));
+        Assert.Empty(FindAll(window, "review-overall-editor"));
+        Assert.DoesNotContain(FindText(window, "Guide summary."), static text => text.IsEffectivelyVisible);
 
         window.Close();
     });
@@ -308,6 +278,9 @@ public sealed class ReviewToolViewTests : IDisposable
             StepId = stepId,
             Author = author,
         };
+
+    private static List<Button> VisibleButtons(Window window) =>
+        [.. window.GetVisualDescendants().OfType<Button>().Where(static button => button is not CheckBox && button.IsEffectivelyVisible)];
 
     private static List<Control> FindAll(Window window, string automationId) =>
         window.GetVisualDescendants()

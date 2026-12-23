@@ -232,9 +232,10 @@
                        IsVisible="{Binding NudgeVisible}"
                        AutomationProperties.AutomationId="question-needs-choice" />
             <Button Classes="outline"
-                    Command="{Binding DismissCommand}"
-                    Content="{Binding [questions.card.skip], Source={x:Static loc:Loc.Instance}}"
-                    AutomationProperties.AutomationId="question-dismiss" />
+                    IsVisible="{Binding ShowsPrevious}"
+                    Command="{Binding PreviousCommand}"
+                    Content="{Binding [questions.panel.previous], Source={x:Static loc:Loc.Instance}}"
+                    AutomationProperties.AutomationId="question-previous" />
             <Button Classes="primary small"
                     IsVisible="{Binding ShowsNext}"
                     Command="{Binding NextCommand}"

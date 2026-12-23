@@ -9,8 +9,8 @@ description: >-
 # Asking User Questions
 
 Shared interview norms for `ask_user_question`. Referencing workflows decide *when* to ask and
-*where* to record answers; the tool schema covers call fields and previews; this skill governs
-interview progression, framing, and reply handling.
+*where* to record answers; the tool schema covers the call fields; this skill governs interview
+progression, framing, what the card can show, and reply handling.
 
 ## Interview flow
 
@@ -39,6 +39,19 @@ interview progression, framing, and reply handling.
   collapsed after rename"*), never internal mechanics (*"semantic guard"*). Use `preview` /
   `previewFile` when showing beats describing; for an inference confirmation, use `"Looks right"`
   (`description`: `"accurate as written"`).
+
+## Using what the card can show
+
+- **Previews draw rich markdown:** a `preview` draws Mermaid fences (` ```mermaid `), SVG fences,
+  images, math, tables and syntax-highlighted code — a diagram or a small table usually beats a
+  paragraph of prose. Long previews fold behind a `Show all` toggle.
+- **`multiSelect: true`** when several answers can hold at once (feature checklists, scope
+  inclusions); single-select when choosing one path or confirming an inference.
+- **The result echoes what you showed:** `selected preview: …` names the alternative the user
+  picked (its preview text, or the `before → after` preview file pair); `user's own answer: "…"` is
+  text they typed (additive under `multiSelect`); `user notes: …` is a note they attached to the
+  choice (under `multiSelect` one `Label: note` line per checked option). All three constrain that
+  answer — none of them is a new question.
 
 ## Handling responses & degradation
 

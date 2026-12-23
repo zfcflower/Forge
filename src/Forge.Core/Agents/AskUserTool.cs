@@ -33,84 +33,7 @@ public sealed class AskUserTool : ITool
 
     private static readonly string SchemaJson =
         """
-        {
-          "type": "object",
-          "properties": {
-            "questions": {
-              "type": "array",
-              "minItems": 1,
-              "description": "One or more independent questions for this round.",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "question": {
-                    "type": "string",
-                    "description": "Complete question, or the inferred statement when confirming with a single option."
-                  },
-                  "header": {
-                    "type": "string",
-                    "description": "MAX 16 CHARACTERS. Short tab/chip label, e.g. \"Auth method\"."
-                  },
-                  "preview": {
-                    "type": "string",
-                    "description": "Optional inline markdown shown above the options (subject context, current state, or design to approve). Mutually exclusive with previewFile."
-                  },
-                  "previewFile": {
-                    "type": "string",
-                    "description": "Optional workspace-relative path of an existing file shown above the options (.md renders inline; other files show an Open link). Mutually exclusive with preview."
-                  },
-                  "previewBefore": {
-                    "type": "string",
-                    "description": "Optional existing workspace-relative 'before' file paired with previewFile (shown as before → after)."
-                  },
-                  "multiSelect": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Allow selecting multiple options; free-text \"Other\" is additive alongside checked choices."
-                  },
-                  "options": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 4,
-                    "description": "2-4 distinct choices, or 1 \"Looks right\" option only to confirm an inference. Do not add Other/Discuss/Skip options.",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "label": {
-                          "type": "string",
-                          "description": "MAX 60 CHARACTERS. Concise (1-5 word) choice label."
-                        },
-                        "description": {
-                          "type": "string",
-                          "description": "Concrete meaning, outcome, or trade-off of this choice."
-                        },
-                        "preview": {
-                          "type": "string",
-                          "description": "Optional inline markdown preview of this option (single-select only; mutually exclusive with previewFile)."
-                        },
-                        "previewFile": {
-                          "type": "string",
-                          "description": "Optional existing workspace-relative file preview of this option (single-select only; mutually exclusive with preview)."
-                        },
-                        "previewBefore": {
-                          "type": "string",
-                          "description": "Optional existing workspace-relative 'before' file paired with this option's previewFile (single-select only)."
-                        },
-                        "recommendedReason": {
-                          "type": "string",
-                          "description": "MAX 160 CHARACTERS. One short sentence on why this option is recommended (rendered as 'Why:'). Set only on the '(Recommended)' option."
-                        }
-                      },
-                      "required": ["label", "description"]
-                    }
-                  }
-                },
-                "required": ["question", "header", "options"]
-              }
-            }
-          },
-          "required": ["questions"]
-        }
+        {"type":"object","properties":{"questions":{"type":"array","minItems":1,"description":"Independent questions for this round.","items":{"type":"object","properties":{"question":{"type":"string","description":"Complete question, or the inferred statement when confirming with one option."},"header":{"type":"string","description":"Short tab label, max 16 chars."},"preview":{"type":"string","description":"Inline markdown above the options (context, current state, design to approve)."},"previewFile":{"type":"string","description":"Workspace-relative file shown above the options (.md inline, others as a link)."},"previewBefore":{"type":"string","description":"Existing workspace-relative \u0027before\u0027 file: the label reads before \u2192 file, showing that file\u0027s content only."},"multiSelect":{"type":"boolean","default":false,"description":"Allow multiple options; free-text Other adds to them."},"options":{"type":"array","minItems":1,"maxItems":4,"description":"2-4 distinct choices, or 1 \u0022Looks right\u0022 to confirm an inference.","items":{"type":"object","properties":{"label":{"type":"string","description":"1-5 words, max 60 chars."},"description":{"type":"string","description":"Meaning, outcome, or trade-off of this choice."},"preview":{"type":"string","description":"Inline markdown preview (single-select only)."},"previewFile":{"type":"string","description":"Workspace-relative file preview (single-select only)."},"previewBefore":{"type":"string","description":"Existing \u0027before\u0027 file for this option\u0027s previewFile: labelled before \u2192 file, showing that file\u0027s content only (single-select only)."},"recommendedReason":{"type":"string","description":"Why recommended, max 160 chars, rendered as \u0027Why:\u0027; only on the (Recommended) option."}},"required":["label","description"]}}},"required":["question","header","options"]}}},"required":["questions"]}
         """;
 
     public AskUserTool(IUserQuestionHandler handler, TimeProvider? time = null)
@@ -144,21 +67,15 @@ public sealed class AskUserTool : ITool
 
     public static string BuildDescription(string mockupsDirectory) =>
         $"""
-        Ask the user structured multiple-choice questions for user-owned decisions (missing requirements, preferences, trade-offs) instead of guessing; inspect workspace/spec facts yourself first.
+        Ask the user multiple-choice questions for user-owned decisions (scope, requirements, preferences, irreversible actions) instead of guessing; verify code/spec facts yourself first.
 
-        Execution:
-        - Sole tool call per turn: call ask_user_question alone. Sibling tool calls in the same response are discarded, so run lookups or write any previewFile/previewBefore (e.g. under `{mockupsDirectory}`) in a prior turn.
-        - One call = one round: batch all currently independent questions into one call; leave dependent questions for a follow-up round.
-        - Pauses execution until the user answers or skips in the card (tabs when multiple), or replies in chat (which supersedes the card and ends this turn so their message arrives next).
-
-        Authoring:
-        - Options: 2-4 concrete choices, or 1 `"Looks right"` option only to confirm an inference. Never author Other, None, Discuss, or escape options — the UI provides Other (free-text), Discuss, and Skip automatically (reserved labels fail validation).
-        - Recommendation: put a recommended option first, append `(Recommended)` to its label, and set `recommendedReason`.
-        - Previews: use `questions[].preview`/`previewFile` for shared context, and `options[].preview`/`previewFile` (single-select only) for visual or code alternatives; pair `previewBefore` with `previewFile` for before → after.
-
-        Responses:
-        - Unanswered questions are reported as declined; skipping the card declines all.
-        - A question marked for Discuss is not answered: do not guess — explain in plain words what is being decided and why it matters (or drop it if marked not relevant), then re-ask in a later round.
+        - The call pauses the run until the user answers or skips in the card, or replies in chat — the card is then superseded and that turn ends with their message.
+        - Sole tool call of the turn: `ask_user_question` cannot share a response, so run lookups and write any `previewFile` (e.g. under `{mockupsDirectory}`) in a prior turn.
+        - One call = one round: batch every independent question; put the recommended option first, labelled `(Recommended)`, with `recommendedReason`.
+        - 2-4 options, or 1 `"Looks right"` to confirm an inference; never author Other/Discuss/Skip — the card adds them and those labels fail validation.
+        - A question the user marks for discussion comes back unanswered: never guess — explain it in plain words and re-ask it in a later round.
+        - `preview` or `previewFile`, never both; `previewBefore` pairs with `previewFile`; option previews are single-select only.
+        - Interview flow, framing, and reply handling: skill `asking-user-questions`.
         """;
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)

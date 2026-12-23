@@ -416,9 +416,9 @@ public sealed class FormControlGeometryTests
     });
 
     /// <summary>
-    /// The docked question sheet keeps every action in the header: question tabs, Skip and Next/Submit all sit on the title
-    /// row beside the collapse toggle at the 28 px small-button tier, while the prompt's discuss toggle stays in the body and
-    /// the footer holds only the keyboard legend.
+    /// The docked question sheet keeps every action in the header: question tabs, Previous/Next and Submit all sit on the
+    /// title row beside the collapse toggle at the 28 px small-button tier, while the prompt's discuss toggle stays in the
+    /// body and the footer holds only the keyboard legend.
     /// </summary>
     [Fact]
     public Task A_question_sheet_shows_tabs_discuss_and_next_in_their_own_zones() => SharedUi.RunAsync(() =>
@@ -436,20 +436,18 @@ public sealed class FormControlGeometryTests
         var chips = buttons.Where(button => AutomationProperties.GetAutomationId(button) == "question-chip").ToArray();
         var discuss = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-discuss" && button.IsEffectivelyVisible);
         var next = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-next");
-        var skip = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-dismiss");
         var collapse = buttons.Single(button => AutomationProperties.GetAutomationId(button) == "question-collapse");
 
+        // The round has no skip action: no button in the sheet carries the dismiss id the card once had.
+        Assert.DoesNotContain(buttons, button => AutomationProperties.GetAutomationId(button) == "question-dismiss");
         Assert.Equal(2, chips.Length);
         Assert.All(chips, chip => Assert.Equal(new Thickness(8, 3), chip.Padding));
         Assert.Equal(28, discuss.Bounds.Height);
         Assert.Equal(28, next.Bounds.Height);
-        Assert.Equal(28, skip.Bounds.Height);
         Assert.InRange(Math.Abs(CentreY(window, chips[0]) - CentreY(window, collapse)), 0, 1);
-        Assert.InRange(Math.Abs(CentreY(window, skip) - CentreY(window, collapse)), 0, 1);
         Assert.InRange(Math.Abs(CentreY(window, next) - CentreY(window, collapse)), 0, 1);
         Assert.True(CentreY(window, collapse) < CentreY(window, discuss));
-        Assert.True(LeftX(window, chips[0]) < LeftX(window, skip));
-        Assert.True(LeftX(window, skip) < LeftX(window, next));
+        Assert.True(LeftX(window, chips[0]) < LeftX(window, next));
         Assert.True(LeftX(window, next) < LeftX(window, collapse));
         // Only the choice rows (a ToggleButton, so a Button too) sit below the header; no action button stays at the bottom.
         Assert.All(
@@ -464,8 +462,15 @@ public sealed class FormControlGeometryTests
             .Single(button => AutomationProperties.GetAutomationId(button) == "question-submit");
         Assert.Equal(28, submit.Bounds.Height);
         Assert.InRange(Math.Abs(CentreY(window, submit) - CentreY(window, collapse)), 0, 1);
-        Assert.True(LeftX(window, skip) < LeftX(window, submit));
         Assert.True(LeftX(window, submit) < LeftX(window, collapse));
+        // The second page takes the Previous button left of Submit, on the same row and at the same tier.
+        var previous = view.GetVisualDescendants()
+            .OfType<Button>()
+            .Single(button => AutomationProperties.GetAutomationId(button) == "question-previous");
+        Assert.True(previous.IsEffectivelyVisible);
+        Assert.Equal(28, previous.Bounds.Height);
+        Assert.InRange(Math.Abs(CentreY(window, previous) - CentreY(window, collapse)), 0, 1);
+        Assert.True(LeftX(window, previous) < LeftX(window, submit));
 
         window.Close();
         return Task.CompletedTask;

@@ -1,12 +1,13 @@
 ---
 name: codemode
 description: >-
-  Use `run_code` when one C# script replaces multi-step tool chains (loops, filtering, aggregation,
-  parallel fan-out, edit-then-build) or calls Script-catalog tools (`copy`, `move`, `delete`,
+  Use `run_code` for the scenarios it fits: one C# script over any tool you hold replaces
+  multi-step chains (loops, filtering, aggregation, parallel fan-out, edit-then-build), and the
+  Script-catalog tools (`copy`, `move`, `delete`,
   `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`/`verify_specs`,
   `todo_add`/`todo_promote`/`todo_remove`, `git_fetch`/`git_branch`/`git_sync`, `models`,
-  `mcp_resource`, MCP, plugins). Keep single isolated calls to direct tools direct; use
-  `csharp-file-apps` for standalone programs. Requires `run_code`.
+  `mcp_resource`, MCP, plugins) carry their schema only there. A single call that answers the
+  question goes to the direct tool. Standalone programs: `csharp-file-apps`. Requires `run_code`.
 ---
 
 # CodeMode (`run_code`)
@@ -17,17 +18,17 @@ description: >-
 
 | Need | Use |
 |---|---|
-| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `review_comments`, `review_comment_resolve`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
-| Any **Script-catalog** tool (below) | `run_code` (preferred; direct calls also work if held) |
-| Dependent chain (search → read hits → edit → build) or cross-file aggregation | One `run_code` script returning only the compact result |
-| Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via direct `shell` (`dotnet run --file <path>`) |
+| Any **Script-catalog** tool (below) | `run_code` — its schema lives in the catalog rather than in a direct definition (a direct call by name still resolves) |
+| Anything needing more than one tool answer (a chain such as search → read hits → edit → build, a loop, a filter, a parallel fan-out, a cross-file aggregate) | Prefer `run_code`: one script returning only the compact result |
+| One isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `review_comments`, `review_comment_resolve`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) that answers the question by itself | The direct tool (a one-call script only adds compile overhead) |
+| Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via `shell` (`dotnet run --file <path>`) |
 
 ## Tool availability
 
 A tool is callable inside `run_code` **only if your agent holds it AND it is on the script surface**. `Tools.Names` is the authoritative runtime list for the current session.
 
 - **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches — your choice): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `todo_update`, `todo_write`, `todo_plan_summary`, `review_comments`, `review_comment_resolve`, `session_read`, `session_search`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
-- **Script-catalog** (schema listed in `run_code`'s Script catalog rather than direct tool definitions; prefer `run_code`, though held built-ins can also be called directly): `copy`, `move`, `delete`, `spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `verify_specs`, `todo_add`, `todo_promote`, `todo_remove`, `git_fetch`, `git_branch`, `git_sync`, `models`, `mcp_resource`, MCP tools, and plugin tools.
+- **Script-catalog** (schema listed in `run_code`'s Script catalog instead of a direct definition; prefer `run_code`, and a direct call by name still resolves): `copy`, `move`, `delete`, `spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `verify_specs`, `todo_add`, `todo_promote`, `todo_remove`, `git_fetch`, `git_branch`, `git_sync`, `models`, `mcp_resource`, MCP tools, and plugin tools.
 - **Not callable inside `run_code`** (technical/security boundaries only): `run_code`, `ask_user_question`, `mcp_tool_search`, and `extension`.
 
 ## Script API
@@ -51,6 +52,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
 - **Exception scope**: `.ValueOrThrow()` and `Tools.Describe()` throw `ToolCallException`, aborting the entire script (prior `Log` output still returns). For fault-tolerant batches, await `Tools.WhenAll(...)` and check each `r.IsSuccess`.
 - **No filesystem APIs**: only pure `System.IO.Path` string helpers are available (`File`, `Directory`, `Path.GetFullPath` fail at compile time).
 - **`read` and `write` semantics**: `read` returns raw file text (no line numbers); truncated output ends with `[--- next: read {"path":"…","offset":N} ---]`. Overwriting an existing file with `write` requires a prior `read`; prefer `edit` (or `patch`).
+- **Backgrounding is `run_code`'s own parameter**: pass `background: true` to `run_code` for a long script; an inner `ShellRequest(..., background: true)` fails (`Background shell jobs are not available in this context`).
 - **`shell` serialization**: non-trivial `shell` calls serialize per workspace even inside `Tools.WhenAll`, and a backgrounded one holds that place until it finishes — start no second build or test in the same workspace meanwhile.
 - **`Log` and large outputs**: `Log(result)` logs clean text (or `Error: ...`), but logging a collection truncates at a fixed item cap (`first N items · more not read`) — log counts or `.Take(n)`, or return the value directly (return values are not item-capped). Void scripts return their logged blocks. Oversized outputs spill to a retained file whose path appears in the truncation note — read from that file instead of splitting into tiny scripts.
 - **String escaping**: scripts receive already-decoded text; use C# raw string literals `"""…"""` for patterns mixing `"` and `\`.
