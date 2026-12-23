@@ -92,7 +92,13 @@ internal static class WorkbenchIds
 
     public static string SessionTab(string sessionId) => SessionTabPrefix + sessionId;
 
-    public static string SubAgentTab(string agentId) => SubAgentTabPrefix + agentId;
+    /// <summary>
+    /// A sub-agent's bottom-group tab. An agent id is only unique inside its session - every session numbers its agents per
+    /// kind from 1 - so the session it belongs to is part of the tab's id. The '/' separator cannot appear in either half: a
+    /// session id is a store guid and an agent id is <c>SubAgentScheduler.Identifier</c>'s sanitized kind plus a number.
+    /// </summary>
+    public static string SubAgentTab(string sessionId, string agentId) =>
+        SubAgentTabPrefix + sessionId + "/" + agentId;
 
     public static string TerminalTab(string terminalId) => TerminalTabPrefix + terminalId;
 

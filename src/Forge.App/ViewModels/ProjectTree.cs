@@ -483,6 +483,12 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
     /// <summary>Agent id of an agent row, empty for every other row; the shell matches it against the open tabs.</summary>
     public string AgentId { get; init; } = string.Empty;
 
+    /// <summary>
+    /// The session an agent row belongs to, empty for every other row: an agent id is only unique inside its own session
+    /// (each session's scheduler numbers its agents per kind from 1), so the row is identified by the pair.
+    /// </summary>
+    public string AgentSessionId { get; init; } = string.Empty;
+
     public string RunningText => isRunning ? ProjectStrings.ProjectRunning : string.Empty;
 
     /// <summary>
@@ -1001,6 +1007,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     private string activeSessionId = string.Empty;
     private ILookup<string, SessionInfo> storedChildren = Array.Empty<SessionInfo>().ToLookup(static session => session.ParentSessionId ?? string.Empty);
     private string activeAgentId = string.Empty;
+    private string activeAgentSessionId = string.Empty;
 
     /// <summary>Upper bound of the concurrent HEAD reads of one refresh: a refresh must not fan out over every project at once.</summary>
     private const int MaxConcurrentHeadReads = 4;
@@ -1447,6 +1454,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     {
         activeSessionId = sessionId ?? string.Empty;
         activeAgentId = string.Empty;
+        activeAgentSessionId = string.Empty;
         string? key = null;
         SetActiveSessionSubtree(Sections, activeSessionId, ref key);
         if (!string.Equals(key, ActiveRowKey, StringComparison.Ordinal))
@@ -1492,19 +1500,28 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// </summary>
     public event EventHandler? ActiveRowChanged;
 
-    /// <summary>Marks the agent row whose tab the bottom group shows; null clears the mark.</summary>
-    public void SetActiveAgent(string? agentId)
+    /// <summary>
+    /// Marks the agent row whose tab the bottom group shows; null clears the mark. The row is addressed by the session it
+    /// belongs to and its agent id, because two sessions number their agents independently and the same id names a row in each.
+    /// </summary>
+    public void SetActiveAgent(string? sessionId, string? agentId)
     {
+        activeAgentSessionId = sessionId ?? string.Empty;
         activeAgentId = agentId ?? string.Empty;
-        SetActiveAgentSubtree(Sections, activeAgentId);
+        SetActiveAgentSubtree(Sections, activeAgentSessionId, activeAgentId);
     }
 
-    private static void SetActiveAgentSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string agentId)
+    private static bool IsActiveAgentRow(TreeNodeViewModel node, string sessionId, string agentId) =>
+        node.IsAgent
+        && string.Equals(node.AgentId, agentId, StringComparison.Ordinal)
+        && string.Equals(node.AgentSessionId, sessionId, StringComparison.Ordinal);
+
+    private static void SetActiveAgentSubtree(IReadOnlyList<TreeNodeViewModel> nodes, string sessionId, string agentId)
     {
         for (var i = 0; i < nodes.Count; i++)
         {
             var node = nodes[i];
-            node.IsActiveAgent = node.IsAgent && string.Equals(node.AgentId, agentId, StringComparison.Ordinal);
+            node.IsActiveAgent = IsActiveAgentRow(node, sessionId, agentId);
             if (node.IsAgent)
             {
                 node.RefreshGlyph();
@@ -1512,7 +1529,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
             if (node.Children.Count > 0)
             {
-                SetActiveAgentSubtree(node.Children, agentId);
+                SetActiveAgentSubtree(node.Children, sessionId, agentId);
             }
         }
     }
@@ -2445,6 +2462,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         {
             Key = plan.Key,
             AgentId = plan.AgentId,
+            AgentSessionId = plan.AgentSessionId,
             SessionId = plan.Session?.Id ?? string.Empty,
             SessionStatus = plan.Session?.Status.ToString() ?? string.Empty,
             IsExpanded = !plan.StartCollapsed,
@@ -2520,7 +2538,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                            && IsSessionQuestion?.Invoke(plan.Session?.Id ?? string.Empty) == true;
         node.IsActiveSession = plan.Kind is TreeNodeKind.Session
             && string.Equals(node.SessionId, activeSessionId, StringComparison.Ordinal);
-        node.IsActiveAgent = node.IsAgent && string.Equals(plan.AgentId, activeAgentId, StringComparison.Ordinal);
+        node.IsActiveAgent = IsActiveAgentRow(node, activeAgentSessionId, activeAgentId);
         node.SetGlyphs(IconOf(plan), ActiveIconOf(plan));
         // A project's trailing button starts a worktree on a new branch (Fluent "Organization Add"); every other row's starts a
         // conversation ("Chat Add"). Both are drawn 2 px larger than the row's own micro marks so the trailing rail of the tree
