@@ -668,13 +668,15 @@ public sealed class TurnBarDrawerTests
             var slotWidth = (usableWidth - TurnBarLayout.Gap) / 2;
             static double Snap(double value, double s) => Math.Round(value * s) / s;
 
-            var expectedFirst = Snap(Snap(slotWidth, scale) / 2, scale);
+            // Segments are drawn inside a half-pixel inset on both ends, so no segment's stroke lands on the bar's clip edge.
+            const double HalfInset = 0.5;
+            var expectedFirst = Snap(HalfInset + (Snap(slotWidth, scale) / 2), scale);
             bar.Select(0, 1);
             SharedUi.Settle(window);
             Assert.Equal(expectedFirst, Assert.IsType<double>(durationBar.ActiveIndicatorX), 3);
 
-            var secondLeft = Snap(slotWidth + TurnBarLayout.Gap, scale);
-            var secondRight = Snap(usableWidth, scale);
+            var secondLeft = HalfInset + Snap(slotWidth + TurnBarLayout.Gap, scale);
+            var secondRight = HalfInset + Snap(usableWidth, scale);
             var expectedSecond = Snap(secondLeft + ((secondRight - secondLeft) / 2), scale);
             bar.Select(1, 1);
             SharedUi.Settle(window);
@@ -717,8 +719,10 @@ public sealed class TurnBarDrawerTests
             window.MouseMove(pointer!.Value);
             SharedUi.Settle(window);
             var before = Assert.IsType<Rect>(durationBar.TipAnchor);
-            Assert.Equal(0, before.X, 3);
+            // The one segment starts and ends half a pixel inside the bar: flush boxes had their outer stroke cut by the clip.
+            Assert.Equal(0.5, before.X, 3);
             Assert.Equal(usableWidth, before.Width, 3);
+            Assert.Equal(durationBar.Bounds.Width - 0.5, before.Right, 3);
 
             // Adding a second equal-length step while the pointer stays at 75% moves that point from "read" onto "grep".
             var grep = new ToolCall("t2", "grep", """{"pattern":"x"}""");
@@ -726,7 +730,7 @@ public sealed class TurnBarDrawerTests
             card.CompleteTool(grep, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddSeconds(4));
             SharedUi.Settle(window);
 
-            var expectedSecondLeft = ((usableWidth - TurnBarLayout.Gap) / 2) + TurnBarLayout.Gap;
+            var expectedSecondLeft = 0.5 + ((usableWidth - TurnBarLayout.Gap) / 2) + TurnBarLayout.Gap;
             var after = Assert.IsType<Rect>(durationBar.TipAnchor);
             Assert.Equal(expectedSecondLeft, after.X, 3);
             var tip = Assert.Single(window.GetVisualDescendants().OfType<Border>(), border => border.Classes.Contains("tip-card"));

@@ -45,6 +45,13 @@ internal sealed class TurnDurationBar : Control
     /// </summary>
     private const double Inset = 1;
 
+    /// <summary>
+    /// Half of <see cref="Inset"/>: where the first segment's box starts and where the last one keeps to the control's right
+    /// edge. The vertical inset is applied the same way, and leaving it off the left made the leftmost segment's box sit
+    /// flush on the clip boundary, which cut its stroke's outer half and the round corners on its left side.
+    /// </summary>
+    private const double HalfInset = Inset / 2;
+
     /// <summary>What a label keeps on either side of itself; a segment narrower than its text plus this draws no text.</summary>
     private const double LabelPadding = 3;
 
@@ -308,8 +315,8 @@ internal sealed class TurnDurationBar : Control
                 x += TurnBarLayout.Gap;
             }
 
-            var left = Snap(x, scale);
-            var right = Snap(x + geometry.Width, scale);
+            var left = HalfInset + Snap(x, scale);
+            var right = HalfInset + Snap(x + geometry.Width, scale);
             DrawSlot(context, bar, activePalette, pulseBucket, scale, slot, geometry, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
             x += geometry.Width;
         }
@@ -1161,7 +1168,7 @@ internal sealed class TurnDurationBar : Control
     /// <summary>One slot's drawn rectangle, in this control's coordinates: the tip's anchor.</summary>
     private Rect SlotRect(int slot)
     {
-        var left = 0.0;
+        var left = HalfInset;
         var visible = 0;
         for (var index = 0; index < slot; index++)
         {
@@ -1210,7 +1217,7 @@ internal sealed class TurnDurationBar : Control
 
     private int SlotAt(double x)
     {
-        var left = 0.0;
+        var left = HalfInset;
         var visible = 0;
         for (var slot = 0; slot < slotCount; slot++)
         {
