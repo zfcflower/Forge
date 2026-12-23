@@ -134,20 +134,6 @@
       <Setter Property="Foreground" Value="{DynamicResource BrandInteractiveBrush}" />
     </Style>
 
-    <!-- Dots: green while a server is ready, red when it failed. -->
-    <Style Selector="Ellipse.res-dot">
-      <Setter Property="Width" Value="8" />
-      <Setter Property="Height" Value="8" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-    <Style Selector="Ellipse.res-dot.ready">
-      <Setter Property="Fill" Value="{DynamicResource StatusSuccessBrush}" />
-    </Style>
-    <Style Selector="Ellipse.res-dot.failed">
-      <Setter Property="Fill" Value="{DynamicResource StatusErrorBrush}" />
-    </Style>
-
     <Style Selector="Border.res-chip">
       <Setter Property="Background" Value="{DynamicResource BrandTintBrush}" />
       <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
@@ -233,47 +219,53 @@
               <Border Classes="res-table" IsVisible="{Binding HasMcp}">
                 <StackPanel>
                   <Border Classes="res-head">
-                    <Grid ColumnDefinitions="*,110,50,70,70,Auto">
+                    <Grid ColumnDefinitions="*,110,50,70,70">
                       <TextBlock Classes="caption" Text="{Binding McpServerHeader}" />
                       <TextBlock Grid.Column="1" Classes="caption" Text="{Binding McpStatusHeader}" />
                       <TextBlock Grid.Column="2" Classes="caption res-num" Text="{Binding ColumnTools}" />
                       <TextBlock Grid.Column="3" Classes="caption res-num" Text="{Binding ColumnChars}" />
                       <TextBlock Grid.Column="4" Classes="caption res-num" Text="{Binding ColumnTokens}" />
-                      <Border Grid.Column="5" Width="150" />
                     </Grid>
                   </Border>
                   <ItemsControl ItemsSource="{Binding McpServers}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:ResourceMcpRowViewModel">
                         <Border Classes="res-row">
-                          <Grid ColumnDefinitions="*,110,50,70,70,Auto">
+                          <Grid ColumnDefinitions="*,110,50,70,70">
                             <TextBlock Classes="mono"
                                        VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis"
                                        Text="{Binding Name}" />
+                            <!-- The run state is the action itself: stop while ready/starting, connect while stopped/failed;
+                                 the status text and the failure message live in the button's tooltip. -->
                             <StackPanel Grid.Column="1"
                                         Orientation="Horizontal"
-                                        Spacing="6"
-                                        ToolTip.Tip="{Binding ErrorText}">
-                              <Ellipse Classes="res-dot" Classes.ready="{Binding IsReady}" Classes.failed="{Binding IsFailed}" />
-                              <TextBlock Classes="caption"
-                                         VerticalAlignment="Center"
-                                         TextTrimming="CharacterEllipsis"
-                                         Text="{Binding StatusText}" />
+                                        VerticalAlignment="Center"
+                                        Spacing="2">
+                              <Button Classes="ghost icon"
+                                      Command="{Binding ToggleCommand}"
+                                      ToolTip.Tip="{Binding ToggleTooltip}"
+                                      AutomationProperties.AutomationId="inspector-mcp-toggle"
+                                      AutomationProperties.Name="{Binding ToggleText}">
+                                <Panel>
+                                  <wc:FluentIcon Data="{StaticResource IconStop}"
+                                                 Width="14"
+                                                 Height="14"
+                                                 IsVisible="{Binding IsRunning}" />
+                                  <wc:FluentIcon Data="{StaticResource IconPlug}"
+                                                 Width="14"
+                                                 Height="14"
+                                                 IsVisible="{Binding !IsRunning}" />
+                                </Panel>
+                              </Button>
+                              <Button Classes="ghost"
+                                      Content="{Binding SignInText}"
+                                      Command="{Binding SignInCommand}"
+                                      IsVisible="{Binding CanSignIn}" />
                             </StackPanel>
                             <TextBlock Grid.Column="2" Classes="res-num" Text="{Binding ToolsText}" />
                             <TextBlock Grid.Column="3" Classes="res-num" Text="{Binding CharsText}" />
                             <TextBlock Grid.Column="4" Classes="res-num" Text="{Binding TokensText}" />
-                            <StackPanel Grid.Column="5"
-                                        Width="150"
-                                        Orientation="Horizontal"
-                                        HorizontalAlignment="Right"
-                                        Spacing="2">
-                              <Button Classes="ghost" Content="{Binding SignInText}" Command="{Binding SignInCommand}" IsVisible="{Binding CanSignIn}" />
-                              <Button Classes="ghost" Content="{Binding StartText}" Command="{Binding StartCommand}" IsVisible="{Binding CanStart}" />
-                              <Button Classes="ghost" Content="{Binding RestartText}" Command="{Binding RestartCommand}" IsVisible="{Binding CanStopOrRestart}" />
-                              <Button Classes="ghost" Content="{Binding StopText}" Command="{Binding StopCommand}" IsVisible="{Binding CanStopOrRestart}" />
-                            </StackPanel>
                           </Grid>
                         </Border>
                       </DataTemplate>

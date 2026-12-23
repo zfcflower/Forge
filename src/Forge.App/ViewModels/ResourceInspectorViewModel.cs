@@ -398,7 +398,10 @@ internal sealed class ResourcePromptRowViewModel : NotifyingObject
     }
 }
 
-/// <summary>One MCP server in the window's table: its run state, what its tools cost and the buttons that act on it.</summary>
+/// <summary>
+/// One MCP server in the window's table: its run state, what its tools cost and the one action button that stops a
+/// running server or connects a stopped or failed one.
+/// </summary>
 internal sealed class ResourceMcpRowViewModel : NotifyingObject
 {
     private readonly McpServices mcp;
@@ -411,18 +414,7 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
         this.mcp = mcp;
         this.state = state;
         Name = state.Name;
-        RestartCommand = new AsyncRelayCommand(
-            ct => mcp.Manager.RestartAsync(Name, ct),
-            () => state.Enabled,
-            exception => onError(exception, Name));
-        StopCommand = new AsyncRelayCommand(
-            ct => mcp.Manager.StopAsync(Name, ct),
-            () => state.Enabled,
-            exception => onError(exception, Name));
-        StartCommand = new AsyncRelayCommand(
-            async ct => await mcp.Manager.StartAsync(Name, ct).ConfigureAwait(true),
-            () => state.Enabled,
-            exception => onError(exception, Name));
+        ToggleCommand = new AsyncRelayCommand(ToggleAsync, () => this.state.Enabled, exception => onError(exception, Name));
         SignInCommand = new AsyncRelayCommand(
             ct => mcp.SignInAsync(Name, ct),
             null,
@@ -431,26 +423,23 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
 
     public string Name { get; }
 
-    public AsyncRelayCommand RestartCommand { get; }
-
-    public AsyncRelayCommand StopCommand { get; }
-
-    public AsyncRelayCommand StartCommand { get; }
+    /// <summary>Stops a running (or starting) server; connects a stopped one; reconnects a failed one.</summary>
+    public AsyncRelayCommand ToggleCommand { get; }
 
     public AsyncRelayCommand SignInCommand { get; }
 
-    public McpServerStatus Status => state.Status;
-
-    public bool IsReady => state.Status == McpServerStatus.Ready;
-
-    public bool IsFailed => state.Status == McpServerStatus.Failed;
-
-    public bool IsStarting => state.Status == McpServerStatus.Starting;
+    /// <summary>Ready or starting: the button shows the stop icon and stops the server.</summary>
+    public bool IsRunning => state.Status is McpServerStatus.Ready or McpServerStatus.Starting;
 
     public string StatusText => state.Enabled ? McpSettingsStrings.StatusOf(state) : ResourceInspectorStrings.ResourcesMcpDisabled;
 
-    /// <summary>The failure message as the tooltip of the status; null while the server is not failed.</summary>
-    public string? ErrorText => state.Status == McpServerStatus.Failed ? state.LastError : null;
+    /// <summary>The action the button performs: the stop label while running, the connect label otherwise.</summary>
+    public string ToggleText => IsRunning ? ResourceInspectorStrings.ResourcesMcpStop : ResourceInspectorStrings.ResourcesMcpConnect;
+
+    /// <summary>The status (ready time included) as the button's tooltip, with the failure message when the server failed.</summary>
+    public string ToggleTooltip => state.Status == McpServerStatus.Failed && state.LastError is { Length: > 0 } error
+        ? $"{StatusText} · {error}"
+        : StatusText;
 
     public string ToolsText => TextFormat.Number(tools);
 
@@ -458,21 +447,7 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
 
     public string TokensText => "≈ " + TextFormat.Number(size.Tokens);
 
-    /// <summary>Running or starting: the stop and reconnect buttons apply.</summary>
-    public bool CanStopOrRestart => state.Enabled && state.Status is McpServerStatus.Ready or McpServerStatus.Starting or McpServerStatus.Failed;
-
-    /// <summary>Enabled but not running: the start button applies.</summary>
-    public bool CanStart => state.Enabled && state.Status == McpServerStatus.Stopped;
-
     public bool CanSignIn => state.NeedsSignIn && mcp.CanSignIn;
-
-    public bool IsDisabled => !state.Enabled;
-
-    public string RestartText => ResourceInspectorStrings.ResourcesMcpRestart;
-
-    public string StopText => ResourceInspectorStrings.ResourcesMcpStop;
-
-    public string StartText => ResourceInspectorStrings.ResourcesMcpStart;
 
     public string SignInText => ResourceInspectorStrings.ResourcesMcpSignIn;
 
@@ -484,9 +459,7 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
         if (stateChanged)
         {
             OnPropertyChanged(string.Empty);
-            RestartCommand.NotifyCanExecuteChanged();
-            StopCommand.NotifyCanExecuteChanged();
-            StartCommand.NotifyCanExecuteChanged();
+            ToggleCommand.NotifyCanExecuteChanged();
         }
 
         if (toolCount != tools || usage != size)
@@ -500,6 +473,22 @@ internal sealed class ResourceMcpRowViewModel : NotifyingObject
     }
 
     internal void RefreshText() => OnPropertyChanged(string.Empty);
+
+    private async Task ToggleAsync(CancellationToken ct)
+    {
+        switch (state.Status)
+        {
+            case McpServerStatus.Ready or McpServerStatus.Starting:
+                await mcp.Manager.StopAsync(Name, ct).ConfigureAwait(true);
+                break;
+            case McpServerStatus.Failed:
+                await mcp.Manager.RestartAsync(Name, ct).ConfigureAwait(true);
+                break;
+            default:
+                await mcp.Manager.StartAsync(Name, ct).ConfigureAwait(true);
+                break;
+        }
+    }
 }
 
 /// <summary>

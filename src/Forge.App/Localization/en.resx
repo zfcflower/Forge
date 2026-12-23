@@ -7030,14 +7030,11 @@ Try again once it is idle.</value>
   <data name="resources.mcp.status" feature="resourceInspector" xml:space="preserve">
     <value>Status</value>
   </data>
-  <data name="resources.mcp.restart" feature="resourceInspector" xml:space="preserve">
-    <value>Reconnect</value>
-  </data>
   <data name="resources.mcp.stop" feature="resourceInspector" xml:space="preserve">
     <value>Stop</value>
   </data>
-  <data name="resources.mcp.start" feature="resourceInspector" xml:space="preserve">
-    <value>Start</value>
+  <data name="resources.mcp.connect" feature="resourceInspector" xml:space="preserve">
+    <value>Connect</value>
   </data>
   <data name="resources.mcp.signIn" feature="resourceInspector" xml:space="preserve">
     <value>Sign in</value>

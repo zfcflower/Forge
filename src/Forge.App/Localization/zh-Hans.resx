@@ -6987,14 +6987,11 @@
   <data name="resources.mcp.status" feature="resourceInspector" xml:space="preserve">
     <value>状态</value>
   </data>
-  <data name="resources.mcp.restart" feature="resourceInspector" xml:space="preserve">
-    <value>重连</value>
-  </data>
   <data name="resources.mcp.stop" feature="resourceInspector" xml:space="preserve">
     <value>停止</value>
   </data>
-  <data name="resources.mcp.start" feature="resourceInspector" xml:space="preserve">
-    <value>启动</value>
+  <data name="resources.mcp.connect" feature="resourceInspector" xml:space="preserve">
+    <value>连接</value>
   </data>
   <data name="resources.mcp.signIn" feature="resourceInspector" xml:space="preserve">
     <value>登录</value>
