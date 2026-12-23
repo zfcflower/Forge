@@ -224,6 +224,47 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.DoesNotContain(".Content", skill, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Mcp_resource_is_catalogued_as_a_switchable_built_in_retrieval_tool_when_mcp_is_configured()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var preferences = new Forge.App.Preferences.PreferencesStore(Path.Combine(directory, "settings.json"));
+        var mcpStore = new Forge.App.Services.McpConfigStore(
+            Path.Combine(directory, "global-mcp.json"),
+            directory);
+        await using var mcp = Forge.App.Composition.McpServices.Create(mcpStore, preferences);
+
+        var services = Services(store) with { Mcp = mcp };
+        var byName = ToolCatalog.Describe(services).ToDictionary(static descriptor => descriptor.Name, StringComparer.Ordinal);
+
+        Assert.Equal(ToolOrigin.BuiltIn, byName[Forge.Mcp.McpResourceTool.Name].Origin);
+        Assert.Equal(ToolGroups.Retrieval, byName[Forge.Mcp.McpResourceTool.Name].Group);
+        Assert.True(byName[Forge.Mcp.McpResourceTool.Name].CanDisable);
+        Assert.Equal(StepFamily.Retrieval, ToolFamilies.Of(Forge.Mcp.McpResourceTool.Name));
+    }
+
+    [Fact]
+    public void Every_built_in_tool_admitted_to_scripts_has_a_compiled_request_struct()
+    {
+        var builtInTools = ToolFamilies.Known.Keys
+            .Distinct(StringComparer.Ordinal)
+            .Select(static name => (ITool)new ProbeTool(name))
+            .ToArray();
+        var scriptableNames = CodeModeTools.Collect(builtInTools)
+            .Select(static tool => tool.Definition.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        var requestNames = typeof(Forge.Scripting.Tools.IScriptToolRequest).Assembly
+            .GetTypes()
+            .Where(static type => type.IsValueType && typeof(Forge.Scripting.Tools.IScriptToolRequest).IsAssignableFrom(type))
+            .Select(static type => (string)type.GetProperty(nameof(Forge.Scripting.Tools.IScriptToolRequest.ToolName))!.GetValue(null)!)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var missing = scriptableNames.Where(name => !requestNames.Contains(name)).ToArray();
+        Assert.Empty(missing);
+    }
+
     /// <summary>The tested binary lives under <c>tests/Forge.App.Tests/bin/&lt;configuration&gt;/&lt;tfm&gt;</c>.</summary>
     private static string RepositoryRoot()
     {

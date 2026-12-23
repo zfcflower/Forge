@@ -54,14 +54,18 @@ public sealed record LanguageSessionOptions
 /// </summary>
 public sealed class LanguageSession : IAsyncDisposable
 {
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
     private readonly object _gate = new();
     private readonly LanguageServerProcess _process;
     private readonly LanguageSessionOptions _options;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SemaphoreSlim _startGate = new(1, 1);
+    private readonly SemaphoreSlim _openGate = new(1, 1);
     private readonly Channel<TextDocument> _syncQueue = Channel.CreateUnbounded<TextDocument>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<TextDocument, PendingSync> _pending = new();
     private readonly Dictionary<TextDocument, byte> _documents = new();
+    private readonly Dictionary<TextDocument, long> _ephemeral = new();
     private readonly List<IDisposable> _subscriptions = [];
 
     private const int MaxIncrementalBatch = 32;
@@ -147,6 +151,27 @@ public sealed class LanguageSession : IAsyncDisposable
         }
     }
 
+    /// <summary>Count of open documents that belong to the editor (excludes tool-opened ephemeral documents).</summary>
+    public int EditorOpenDocumentCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var count = 0;
+                foreach (var document in _documents.Keys)
+                {
+                    if (!_ephemeral.ContainsKey(document))
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+    }
+
     public event EventHandler? StateChanged;
 
     public event EventHandler<DiagnosticsChangedEventArgs>? DiagnosticsChanged;
@@ -225,13 +250,46 @@ public sealed class LanguageSession : IAsyncDisposable
 
         try
         {
-            var client = await EnsureClientAsync(ct).ConfigureAwait(false);
-            if (client is null)
+            await _openGate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                return;
-            }
+                List<TextDocument>? superseded = null;
+                if (!string.IsNullOrEmpty(document.Path))
+                {
+                    lock (_gate)
+                    {
+                        foreach (var ephemeral in _ephemeral.Keys)
+                        {
+                            if (!ReferenceEquals(ephemeral, document)
+                                && ephemeral.Path is { } ephemeralPath
+                                && string.Equals(ephemeralPath, document.Path, PathComparison))
+                            {
+                                (superseded ??= []).Add(ephemeral);
+                            }
+                        }
+                    }
+                }
 
-            await OpenDocumentAsync(client, document, ct).ConfigureAwait(false);
+                if (superseded is not null)
+                {
+                    foreach (var old in superseded)
+                    {
+                        await CloseCoreAsync(old, maxAllowedTick: null, ct).ConfigureAwait(false);
+                    }
+                }
+
+                var client = await EnsureClientAsync(ct).ConfigureAwait(false);
+                if (client is null)
+                {
+                    return;
+                }
+
+                await OpenDocumentAsync(client, document, ephemeral: false, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _openGate.Release();
+            }
         }
         finally
         {
@@ -239,12 +297,168 @@ public sealed class LanguageSession : IAsyncDisposable
         }
     }
 
-    public async ValueTask CloseAsync(TextDocument document, CancellationToken ct = default)
+    /// <summary>
+    /// Returns the open document for <paramref name="path"/> (syncing from <paramref name="text"/> unless dirty), or opens
+    /// a bounded-LRU ephemeral document so consecutive tool queries avoid repeated <c>didOpen</c>/<c>didClose</c> churn.
+    /// Returns null when the language server is unavailable or the session is disposed.
+    /// </summary>
+    public async ValueTask<TextDocument?> OpenOrReuseEphemeralAsync(
+        string path,
+        string text,
+        int maxCached = 8,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(text);
+
+        var existing = TryReuseOpenDocument(path, text);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        Touch();
+        if (!TryLease())
+        {
+            return null;
+        }
+
+        try
+        {
+            TextDocument created;
+            List<TextDocument>? evicted = null;
+            await _openGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                existing = TryReuseOpenDocument(path, text);
+                if (existing is not null)
+                {
+                    return existing;
+                }
+
+                var client = await EnsureClientAsync(ct).ConfigureAwait(false);
+                if (client is null)
+                {
+                    return null;
+                }
+
+                created = new TextDocument(text, path);
+                await OpenDocumentAsync(client, created, ephemeral: true, ct).ConfigureAwait(false);
+
+                lock (_gate)
+                {
+                    if (maxCached > 0 && _ephemeral.Count > maxCached)
+                    {
+                        var overflow = _ephemeral.Count - maxCached;
+                        var candidates = _ephemeral
+                            .Where(pair => !ReferenceEquals(pair.Key, created))
+                            .OrderBy(static pair => pair.Value)
+                            .Take(overflow);
+                        foreach (var pair in candidates)
+                        {
+                            (evicted ??= []).Add(pair.Key);
+                        }
+                    }
+                }
+
+                if (evicted is not null)
+                {
+                    foreach (var old in evicted)
+                    {
+                        await CloseCoreAsync(old, maxAllowedTick: null, ct).ConfigureAwait(false);
+                    }
+                }
+            }
+            finally
+            {
+                _openGate.Release();
+            }
+
+            return created;
+        }
+        finally
+        {
+            ReleaseLease();
+        }
+    }
+
+    private TextDocument? TryReuseOpenDocument(string path, string text)
+    {
+        TextDocument? existing = null;
+        lock (_gate)
+        {
+            foreach (var document in _documents.Keys)
+            {
+                if (document.Path is { } openPath && string.Equals(openPath, path, PathComparison))
+                {
+                    existing = document;
+                    if (_ephemeral.ContainsKey(document))
+                    {
+                        _ephemeral[document] = Environment.TickCount64;
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        if (existing is null)
+        {
+            return null;
+        }
+
+        if (!existing.IsDirty && existing.Snapshot.GetText() != text)
+        {
+            existing.Replace(0, existing.Snapshot.Length, text);
+            existing.MarkSaved();
+        }
+
+        return existing;
+    }
+
+    /// <summary>Closes any tool-opened ephemeral documents that have not been reused within <paramref name="ttl"/>.</summary>
+    public async ValueTask EvictExpiredEphemeralAsync(TimeSpan ttl, CancellationToken ct = default)
+    {
+        var maxTick = Environment.TickCount64 - (long)Math.Max(0.0, ttl.TotalMilliseconds);
+        List<TextDocument>? expired = null;
+        lock (_gate)
+        {
+            foreach (var (document, lastTick) in _ephemeral)
+            {
+                if (lastTick <= maxTick)
+                {
+                    (expired ??= []).Add(document);
+                }
+            }
+        }
+
+        if (expired is null)
+        {
+            return;
+        }
+
+        foreach (var document in expired)
+        {
+            await CloseCoreAsync(document, maxAllowedTick: maxTick, ct).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask CloseAsync(TextDocument document, CancellationToken ct = default) =>
+        CloseCoreAsync(document, maxAllowedTick: null, ct);
+
+    private async ValueTask CloseCoreAsync(TextDocument document, long? maxAllowedTick, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
         PendingSync? pending;
         lock (_gate)
         {
+            if (maxAllowedTick is { } limit
+                && (!_ephemeral.TryGetValue(document, out var tick) || tick > limit))
+            {
+                return;
+            }
+
+            _ephemeral.Remove(document);
             if (!_documents.Remove(document))
             {
                 return;
@@ -769,6 +983,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
 
             _documents.Clear();
+            _ephemeral.Clear();
             foreach (var subscription in _subscriptions)
             {
                 subscription.Dispose();
@@ -1127,7 +1342,7 @@ public sealed class LanguageSession : IAsyncDisposable
         }
     }
 
-    private async ValueTask OpenDocumentAsync(LspClient client, TextDocument document, CancellationToken ct)
+    private async ValueTask OpenDocumentAsync(LspClient client, TextDocument document, bool ephemeral, CancellationToken ct)
     {
         lock (_gate)
         {
@@ -1149,6 +1364,11 @@ public sealed class LanguageSession : IAsyncDisposable
                 }
 
                 _documents[document] = 0;
+                if (ephemeral)
+                {
+                    _ephemeral[document] = Environment.TickCount64;
+                }
+
                 _pending[document] = pending;
             }
 
@@ -1170,6 +1390,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 lock (_gate)
                 {
                     _documents.Remove(document);
+                    _ephemeral.Remove(document);
                     _pending.TryRemove(document, out _);
                     document.Changed -= OnDocumentChanged;
                 }

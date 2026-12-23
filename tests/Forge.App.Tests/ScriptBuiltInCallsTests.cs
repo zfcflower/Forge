@@ -302,6 +302,8 @@ public sealed class ScriptBuiltInCallsTests
             using var reviews = new ReviewStore(Path.Combine(state, "reviews"));
             var models = new ModelsTool(static () => throw new InvalidOperationException("models is not called here"), null);
             var verifySpecs = new VerifySpecsTool(verification, static _ => VerificationPolicy.Default);
+            await using var mcpManager = new Forge.Mcp.McpServerManager(new Forge.Mcp.McpConfig([], []));
+            var mcpResource = new Forge.Mcp.McpResourceTool(mcpManager);
 
             IReadOnlyList<ITool> allBuiltIns =
             [
@@ -316,6 +318,7 @@ public sealed class ScriptBuiltInCallsTests
                 git.Sync,
                 models,
                 verifySpecs,
+                mcpResource,
                 .. ReviewCommentTools.Create(gitCli, reviews, markStale: null),
                 .. codeTools,
                 .. specTools.All,
@@ -331,8 +334,8 @@ public sealed class ScriptBuiltInCallsTests
                     static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
                     StringComparer.Ordinal);
 
-            Assert.Equal(33, tools.Count);
-            Assert.Equal(33, requestTypes.Count);
+            Assert.Equal(34, tools.Count);
+            Assert.Equal(34, requestTypes.Count);
 
             var gaps = new List<string>();
             foreach (var (name, tool) in tools)
@@ -436,16 +439,18 @@ public sealed class ScriptBuiltInCallsTests
             var r6 = await Tools.CallAsync(new VerifySpecsRequest(action: "audit", rules: ["verification-4", "verification-7"]));
             var r8 = await Tools.CallAsync(new ReviewCommentsRequest(all: true));
             var r9 = await Tools.CallAsync(new ReviewCommentResolveRequest(283, "push_back", note: "not a defect"));
-            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}";
+            var r10 = await Tools.CallAsync(new McpResourceRequest("list"));
+            var r11 = await Tools.CallAsync(new McpResourceRequest("read", server: "docs", uri: "file:///a.md"));
+            return $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}|{r5.IsSuccess}|{r6.IsSuccess}|{r8.IsSuccess}|{r9.IsSuccess}|{r10.IsSuccess}|{r11.IsSuccess}";
             """,
             host,
             [
                 Declared("git_branch"), Declared("git_sync"), Declared("models"), Declared("verify_specs"),
-                Declared("review_comments"), Declared("review_comment_resolve"),
+                Declared("review_comments"), Declared("review_comment_resolve"), Declared("mcp_resource"),
             ]);
 
         Assert.False(result.IsError, result.Content);
-        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True", result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True", result.Content);
         Assert.Equal(
             [
                 ("git_branch", """{"operation":"create","name":"feat/x","startPoint":"HEAD"}"""),
@@ -457,6 +462,8 @@ public sealed class ScriptBuiltInCallsTests
                 ("verify_specs", """{"action":"audit","rules":["verification-4","verification-7"]}"""),
                 ("review_comments", """{"all":true}"""),
                 ("review_comment_resolve", """{"commentId":283,"verdict":"push_back","note":"not a defect"}"""),
+                ("mcp_resource", """{"action":"list"}"""),
+                ("mcp_resource", """{"action":"read","server":"docs","uri":"file:///a.md"}"""),
             ],
             host.Calls);
     }
@@ -476,12 +483,15 @@ public sealed class ScriptBuiltInCallsTests
             var h = await Tools.CallAsync(new ReviewCommentResolveRequest(0, "apply"));
             var i = await Tools.CallAsync(new ReviewCommentResolveRequest(7, "bogus"));
             var j = await Tools.CallAsync(new ReviewCommentResolveRequest(7, "push_back"));
-            return string.Join("\n", new[] { a, b, c, d, e, f, h, i, j }.Select(r => r.IsSuccess + "|" + r.Error));
+            var k = await Tools.CallAsync(new McpResourceRequest("bogus"));
+            var l = await Tools.CallAsync(new McpResourceRequest("read", uri: "file:///a.md"));
+            var m = await Tools.CallAsync(new McpResourceRequest("read", server: "docs"));
+            return string.Join("\n", new[] { a, b, c, d, e, f, h, i, j, k, l, m }.Select(r => r.IsSuccess + "|" + r.Error));
             """,
             host,
             [
                 Declared("git_branch"), Declared("git_sync"), Declared("verify_specs"),
-                Declared("review_comment_resolve"),
+                Declared("review_comment_resolve"), Declared("mcp_resource"),
             ]);
 
         Assert.False(result.IsError, result.Content);
@@ -498,7 +508,10 @@ public sealed class ScriptBuiltInCallsTests
                 "False|verify_specs: 'rules' must contain non-empty strings.",
                 "False|'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).",
                 "False|Unknown verdict 'bogus'; use apply, push_back or clarify.",
-                "False|push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding."),
+                "False|push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
+                "False|mcp_resource: 'action' must be 'list' or 'read'.",
+                "False|mcp_resource: 'server' is required when action is 'read'.",
+                "False|mcp_resource: 'uri' is required when action is 'read'."),
             result.Content);
     }
 

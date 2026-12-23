@@ -133,16 +133,23 @@ internal static class ShellPolicy
         if (firstOwner is not null
             && !(commands.Count > 1 && hasNonTrivialShellCommand && string.Equals(firstOwner, "read", StringComparison.Ordinal)))
         {
-            note = Prefer(firstWhat!, firstOwner);
+            note = Prefer(firstWhat!, firstOwner, tools is not null && tools.IsScriptOnly(firstOwner));
         }
 
         return null;
     }
 
     /// <summary>The note a result carries when a command did a held tool's job: guidance, never a refusal.</summary>
-    private static string Prefer(string what, string owner) =>
-        $"'{what}' is the {owner} tool's job; prefer {owner} next time - its output is bounded and its call is what the "
-        + "harness records.";
+    private static string Prefer(string what, string owner, bool scriptOnly) =>
+        scriptOnly
+            ? $"'{what}' is the {owner} tool's job; prefer {owner} inside run_code next time ({ScriptCallHint(owner)}) - its output is bounded and its call is what the harness records."
+            : $"'{what}' is the {owner} tool's job; prefer {owner} next time - its output is bounded and its call is what the "
+              + "harness records.";
+
+    private static string ScriptCallHint(string toolName) =>
+        ScriptToolNaming.TryToPascalRequest(toolName, out var request)
+            ? $"new {request}(...)"
+            : $"Tools.CallExternalAsync(\"{toolName}\", new {{ ... }})";
 
     /// <summary>
     /// The command as the note names it. Git is named by its subcommand, because what a tool covers is <c>git status</c>, not
@@ -804,7 +811,9 @@ internal static class ShellPolicy
     {
         var held = tools is not null && tools.TryGet(tool, out _);
         var text = held
-            ? $"shell does not run 'git {subcommand}': use the {tool} tool."
+            ? tools!.IsScriptOnly(tool)
+                ? $"shell does not run 'git {subcommand}': use the {tool} tool inside run_code ({ScriptCallHint(tool)})."
+                : $"shell does not run 'git {subcommand}': use the {tool} tool."
             : $"shell does not run 'git {subcommand}': that belongs to the {tool} tool, which this agent does not hold, and shell does not replace it.";
         return addendum is null ? text : text + " " + addendum;
     }

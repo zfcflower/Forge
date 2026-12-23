@@ -281,6 +281,7 @@ internal static class BuiltInToolSlots
     internal const int GitSync = 28;
     internal const int Models = 29;
     internal const int VerifySpecs = 30;
+    internal const int McpResource = 31;
     internal const int ReviewComments = 32;
     internal const int ReviewCommentResolve = 33;
 
@@ -317,6 +318,7 @@ internal static class BuiltInToolSlots
         "git_sync" => GitSync,
         "models" => Models,
         "verify_specs" => VerifySpecs,
+        "mcp_resource" => McpResource,
         "review_comments" => ReviewComments,
         "review_comment_resolve" => ReviewCommentResolve,
         _ => -1,
@@ -1463,6 +1465,52 @@ public readonly record struct VerifySpecsRequest(
         if (seed is not null)
         {
             writer.WriteString("seed"u8, seed);
+        }
+    }
+}
+
+public readonly record struct McpResourceRequest(string action, string? server = null, string? uri = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "mcp_resource";
+    public static int BuiltInSlot => BuiltInToolSlots.McpResource;
+    public string? Subject => uri ?? server ?? action;
+
+    public string? Validate()
+    {
+        var normalized = action?.Trim();
+        if (normalized is not ("list" or "read"))
+        {
+            return "mcp_resource: 'action' must be 'list' or 'read'.";
+        }
+
+        if (normalized == "read")
+        {
+            if (string.IsNullOrWhiteSpace(server))
+            {
+                return "mcp_resource: 'server' is required when action is 'read'.";
+            }
+
+            if (string.IsNullOrWhiteSpace(uri))
+            {
+                return "mcp_resource: 'uri' is required when action is 'read'.";
+            }
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("action"u8, action.Trim());
+        if (server is not null)
+        {
+            writer.WriteString("server"u8, server);
+        }
+
+        if (uri is not null)
+        {
+            writer.WriteString("uri"u8, uri);
         }
     }
 }

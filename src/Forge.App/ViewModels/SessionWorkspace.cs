@@ -5345,14 +5345,18 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 // A wait on the provider's local budget is why the turn is quiet, not something to interrupt the user
                 // with: a line on the running turn, never a toast and never an error. Card() begins the root's turn when
                 // no card exists yet, so the first request's wait has a place to show itself too.
-                Card(waiting.AgentId)?.AddNotice(
+                var waitingCard = Card(waiting.AgentId);
+                waitingCard?.AbandonLiveMessage();
+                waitingCard?.AddNotice(
                     RateLimitStrings.Waiting(waiting.ProviderId, waiting.Wait), isError: false);
                 break;
             case AgentRetryWait retry:
                 // Same shape, different owner: the endpoint refused the attempt and it is being sent again. One line per
                 // attempt, because "which attempt of how many" is the only thing that separates a slow turn from a stuck
                 // one; the line stays after the retry succeeds, so the transcript shows what the answer cost in waiting.
-                Card(retry.AgentId)?.AddNotice(
+                var retriedCard = Card(retry.AgentId);
+                retriedCard?.AbandonLiveMessage();
+                retriedCard?.AddNotice(
                     RateLimitStrings.Retrying(retry.ProviderId, retry.Attempt, retry.Total, retry.Delay, retry.Reason),
                     isError: false);
                 break;
@@ -5973,10 +5977,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 break;
             case AgentCompactionEnded ended:
                 var row = TakeCompactionRow(ended.AgentId, card);
-                row.Complete(ended.Text, ended.Usage, ended.NativeJson is { Length: > 0 }, superseded: false);
-                // The completed checkpoint is the boundary now: an earlier divider and its retain boundary give way, and
-                // KeepSeq puts the new retain boundary above the message the retained tail starts at.
-                (card?.Owner ?? Target(ended.AgentId))?.SetCompactionBoundary(row, ended.KeepSeq);
+                row.Complete(ended.Text, ended.Usage, superseded: false, keepSeq: ended.KeepSeq);
+                // The completed checkpoint is the boundary now: the transcript derives its divider and retain boundary again,
+                // so the earlier boundary gives way and the new retain boundary lands above the message KeepSeq names.
+                (card?.Owner ?? Target(ended.AgentId))?.NormalizeCompactionBoundary();
                 break;
             case AgentCompactionFailed failed:
                 var interrupted = string.Equals(failed.ErrorType, "compaction.interrupted", StringComparison.Ordinal);

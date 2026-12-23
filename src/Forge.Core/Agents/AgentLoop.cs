@@ -1401,8 +1401,15 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return null;
     }
 
-    internal static string ScriptOnlyMessage(string name) =>
-        $"'{name}' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` → `WebSearchRequest`); for MCP/plugin tools (no request object) use `(await Tools.CallExternalAsync(\"<tool_name>\", new {{ ... }})).ValueOrThrow()` with the schema from sync `Tools.Describe(\"<tool_name>\")` (no `await`).";
+    internal static string ScriptOnlyMessage(string name)
+    {
+        if (ScriptToolNaming.TryToPascalRequest(name, out var request))
+        {
+            return $"'{name}' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new {request}(...))).ValueOrThrow()`; for plugin tools (no request object) use `(await Tools.CallExternalAsync(\"{name}\", new {{ ... }})).ValueOrThrow()`. Check parameters in `run_code`'s Script catalog or sync `Tools.Describe(\"{name}\")` (no `await`).";
+        }
+
+        return $"'{name}' is only callable inside `run_code`: use `(await Tools.CallExternalAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with arguments from sync `Tools.Describe(\"{name}\")` (no `await`).";
+    }
 
     /// <summary>
     /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call

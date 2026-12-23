@@ -34,7 +34,7 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 
 ## Phase 2: Design
 
-- **Owning spec/module**: inspect `spec_get`/`spec_graph` through one `run_code` script when they are non-direct (or `grep`/`read` if unavailable).
+- **Owning spec/module**: call `spec_get` directly (and `spec_graph` through `run_code` when active; or `grep`/`read` if unavailable).
 - **Minimal design**: prefer extending existing code over parallel implementations; name what you reuse.
 - **Rejected alternatives**: note what was rejected and why in one line each.
 - **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change). When the workspace has active Spec rules, name each rule's tag and layer (`[invariant]`, `[formal:*]`, `[e2e]`, `[unit]`, `[manual]`), its `.FormalTests`/`.E2ETests`/`.UnitTests` `[SpecRule]` bindings, and the `verify_specs` run; in `FormalE2E` mode plan no unit-test edits or Mock frameworks.

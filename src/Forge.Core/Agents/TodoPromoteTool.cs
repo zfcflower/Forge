@@ -8,10 +8,10 @@ public sealed class TodoPromoteTool : ITool
     public const string Name = "todo_promote";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"id":{"type":"string","description":"Id of the loose item to promote (must be a loose-lane item — a grouped step is already in a group, so promotion doesn't apply)."},"title":{"type":"string","description":"Optional override for the new group's title. When omitted, the loose item's own title becomes the group title verbatim — preserve the user's wording unless you have a clear reason to rephrase."}},"required":["id"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"id":{"type":"string","description":"Loose item id to promote."},"title":{"type":"string","description":"Optional group title override (defaults to item title)."}},"required":["id"],"additionalProperties":false}""";
 
     private const string Description =
-        "Promote one loose item into a group of its own in a single atomic step. The item disappears from the loose lane and a group inherits its id (and its title, unless you pass `title`). No duplicate window and no `todo_remove` dance — this IS the promotion. Use it the moment you take a loose item into work (typically a user-authored ask): one `todo_promote`, then `todo_add` the first step and flip it `in_progress`. The empty group is a valid \"task taken, plan forming\" state — don't backfill it with a synthetic placeholder.";
+        "Atomically promote one loose item into its own group (preserving its id and title unless overridden). Use when starting work on a loose item, then `todo_add` its steps.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;

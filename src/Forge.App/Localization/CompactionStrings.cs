@@ -9,8 +9,8 @@ internal static partial class CompactionStrings
     /// <summary>The interruption sentence a cancelled manual compaction reports.</summary>
     public static string InterruptedMessage() => CompactionManualInterrupted;
 
-    /// <summary>The title of a compaction row: a provider-native window says so, a summary says Compaction.</summary>
-    public static string RowTitle(bool provider) => provider ? CompactionRowProvider : CompactionRowTitle;
+    /// <summary>The title of a compaction row that is still running: it has not written anything to mark yet.</summary>
+    public static string RowTitle() => CompactionRowTitle;
 
     /// <summary>The compaction request's own spend beside its title, the provider's input and output tokens.</summary>
     public static string RowUsage(string input, string output) => CompactionRowUsage(input, output);

@@ -26,9 +26,10 @@ public static class ToolExposure
             // The verification tool is direct-only and mode-independent.
             VerificationToolNames.VerifySpecs,
             // The direct tools of a Code Mode request, matching OpenCode's built-ins, plus the five language-server
-            // (code-intelligence) tools: one call answers one semantic question, and a script-only placement kept them
-            // out of the tool list where the model chooses its tools at all (measured: zero uses in 35 sessions).
+            // (code-intelligence) tools and the lightweight read-only orientation/history/spec lookups: one call answers one
+            // question, and a script-only placement kept them out of the tool list where the model chooses its tools at all.
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
+            "repo_map", "git_status", "git_log", "spec_get",
             .. CodeToolNames.All,
         ]);
 
@@ -78,12 +79,13 @@ public static class ToolExposure
 
     /// <summary>
     /// OpenCode's Code Mode catalog: a compact, budgeted list of the tools this request holds only inside <c>run_code</c>,
-    /// appended to the <c>run_code</c> definition. Sorted by name and cut at a 6,000-character budget; tools past the
-    /// budget are still named in the closing line and stay reachable through the script's
+    /// appended to the <c>run_code</c> definition. Built-in tools sort before external (MCP/plugin) tools, each segment sorted
+    /// by name, and cut at a 6,000-character budget so external tools can never crowd built-ins out of the catalog; tools past
+    /// the budget are still named in the closing line and stay reachable through the script's
     /// <c>Tools.Names</c>/<c>Tools.Describe</c>. Each line states the tool's parameter shape (<see cref="ParameterShape"/>)
-    /// so the request constructor does not have to be guessed or fetched.
+    /// — including short enum value lists — so the request constructor does not have to be guessed or fetched.
     /// </summary>
-    public static string BuildScriptCatalog(IReadOnlyList<ITool> scripted)
+    public static string BuildScriptCatalog(IReadOnlyList<ITool> scripted, IReadOnlySet<string>? externalNames = null)
     {
         if (scripted.Count == 0)
         {
@@ -97,10 +99,19 @@ public static class ToolExposure
             ordered[index] = scripted[index];
         }
 
-        Array.Sort(ordered, static (left, right) =>
-            string.CompareOrdinal(left.Definition.Name, right.Definition.Name));
+        Array.Sort(ordered, (left, right) =>
+        {
+            var leftExternal = IsExternal(left.Definition.Name, externalNames);
+            var rightExternal = IsExternal(right.Definition.Name, externalNames);
+            if (leftExternal != rightExternal)
+            {
+                return leftExternal ? 1 : -1;
+            }
+
+            return string.CompareOrdinal(left.Definition.Name, right.Definition.Name);
+        });
         var builder = new System.Text.StringBuilder(512)
-            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; after a tool name, the parenthesised names are its schema properties, required first with `?` on the optional ones - a built-in request constructor takes them in that order, an MCP/plugin call passes them by name; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
+            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; after a tool name, the parenthesised names are its schema properties, required first with `?` on optional ones and `: a|b` for short enum sets - a built-in request constructor takes them in that order, an MCP/plugin call passes them by name; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
         var used = 0;
         var listed = 0;
         foreach (var tool in ordered)
@@ -159,10 +170,16 @@ public static class ToolExposure
         return builder.Append('\n').ToString();
     }
 
+    private static bool IsExternal(string name, IReadOnlySet<string>? externalNames) =>
+        !string.Equals(name, "mcp_resource", StringComparison.Ordinal)
+        && ((externalNames is not null && externalNames.Contains(name))
+            || name.Contains("__", StringComparison.Ordinal));
+
     /// <summary>
     /// The top-level parameters of a tool's own input schema as <c>(required, optional?)</c> in schema order, required
-    /// ones first: the exact argument list its script request constructor takes. A schema without top-level properties
-    /// (no arguments, or an opaque MCP schema) yields nothing rather than a guess.
+    /// ones first, appending <c>: a|b</c> for short string enums (2..6 entries, joined length ≤ 60): the exact argument
+    /// list its script request constructor takes. A schema without top-level properties (no arguments, or an opaque MCP
+    /// schema) yields nothing rather than a guess.
     /// </summary>
     private static string ParameterShape(string schemaJson)
     {
@@ -198,13 +215,14 @@ public static class ToolExposure
             var optional = new List<string>();
             foreach (var property in properties.EnumerateObject())
             {
+                var enumSuffix = EnumSuffix(property.Value);
                 if (requiredNames.Contains(property.Name))
                 {
-                    required.Add(property.Name);
+                    required.Add(property.Name + enumSuffix);
                 }
                 else
                 {
-                    optional.Add(property.Name + "?");
+                    optional.Add(property.Name + "?" + enumSuffix);
                 }
             }
 
@@ -220,6 +238,43 @@ public static class ToolExposure
             // A tool whose schema is not valid JSON has nothing to state; the call itself reports the real failure.
             return string.Empty;
         }
+    }
+
+    private static string EnumSuffix(JsonElement propertySchema)
+    {
+        if (propertySchema.ValueKind != JsonValueKind.Object
+            || !propertySchema.TryGetProperty("enum", out var values)
+            || values.ValueKind != JsonValueKind.Array)
+        {
+            return string.Empty;
+        }
+
+        var count = values.GetArrayLength();
+        if (count is < 2 or > 6)
+        {
+            return string.Empty;
+        }
+
+        var items = new string[count];
+        var length = count - 1; // '|' separators
+        for (var i = 0; i < count; i++)
+        {
+            var item = values[i];
+            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 } text)
+            {
+                return string.Empty;
+            }
+
+            length += text.Length;
+            if (length > 60)
+            {
+                return string.Empty;
+            }
+
+            items[i] = text;
+        }
+
+        return ": " + string.Join('|', items);
     }
 
     private static string FirstLine(string description)

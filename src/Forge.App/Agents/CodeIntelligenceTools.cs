@@ -52,20 +52,199 @@ internal static class CodeIntelligenceTools
     public static IReadOnlyList<string> Names => [.. CodeToolNames.All];
 
     /// <summary>
-    /// Whether this workspace has a language any server could serve. Read when a host is built (the tool definitions are
-    /// bytes of the cached prefix) from the pool's already-resolved registry — no I/O, so a workspace that switched every
-    /// server off in <c>.forge/languages.json</c> gets no code tools at all instead of five that can only report a failure.
-    /// A configured server whose binary is missing still counts: that is a fact about the machine, and the first call names
-    /// it, which is more useful than a tool the model cannot see.
+    /// Whether this workspace has a language any server could serve AND at least one matching source/project signal (or an
+    /// already active session). Read when a host is built (the tool definitions are bytes of the cached prefix) from the
+    /// pool's already-resolved registry plus a bounded shallow scan — a workspace that switched every server off in
+    /// <c>.forge/languages.json</c> or contains no code for any configured server gets no code tools at all instead of five
+    /// that can only report a failure. A configured server whose binary is missing still counts: that is a fact about the
+    /// machine, and the first call names it, which is more useful than a tool the model cannot see.
     /// </summary>
     public static bool Available(LanguageSessionPool pool, string? workspacePath)
     {
         ArgumentNullException.ThrowIfNull(pool);
+        var served = new List<LanguageDefinition>();
         foreach (var language in pool.GetRegistry(workspacePath).Languages)
         {
             if (language.Server is not null)
             {
+                served.Add(language);
+            }
+        }
+
+        if (served.Count == 0 || string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return false;
+        }
+
+        var root = WorkspacePath.ResolveRealPath(workspacePath);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var live in pool.Sessions)
+        {
+            if (string.Equals(WorkspacePath.ResolveRealPath(live.WorkspacePath), root, comparison))
+            {
                 return true;
+            }
+        }
+
+        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var manifests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var manifestExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var checkTsConfig = false;
+        foreach (var language in served)
+        {
+            foreach (var extension in language.Extensions)
+            {
+                if (!string.IsNullOrEmpty(extension))
+                {
+                    extensions.Add(extension);
+                }
+            }
+
+            switch (language.Id.ToLowerInvariant())
+            {
+                case "csharp":
+                    manifestExts.Add(".sln");
+                    manifestExts.Add(".slnx");
+                    manifestExts.Add(".csproj");
+                    manifestExts.Add(".fsproj");
+                    manifestExts.Add(".vbproj");
+                    break;
+                case "typescript":
+                case "javascript":
+                    manifests.Add("package.json");
+                    manifests.Add("jsconfig.json");
+                    checkTsConfig = true;
+                    break;
+                case "rust":
+                    manifests.Add("Cargo.toml");
+                    break;
+                case "go":
+                    manifests.Add("go.mod");
+                    manifests.Add("go.work");
+                    break;
+                case "python":
+                    manifests.Add("pyproject.toml");
+                    manifests.Add("requirements.txt");
+                    manifests.Add("setup.py");
+                    break;
+                case "java":
+                    manifests.Add("pom.xml");
+                    manifests.Add("build.gradle");
+                    manifests.Add("build.gradle.kts");
+                    break;
+            }
+        }
+
+        return HasMatchingWorkspaceFile(root, extensions, manifests, manifestExts, checkTsConfig);
+    }
+
+    private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "bin", "obj", "node_modules", ".forge", "artifacts", "dist", "build", "target", ".vs", ".idea", ".venv", "__pycache__",
+        "coverage", "vendor", "third_party", "wwwroot",
+    };
+
+    private static readonly HashSet<string> PrioritySourceDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "src", "lib", "app", "apps", "packages", "services", "tests", "test", "cmd", "pkg", "internal",
+    };
+
+    private static bool HasMatchingWorkspaceFile(
+        string root,
+        HashSet<string> extensions,
+        HashSet<string> manifests,
+        HashSet<string> manifestExts,
+        bool checkTsConfig)
+    {
+        const int MaxDepth = 3;
+        const int MaxTotalEntries = 512;
+        const int MaxFilesPerDirectory = 64;
+        var queue = new Queue<(string Dir, int Depth)>();
+        queue.Enqueue((root, 0));
+        var visited = 0;
+
+        while (queue.Count > 0 && visited < MaxTotalEntries)
+        {
+            var (dir, depth) = queue.Dequeue();
+            try
+            {
+                var filesInDir = 0;
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    if (++visited > MaxTotalEntries)
+                    {
+                        return false;
+                    }
+
+                    var name = Path.GetFileName(file);
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        var ext = Path.GetExtension(name);
+                        if (extensions.Contains(ext)
+                            || manifestExts.Contains(ext)
+                            || manifests.Contains(name)
+                            || (checkTsConfig
+                                && (name.Equals("tsconfig.json", StringComparison.OrdinalIgnoreCase)
+                                    || (name.StartsWith("tsconfig.", StringComparison.OrdinalIgnoreCase)
+                                        && ext.Equals(".json", StringComparison.OrdinalIgnoreCase)))))
+                        {
+                            return true;
+                        }
+                    }
+
+                    if (++filesInDir >= MaxFilesPerDirectory)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Editor.ZLogDebug($"code intelligence: workspace file scan skipped '{dir}': {exception.Message}");
+            }
+
+            if (depth >= MaxDepth)
+            {
+                continue;
+            }
+
+            try
+            {
+                List<string>? other = null;
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    if (++visited > MaxTotalEntries)
+                    {
+                        return false;
+                    }
+
+                    var name = Path.GetFileName(sub);
+                    if (string.IsNullOrEmpty(name) || name.StartsWith('.') || IgnoredDirectories.Contains(name))
+                    {
+                        continue;
+                    }
+
+                    if (PrioritySourceDirectories.Contains(name))
+                    {
+                        queue.Enqueue((sub, depth + 1));
+                    }
+                    else
+                    {
+                        (other ??= []).Add(sub);
+                    }
+                }
+
+                if (other is not null)
+                {
+                    foreach (var sub in other)
+                    {
+                        queue.Enqueue((sub, depth + 1));
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Editor.ZLogDebug($"code intelligence: workspace directory scan skipped '{dir}': {exception.Message}");
             }
         }
 
@@ -233,60 +412,13 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         }
 
         var text = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
-        var existing = Find(session, path);
-        if (existing is { } open)
+        var document = await session.OpenOrReuseEphemeralAsync(path, text, ct: ct).ConfigureAwait(false);
+        if (document is null)
         {
-            if (!open.IsDirty && open.Snapshot.GetText() != text)
-            {
-                // The file changed under a document the session still holds — the common case being the editor's own tab
-                // when something outside wrote the file. Refreshing it here is what makes every later question right: the
-                // server's copy is updated now (the session derives a `didChange` from the edit) instead of after some
-                // answer has already been given about text the file no longer contains. MarkSaved keeps the buffer's own
-                // invariant, because what it now holds is exactly what is on disk; leaving the edit as an unsaved change
-                // would turn a read-only question into a dirty tab.
-                open.Replace(0, open.Snapshot.Length, text);
-                open.MarkSaved();
-            }
-
-            // A document with unsaved edits is the exception: the user's text is newer than the file by definition, so it is
-            // used as it stands rather than overwritten - that is the text the server has been told about, and the text the
-            // person looking at the screen means by "this symbol".
-            return (await ask(session, open).ConfigureAwait(false), null);
+            return (null, $"the language server for '{session.LanguageId ?? Path.GetFileName(path)}' could not open '{Path.GetFileName(path)}'.");
         }
 
-        var created = new TextDocument(text, path);
-        try
-        {
-            await session.OpenAsync(created, ct).ConfigureAwait(false);
-            return (await ask(session, created).ConfigureAwait(false), null);
-        }
-        finally
-        {
-            try
-            {
-                await session.CloseAsync(created, ct).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or LspProtocolException)
-            {
-                // Closing a document is housekeeping on the way out: a server that already went away has nothing to close,
-                // and its failure must not replace the answer this call came for.
-                AppLogs.Editor.ZLogDebug($"code intelligence: closing '{path}' failed: {exception.Message}");
-            }
-        }
-    }
-
-    /// <summary>The document this session already holds for a path, or null.</summary>
-    private static TextDocument? Find(LanguageSession session, string path)
-    {
-        foreach (var document in session.OpenDocuments)
-        {
-            if (document.Path is { } openPath && string.Equals(openPath, path, StringComparison.OrdinalIgnoreCase))
-            {
-                return document;
-            }
-        }
-
-        return null;
+        return (await ask(session, document).ConfigureAwait(false), null);
     }
 
     /// <summary>The started server for this file's language, or the sentence that says why there is none.</summary>
@@ -468,6 +600,42 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         var text = snapshot.GetLineText(index);
         if (text.IndexOf(symbol, StringComparison.Ordinal) < 0)
         {
+            var nearby = new List<int>();
+            var startLine = Math.Max(1, line - 3);
+            var endLine = Math.Min(snapshot.LineCount, line + 3);
+            for (var candidate = startLine; candidate <= endLine; candidate++)
+            {
+                if (candidate == line)
+                {
+                    continue;
+                }
+
+                if (IndexOfIdentifier(snapshot.GetLineText(candidate - 1), symbol) >= 0)
+                {
+                    nearby.Add(candidate);
+                }
+            }
+
+            if (nearby.Count == 1)
+            {
+                var snappedLine = nearby[0];
+                if (column is not null)
+                {
+                    throw new ToolArgumentException(
+                        $"'{symbol}' is not on line {line} of '{requested}' (found nearby on line {snappedLine}); pass the exact line.");
+                }
+
+                var snappedIndex = snappedLine - 1;
+                var snappedFirst = IndexOfIdentifier(snapshot.GetLineText(snappedIndex), symbol);
+                return (snapshot.GetLineStart(snappedIndex) + snappedFirst, snappedLine, snappedFirst + 1);
+            }
+
+            if (nearby.Count > 1)
+            {
+                throw new ToolArgumentException(
+                    $"'{symbol}' is not on line {line} of '{requested}' (found nearby on lines {string.Join(", ", nearby)}); pass the exact line.");
+            }
+
             var shown = text.Length > 120 ? text[..120] + "…" : text;
             throw new ToolArgumentException($"'{symbol}' is not on line {line} of '{requested}': {shown}");
         }
@@ -493,6 +661,26 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         var first = text.IndexOf(symbol, StringComparison.Ordinal);
         return (snapshot.GetLineStart(index) + first, line, first + 1);
     }
+
+    private static int IndexOfIdentifier(string text, string symbol)
+    {
+        for (var index = text.IndexOf(symbol, StringComparison.Ordinal);
+             index >= 0;
+             index = text.IndexOf(symbol, index + 1, StringComparison.Ordinal))
+        {
+            var leftOk = index == 0 || !IsIdentChar(text[index - 1]);
+            var rightIndex = index + symbol.Length;
+            var rightOk = rightIndex >= text.Length || !IsIdentChar(text[rightIndex]);
+            if (leftOk && rightOk)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsIdentChar(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
 
     /// <summary>The four position arguments, read once for the three tools that take them.</summary>
     protected static (string Path, int Line, string Symbol, int? Column) Position(JsonElement arguments, ToolContext context)
@@ -1050,7 +1238,7 @@ internal sealed class FindDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
             context,
             lines,
             lines.Count,
-            $"no definition found for '{symbol}' at {requested}:{line}:{located.Column}. "
+            $"no definition found for '{symbol}' at {requested}:{located.Line}:{located.Column}. "
             + "The server answers only for symbols it has resolved; `find_symbol` or `grep` may still locate it.");
     }
 }
@@ -1075,6 +1263,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         var requested = Display(workspace, path);
         var failure = (string?)null;
         var at = 0;
+        var resolvedLine = line;
 
         var (references, reason) = await WithDocumentAsync(
             Pool,
@@ -1093,6 +1282,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
                 {
                     var located = Locate(document.Snapshot, line, symbol, requested, column);
                     offset = located.Offset;
+                    resolvedLine = located.Line;
                     at = located.Column;
                 }
                 catch (ToolArgumentException exception)
@@ -1141,7 +1331,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
             context,
             lines,
             lines.Count,
-            $"no references to '{symbol}' at {requested}:{line}:{at}, and the declaration itself was included in the request. "
+            $"no references to '{symbol}' at {requested}:{resolvedLine}:{at}, and the declaration itself was included in the request. "
             + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.");
     }
 }
@@ -1222,7 +1412,7 @@ internal sealed class SymbolInfoTool(LanguageSessionPool pool, Func<ToolOptions>
             context,
             lines,
             lines.Count,
-            $"no symbol information for '{symbol}' at {requested}:{line}:{located.Column}. "
+            $"no symbol information for '{symbol}' at {requested}:{located.Line}:{located.Column}. "
             + "The server answers only for a symbol it has resolved; `find_definition` may still find the declaration.");
     }
 }

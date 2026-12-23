@@ -296,6 +296,7 @@ public interface IToolRegistry
 {
     IReadOnlyList<ITool> Tools { get; }
     bool TryGet(string name, out ITool tool);
+    bool IsScriptOnly(string name) => false;
 }
 
 /// <summary>
@@ -346,6 +347,62 @@ public interface IToolCallRefusal
     /// malformed call is the tool's own error, shown by the tool, not a refusal).
     /// </summary>
     string? RefusalOf(ToolCall call, ToolContext context);
+}
+
+/// <summary>
+/// Derives the typed script request struct name (<c>snake_case</c> → <c>PascalCaseRequest</c>) for built-in tool names.
+/// Rejects MCP names (<c>server__tool</c>) and plugin names containing hyphens, dots, or mixed casing so callers never
+/// fabricate invalid C# type names.
+/// </summary>
+public static class ScriptToolNaming
+{
+    public static bool TryToPascalRequest(string toolName, out string requestName)
+    {
+        requestName = string.Empty;
+        if (string.IsNullOrEmpty(toolName) || toolName[0] == '_' || toolName[^1] == '_')
+        {
+            return false;
+        }
+
+        var prevUnderscore = false;
+        foreach (var ch in toolName)
+        {
+            if (ch == '_')
+            {
+                if (prevUnderscore)
+                {
+                    return false;
+                }
+
+                prevUnderscore = true;
+                continue;
+            }
+
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')))
+            {
+                return false;
+            }
+
+            prevUnderscore = false;
+        }
+
+        var builder = new System.Text.StringBuilder(toolName.Length + 8);
+        var upper = true;
+        foreach (var ch in toolName)
+        {
+            if (ch == '_')
+            {
+                upper = true;
+                continue;
+            }
+
+            builder.Append(upper ? char.ToUpperInvariant(ch) : ch);
+            upper = false;
+        }
+
+        requestName = builder.Append("Request").ToString();
+        return true;
+    }
 }
 
 /// <summary>

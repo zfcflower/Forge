@@ -107,7 +107,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 ## One fact, one place
 
 - Define each rule, limit, or default once in its owning spec. Elsewhere, cite it by `<spec-id>` and section title — never copy values or duplicate rules.
-- Search existing specs before adding a rule (`spec_search`, or `spec_get` for a known id, through `run_code` when non-direct); move or link instead of restating.
+- Search existing specs before adding a rule (`spec_search` through `run_code` when active, or direct `spec_get` for a known id); move or link instead of restating.
 - If two specs conflict, do not let code break the tie: fix the non-owning spec.
 
 ## Anchors, frontmatter, and size
@@ -118,7 +118,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 
 ## Tools
 
-When `run_code` is active, the non-direct spec tools (`spec_graph`, `spec_search`, `spec_validate`) and `spec_get`/`spec_edit` are reached through one `run_code` script; read and edit direct files with `read`/`write`/`edit`.
+When `run_code` is active, `spec_get` stays direct (and scriptable), while `spec_graph`, `spec_search`, `spec_edit`, and `spec_validate` are reached through one `run_code` script; read and edit direct files with `read`/`write`/`edit`.
 
 - `spec_get` — one spec by `id`, or the owning specs of a code `path`; pass `section` for one section in full. Works on any status by `id`.
 - `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.

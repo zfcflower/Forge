@@ -183,7 +183,7 @@ public sealed class SessionProjectionTests : IDisposable
         var folded = Assert.Single(card.Blocks.OfType<TurnCompactionViewModel>());
         Assert.Equal("## Objective\n- new summary", folded.Content.Summary);
         var running = Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
-        Assert.Equal(CompactionStrings.RowTitle(provider: false), running.Content.Title);
+        Assert.Equal(CompactionStrings.RowTitle(), running.Content.Title);
         Assert.Equal(string.Empty, running.Content.Summary);
         Assert.False(running.Content.IsError);
     }

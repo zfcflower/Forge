@@ -1,7 +1,7 @@
 ---
 name: shipping-a-pr
 workflow: true
-allowed-tools: git_sync git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo_list todo_update shell patch verify_specs
+allowed-tools: git_sync git_branch git_fetch git_commit git_diff git_log git_status spawn_agent review_comments review_comment_resolve todo_list todo_update shell patch verify_specs run_code
 description: >-
   Use to ship finished work as a PR or tend an existing PR (cutting/updating branch, addressing review findings/CI
   failures, keeping description accurate). Not for non-PR work or merging.
@@ -12,6 +12,8 @@ description: >-
 Forge has no pull-request tools. The branch is prepared here; the pull request itself is opened from the app - the dock's
 "Open PR" row, which fills the description from the plan - and a person merges it. This skill carries the order and the
 non-negotiables of getting the branch to that point.
+
+When `run_code` is active, call script-only tools (`git_sync`, `git_branch`, `git_fetch`, `review_comments`, `review_comment_resolve`) inside `run_code`; `git_status`, `git_log`, `git_diff`, `git_commit`, and `verify_specs` remain direct.
 
 Whatever the hosting platform reports is read with `shell` (`gh pr view <n>`, `gh pr diff <n>`, `gh pr checks <n>`,
 `gh run view <id> --log-failed`, and `glab` on GitLab): read the output, never assume it. A one-off command is fine

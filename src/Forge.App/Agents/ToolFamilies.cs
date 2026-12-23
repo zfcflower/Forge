@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Tools;
+using Forge.Mcp;
 
 namespace Forge.App.Agents;
 
@@ -69,6 +70,7 @@ internal static class ToolFamilies
         ["spec_validate"] = StepFamily.Retrieval,
         ["spec_edit"] = StepFamily.Retrieval,
         [VerificationToolNames.VerifySpecs] = StepFamily.Retrieval,
+        [McpResourceTool.Name] = StepFamily.Retrieval,
 
         ["web_fetch"] = StepFamily.Web,
         ["web_search"] = StepFamily.Web,

@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Forge.Abstractions;
 using Forge.Core.Agents;
+using Forge.RunCodeHost;
 
 namespace Forge.App.Agents;
 
@@ -17,13 +18,7 @@ internal static class CodeModeTools
     /// <summary>Tools a script never calls, whatever the agent holds (OpenCode's harness tools plus Forge's direct contracts).</summary>
     private static readonly FrozenSet<string> NotCallable = FrozenSet.Create(
         StringComparer.Ordinal,
-        [
-            "run_code", "session_read", "session_search",
-            "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
-            "skill", "spawn_agent",
-            "subagent", "message_session", "cancel",
-            "mcp_tool_search", "git_diff", "git_commit", "extension",
-        ]);
+        [.. RunCodeDescription.NeverCallable, "mcp_tool_search", "git_diff", "git_commit", "extension"]);
 
     internal static List<ITool> Collect(
         IReadOnlyList<ITool> tools,

@@ -13,6 +13,7 @@ public sealed class ToolRegistry : IToolRegistry
     private readonly Dictionary<string, ITool> byName;
     private readonly ITool[] hidden;
     private IReadOnlySet<string> scriptOnly = EmptyNames;
+    private readonly IReadOnlySet<string> externalNames;
 
     /// <summary>The name of the script tool, the one entry a script-only tool is offered through.</summary>
     public const string ScriptToolName = "run_code";
@@ -39,15 +40,21 @@ public sealed class ToolRegistry : IToolRegistry
     /// </param>
     /// <param name="preserveOrder">True keeps the order of <paramref name="tools"/> (a repeated name stays at its first position); false sorts by name.</param>
     public ToolRegistry(IEnumerable<ITool> tools, IEnumerable<ITool> hidden, bool preserveOrder)
-        : this(tools, hidden, preserveOrder, runCodeCatalog: null)
+        : this(tools, hidden, preserveOrder, runCodeCatalog: null, externalNames: null)
     {
     }
 
-    private ToolRegistry(IEnumerable<ITool> tools, IEnumerable<ITool> hidden, bool preserveOrder, string? runCodeCatalog)
+    internal ToolRegistry(IEnumerable<ITool> tools, IEnumerable<ITool> hidden, bool preserveOrder, IReadOnlySet<string> externalNames)
+        : this(tools, hidden, preserveOrder, runCodeCatalog: null, externalNames)
+    {
+    }
+
+    private ToolRegistry(IEnumerable<ITool> tools, IEnumerable<ITool> hidden, bool preserveOrder, string? runCodeCatalog, IReadOnlySet<string>? externalNames)
     {
         ArgumentNullException.ThrowIfNull(tools);
         ArgumentNullException.ThrowIfNull(hidden);
         this.hidden = [.. hidden];
+        this.externalNames = externalNames ?? EmptyNames;
         byName = new Dictionary<string, ITool>(StringComparer.Ordinal);
         var firstSeen = new List<string>();
         foreach (var tool in tools)
@@ -153,7 +160,7 @@ public sealed class ToolRegistry : IToolRegistry
 
         if (!codeModeAvailable || !selected.Exists(static tool => tool.Definition.Name == ScriptToolName))
         {
-            return new ToolRegistry(selected, hidden, preserveOrder: true);
+            return new ToolRegistry(selected, hidden, preserveOrder: true, externalNames);
         }
 
         var offered = new List<ITool>(selected.Count);
@@ -177,7 +184,8 @@ public sealed class ToolRegistry : IToolRegistry
             offered,
             [.. hidden, .. inScripts],
             preserveOrder: true,
-            runCodeCatalog: ToolExposure.BuildScriptCatalog(inScripts))
+            runCodeCatalog: ToolExposure.BuildScriptCatalog(inScripts, externalNames),
+            externalNames: externalNames)
         {
             scriptOnly = names,
             Scripted = inScripts,
@@ -386,9 +394,19 @@ public sealed class ToolSurface
         AddEnabled(merged, sortedByName: false, builtIns.Tools, externalFixed);
         AddEnabled(merged, sortedByName: true, externalConditional);
         AddEnabled(merged, sortedByName: true, externalOther);
+        var externalNames = new HashSet<string>(externalOther.Length, StringComparer.Ordinal);
+        foreach (var tool in externalOther)
+        {
+            var name = tool.Definition.Name;
+            if (!string.Equals(name, "mcp_resource", StringComparison.Ordinal))
+            {
+                externalNames.Add(name);
+            }
+        }
+
         Volatile.Write(
             ref current,
-            new ToolSet(unchecked(current.Version + 1), new ToolRegistry(merged, hidden, preserveOrder: true)));
+            new ToolSet(unchecked(current.Version + 1), new ToolRegistry(merged, hidden, preserveOrder: true, externalNames)));
     }
 
     /// <summary>

@@ -14,10 +14,10 @@ public sealed class TodoListTool : ITool
     public const string Name = "todo_list";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"status":{"type":"string","enum":["pending","in_progress","done"],"description":"Filter to one status: pending | in_progress | done (flat across groups). Omit for the whole plan."},"offset":{"type":"integer","minimum":0,"description":"Zero-based rendered-line offset (default: 0). Continue with the offset given in the result and the same status filter; restart after plan edits."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"status":{"type":"string","enum":["pending","in_progress","done"],"description":"Filter by status across groups. Omit for the whole plan."},"offset":{"type":"integer","minimum":0,"description":"0-based line offset for paging (default 0; continue with same status filter, restart from 0 after plan edits)."}},"additionalProperties":false}""";
 
     private const string Description =
-        "Read this chat's TODO plan — loose items plus named groups (optionally filtered by status). The plan is the source of truth and the user may edit it at any time, so re-read before choosing each next item, after user input, and before completion. A plan beyond the session's output limit (2,000 lines / 50 KiB by default) continues at the offset given in the result.";
+        "Read this chat's TODO plan (loose items and grouped steps, optional status filter). Re-read before picking the next item, after user input, and before finishing.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;

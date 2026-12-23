@@ -323,7 +323,6 @@ internal sealed class CompactionViewModel : NotifyingObject
     private string? rendered;
     private bool dirty;
     private TokenUsage? usage;
-    private bool isProvider;
     private CompactionRowKind kind;
     private bool isExpanded;
     private RelayCommand? toggleCommand;
@@ -342,16 +341,34 @@ internal sealed class CompactionViewModel : NotifyingObject
     /// <summary>Running, failed or interrupted: the notice box shape, with the summary printed inline.</summary>
     public bool IsNotice => kind is CompactionRowKind.Running or CompactionRowKind.Failed or CompactionRowKind.Interrupted;
 
+    /// <summary>
+    /// Whether the row holds a completed checkpoint: the divider, or the superseded line it becomes once a later
+    /// compaction replaces it.
+    /// </summary>
+    internal bool IsCompleted => kind is CompactionRowKind.Divider or CompactionRowKind.Superseded;
+
+    /// <summary>
+    /// The stored message this checkpoint's retained tail starts at, when it kept one: where the retain boundary goes. Null
+    /// for a checkpoint that kept no stored message (a provider-native window).
+    /// </summary>
+    internal long? KeepSeq { get; private set; }
+
     public string Title => kind switch
     {
-        CompactionRowKind.Divider => isProvider ? CompactionStrings.RowTitle(true) : CompactionStrings.MarkerTitle(),
+        CompactionRowKind.Divider => CompactionStrings.MarkerTitle(),
         CompactionRowKind.Superseded => CompactionStrings.SupersededTitle(),
         CompactionRowKind.Failed => CompactionStrings.FailedTitle(),
         CompactionRowKind.Interrupted => CompactionStrings.InterruptedTitle(),
-        _ => CompactionStrings.RowTitle(false),
+        _ => CompactionStrings.RowTitle(),
     };
 
     public string Summary => rendered ??= summary.ToString();
+
+    /// <summary>
+    /// Whether the row has anything to open: a boundary row with an empty summary (a provider-native window carries no
+    /// text of its own) shows no chevron and takes no click.
+    /// </summary>
+    public bool CanExpand => summary.Length > 0;
 
     /// <summary>The notice box prints its summary under the title; the boundary rows fold it instead.</summary>
     public bool ShowInlineSummary => IsNotice && summary.Length > 0;
@@ -418,18 +435,19 @@ internal sealed class CompactionViewModel : NotifyingObject
         rendered = null;
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(ShowInlineSummary));
+        OnPropertyChanged(nameof(CanExpand));
     }
 
     /// <summary>
     /// Settles the row on the summary it wrote: the transcript's boundary divider, or (with <paramref name="superseded"/>)
     /// the quiet row of a checkpoint a later compaction replaced. Both open folded.
     /// </summary>
-    internal void Complete(string text, TokenUsage? spent, bool provider, bool superseded)
+    internal void Complete(string text, TokenUsage? spent, bool superseded, long? keepSeq)
     {
         summary.Clear();
         summary.Append(text);
         usage = spent;
-        isProvider = provider;
+        KeepSeq = keepSeq;
         kind = superseded ? CompactionRowKind.Superseded : CompactionRowKind.Divider;
         isExpanded = false;
         dirty = false;
@@ -450,12 +468,26 @@ internal sealed class CompactionViewModel : NotifyingObject
         NotifyAll();
     }
 
+    /// <summary>
+    /// Promotes a superseded line back to the boundary: the compaction that replaced it left the transcript again (a revert
+    /// cut it away), so this row is the newest checkpoint once more.
+    /// </summary>
+    internal void MarkDivider()
+    {
+        if (kind != CompactionRowKind.Superseded)
+        {
+            return;
+        }
+
+        kind = CompactionRowKind.Divider;
+        NotifyAll();
+    }
+
     internal void Fail(string error, TokenUsage? spent, bool interrupted)
     {
         summary.Clear();
         summary.Append(error);
         usage = spent;
-        isProvider = false;
         kind = interrupted ? CompactionRowKind.Interrupted : CompactionRowKind.Failed;
         isExpanded = false;
         dirty = false;
@@ -475,6 +507,7 @@ internal sealed class CompactionViewModel : NotifyingObject
         OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(CanExpand));
         OnPropertyChanged(nameof(ShowInlineSummary));
         OnPropertyChanged(nameof(ShowSummaryPanel));
         OnPropertyChanged(nameof(ShowSummaryMeta));
@@ -1069,16 +1102,19 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// Where each stored message's blocks begin, by the message's stored seq: a compaction's retain boundary is drawn above
     /// the block that opens the message its retained tail starts at. The block is kept by reference, not by index, because a
     /// replayed card merges its bars after the replay (see <c>CollapseReplayBars</c>) and an index would drift with them. A
-    /// live card records the opening block when the message is persisted (see <see cref="AttachAssistantPersisted"/>), a
-    /// replayed card when the message is replayed (see <see cref="BeginAssistantMessage"/>).
+    /// live card records the opening block when the message is persisted
+    /// (see <see cref="AttachAssistantPersisted"/>) or, for a tool-only message, when its call opens a bar
+    /// (see <see cref="AddTool"/>); a replayed card records it when the message is replayed
+    /// (see <see cref="NoteAssistantMessage"/>).
     /// </summary>
     private Dictionary<long, TurnBlockViewModel>? messageStarts;
 
-    /// <summary>The replayed message whose opening block has not arrived yet.</summary>
-    private long? pendingMessageSeq;
-
-    /// <summary>The blocks below this index arrived since the last stored message, so they belong to the next one.</summary>
-    private int claimedBlocks;
+    /// <summary>
+    /// The first block the live assistant message now streaming produced (reply text, or the bar its reasoning opened):
+    /// the retain boundary for that message lands above it once the message is stored
+    /// (see <see cref="AttachAssistantPersisted"/>).
+    /// </summary>
+    private TurnBlockViewModel? liveMessageStart;
 
     /// <summary>
     /// Whether this card is being built from stored messages: each bar then keeps the reasoning view its message produced and
@@ -1761,6 +1797,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         {
             if (bars[index].Steps.Count == 0)
             {
+                RepointMessageStarts(bars[index], null);
                 blocks.Remove(bars[index]);
                 bars.RemoveAt(index);
                 changed = true;
@@ -1774,6 +1811,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             {
                 left.Absorb(right);
                 blocks.RemoveAt(index + 1);
+                RepointMessageStarts(right, left);
                 changed = true;
             }
         }
@@ -1784,6 +1822,45 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         {
             // The rows the replay already inserted no longer match the card's blocks: put them back in place.
             Owner?.BlocksRebuilt(this);
+        }
+    }
+
+    /// <summary>
+    /// The replay merged or dropped a bar after the message anchors were recorded: an anchor that named it moves to the bar
+    /// that absorbed it, and one whose bar left the card is forgotten (a message with no block of its own draws no retain
+    /// boundary rather than one placed on a guess).
+    /// </summary>
+    private void RepointMessageStarts(TurnBlockViewModel from, TurnBlockViewModel? to)
+    {
+        if (messageStarts is null)
+        {
+            return;
+        }
+
+        List<long>? moved = null;
+        foreach (var (seq, block) in messageStarts)
+        {
+            if (ReferenceEquals(block, from))
+            {
+                (moved ??= []).Add(seq);
+            }
+        }
+
+        if (moved is null)
+        {
+            return;
+        }
+
+        foreach (var seq in moved)
+        {
+            if (to is null)
+            {
+                messageStarts.Remove(seq);
+            }
+            else
+            {
+                messageStarts[seq] = to;
+            }
         }
     }
 
@@ -1809,17 +1886,24 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             SessionStrings.TurnDividerTipCacheWrite(                TextFormat.Number(usage?.CacheWriteTokens),                 TextFormat.Number(usage?.CacheWrite1hTokens)));
     }
 
-    /// <summary>Opens the turn's process block with its meta line; the transcript calls this once the card has its round.</summary>
+    /// <summary>The meta line is the card's own, not the first stored message's: the live message starts after it.</summary>
     internal void AddMetaRow()
     {
         metaRow = new TurnMetaViewModel(this);
         AddBlock(metaRow);
-        // The meta line is the card's own, not the first stored message's: the message starts at the block after it.
-        claimedBlocks = blocks.Count;
     }
 
-    /// <summary>Records where the blocks of the assistant message about to be replayed begin.</summary>
-    internal void BeginAssistantMessage(long seq) => pendingMessageSeq = seq;
+    /// <summary>
+    /// Records the first block the replayed assistant message stored under <paramref name="seq"/> produced, when it
+    /// produced one: the message's blocks begin at index <paramref name="first"/> in the card's list.
+    /// </summary>
+    internal void NoteAssistantMessage(long seq, int first)
+    {
+        if (first >= 0 && first < blocks.Count)
+        {
+            (messageStarts ??= [])[seq] = blocks[first];
+        }
+    }
 
     /// <summary>The block index the stored message <paramref name="seq"/> begins at, or -1 when this card produced none for it.</summary>
     internal int BlockStartOfMessage(long seq) =>
@@ -1848,37 +1932,10 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         Owner?.BlockRemoved(this, block);
     }
 
-    /// <summary>
-    /// The first block from <paramref name="from"/> on that carries a model message (reasoning, reply text, a tool call or
-    /// the bar its stage opened), or -1 when the range holds none: the rows a compaction row or a notice put between two
-    /// messages are not a message's beginning.
-    /// </summary>
-    private int MessageBlockStart(int from)
-    {
-        for (var index = Math.Max(from, 0); index < blocks.Count; index++)
-        {
-            if (IsMessageBlock(blocks[index]))
-            {
-                return index;
-            }
-        }
-
-        return -1;
-    }
-
-    private static bool IsMessageBlock(TurnBlockViewModel block) =>
-        block is TurnThinkingViewModel or TurnTextViewModel or ToolRowViewModel or TurnBarViewModel;
-
     private void AddBlock(TurnBlockViewModel block)
     {
         block.Turn = this;
         blocks.Add(block);
-        if (pendingMessageSeq is { } seq && IsMessageBlock(block))
-        {
-            (messageStarts ??= [])[seq] = block;
-            pendingMessageSeq = null;
-        }
-
         Owner?.BlockAdded(this, block);
     }
 
@@ -1897,6 +1954,10 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
                 Offset = (at ?? DateTimeOffset.Now) - startedAt,
             };
             AddBlock(openText);
+            if (!IsReplay)
+            {
+                liveMessageStart ??= openText;
+            }
         }
 
         openText.Append(chunk);
@@ -1920,7 +1981,15 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             {
                 (unboundThinking ??= []).Add(openThinking);
             }
+            var opened = openBar is null;
             var bar = OpenBar();
+            if (opened && !IsReplay)
+            {
+                // The bar a reasoning stretch opens is the first block a reasoning-led message produces, so a retain
+                // boundary for that message lands above it.
+                liveMessageStart ??= bar;
+            }
+
             if (IsReplay)
             {
                 // A reopened turn rebuilds its steps from the metrics row a moment later; that row carries no reasoning
@@ -1981,15 +2050,15 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// </summary>
     internal void AttachAssistantPersisted(long seq, int thinkingBlocks)
     {
-        // The blocks added since the previous stored message are this message's, so its first message block is where a
-        // keep boundary for it lands. A row a compaction or a notice put between two messages carries no message and is
-        // stepped over.
-        if (MessageBlockStart(claimedBlocks) is var start and >= 0)
+        // The first block the message streamed (its reply text, or the bar its reasoning opened) is where a retain
+        // boundary for this message lands. A message whose first block is a tool call's bar has none yet: that bar arrives
+        // with the call's own start event, which trails the store write (see AddTool).
+        if (liveMessageStart is { } start)
         {
-            (messageStarts ??= [])[seq] = blocks[start];
+            (messageStarts ??= []).TryAdd(seq, start);
         }
 
-        claimedBlocks = blocks.Count;
+        liveMessageStart = null;
 
         if (Owner?.MessageSource is not { } source)
         {
@@ -2007,6 +2076,12 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
         unboundThinking?.Clear();
     }
+
+    /// <summary>
+    /// The attempt that was streaming is abandoned (the provider refused it and it is being sent again): what it streamed is
+    /// not the message that will be stored, so the next stored message anchors at its own first block instead.
+    /// </summary>
+    internal void AbandonLiveMessage() => liveMessageStart = null;
 
     /// <summary>
     /// The tool message of this batch was stored under <paramref name="seq"/>: the row whose call it carried can drop its
@@ -2055,10 +2130,20 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, messageSeq);
         (toolRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = row;
         toolCallsTotal++;
-        AddQuestionBlock(row);
+        var stub = AddQuestionBlock(row);
 
         // Consecutive calls share one bar until a reply or a note takes the line; a call that arrives after one starts a new bar.
         var bar = OpenBar();
+        if (messageSeq > 0)
+        {
+            // The first block this call produced in the message's name: the question stub when an ask_user_question opened
+            // one, else the bar the call joined or opened. A message whose first block joins a block that is already open
+            // (a later tool-only message sharing the bar) has no block of its own — the shared block is the closest row its
+            // retain boundary can sit above, and it must not be dropped. A live message with reply text or reasoning was
+            // already anchored when it was stored (<see cref="AttachAssistantPersisted"/>), so this adds nothing for it.
+            (messageStarts ??= []).TryAdd(messageSeq, (TurnBlockViewModel?)stub ?? bar);
+        }
+
         if (IsReplay)
         {
             (callBars ??= new Dictionary<string, TurnBarViewModel>(StringComparer.Ordinal))[call.Id] = bar;
@@ -2085,20 +2170,23 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
     /// <summary>
     /// Places the question stub/receipt at the call's place in the transcript (ThinkRail), while the live form is docked
     /// above the composer. The block seals whatever process bar was open so later tools start their own bar after it, and
-    /// it is added once per row whichever event (start or result) created the row first.
+    /// it is added once per row whichever event (start or result) created the row first. Answers the stub it added, or
+    /// null when this call needs none (a different tool, or a stub this card already holds for the same call).
     /// </summary>
-    private void AddQuestionBlock(ToolRowViewModel row)
+    private TurnQuestionViewModel? AddQuestionBlock(ToolRowViewModel row)
     {
         if (!string.Equals(row.Name, Forge.Core.Agents.AskUserTool.Name, StringComparison.Ordinal)
             || blocks.OfType<TurnQuestionViewModel>().Any(block => ReferenceEquals(block.Row, row)))
         {
-            return;
+            return null;
         }
 
         SealText();
         SealThinking();
         SealBar();
-        AddBlock(new TurnQuestionViewModel(row));
+        var block = new TurnQuestionViewModel(row);
+        AddBlock(block);
+        return block;
     }
 
     /// <summary>Closes the step a call owns; the row's own outcome decides a finished call, an explicit one overrides it.</summary>
@@ -2213,7 +2301,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         AddNotice(reason, isError: true, kind: TimelineNodeKind.Approval);
     }
 
-    public void AddNotice(
+    public TurnNoticeViewModel AddNotice(
         LocText text,
         bool isError = false,
         TimelineNodeKind kind = TimelineNodeKind.Notice,
@@ -2223,7 +2311,9 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         SealText();
         SealThinking();
         SealBar();
-        AddBlock(new TurnNoticeViewModel(text, isError, kind, fromUser, fullText));
+        var block = new TurnNoticeViewModel(text, isError, kind, fromUser, fullText);
+        AddBlock(block);
+        return block;
     }
 
     /// <summary>Adds one synthetic completion notice to the card's blocks, shown like OpenCode's notice row.</summary>
@@ -2701,6 +2791,13 @@ internal sealed class TranscriptViewModel : ObservableObject
     /// <summary>The round the last user message opened and the next <c>BeginTurn</c> claims; null once claimed.</summary>
     private TranscriptRoundViewModel? pendingRound;
 
+    /// <summary>
+    /// The row a stored message became when it drew as something other than a prompt bubble or a turn card's message — a
+    /// synthetic notice, a shell or working-directory notice, a steering interjection. The retain boundary lands above it
+    /// like above any other message. Filled while a page replays; only those messages record one.
+    /// </summary>
+    private readonly Dictionary<long, object> messageRows = [];
+
     /// <summary>When the latest user message arrived, for the next message's gap segment; reset with the transcript.</summary>
     private DateTimeOffset? lastUserAt;
 
@@ -2776,6 +2873,14 @@ internal sealed class TranscriptViewModel : ObservableObject
             rounds.InsertRange(0, older.rounds);
             items.InsertRange(0, older.items);
             OnPropertyChanged(nameof(IsEmpty));
+            foreach (var (seq, row) in older.messageRows)
+            {
+                messageRows[seq] = row;
+            }
+
+            // The page may have brought in the compaction boundary's message (or the boundary row itself): derive the
+            // boundary again from the rows now on screen, so a boundary whose message finally landed is placed.
+            NormalizeCompactionBoundary();
             Prepended?.Invoke(this, EventArgs.Empty);
         }
         finally
@@ -2954,6 +3059,9 @@ internal sealed class TranscriptViewModel : ObservableObject
         rounds.RemoveRange(index, removed.Length);
         RebuildItems();
         RefreshAfterRoundMutation();
+        // The suffix took completed compaction rows (and possibly the boundary itself) away: the boundary is derived again
+        // from the rows that remain, so an orphaned retain boundary goes and an older checkpoint takes the boundary back.
+        NormalizeCompactionBoundary();
         return new RemovedTranscriptRounds(index, previous, removed);
     }
 
@@ -2979,6 +3087,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         rounds.InsertRange(index, removed.Rounds);
         RebuildItems();
         RefreshAfterRoundMutation();
+        NormalizeCompactionBoundary();
     }
 
     private void RebuildItems()
@@ -3166,7 +3275,7 @@ internal sealed class TranscriptViewModel : ObservableObject
     }
 
     /// <summary>Adds one standalone one-line notice as a round of its own.</summary>
-    public void AddNotice(LocText text, bool isError = false, TimelineNodeKind kind = TimelineNodeKind.Notice)
+    public NoticeViewModel AddNotice(LocText text, bool isError = false, TimelineNodeKind kind = TimelineNodeKind.Notice)
     {
         var notice = new NoticeViewModel(text, isError, kind);
         items.Add(notice);
@@ -3174,13 +3283,14 @@ internal sealed class TranscriptViewModel : ObservableObject
         host.RowList.Add(notice);
         rounds.Add(host);
         OnPropertyChanged(nameof(IsEmpty));
+        return notice;
     }
 
     /// <summary>
     /// Adds one synthetic completion notice (background job result, sub-agent report or session reply receipt) as its own
     /// compact round, matching how OpenCode's transcript shows synthetic messages instead of user bubbles.
     /// </summary>
-    public void AddSyntheticNotice(SyntheticNoticeContent content)
+    public SyntheticNoticeViewModel AddSyntheticNotice(SyntheticNoticeContent content)
     {
         var notice = new SyntheticNoticeViewModel(content);
         items.Add(notice);
@@ -3188,6 +3298,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         host.RowList.Add(notice);
         rounds.Add(host);
         OnPropertyChanged(nameof(IsEmpty));
+        return notice;
     }
 
     /// <summary>Adds a standalone compaction row, a round of its own between turns or before the first one.</summary>
@@ -3203,13 +3314,15 @@ internal sealed class TranscriptViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Makes the completed <paramref name="content"/> the transcript's compaction boundary: an earlier boundary becomes a
-    /// superseded row and its retain boundary leaves, then <paramref name="keepSeq"/> puts the new retain boundary above the
-    /// rows that stored message produced. A sequence this transcript holds no row for draws no retain boundary — one is
-    /// never placed on a guess.
+    /// Derives the transcript's compaction boundary from the rows it holds: the newest completed compaction row is the
+    /// divider, every earlier one a superseded line, and the retain boundary sits above the stored message the divider's
+    /// <see cref="CompactionViewModel.KeepSeq"/> names. Run whenever which completed rows are on screen changes — a
+    /// compaction settling, a revert cutting rounds away, an undo putting them back, an older page landing. A sequence
+    /// this transcript holds no row for draws no retain boundary — one is never placed on a guess.
     /// </summary>
-    internal void SetCompactionBoundary(CompactionViewModel content, long? keepSeq)
+    internal void NormalizeCompactionBoundary()
     {
+        CompactionViewModel? boundary = null;
         List<TranscriptRoundViewModel>? emptied = null;
         List<TurnKeepBoundaryViewModel>? markers = null;
         foreach (var round in rounds)
@@ -3218,8 +3331,9 @@ internal sealed class TranscriptViewModel : ObservableObject
             {
                 switch (row)
                 {
-                    case CompactionItemViewModel item when !ReferenceEquals(item.Content, content) && item.Content.IsDivider:
-                        item.Content.MarkSuperseded();
+                    case CompactionItemViewModel item when item.Content.IsCompleted:
+                        boundary?.MarkSuperseded();
+                        boundary = item.Content;
                         break;
                     case KeepBoundaryItemViewModel:
                         (emptied ??= []).Add(round);
@@ -3227,8 +3341,8 @@ internal sealed class TranscriptViewModel : ObservableObject
                 }
             }
 
-            // The card's blocks, not its rows: a folded turn keeps its blocks and shows no rows, and the boundary inside
-            // it still gives way to the newer one.
+            // The card's blocks, not its rows: a folded turn keeps its blocks and shows no rows, and a compaction row
+            // inside it still counts as the boundary.
             if (round.Card is not { } card)
             {
                 continue;
@@ -3238,8 +3352,9 @@ internal sealed class TranscriptViewModel : ObservableObject
             {
                 switch (block)
                 {
-                    case TurnCompactionViewModel folded when !ReferenceEquals(folded.Content, content) && folded.Content.IsDivider:
-                        folded.Content.MarkSuperseded();
+                    case TurnCompactionViewModel folded when folded.Content.IsCompleted:
+                        boundary?.MarkSuperseded();
+                        boundary = folded.Content;
                         break;
                     case TurnKeepBoundaryViewModel marker:
                         (markers ??= []).Add(marker);
@@ -3264,7 +3379,8 @@ internal sealed class TranscriptViewModel : ObservableObject
             }
         }
 
-        if (keepSeq is { } seq)
+        boundary?.MarkDivider();
+        if (boundary?.KeepSeq is { } seq)
         {
             InsertKeepBoundary(seq);
         }
@@ -3272,21 +3388,39 @@ internal sealed class TranscriptViewModel : ObservableObject
 
     /// <summary>
     /// Puts the retain boundary above the rows the stored message <paramref name="seq"/> produced: above the round its
-    /// prompt opened, else above the block it opened inside its turn card. A message the transcript has no row for (an
-    /// unloaded older page, a message a card never saw) leaves the transcript without a retain boundary.
+    /// prompt opened, above the notice row it became (a synthetic message, a shell or working-directory notice, a steering
+    /// interjection), else above the block it opened inside its turn card. A message the transcript holds no row for (an
+    /// unloaded older page, a message nothing was drawn for) draws no retain boundary — one is never placed on a guess.
     /// </summary>
     private void InsertKeepBoundary(long seq)
     {
+        if (messageRows.TryGetValue(seq, out var noted))
+        {
+            if (noted is TurnBlockViewModel block
+                && block.Turn is { Host: { } host } owner
+                && rounds.Contains(host)
+                && owner.Blocks.IndexOf(block) is var at and >= 0)
+            {
+                owner.InsertBlock(at, new TurnKeepBoundaryViewModel());
+                return;
+            }
+
+            for (var index = 0; index < rounds.Count; index++)
+            {
+                if (rounds[index].Rows.Contains(noted))
+                {
+                    InsertKeepBoundaryRound(index);
+                    return;
+                }
+            }
+        }
+
         for (var index = 0; index < rounds.Count; index++)
         {
             var round = rounds[index];
             if (round.Rows.Count > 0 && round.Rows[0] is UserMessageViewModel prompt && prompt.Seq == seq)
             {
-                var item = new KeepBoundaryItemViewModel();
-                var host = new TranscriptRoundViewModel();
-                host.RowList.Add(item);
-                items.Add(item);
-                rounds.Insert(index, host);
+                InsertKeepBoundaryRound(index);
                 return;
             }
 
@@ -3296,6 +3430,19 @@ internal sealed class TranscriptViewModel : ObservableObject
                 return;
             }
         }
+    }
+
+    /// <summary>Remembers the row the stored message <paramref name="seq"/> became, for a retain boundary to land above it.</summary>
+    internal void NoteMessageRow(long seq, object row) => messageRows[seq] = row;
+
+    /// <summary>Inserts the retain boundary as a round of its own before the round at <paramref name="index"/>.</summary>
+    private void InsertKeepBoundaryRound(int index)
+    {
+        var item = new KeepBoundaryItemViewModel();
+        var host = new TranscriptRoundViewModel();
+        host.RowList.Add(item);
+        items.Add(item);
+        rounds.Insert(Math.Clamp(index, 0, rounds.Count), host);
     }
 
     /// <summary>Takes a round back out: only a retain boundary ever leaves this way, when a newer compaction replaces it.</summary>
@@ -3805,6 +3952,7 @@ internal sealed class TranscriptViewModel : ObservableObject
         lastUserAt = null;
         pendingRound = null;
         pendingUserMessage = null;
+        messageRows.Clear();
         OnPropertyChanged(nameof(IsEmpty));
         // The model line reads the card too: a cleared transcript keeps none, so a bound status row must re-read it.
         RoundHeaderChanged();

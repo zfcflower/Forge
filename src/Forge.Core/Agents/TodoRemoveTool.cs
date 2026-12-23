@@ -12,7 +12,7 @@ public sealed class TodoRemoveTool : ITool
         """{"type":"object","properties":{"id":{"type":"string","description":"Id of the item to remove."}},"required":["id"],"additionalProperties":false}""";
 
     private const string Description =
-        "Delete an item from the list by id. Rarely needed: a finished item is marked done (todo_update), not removed — done items stay as the user's history. Remove only when the user explicitly asks to drop an item; to take a loose item into work, use todo_promote.";
+        "Delete an item by id. Only when the user asks to drop it; finish work with `todo_update` (`done`) and promote loose items with `todo_promote`.";
 
     private readonly ITodoStore store;
     private readonly StepReviewLedger? ledger;

@@ -225,7 +225,7 @@ public sealed class ResourceUsageTests
     {
         // The host publishes one script-only set, but whether a tool is reached inside a script is a fact about the agent: one
         // whose allow-list leaves run_code out calls that same tool directly, so its definition costs context after all.
-        var segments = new ExternalTools([], [new FakeTool("read"), new FakeTool("spec_get", "probe"), new FakeTool(ToolRegistry.ScriptToolName)], []);
+        var segments = new ExternalTools([], [new FakeTool("read"), new FakeTool("spec_graph", "probe"), new FakeTool(ToolRegistry.ScriptToolName)], []);
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => throw new InvalidOperationException("no provider is built in this test"),
@@ -236,21 +236,21 @@ public sealed class ResourceUsageTests
         var descriptors = new[]
         {
             new ToolDescriptor("read", ToolOrigin.BuiltIn, ToolGroups.Files),
-            new ToolDescriptor("spec_get", ToolOrigin.BuiltIn, ToolGroups.Retrieval),
+            new ToolDescriptor("spec_graph", ToolOrigin.BuiltIn, ToolGroups.Retrieval),
             new ToolDescriptor(ToolRegistry.ScriptToolName, ToolOrigin.BuiltIn, ToolGroups.Session),
         };
 
         var root = Rows(host.SelectTools(null, depth: 0), descriptors);
-        var scripted = Assert.Single(root, entry => entry.Name == "spec_get");
+        var scripted = Assert.Single(root, entry => entry.Name == "spec_graph");
         Assert.True(scripted.InScripts);
         Assert.Equal(0, scripted.Size.Chars);
 
         // Every built-in kind holds run_code; a user-authored kind need not, and then the same tool is called directly.
-        var direct = new AgentDefinition("Direct", "calls its tools directly", string.Empty, new ModelSettings("test-model"), ToolPermissions.FromAllowList(["spec_get"]));
+        var direct = new AgentDefinition("Direct", "calls its tools directly", string.Empty, new ModelSettings("test-model"), ToolPermissions.FromAllowList(["spec_graph"]));
         var child = Rows(host.SelectTools(direct, depth: 1), descriptors);
-        var offered = Assert.Single(child, entry => entry.Name == "spec_get");
+        var offered = Assert.Single(child, entry => entry.Name == "spec_graph");
         Assert.False(offered.InScripts);
-        Assert.Equal("spec_get".Length + "probe".Length + "{}".Length, offered.Size.Chars);
+        Assert.Equal("spec_graph".Length + "probe".Length + "{}".Length, offered.Size.Chars);
     }
 
     [Fact]

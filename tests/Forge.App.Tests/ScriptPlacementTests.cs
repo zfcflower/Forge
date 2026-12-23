@@ -75,8 +75,15 @@ public sealed class ScriptPlacementTests
             .Content.OfType<ToolResultBlock>());
         Assert.True(result.IsError);
         Assert.Equal(
-            "'copy' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new <PascalCase>Request(...))).ValueOrThrow()` (e.g. `web_search` \u2192 `WebSearchRequest`); for MCP/plugin tools (no request object) use `(await Tools.CallExternalAsync(\"<tool_name>\", new { ... })).ValueOrThrow()` with the schema from sync `Tools.Describe(\"<tool_name>\")` (no `await`).",
+            "'copy' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new CopyRequest(...))).ValueOrThrow()`; for plugin tools (no request object) use `(await Tools.CallExternalAsync(\"copy\", new { ... })).ValueOrThrow()`. Check parameters in `run_code`'s Script catalog or sync `Tools.Describe(\"copy\")` (no `await`).",
             Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
+
+        Assert.Equal(
+            "'github__get_repo' is only callable inside `run_code`: use `(await Tools.CallExternalAsync(\"github__get_repo\", new { ... })).ValueOrThrow()` with arguments from sync `Tools.Describe(\"github__get_repo\")` (no `await`).",
+            AgentLoop.ScriptOnlyMessage("github__get_repo"));
+        Assert.Equal(
+            "'my-plugin-tool' is only callable inside `run_code`: use `(await Tools.CallExternalAsync(\"my-plugin-tool\", new { ... })).ValueOrThrow()` with arguments from sync `Tools.Describe(\"my-plugin-tool\")` (no `await`).",
+            AgentLoop.ScriptOnlyMessage("my-plugin-tool"));
     }
 
     [Fact]

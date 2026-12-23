@@ -1164,8 +1164,8 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>
     /// Appends the root-only guidance blocks to the role of a root: <see cref="BuiltInPrompts.Delegation"/> while
-    /// <c>spawn_agent</c> is in its selected tools, and <see cref="SemanticGuidance.Prompt"/> while it holds
-    /// <c>file_symbols</c> (a workspace with a language server). Model-spawned sub-agents never receive them: they cannot
+    /// <c>spawn_agent</c> is in its selected tools, and <see cref="SemanticGuidance.Prompt"/> while it holds any
+    /// code-intelligence tool (a workspace with a language server). Model-spawned sub-agents never receive them: they cannot
     /// delegate, and the built-in kinds already route semantic questions in their own prompt.
     /// </summary>
     private string? RoleWithGuidance(AgentDefinition kind, int depth)
@@ -1183,7 +1183,7 @@ public sealed class AgentHost : IDisposable
             blocks.Add(BuiltInPrompts.Delegation);
         }
 
-        if (selected.TryGet(CodeToolNames.FileSymbols, out _))
+        if (HasAnyCodeTool(selected))
         {
             blocks.Add(SemanticGuidance.Prompt);
         }
@@ -1195,6 +1195,19 @@ public sealed class AgentHost : IDisposable
 
         var guidance = string.Join("\n\n", blocks);
         return string.IsNullOrWhiteSpace(role) ? guidance : role + "\n\n" + guidance;
+    }
+
+    private static bool HasAnyCodeTool(ToolRegistry selected)
+    {
+        foreach (var name in CodeToolNames.All)
+        {
+            if (selected.TryGet(name, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool CanMutateWorkspace(AgentDefinition? definition, int depth)

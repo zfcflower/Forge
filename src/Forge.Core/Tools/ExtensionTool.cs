@@ -24,25 +24,11 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
     private const string Description =
         "Manage extensions: `action: \"list\"` lists installed extensions with status, tool names, pending draft flag, and last error; "
         + "`\"stage\"` stages a draft and blocks until the user decides (`mode`: `create` fails if id exists; `update` replaces the "
-        + "installed id; live version keeps running until approved; outcomes Approved (live on next model request), Rejected "
-        + "(discarded), Withdrawn (card closed early; stays pending — do not resend); never claim unconfirmed approval; a deleted "
-        + "id+version stays blocked); `\"disable\"` unregisters tools until re-enabled in settings; `\"delete\"` asks user "
-        + "confirmation, removes the version permanently and blocks reusing that id+version (only delete when the user asked). "
-        + "Use `list` for exact id/version passed to the other actions."
-        + DraftFormat;
-
-    private const string PluginFormat =
-        """
-        stage plugin: `kind` is "plugin"; `files` contains exactly one `.cs` source file (for example `plugin.cs`) and never `manifest.json`.
-        The source is one C# compilation against fixed framework/BCL assemblies plus `Forge.Plugin.Sdk` (no NuGet references are resolved at compile time) that must declare:
-        - `using System.Threading; using System.Threading.Tasks; using Forge.Plugin.Sdk;` (add `using System.Text.Json;` for host tool arguments and `using System.Text.Json.Serialization;` for `[JsonPropertyName]`/`[JsonIgnore]`);
-        - exactly one top-level public, non-abstract, non-generic `[Plugin]` class with a public parameterless constructor;
-        - each tool as a public (instance or static), non-generic method marked `[PluginTool("name", "description", SideEffect = ToolSideEffect.ReadOnly)]` (`Write` or `Execute`; default `Execute`) returning `Task<PluginToolResult>` with signature `(TArgs args, PluginToolContext context, CancellationToken ct)`. `TArgs` is a top-level public, non-abstract, non-generic class or record with at least one public property: schema names are camelCase (`[JsonPropertyName("...")]` overrides; `[JsonIgnore]` skips a property; `[PluginParameter("...")]` sets its description), non-nullable properties are required and `?`/`Nullable<T>` ones optional. Supported property types: string, bool, sbyte/byte/short/ushort/int/uint/long/ulong, float/double/decimal, single-dimensional arrays and List<T>/IList<T>/IReadOnlyList<T>/ICollection<T>/IReadOnlyCollection<T>/IEnumerable<T> of supported types, and top-level public classes/records declared in the same file (max depth 6, 64 properties per type; recursive types are rejected); enums, dictionaries, tuples and other BCL types are not supported. Return `new PluginToolResult(content, IsError: false)`.
-        - each command as a public (instance or static), non-generic method marked `[PluginCommand("name", "description")]` returning `Task<PluginCommandResult>` with signature `(string arguments, PluginToolContext context, CancellationToken ct)`. Return `new PluginCommandResult(output, PromptToSend: null, IsError: false)`.
-        Tool names must be unique among tools, and command names among commands. Inside a tool or command call main-program tools with `await context.Host.CallToolAsync("tool_name", JsonSerializer.SerializeToElement(new { ... }), ct)` (returns `HostToolResult` with `Content` and `IsError`; each call is permission-checked and approved like a direct call). `context` exposes `RunId`, `SessionId` and `WorkingDirectory`.
-        """;
-
-    private const string DraftFormat = "\n\n" + PluginFormat;
+        + "installed id; live version keeps running until approved; outcomes Approved, Rejected, or Withdrawn — never resend while "
+        + "pending or claim unconfirmed approval; a deleted id+version stays blocked); `\"disable\"` unregisters tools until re-enabled "
+        + "in settings; `\"delete\"` asks user confirmation and removes the version permanently (only when asked). "
+        + "Use `list` for exact id/version. Before action \"stage\", load skill `authoring-extensions` (if disabled, re-enable in Skills settings) for the required single-file "
+        + "C# plugin source structure (`kind: \"plugin\"`, one `.cs` file, never `manifest.json`).";
 
     private readonly IExtensionAuthoring authoring;
 

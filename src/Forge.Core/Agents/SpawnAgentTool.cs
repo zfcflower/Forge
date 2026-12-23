@@ -54,7 +54,7 @@ public sealed class SpawnAgentTool : ITool
         """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task when starting a child; the delta only when continuing or resuming one."},"resumeId":{"type":"string","description":"The child's agentId from spawn_agent or its sessionID from the <background-result> report: resumes that finished same-kind child, even after the 1h auto-reuse window."},"fresh":{"type":"boolean","description":"Force a new child instead of continuing an idle one (incompatible with resumeId)."}""";
 
     private const string OverrideFields =
-        ""","model":{"type":"string","description":"Per-spawn model id from `models` (incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
+        ""","model":{"type":"string","description":"Per-spawn model id from `models` (via `run_code`: `new ModelsRequest()` when `run_code` is active; incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
 
     private const string ReviewFields =
         ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\").","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo_list`; omit `paths` so the verdict covers the step's whole change set."},"base":{"type":"string","description":"Base commit/ref for branch review (default: default branch; incompatible with `stepId`)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths (with `stepId`, the step review covers only these paths)."},"focus":{"type":"string","description":"Specific areas to focus on."}},"additionalProperties":false}""";
@@ -62,7 +62,7 @@ public sealed class SpawnAgentTool : ITool
     private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
-        "\n\nModel override (this spawn only): `model`/`provider`/`thinking` per `models`; incompatible with `resumeId`.";
+        "\n\nModel override (this spawn only): `model`/`provider`/`thinking` per `models` (via `run_code`: `new ModelsRequest()` when `run_code` is active); incompatible with `resumeId`.";
 
     private const string ReviewHelp =
         "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child); without `review` it reviews the branch + uncommitted tree with `task` as intent. "

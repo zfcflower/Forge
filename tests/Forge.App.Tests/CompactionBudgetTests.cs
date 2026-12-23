@@ -525,7 +525,7 @@ public class CompactionBudgetTests
         content.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
         content.Append("partial ");
         content.Append("stream");
-        content.Complete("final summary", new TokenUsage(12, 3), provider: false, superseded: false);
+        content.Complete("final summary", new TokenUsage(12, 3), superseded: false, keepSeq: null);
 
         Assert.Equal("final summary", content.Summary);
         Assert.True(content.IsDivider);

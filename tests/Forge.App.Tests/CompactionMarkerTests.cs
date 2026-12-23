@@ -139,18 +139,18 @@ public sealed class CompactionMarkerTests : IDisposable
         var (transcript, _) = await ReplayAsync(store, row.Id);
 
         var first = new CompactionViewModel();
-        first.Complete("first summary", null, provider: false, superseded: false);
+        first.Complete("first summary", null, superseded: false, keepSeq: 1);
         transcript.AddCompaction(first);
-        transcript.SetCompactionBoundary(first, keepSeq: 1);
+        transcript.NormalizeCompactionBoundary();
         var rows = transcript.FlatRows();
         var firstBoundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
         var q1 = Assert.Single(rows.OfType<UserMessageViewModel>(), message => message.Text == "q1");
         Assert.Equal(rows.IndexOf(q1) - 1, rows.IndexOf(firstBoundary));
 
         var second = new CompactionViewModel();
-        second.Complete("second summary", null, provider: false, superseded: false);
+        second.Complete("second summary", null, superseded: false, keepSeq: 3);
         transcript.AddCompaction(second);
-        transcript.SetCompactionBoundary(second, keepSeq: 3);
+        transcript.NormalizeCompactionBoundary();
 
         Assert.True(first.IsSuperseded);
         Assert.False(first.IsDivider);
@@ -162,34 +162,299 @@ public sealed class CompactionMarkerTests : IDisposable
     }
 
     [Fact]
-    public void Live_card_records_where_a_stored_message_begins_for_the_keep_boundary()
+    public void Live_card_anchors_the_message_after_a_tool_call_above_its_own_blocks()
     {
         var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);
         transcript.AddUserMessage("q", at, seq: 1);
         var card = transcript.BeginTurn(at);
+        card.AppendText("first answer");
+        card.AttachAssistantPersisted(2, 0);
+        card.AddTool(new ToolCall("c1", "read", "{}"), at, messageSeq: 2);
+        card.CompleteTool(
+            new ToolCall("c1", "read", "{}"),
+            new ToolResult([new Forge.Abstractions.TextBlock("ok")]),
+            at,
+            resultSeq: 3);
+        card.AppendText("second answer");
+        card.AttachAssistantPersisted(4, 0);
+        var content = new CompactionViewModel();
+        transcript.AddCompaction(content);
+        content.Complete("summary", null, superseded: false, keepSeq: 4);
+        transcript.NormalizeCompactionBoundary();
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(card.Blocks.OfType<TurnKeepBoundaryViewModel>());
+        var answer = Assert.Single(card.Blocks.OfType<TurnTextViewModel>(), text => text.CopyText == "second answer");
+        var bar = Assert.Single(card.Blocks.OfType<TurnBarViewModel>());
+        Assert.Equal(rows.IndexOf(answer) - 1, rows.IndexOf(boundary));
+        Assert.True(rows.IndexOf(boundary) > rows.IndexOf(bar));
+    }
+
+    [Fact]
+    public void Live_card_anchors_a_tool_only_message_at_the_bar_its_call_opens()
+    {
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("q", at, seq: 1);
+        var card = transcript.BeginTurn(at);
+        card.AttachAssistantPersisted(2, 0);
+        card.AddTool(new ToolCall("c1", "read", "{}"), at, messageSeq: 2);
+        var content = new CompactionViewModel();
+        transcript.AddCompaction(content);
+        content.Complete("summary", null, superseded: false, keepSeq: 2);
+        transcript.NormalizeCompactionBoundary();
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(card.Blocks.OfType<TurnKeepBoundaryViewModel>());
+        var bar = Assert.Single(card.Blocks.OfType<TurnBarViewModel>());
+        Assert.Equal(1, card.Blocks.IndexOf(boundary));
+        Assert.Equal(rows.IndexOf(bar) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public void Live_card_anchors_the_second_of_two_tool_only_messages_in_one_bar()
+    {
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("q", at, seq: 1);
+        var card = transcript.BeginTurn(at);
+        card.AttachAssistantPersisted(2, 0);
+        card.AddTool(new ToolCall("c1", "read", "{}"), at, messageSeq: 2);
+        card.CompleteTool(
+            new ToolCall("c1", "read", "{}"),
+            new ToolResult([new Forge.Abstractions.TextBlock("ok")]),
+            at,
+            resultSeq: 3);
+        card.AttachAssistantPersisted(4, 0);
+        card.AddTool(new ToolCall("c2", "read", "{}"), at, messageSeq: 4);
+        var content = new CompactionViewModel();
+        transcript.AddCompaction(content);
+        content.Complete("summary", null, superseded: false, keepSeq: 4);
+        transcript.NormalizeCompactionBoundary();
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(card.Blocks.OfType<TurnKeepBoundaryViewModel>());
+        var bar = Assert.Single(card.Blocks.OfType<TurnBarViewModel>());
+        Assert.Equal(card.Blocks.IndexOf(bar) - 1, card.Blocks.IndexOf(boundary));
+        Assert.Equal(rows.IndexOf(bar) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public void Live_card_anchors_an_ask_user_question_message_at_its_question_stub()
+    {
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("q", at, seq: 1);
+        var card = transcript.BeginTurn(at);
+        card.AttachAssistantPersisted(2, 0);
+        card.AddTool(new ToolCall("c1", Forge.Core.Agents.AskUserTool.Name, "{}"), at, messageSeq: 2);
+        var content = new CompactionViewModel();
+        transcript.AddCompaction(content);
+        content.Complete("summary", null, superseded: false, keepSeq: 2);
+        transcript.NormalizeCompactionBoundary();
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(card.Blocks.OfType<TurnKeepBoundaryViewModel>());
+        var stub = Assert.Single(card.Blocks.OfType<TurnQuestionViewModel>());
+        Assert.Equal(card.Blocks.IndexOf(stub) - 1, card.Blocks.IndexOf(boundary));
+        Assert.Equal(rows.IndexOf(stub) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public async Task Revert_that_keeps_the_boundary_row_still_places_it_when_the_older_page_lands()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "boundary after revert", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q2"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a2"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- kept q1 on", keepSeq: 1);
+        await store.AppendAsync(row.Id, ChatMessage.User("q3"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a3"), null, ct);
+
+        var newest = await TranscriptReplay.ReadPageAsync(store, null, row.Id, long.MaxValue, 4, ct);
+        var (transcript, _) = TranscriptReplay.ReplayPage(newest);
+        Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+        Assert.Empty(transcript.FlatRows().OfType<KeepBoundaryItemViewModel>());
+
+        var q3 = Assert.Single(transcript.FlatRows().OfType<UserMessageViewModel>(), message => message.Text == "q3");
+        transcript.TakeRoundsFrom(q3);
+        Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+
+        var older = await TranscriptReplay.ReadPageAsync(store, null, row.Id, 3, 100, ct);
+        var (page, _) = TranscriptReplay.ReplayPage(older);
+        transcript.PrependRounds(page);
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
+        var retained = Assert.Single(rows.OfType<UserMessageViewModel>(), message => message.Text == "q1");
+        Assert.Equal(rows.IndexOf(retained) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public void Live_card_anchors_a_reasoning_message_at_the_bar_its_reasoning_opens()
+    {
+        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("q", at, seq: 1);
+        var card = transcript.BeginTurn(at);
+        card.AppendThinking("plan");
         card.AppendText("answer");
         card.AttachAssistantPersisted(2, 0);
         var content = new CompactionViewModel();
         transcript.AddCompaction(content);
-        content.Complete("summary", null, provider: false, superseded: false);
-        transcript.SetCompactionBoundary(content, keepSeq: 2);
+        content.Complete("summary", null, superseded: false, keepSeq: 2);
+        transcript.NormalizeCompactionBoundary();
 
         var rows = transcript.FlatRows();
         var boundary = Assert.Single(card.Blocks.OfType<TurnKeepBoundaryViewModel>());
-        var answer = Assert.Single(card.Blocks.OfType<TurnTextViewModel>());
-        Assert.Equal(rows.IndexOf(answer) - 1, rows.IndexOf(boundary));
+        var bar = Assert.Single(card.Blocks.OfType<TurnBarViewModel>());
         Assert.Equal(1, card.Blocks.IndexOf(boundary));
-        Assert.True(rows.IndexOf(boundary) < rows.IndexOf(Assert.Single(rows.OfType<CompactionItemViewModel>())));
+        Assert.Equal(rows.IndexOf(bar) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public async Task Revert_that_cuts_away_the_newest_boundary_promotes_the_earlier_checkpoint()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "boundary promoted", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a1"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- first", keepSeq: 1);
+        await store.AppendAsync(row.Id, ChatMessage.User("q2"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a2"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- second", keepSeq: 4);
+        await store.AppendAsync(row.Id, ChatMessage.User("q3"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a3"), null, ct);
+
+        var (transcript, _) = await ReplayAsync(store, row.Id);
+        var rows = transcript.FlatRows();
+        var divider = Assert.Single(rows.OfType<CompactionItemViewModel>(), item => item.Content.IsDivider);
+        Assert.Equal("## Objective\n- second", divider.Content.Summary);
+
+        var q2 = Assert.Single(rows.OfType<UserMessageViewModel>(), message => message.Text == "q2");
+        transcript.TakeRoundsFrom(q2);
+
+        rows = transcript.FlatRows();
+        var promoted = Assert.Single(rows.OfType<CompactionItemViewModel>());
+        Assert.True(promoted.Content.IsDivider);
+        Assert.Equal("## Objective\n- first", promoted.Content.Summary);
+        var boundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
+        var q1 = Assert.Single(rows.OfType<UserMessageViewModel>(), message => message.Text == "q1");
+        Assert.Equal(rows.IndexOf(q1) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public async Task Retain_boundary_lands_above_a_synthetic_message_the_retained_tail_starts_at()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "boundary on synthetic", ct);
+        const string receipt = "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"echo hi\">\nhi\n</background-result>";
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Synthetic(receipt, "echo hi", SyntheticSources.Shell), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("done"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- kept the shell result", keepSeq: 2);
+
+        var (transcript, _) = await ReplayAsync(store, row.Id);
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
+        var notice = Assert.Single(rows.OfType<SyntheticNoticeViewModel>());
+        Assert.Equal(rows.IndexOf(notice) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public async Task Retain_boundary_above_a_synthetic_message_resolves_when_its_page_lands()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "synthetic across pages", ct);
+        const string receipt = "<background-result kind=\"shell\" id=\"shell-1\" state=\"completed\" command=\"echo hi\">\nhi\n</background-result>";
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Synthetic(receipt, "echo hi", SyntheticSources.Shell), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q2"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a2"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- kept the shell result", keepSeq: 2);
+
+        var newest = await TranscriptReplay.ReadPageAsync(store, null, row.Id, long.MaxValue, 2, ct);
+        var (transcript, _) = TranscriptReplay.ReplayPage(newest);
+        Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+        Assert.Empty(transcript.FlatRows().OfType<KeepBoundaryItemViewModel>());
+
+        var older = await TranscriptReplay.ReadPageAsync(store, null, row.Id, 4, 100, ct);
+        var (page, _) = TranscriptReplay.ReplayPage(older);
+        transcript.PrependRounds(page);
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
+        var notice = Assert.Single(rows.OfType<SyntheticNoticeViewModel>());
+        Assert.Equal(rows.IndexOf(notice) - 1, rows.IndexOf(boundary));
+    }
+
+    [Fact]
+    public async Task Provider_native_completion_is_the_same_divider_and_has_nothing_to_open()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "native divider", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a1"), null, ct);
+        await AddCompactionAsync(
+            store,
+            row.Id,
+            CompactionStatus.Completed,
+            string.Empty,
+            nativeJson: """[{"type":"compaction"}]""");
+
+        var (transcript, _) = await ReplayAsync(store, row.Id);
+
+        var divider = Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+        Assert.True(divider.Content.IsDivider);
+        Assert.Equal(CompactionStrings.MarkerTitle(), divider.Content.Title);
+        Assert.False(divider.Content.CanExpand);
+        Assert.False(divider.Content.ShowSummaryPanel);
+    }
+
+    [Fact]
+    public async Task Retain_boundary_appears_when_an_older_page_brings_in_the_message_it_names()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "boundary catch up", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q2"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a2"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- kept q1 on", keepSeq: 1);
+
+        var newest = await TranscriptReplay.ReadPageAsync(store, null, row.Id, long.MaxValue, 2, ct);
+        var (transcript, _) = TranscriptReplay.ReplayPage(newest);
+        Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+        Assert.Empty(transcript.FlatRows().OfType<KeepBoundaryItemViewModel>());
+
+        var older = await TranscriptReplay.ReadPageAsync(store, null, row.Id, 3, 100, ct);
+        var (page, _) = TranscriptReplay.ReplayPage(older);
+        transcript.PrependRounds(page);
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
+        var retained = Assert.Single(rows.OfType<UserMessageViewModel>(), message => message.Text == "q1");
+        Assert.Equal(rows.IndexOf(retained) - 1, rows.IndexOf(boundary));
     }
 
     [Fact]
     public Task Compaction_row_renders_the_divider_and_folds_its_summary_until_opened() => SharedUi.RunAsync(() =>
     {
         var divider = new CompactionViewModel();
-        divider.Complete("## Objective\n- shipped", new TokenUsage(1_200, 180), provider: false, superseded: false);
+        divider.Complete("## Objective\n- shipped", new TokenUsage(1_200, 180), superseded: false, keepSeq: null);
         var older = new CompactionViewModel();
-        older.Complete("older checkpoint", null, provider: false, superseded: true);
+        older.Complete("older checkpoint", null, superseded: true, keepSeq: null);
         var window = new Window
         {
             Content = new StackPanel
@@ -244,6 +509,41 @@ public sealed class CompactionMarkerTests : IDisposable
         }
     });
 
+    [Fact]
+    public async Task Retain_boundary_sequence_survives_a_middle_page_and_resolves_on_the_oldest_page()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "boundary across pages", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a1"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("q2"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a2"), null, ct);
+        await AddCompactionAsync(store, row.Id, CompactionStatus.Completed, "## Objective\n- kept q1 on", keepSeq: 1);
+        await store.AppendAsync(row.Id, ChatMessage.User("q3"), null, ct);
+        await store.AppendAsync(row.Id, ChatMessage.Assistant("a3"), null, ct);
+
+        var newest = await TranscriptReplay.ReadPageAsync(store, null, row.Id, long.MaxValue, 2, ct);
+        var (transcript, _) = TranscriptReplay.ReplayPage(newest);
+        Assert.Empty(transcript.FlatRows().OfType<CompactionItemViewModel>());
+
+        var middle = await TranscriptReplay.ReadPageAsync(store, null, row.Id, 6, 2, ct);
+        var (middlePage, _) = TranscriptReplay.ReplayPage(middle);
+        Assert.Single(middlePage.FlatRows().OfType<CompactionItemViewModel>());
+        transcript.PrependRounds(middlePage);
+        Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
+        Assert.Empty(transcript.FlatRows().OfType<KeepBoundaryItemViewModel>());
+
+        var oldest = await TranscriptReplay.ReadPageAsync(store, null, row.Id, 3, 100, ct);
+        var (oldestPage, _) = TranscriptReplay.ReplayPage(oldest);
+        transcript.PrependRounds(oldestPage);
+
+        var rows = transcript.FlatRows();
+        var boundary = Assert.Single(rows.OfType<KeepBoundaryItemViewModel>());
+        var retained = Assert.Single(rows.OfType<UserMessageViewModel>(), message => message.Text == "q1");
+        Assert.Equal(rows.IndexOf(retained) - 1, rows.IndexOf(boundary));
+    }
+
     private async Task<(TranscriptViewModel Transcript, TokenUsage Usage)> ReplayAsync(ISessionStore store, string sessionId)
     {
         var load = await TranscriptReplay.ReadPageAsync(store, null, sessionId, long.MaxValue, 100, ct);
@@ -256,7 +556,8 @@ public sealed class CompactionMarkerTests : IDisposable
         CompactionStatus status,
         string text,
         long? keepSeq = null,
-        string? errorType = null)
+        string? errorType = null,
+        string? nativeJson = null)
     {
         var seq = await store.AppendCompactionAsync(
             sessionId,
@@ -272,6 +573,7 @@ public sealed class CompactionMarkerTests : IDisposable
                 KeepSeq: keepSeq,
                 Error: status == CompactionStatus.Failed ? text : null)
             {
+                NativeJson = nativeJson,
                 ErrorType = errorType,
             },
             CancellationToken.None);

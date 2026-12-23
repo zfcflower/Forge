@@ -418,6 +418,9 @@ internal static class TranscriptReplay
             round.Card?.CollapseReplayBars();
         }
 
+        // Collapsing bars moved the blocks the retain boundary was anchored to: derive it again from the finished card.
+        transcript.NormalizeCompactionBoundary();
+
         // A span that skipped a missing row and holds more than one opening message cannot say which turn its row
         // ended: the row stays unclaimed (its divider reads "—") rather than stamping another turn's card — an
         // unprovable pairing is worse than none.
@@ -570,7 +573,7 @@ internal static class TranscriptReplay
         var content = new CompactionViewModel();
         if (record.Status == CompactionStatus.Completed)
         {
-            content.Complete(record.Summary, record.Usage, record.NativeJson is { Length: > 0 }, superseded: !boundary);
+            content.Complete(record.Summary, record.Usage, superseded: !boundary, keepSeq: record.KeepSeq);
         }
         else if (record.Status == CompactionStatus.Failed)
         {
@@ -591,11 +594,6 @@ internal static class TranscriptReplay
         else
         {
             transcript.AddCompaction(content);
-        }
-
-        if (boundary)
-        {
-            transcript.SetCompactionBoundary(content, record.KeepSeq);
         }
 
         return record.Usage ?? TokenUsage.Empty;
@@ -644,36 +642,40 @@ internal static class TranscriptReplay
                 {
                     if (strict && spanOpened && transcript.Current is not null)
                     {
-                        transcript.Current.AddSyntheticNotice(synthetic);
+                        transcript.NoteMessageRow(stored.Seq, transcript.Current.AddSyntheticNotice(synthetic));
                         return ReplayMessage.Joined;
                     }
 
                     if (covered is not null)
                     {
                         spanOpened = true;
-                        transcript.AddSyntheticNotice(synthetic);
+                        transcript.NoteMessageRow(stored.Seq, transcript.AddSyntheticNotice(synthetic));
                         transcript.BeginTurn(at, closePrevious: true);
                         return ReplayMessage.Opened;
                     }
 
                     // Outside any turn metrics span the notice stands alone: opening a card here would leave an empty
                     // meta-only turn behind when the synthetic message is the page's last stored row.
-                    transcript.AddSyntheticNotice(synthetic);
+                    transcript.NoteMessageRow(stored.Seq, transcript.AddSyntheticNotice(synthetic));
                     transcript.CloseCurrentForNotice(at);
                     return ReplayMessage.NoticeOpened;
                 }
 
                 if (message.Kind == MessageKind.Shell)
                 {
-                    transcript.AddNotice(SessionStrings.SessionShellFinishedText(
-                        message.ShellCommand ?? string.Empty,
-                        ToolRowViewModel.Compact(ShellOutputOf(message), 600)));
+                    transcript.NoteMessageRow(
+                        stored.Seq,
+                        transcript.AddNotice(SessionStrings.SessionShellFinishedText(
+                            message.ShellCommand ?? string.Empty,
+                            ToolRowViewModel.Compact(ShellOutputOf(message), 600))));
                     return ReplayMessage.None;
                 }
 
                 if (message.Kind == MessageKind.LocationSwitched)
                 {
-                    transcript.AddNotice(SessionStrings.SessionWorkingDirectoryChangedText(message.Directory ?? string.Empty));
+                    transcript.NoteMessageRow(
+                        stored.Seq,
+                        transcript.AddNotice(SessionStrings.SessionWorkingDirectoryChangedText(message.Directory ?? string.Empty)));
                     return ReplayMessage.None;
                 }
 
@@ -691,10 +693,12 @@ internal static class TranscriptReplay
 
                 if (strict && spanOpened && transcript.Current is not null)
                 {
-                    transcript.Current.AddNotice(
-                        SessionStrings.SessionComposerInterjectedNoticeText(text, attachments),
-                        fromUser: true,
-                        fullText: string.IsNullOrWhiteSpace(text) ? null : text);
+                    transcript.NoteMessageRow(
+                        stored.Seq,
+                        transcript.Current.AddNotice(
+                            SessionStrings.SessionComposerInterjectedNoticeText(text, attachments),
+                            fromUser: true,
+                            fullText: string.IsNullOrWhiteSpace(text) ? null : text));
                     return ReplayMessage.Joined;
                 }
 
@@ -709,14 +713,11 @@ internal static class TranscriptReplay
             case MessageRole.Assistant:
                 var card = transcript.Current ?? transcript.BeginTurn(at);
 
-                // Where this message's blocks begin: a compaction whose retained tail starts at this message takes the
-                // block index from here when the compaction row is replayed later in the stream.
-                card.BeginAssistantMessage(stored.Seq);
-
                 // The content is replayed in its stored order: a provider records the reasoning of a request before the answer
                 // of that request, and a reopened session must show the thinking rows the live one showed. A reasoning block
                 // starts where the block before it ended - the previous message, or the piece of this one that preceded it -
                 // and the block after it closes it, so the segment spans the interval the store can actually witness.
+                var firstBlock = card.Blocks.Count;
                 var from = previousAt;
                 var thinkingBlock = 0;
                 foreach (var block in message.Content)
@@ -737,6 +738,9 @@ internal static class TranscriptReplay
                     from = stored.At;
                 }
 
+                // Where this message's blocks begin: a compaction whose retained tail starts at this message takes that
+                // block when the compaction row is replayed later in the stream.
+                card.NoteAssistantMessage(stored.Seq, firstBlock);
                 return ReplayMessage.Joined;
             case MessageRole.Tool:
                 var target = transcript.Current;

@@ -249,7 +249,7 @@ internal sealed record AgentRuntimeServices(
     /// runtime was assembled without the composition root, which then has no map to offer.
     /// <para>Kept apart from <see cref="FileTools"/> because that list is the fixed workspace file/shell contract the
     /// prompt permissions and <c>run_code</c>'s script surface name; the map is a separate read that uses the policy's
-    /// non-direct placement rule (see <see cref="Forge.Core.Agents.ToolExposure"/>).</para>
+    /// direct (+ scriptable) placement rule (see <see cref="Forge.Core.Agents.ToolExposure"/>).</para>
     /// </summary>
     public ITool? RepoMap { get; set; }
 
@@ -473,6 +473,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <c>spec_validate</c> are offered so the first spec can still be created and checked.
     /// </summary>
     private bool specToolsOn;
+    private bool verifySpecsOn;
 
     /// <summary>False for a general-area session: its folder lives inside the shared General repository, so git tools would show every general session's changes at once.</summary>
     private bool gitToolsOn = true;
@@ -1595,6 +1596,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                             }
 
                             TrackSubAgent(value);
+                            RefreshWorkspaceToolsAfterTool(agentHost, value);
                             sink(value);
                         }
                     },
@@ -2703,6 +2705,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             ApplyStaleTools(host);
             RefreshWebTools(host);
             RefreshMcpTools(host);
+            RefreshWorkspaceTools(host);
             ApplyCompaction(host);
             ApplyCodeModeVisibility(host);
             ApplyAgentReview(host);
@@ -2910,6 +2913,87 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// backend read answers "not configured" if the backend went away meanwhile. A failure is traced and the next turn
     /// retries.
     /// </summary>
+    /// <summary>
+    /// Refreshes <see cref="specToolsOn"/> and <see cref="verifySpecsOn"/> when an idle host starts a new turn, so a
+    /// workspace that gained its first spec or <c>.forge/verification.json</c> outside this session picks up the full
+    /// spec and verification tool surface without rebuilding the host. Caller holds <see cref="gate"/>.
+    /// </summary>
+    private void RefreshWorkspaceTools(AgentHost target)
+    {
+        if (ToolSurfaceBusy(target) || (specToolsOn && verifySpecsOn))
+        {
+            return;
+        }
+
+        var nextSpecs = specToolsOn || WorkspaceHasSpecs(WorkingDirectory);
+        var nextVerify = verifySpecsOn || WorkspaceHasVerification(WorkingDirectory, nextSpecs);
+        if (nextSpecs == specToolsOn && nextVerify == verifySpecsOn)
+        {
+            return;
+        }
+
+        specToolsOn = nextSpecs;
+        verifySpecsOn = nextVerify;
+        PublishExternalTools(target);
+    }
+
+    /// <summary>
+    /// Immediately exposes the spec and verification tools on the live host after a tool call that could have created
+    /// the workspace's first spec or <c>.forge/verification.json</c>, matching <see cref="SearchMcpTools"/>'s same-turn
+    /// publication pattern (filesystem probes run outside <see cref="gate"/>).
+    /// </summary>
+    private void RefreshWorkspaceToolsAfterTool(AgentHost target, AgentEvent value)
+    {
+        if (value is not AgentToolFinished { Result.IsError: false } finished)
+        {
+            return;
+        }
+
+        if (finished.Call.Name is not ("spec_edit" or "write" or "edit" or "patch" or "run_code" or "shell"))
+        {
+            return;
+        }
+
+        bool currentSpecs;
+        bool currentVerify;
+        lock (gate)
+        {
+            if (disposed || (specToolsOn && verifySpecsOn))
+            {
+                return;
+            }
+
+            currentSpecs = specToolsOn;
+            currentVerify = verifySpecsOn;
+        }
+
+        var nextSpecs = currentSpecs || WorkspaceHasSpecs(WorkingDirectory);
+        var nextVerify = currentVerify || WorkspaceHasVerification(WorkingDirectory, nextSpecs);
+        if (nextSpecs == currentSpecs && nextVerify == currentVerify)
+        {
+            return;
+        }
+
+        lock (gate)
+        {
+            if (disposed || (nextSpecs == specToolsOn && nextVerify == verifySpecsOn))
+            {
+                return;
+            }
+
+            specToolsOn |= nextSpecs;
+            verifySpecsOn |= nextVerify;
+            try
+            {
+                target.ReplaceExternalTools(CollectExternalTools());
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                AppLogs.Session.ZLogWarning($"the workspace spec/verification tools could not be refreshed: {exception.Message}");
+            }
+        }
+    }
+
     private void RefreshWebTools(AgentHost target)
     {
         if (services.WebTools is not { } webTools || ToolSurfaceBusy(target))
@@ -3288,6 +3372,141 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
+    /// <summary>True when the workspace has specs, a verification policy file, or verification layer projects.</summary>
+    private static bool WorkspaceHasVerification(string workspacePath, bool hasSpecs)
+    {
+        if (hasSpecs)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return false;
+        }
+
+        if (File.Exists(Path.Combine(workspacePath, ".forge", "verification.json")))
+        {
+            return true;
+        }
+
+        if (SolutionReferencesVerificationProject(workspacePath))
+        {
+            return true;
+        }
+
+        const int MaxDirs = 256;
+        var visited = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var queue = new Queue<(string Dir, int Depth)>();
+        string[] roots =
+        [
+            workspacePath,
+            Path.Combine(workspacePath, "tests"),
+            Path.Combine(workspacePath, "test"),
+            Path.Combine(workspacePath, "src"),
+            Path.Combine(workspacePath, "packages"),
+        ];
+        foreach (var root in roots)
+        {
+            if (Directory.Exists(root) && visited.Add(root))
+            {
+                queue.Enqueue((root, 0));
+            }
+        }
+
+        while (queue.Count > 0 && visited.Count <= MaxDirs)
+        {
+            var (dir, depth) = queue.Dequeue();
+            try
+            {
+                foreach (var csproj in Directory.EnumerateFiles(dir, "*.csproj", SearchOption.TopDirectoryOnly))
+                {
+                    if (IsVerificationProject(csproj))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Session.ZLogDebug($"verification scan skipped '{dir}': {exception.Message}");
+            }
+
+            if (depth >= 2)
+            {
+                continue;
+            }
+
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    var name = Path.GetFileName(sub);
+                    if (string.IsNullOrEmpty(name)
+                        || name.StartsWith('.')
+                        || name is "bin" or "obj" or "node_modules" or "artifacts" or "dist" or "build" or "target" or "coverage" or "vendor")
+                    {
+                        continue;
+                    }
+
+                    if (visited.Count < MaxDirs && visited.Add(sub))
+                    {
+                        queue.Enqueue((sub, depth + 1));
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Session.ZLogDebug($"verification scan skipped '{dir}': {exception.Message}");
+            }
+        }
+
+        return false;
+
+        static bool IsVerificationProject(string path)
+        {
+            var file = Path.GetFileNameWithoutExtension(path);
+            return file.EndsWith(".FormalTests", StringComparison.OrdinalIgnoreCase)
+                || file.EndsWith(".E2ETests", StringComparison.OrdinalIgnoreCase)
+                || file.EndsWith(".Specs", StringComparison.OrdinalIgnoreCase)
+                || file.Contains("Verification", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool SolutionReferencesVerificationProject(string workspaceRoot)
+        {
+            try
+            {
+                const int MaxSolutionBytes = 256 * 1024;
+                foreach (var pattern in new[] { "*.slnx", "*.sln" })
+                {
+                    foreach (var sln in Directory.EnumerateFiles(workspaceRoot, pattern, SearchOption.TopDirectoryOnly))
+                    {
+                        var info = new FileInfo(sln);
+                        if (info.Length > MaxSolutionBytes)
+                        {
+                            continue;
+                        }
+
+                        var text = File.ReadAllText(sln);
+                        if (text.Contains(".FormalTests.csproj", StringComparison.OrdinalIgnoreCase)
+                            || text.Contains(".E2ETests.csproj", StringComparison.OrdinalIgnoreCase)
+                            || text.Contains(".Specs.csproj", StringComparison.OrdinalIgnoreCase)
+                            || text.Contains("Verification", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                AppLogs.Session.ZLogDebug($"verification solution scan skipped '{workspaceRoot}': {exception.Message}");
+            }
+
+            return false;
+        }
+    }
+
     private AgentHost Build()
     {
         // Armed before the sources are read: an edit made while this build runs marks the snapshot stale instead of getting lost.
@@ -3351,6 +3570,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         orchestration = breakdown.Text;
         Volatile.Write(ref orchestrationBreakdown, orchestration.Length > 0 ? breakdown : OrchestrationBreakdown.Empty);
         specToolsOn = WorkspaceHasSpecs(workingDirectory);
+        verifySpecsOn = WorkspaceHasVerification(workingDirectory, specToolsOn);
         gitToolsOn = !IsGeneralSession();
         var agentReview = gitToolsOn && services.Reviews is not null && (services.AgentReviewEnabled?.Invoke() ?? false);
         appliedAgentReview = agentReview;
@@ -3859,9 +4079,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             fixedTools.Add(new ModelsTool(providerCatalog, services.IsModelHidden));
         }
 
-        if (services.Verification is { } verification && services.VerificationPolicy is { } verificationPolicy)
+        if (verifySpecsOn && services.Verification is { } verification && services.VerificationPolicy is { } verificationPolicy)
         {
-            fixedTools.Add(verifySpecsTool ??= new VerifySpecsTool(verification, verificationPolicy));
+            conditional.Add(verifySpecsTool ??= new VerifySpecsTool(verification, verificationPolicy));
         }
         if (services.PluginTools is not null && services.Approvals?.Extensions is { } extensions)
         {
@@ -4026,6 +4246,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         reserved.Add(SkillTool.Name);
         reserved.Add(ModelsTool.Name);
         reserved.Add(VerificationToolNames.VerifySpecs);
+        reserved.Add(McpResourceTool.Name);
         if (services.RepoMap is { } repoMap)
         {
             reserved.Add(repoMap.Definition.Name);

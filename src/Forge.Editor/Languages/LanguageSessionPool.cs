@@ -566,10 +566,32 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         }
     }
 
+    private static readonly TimeSpan EphemeralDocumentTtl = TimeSpan.FromSeconds(60);
+
     /// <summary>Shuts down sessions idle past the idle timeout; the pool also does this on its own schedule.</summary>
     public async Task SweepIdleSessionsAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        List<LanguageSession>? active = null;
+        lock (_gate)
+        {
+            foreach (var slot in _sessions.Values)
+            {
+                if (!slot.Retired)
+                {
+                    (active ??= []).Add(slot.Session);
+                }
+            }
+        }
+
+        if (active is not null)
+        {
+            foreach (var session in active)
+            {
+                await session.EvictExpiredEphemeralAsync(EphemeralDocumentTtl, ct).ConfigureAwait(false);
+            }
+        }
+
         var cutoff = DateTimeOffset.UtcNow - _options.IdleTimeout;
         List<LanguageSession>? idle = null;
         lock (_gate)
@@ -583,7 +605,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 }
 
                 var session = slot.Session;
-                if (session.HasActiveWork || session.LastUsedAt > cutoff || session.OpenDocuments.Count > 0)
+                if (session.HasActiveWork || session.LastUsedAt > cutoff || session.EditorOpenDocumentCount > 0)
                 {
                     continue;
                 }

@@ -3,6 +3,7 @@ using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.App.Providers;
 using Forge.Core.Tools;
+using Forge.Mcp;
 
 namespace Forge.App.Agents;
 
@@ -181,6 +182,7 @@ internal static class ToolCatalog
         // server provides, and a trimmed list there would read as a missing tool.
         if (services.Mcp is { } mcp)
         {
+            Add(McpResourceTool.Name, ToolOrigin.BuiltIn, ToolGroups.Retrieval);
             foreach (var adapter in mcp.Manager.Tools)
             {
                 Add(adapter.ExposedName, ToolOrigin.Mcp, adapter.ServerName, canDisable: false, source: adapter.ServerName);

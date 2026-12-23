@@ -88,12 +88,12 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     [Fact]
     public void Opencode_direct_policy_model_hiding_and_permission_actions_are_one_rule()
     {
-        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references" })
+        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "repo_map", "git_status", "git_log", "spec_get", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references" })
         {
             Assert.False(ToolExposure.IsScriptable(name), $"'{name}' is direct-only");
         }
 
-        foreach (var name in new[] { "copy", "move", "delete", "repo_map", "spec_get", "spec_edit", "git_status", "git_log", "git_fetch", "git_branch", "git_sync", "models", "review_comments", "mcp__x" })
+        foreach (var name in new[] { "copy", "move", "delete", "spec_graph", "spec_search", "spec_edit", "spec_validate", "git_fetch", "git_branch", "git_sync", "models", "review_comments", "review_comment_resolve", "mcp_resource", "mcp__x" })
         {
             Assert.True(ToolExposure.IsScriptable(name), $"'{name}' defaults into the script catalog");
         }
@@ -151,16 +151,18 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var registry = Select(new ToolRegistry(external.All));
             var offered = Names(registry);
             Assert.Contains("run_code", offered);
-            Assert.DoesNotContain("repo_map", offered);
+            Assert.Contains("repo_map", offered);
+            Assert.DoesNotContain(registry.Scripted, static tool => tool.Definition.Name == "repo_map");
             foreach (var name in CodeToolNames.All)
             {
                 Assert.Contains(name, offered);
                 Assert.DoesNotContain(registry.Scripted, tool => tool.Definition.Name == name);
             }
 
-            Assert.DoesNotContain("spec_get", offered);
+            Assert.Contains("spec_get", offered);
+            Assert.DoesNotContain(registry.Scripted, static tool => tool.Definition.Name == "spec_get");
             Assert.DoesNotContain("spec_graph", offered);
-            string[] scriptNames = ["repo_map", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate"];
+            string[] scriptNames = ["spec_graph", "spec_search", "spec_edit", "spec_validate"];
             foreach (var name in scriptNames)
             {
                 Assert.Contains(registry.Scripted, tool => tool.Definition.Name == name);
@@ -248,6 +250,136 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         Assert.Contains("spec_graph", captured[1]);
         Assert.Contains("spec_edit", captured[1]);
         Assert.Contains("spec_validate", captured[1]);
+    }
+
+    [Fact]
+    public async Task Verify_specs_is_offered_only_when_the_workspace_has_specs_or_verification_markers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
+
+        var captured = new List<IReadOnlyList<string>>();
+        var provider = new CapturingOkProvider(req => captured.Add([.. req.Tools.Select(static t => t.Name)]));
+        var services = new AgentRuntimeServices(
+            ProviderFactory: _ => provider,
+            RunCode: null,
+            Store: store,
+            Catalog: store,
+            Todos: TempDirectories.Todos(directory),
+            Model: new ModelSettings("test-model"))
+        {
+            SpecTools = new SpecTools(),
+            Verification = new Forge.Workspace.VerificationEngine(),
+            VerificationPolicy = static _ => Forge.Abstractions.VerificationPolicy.Default,
+        };
+
+        using (var bare = new SessionRuntime(services, root))
+        {
+            await bare.RunTurnAsync("hi", static _ => { }, ct);
+        }
+
+        var forgeDir = Path.Combine(directory, ".forge");
+        Directory.CreateDirectory(forgeDir);
+        await File.WriteAllTextAsync(Path.Combine(forgeDir, "verification.json"), "{}", ct);
+
+        using (var configured = new SessionRuntime(services, root))
+        {
+            await configured.RunTurnAsync("hi", static _ => { }, ct);
+        }
+
+        Assert.Equal(2, captured.Count);
+        Assert.DoesNotContain(VerificationToolNames.VerifySpecs, captured[0]);
+        Assert.Contains(VerificationToolNames.VerifySpecs, captured[1]);
+    }
+
+    [Fact]
+    public async Task Spec_and_verify_tools_appear_mid_session_across_turns_and_within_the_same_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
+
+        var captured = new List<IReadOnlyList<string>>();
+        var turnStep = 0;
+        var provider = new ScriptedToolProvider(request =>
+        {
+            captured.Add([.. request.Tools.Select(static t => t.Name)]);
+            turnStep++;
+            if (turnStep == 2)
+            {
+                return new ToolCall("call-write", "write", JsonSerializer.Serialize(new
+                {
+                    path = ".forge/verification.json",
+                    content = "{}",
+                }));
+            }
+
+            return null;
+        });
+
+        var services = new AgentRuntimeServices(
+            ProviderFactory: _ => provider,
+            RunCode: null,
+            Store: store,
+            Catalog: store,
+            Todos: TempDirectories.Todos(directory),
+            Model: new ModelSettings("test-model"))
+        {
+            FileTools = [new Forge.IO.Tools.WriteTool()],
+            SpecTools = new SpecTools(),
+            Verification = new Forge.Workspace.VerificationEngine(),
+            VerificationPolicy = static _ => Forge.Abstractions.VerificationPolicy.Default,
+        };
+
+        using var runtime = new SessionRuntime(services, root);
+        // Turn 1: bare workspace — no spec_get, no verify_specs.
+        await runtime.RunTurnAsync("turn1", static _ => { }, ct);
+
+        // Turn 2: step 1 creates .forge/verification.json, step 2 immediately receives verify_specs.
+        await runtime.RunTurnAsync("turn2", static _ => { }, ct);
+
+        // Between Turn 2 and Turn 3: create SPEC.md on disk; Turn 3 picks up spec_get without rebuilding the runtime.
+        await File.WriteAllTextAsync(
+            Path.Combine(directory, "SPEC.md"),
+            "---\nid: sample-spec\ntitle: Sample\ntype: module-design\nstatus: active\n---\n## Rules\n- `sample-spec-1` [manual] Rule.\n",
+            ct);
+        await runtime.RunTurnAsync("turn3", static _ => { }, ct);
+
+        Assert.Equal(4, captured.Count);
+        Assert.DoesNotContain(VerificationToolNames.VerifySpecs, captured[0]);
+        Assert.DoesNotContain("spec_get", captured[0]);
+        Assert.DoesNotContain(VerificationToolNames.VerifySpecs, captured[1]);
+        Assert.Contains(VerificationToolNames.VerifySpecs, captured[2]);
+        Assert.Contains("spec_get", captured[3]);
+    }
+
+    private sealed class ScriptedToolProvider(Func<ChatRequest, ToolCall?> decide) : IChatProvider
+    {
+        public string Id => "scripted-tool";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            if (request.SystemPrompt.Contains("You name conversations", StringComparison.Ordinal))
+            {
+                yield return new MessageCompleted(ChatMessage.Assistant("ok"), new TokenUsage(0, 0), StopReason.EndTurn);
+                yield break;
+            }
+
+            if (decide(request) is { } call)
+            {
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock(call.Id, call.Name, call.ArgumentsJson)]),
+                    new TokenUsage(0, 0),
+                    StopReason.ToolUse);
+                yield break;
+            }
+
+            yield return new MessageCompleted(ChatMessage.Assistant("done"), new TokenUsage(0, 0), StopReason.EndTurn);
+        }
     }
 
     [Fact]
@@ -570,14 +702,18 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var registry = Select(new ToolRegistry(external.All));
             var offered = Names(registry);
             Assert.Contains(GitTools.DiffName, offered);
+            Assert.Contains(GitTools.LogName, offered);
+            Assert.Contains(GitTools.StatusName, offered);
             Assert.DoesNotContain(GitTools.FetchName, offered);
-            Assert.DoesNotContain(GitTools.LogName, offered);
-            Assert.DoesNotContain(GitTools.StatusName, offered);
             Assert.DoesNotContain(GitTools.BranchName, offered);
             Assert.DoesNotContain(GitTools.SyncName, offered);
-            foreach (var name in new[] { GitTools.FetchName, GitTools.LogName, GitTools.StatusName, GitTools.BranchName, GitTools.SyncName })
+            foreach (var name in new[] { GitTools.FetchName, GitTools.BranchName, GitTools.SyncName })
             {
                 Assert.Contains(registry.Scripted, tool => tool.Definition.Name == name);
+            }
+            foreach (var name in new[] { GitTools.LogName, GitTools.StatusName })
+            {
+                Assert.DoesNotContain(registry.Scripted, tool => tool.Definition.Name == name);
             }
 
             // Even when the calling agent holds git_diff, run_code must neither advertise nor execute it.

@@ -294,10 +294,14 @@ public sealed class PromptAndToolSetTests
         Assert.DoesNotContain(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
         Assert.Contains(BuiltInPrompts.Delegation, root.Prompt.StablePrefix, StringComparison.Ordinal);
 
-        host.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_symbols")], []));
+        host.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_symbols"), new NoopTool("find_references")], []));
         Assert.Contains(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
 
-        host.SetDisabledTools([SpawnAgentTool.Name, "file_symbols"]);
+        // Disabling file_symbols alone keeps guidance when another code-intelligence tool remains held.
+        host.SetDisabledTools(["file_symbols"]);
+        Assert.Contains(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
+
+        host.SetDisabledTools([SpawnAgentTool.Name, "file_symbols", "find_references"]);
         Assert.DoesNotContain(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, root.Prompt.StablePrefix, StringComparison.Ordinal);
     }

@@ -312,13 +312,15 @@
         <Panel IsVisible="{Binding Content.IsDivider}" Margin="0,5,8,8">
           <views:WavyUnderline Height="5" VerticalAlignment="Center" Stroke="{DynamicResource BorderBrush}" />
           <Button Classes="divider-pad"
-                  Classes.collapsible="True"
+                  Classes.collapsible="{Binding Content.CanExpand}"
+                  IsHitTestVisible="{Binding Content.CanExpand}"
                   Command="{Binding Content.ToggleCommand}"
                   AutomationProperties.AutomationId="compaction-divider"
                   AutomationProperties.Name="{Binding Content.Title}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
                              Classes="tree-chevron"
+                             IsVisible="{Binding Content.CanExpand}"
                              Rotated="{Binding Content.IsExpanded}"
                              Width="10"
                              Height="10"
@@ -329,11 +331,13 @@
         </Panel>
         <Button Classes="compaction-superseded"
                 IsVisible="{Binding Content.IsSuperseded}"
+                IsHitTestVisible="{Binding Content.CanExpand}"
                 Command="{Binding Content.ToggleCommand}"
                 AutomationProperties.AutomationId="compaction-superseded">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
                            Classes="tree-chevron"
+                           IsVisible="{Binding Content.CanExpand}"
                            Rotated="{Binding Content.IsExpanded}"
                            Width="10"
                            Height="10"
@@ -535,13 +539,15 @@
           <Panel IsVisible="{Binding Content.IsDivider}" Margin="0,5,8,8">
             <views:WavyUnderline Height="5" VerticalAlignment="Center" Stroke="{DynamicResource BorderBrush}" />
             <Button Classes="divider-pad"
-                    Classes.collapsible="True"
+                    Classes.collapsible="{Binding Content.CanExpand}"
+                    IsHitTestVisible="{Binding Content.CanExpand}"
                     Command="{Binding Content.ToggleCommand}"
                     AutomationProperties.AutomationId="compaction-divider"
                     AutomationProperties.Name="{Binding Content.Title}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
                                Classes="tree-chevron"
+                               IsVisible="{Binding Content.CanExpand}"
                                Rotated="{Binding Content.IsExpanded}"
                                Width="10"
                                Height="10"
@@ -553,11 +559,13 @@
           <Button Classes="compaction-superseded"
                   Classes.inset="True"
                   IsVisible="{Binding Content.IsSuperseded}"
+                  IsHitTestVisible="{Binding Content.CanExpand}"
                   Command="{Binding Content.ToggleCommand}"
                   AutomationProperties.AutomationId="compaction-superseded">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
                              Classes="tree-chevron"
+                             IsVisible="{Binding Content.CanExpand}"
                              Rotated="{Binding Content.IsExpanded}"
                              Width="10"
                              Height="10"

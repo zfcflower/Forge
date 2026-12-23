@@ -129,7 +129,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task Goto_definition_refuses_a_line_without_the_identifier_instead_of_asking_about_another_token()
     {
-        Make("caller.cs", "class C\n{\n    void M() { var v = Compute(1); }\n}\n");
+        Make("caller.cs", "class C\n{\n    void A() { }\n    void B() { }\n    void C2() { }\n    void D() { }\n    void M() { var v = Compute(1); }\n}\n");
         using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
@@ -141,8 +141,51 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         Assert.True(result.IsError);
         Assert.Equal("find_definition: 'Compute' is not on line 2 of 'caller.cs': {", result.Content);
-        // Nothing was asked: a position on a line that does not hold the identifier would be a different question.
+        // Nothing was asked: a position far from the identifier would be a different question.
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
+    }
+
+    [Fact]
+    public async Task Locate_snaps_to_a_unique_match_within_three_lines_and_refuses_ambiguous_nearby_matches()
+    {
+        Make("snap.cs", "class C\n{\n    void M() { var v = Compute(1); }\n}\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var snapped = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"snap.cs","line":1,"symbol":"Compute"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+        Assert.False(snapped.IsError, snapped.Content);
+        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/definition");
+        using var parameters = JsonDocument.Parse(asked.ParamsJson);
+        Assert.Equal(2, parameters.RootElement.GetProperty("position").GetProperty("line").GetInt32());
+
+        Make("ambiguous.cs", "class C\n{\n    void M() { Compute(1); }\n    void N() { Compute(2); }\n}\n");
+        var ambiguous = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call2", "find_definition", """{"path":"ambiguous.cs","line":2,"symbol":"Compute"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+        Assert.True(ambiguous.IsError);
+        Assert.Equal("find_definition: 'Compute' is not on line 2 of 'ambiguous.cs' (found nearby on lines 3, 4); pass the exact line.", ambiguous.Content);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/definition"));
+
+        Make("boundary.cs", "class C\n{\n    // Identity only\n}\n");
+        var substring = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call3", "find_definition", """{"path":"boundary.cs","line":2,"symbol":"Id"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+        Assert.True(substring.IsError);
+        Assert.Equal("find_definition: 'Id' is not on line 2 of 'boundary.cs': {", substring.Content);
+
+        var withColumn = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call4", "find_definition", """{"path":"snap.cs","line":1,"symbol":"Compute","column":24}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+        Assert.True(withColumn.IsError);
+        Assert.Equal("find_definition: 'Compute' is not on line 1 of 'snap.cs' (found nearby on line 3); pass the exact line.", withColumn.Content);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/definition"));
     }
 
     [Fact]
@@ -1054,34 +1097,78 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_query_opens_the_document_it_asks_about_and_closes_it_again()
+    public async Task Consecutive_queries_reuse_an_ephemeral_document_until_evicted_or_opened_by_editor()
     {
-        // a server only answers for documents it was told about, so the tool opens the file, asks, and
-        // closes the one it opened. Leaving it open would pin a second copy of a file the editor may also hold, and skipping
-        // the open makes the whole family answer "no symbols" on a workspace whose server has indexed nothing yet.
+        var ct = TestContext.Current.CancellationToken;
         Make("shape.cs", "class C { }\n");
+        Make("temp.cs", "class T { }\n");
         using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
         await Tool(tools, "file_symbols").InvokeAsync(
-            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
+            new ToolCall("call1", "file_symbols", """{"path":"shape.cs"}"""),
             Context(workspace),
-            TestContext.Current.CancellationToken);
+            ct);
+        await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call2", "file_symbols", """{"path":"shape.cs"}"""),
+            Context(workspace),
+            ct);
 
-        // The reader loop records what the server received on the thread pool, so the close is awaited by its arrival rather
-        // than assumed to have landed by the time the call returned. One reader records every message in order, so once the
-        // close is in, the open and the ask are too. The wait is bounded: a message that never arrives must fail this test,
-        // not hold the run open.
-        await server.ArrivedAsync("textDocument/didClose").WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        var session = Assert.Single(pool.Sessions);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/didOpen"));
+        Assert.Equal(2, server.Requests.Count(request => request.Method == "textDocument/documentSymbol"));
+        Assert.Equal(0, server.Requests.Count(request => request.Method == "textDocument/didClose"));
+        Assert.Equal(0, session.EditorOpenDocumentCount);
 
-        var methods = server.Requests.Select(request => request.Method).ToArray();
-        var opened = Array.IndexOf(methods, "textDocument/didOpen");
-        var asked = Array.IndexOf(methods, "textDocument/documentSymbol");
-        var closed = Array.IndexOf(methods, "textDocument/didClose");
-        Assert.True(opened >= 0, string.Join(", ", methods));
-        Assert.True(opened < asked, string.Join(", ", methods));
-        Assert.True(closed > asked, string.Join(", ", methods));
+        // Editor opening the same file supersedes and closes the ephemeral copy, and survives TTL eviction.
+        var editorDoc = new TextDocument("class Editor { }\n", Path.Combine(workspace, "shape.cs"));
+        await session.OpenAsync(editorDoc, ct);
+        await server.ArrivedAsync("textDocument/didClose").WaitAsync(TimeSpan.FromSeconds(20), ct);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/didClose"));
+        Assert.Equal(2, server.Requests.Count(request => request.Method == "textDocument/didOpen"));
+        Assert.Equal(1, session.EditorOpenDocumentCount);
+
+        await session.EvictExpiredEphemeralAsync(TimeSpan.Zero, ct);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/didClose"));
+        Assert.Equal([editorDoc], session.OpenDocuments);
+
+        // Un-superseded ephemeral documents are evicted by TTL.
+        await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call3", "file_symbols", """{"path":"temp.cs"}"""),
+            Context(workspace),
+            ct);
+        Assert.Equal(3, server.Requests.Count(request => request.Method == "textDocument/didOpen"));
+        await session.EvictExpiredEphemeralAsync(TimeSpan.Zero, ct);
+        await server.ArrivedCountAsync("textDocument/didClose", 2).WaitAsync(TimeSpan.FromSeconds(20), ct);
+        Assert.Equal(2, server.Requests.Count(request => request.Method == "textDocument/didClose"));
+        Assert.Equal([editorDoc], session.OpenDocuments);
+    }
+
+    [Fact]
+    public async Task Ephemeral_document_cache_evicts_oldest_entries_beyond_max_cached()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Make("a.cs", "class A { }\n");
+        Make("b.cs", "class B { }\n");
+        Make("c.cs", "class C { }\n");
+        using var server = new FakeLspServer();
+        var (_, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var session = await pool.GetSessionAsync("csharp", workspace, ct);
+        Assert.NotNull(session);
+        var a = await session.OpenOrReuseEphemeralAsync(Path.Combine(workspace, "a.cs"), "class A { }\n", maxCached: 2, ct);
+        var b = await session.OpenOrReuseEphemeralAsync(Path.Combine(workspace, "b.cs"), "class B { }\n", maxCached: 2, ct);
+        var c = await session.OpenOrReuseEphemeralAsync(Path.Combine(workspace, "c.cs"), "class C { }\n", maxCached: 2, ct);
+        await server.ArrivedAsync("textDocument/didClose").WaitAsync(TimeSpan.FromSeconds(20), ct);
+
+        Assert.NotNull(a);
+        Assert.NotNull(b);
+        Assert.NotNull(c);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/didClose"));
+        Assert.Equal(2, session.OpenDocuments.Count);
+        Assert.DoesNotContain(a, session.OpenDocuments);
     }
 
     [Fact]
@@ -1130,13 +1217,45 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_configured_server_makes_the_tools_available_even_before_it_starts()
+    public async Task A_configured_server_makes_the_tools_available_only_when_matching_files_exist()
     {
-        // Whether a server binary happens to be installed is the first call's business, not the registration's: hiding the
-        // tools would take away the sentence that names the missing command.
+        // Whether a server binary happens to be installed is the first call's business, not the registration's —
+        // but an empty or docs-only workspace has nothing for any configured server to answer about.
         await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
 
+        Make("README.md", "# docs only\n");
+        Assert.False(CodeIntelligenceTools.Available(pool, workspace));
+
+        Make("Program.cs", "class Program { }\n");
         Assert.True(CodeIntelligenceTools.Available(pool, workspace));
+    }
+
+    [Fact]
+    public async Task Available_prioritizes_source_directories_and_scans_depth_three()
+    {
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
+
+        // Many docs files must not starve src/ under the scan budget.
+        for (var i = 0; i < 300; i++)
+        {
+            Make($"docs/page{i:000}.md", "# doc\n");
+        }
+
+        Make("src/Program.cs", "class Program { }\n");
+        Assert.True(CodeIntelligenceTools.Available(pool, workspace));
+
+        var monorepo = TempDirectories.Create("forge-code-intel-mono-");
+        try
+        {
+            var file = Path.Combine(monorepo, "packages", "web", "src", "index.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllTextAsync(file, "class Web { }\n", TestContext.Current.CancellationToken);
+            Assert.True(CodeIntelligenceTools.Available(pool, monorepo));
+        }
+        finally
+        {
+            TempDirectories.Delete(monorepo);
+        }
     }
 
     [Fact]
@@ -1193,6 +1312,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         private readonly Pipe toClient = new();
         private readonly ConcurrentQueue<(string Method, string ParamsJson)> requests = [];
         private readonly Dictionary<string, TaskCompletionSource> arrivals = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> counts = new(StringComparer.Ordinal);
+        private readonly List<(string Method, int Count, TaskCompletionSource Source)> countWaiters = [];
         private readonly HashSet<string> recorded = new(StringComparer.Ordinal);
         private readonly SemaphoreSlim writeLock = new(1, 1);
 
@@ -1231,6 +1352,21 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         /// what keeps the wait from outliving a message that is already in: the usual case, since the tool writes the close
         /// before it returns.</para>
         /// </summary>
+        public Task ArrivedCountAsync(string method, int expectedCount)
+        {
+            lock (arrivals)
+            {
+                if (counts.GetValueOrDefault(method) >= expectedCount)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var source = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                countWaiters.Add((method, expectedCount, source));
+                return source.Task;
+            }
+        }
+
         public Task ArrivedAsync(string method)
         {
             lock (arrivals)
@@ -1292,9 +1428,21 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                         lock (arrivals)
                         {
                             recorded.Add(method);
+                            var current = counts.GetValueOrDefault(method) + 1;
+                            counts[method] = current;
                             if (arrivals.TryGetValue(method, out var arrived))
                             {
                                 arrived.TrySetResult();
+                            }
+
+                            for (var i = countWaiters.Count - 1; i >= 0; i--)
+                            {
+                                var waiter = countWaiters[i];
+                                if (string.Equals(waiter.Method, method, StringComparison.Ordinal) && current >= waiter.Count)
+                                {
+                                    waiter.Source.TrySetResult();
+                                    countWaiters.RemoveAt(i);
+                                }
                             }
                         }
                         if (!message.TryGetProperty("id", out var id))

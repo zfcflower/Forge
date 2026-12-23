@@ -169,34 +169,35 @@ public sealed class ToolExposureTests
     [Fact]
     public void Script_visible_list_controls_the_catalog_and_keeps_excluded_tools_direct()
     {
-        var registry = Registry("run_code", "read", "spec_get", "repo_map");
+        var registry = Registry("run_code", "read", "spec_search", "git_sync");
         var selected = registry.Select(
             permissions: null,
             new ModelSettings("deepseek-v4.1-flash"),
             canSpawn: true,
-            scriptVisible: name => name == "spec_get");
+            scriptVisible: name => name == "spec_search");
 
-        Assert.Equal(["read", "repo_map", "run_code"], selected.Definitions.Select(static tool => tool.Name).Order(StringComparer.Ordinal));
-        Assert.Equal(["spec_get"], selected.Scripted.Select(static tool => tool.Definition.Name));
+        Assert.Equal(["git_sync", "read", "run_code"], selected.Definitions.Select(static tool => tool.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["spec_search"], selected.Scripted.Select(static tool => tool.Definition.Name));
         var runCode = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code");
-        Assert.Contains("- spec_get", runCode.Description, StringComparison.Ordinal);
-        Assert.DoesNotContain("- repo_map", runCode.Description, StringComparison.Ordinal);
+        Assert.Contains("- spec_search", runCode.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("- git_sync", runCode.Description, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Run_code_definition_appends_the_per_agent_script_catalog()
     {
-        var registry = Registry("run_code", "read", "spec_get", "repo_map", "mcp__x");
+        var registry = Registry("run_code", "read", "spec_get", "repo_map", "spec_search", "mcp__x");
         var selected = registry.Select(
-            ToolPermissions.FromAllowList(["run_code", "read", "spec_get", "repo_map", "mcp__x"]),
+            ToolPermissions.FromAllowList(["run_code", "read", "spec_get", "repo_map", "spec_search", "mcp__x"]),
             new ModelSettings("deepseek-v4.1-flash"),
             canSpawn: true);
 
         var runCode = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code");
         Assert.Contains("Script catalog", runCode.Description, StringComparison.Ordinal);
         Assert.Contains("- mcp__x", runCode.Description, StringComparison.Ordinal);
-        Assert.Contains("- repo_map", runCode.Description, StringComparison.Ordinal);
-        Assert.Contains("- spec_get", runCode.Description, StringComparison.Ordinal);
+        Assert.Contains("- spec_search", runCode.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("- repo_map", runCode.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("- spec_get", runCode.Description, StringComparison.Ordinal);
         Assert.DoesNotContain("- read", runCode.Description, StringComparison.Ordinal);
     }
 
@@ -207,27 +208,50 @@ public sealed class ToolExposureTests
         [
             new ProbeTool("run_code"),
             new ProbeTool(
-                "spec_get",
-                schema: """{"type":"object","properties":{"section":{"type":"string"},"id":{"type":"string"},"path":{"type":"string"}},"required":["id","path"]}"""),
+                "git_sync",
+                schema: """{"type":"object","properties":{"onto":{"type":"string"},"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"]}},"required":["operation"]}"""),
         ]);
         var selected = registry.Select(
-            ToolPermissions.FromAllowList(["run_code", "spec_get"]),
+            ToolPermissions.FromAllowList(["run_code", "git_sync"]),
             new ModelSettings("deepseek-v4.1-flash"),
             canSpawn: true);
 
         var runCode = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code");
-        Assert.Contains("- spec_get(id, path, section?): spec_get", runCode.Description, StringComparison.Ordinal);
+        Assert.Contains("- git_sync(operation: pull|push|rebase|merge|continue|abort, onto?): git_sync", runCode.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Built_in_script_tools_and_mcp_resource_sort_before_external_tools_even_without_double_underscore()
+    {
+        var outside = new List<ITool> { new ProbeTool("mcp_resource") };
+        var names = new List<string> { "run_code", "spec_search", "mcp_resource" };
+        for (var index = 0; index < 60; index++)
+        {
+            var name = $"aa_plugin{index:00}";
+            outside.Add(new ProbeTool(name, description: new string('x', 140)));
+            names.Add(name);
+        }
+
+        var surface = new ToolSurface([new ProbeTool("run_code"), new ProbeTool("spec_search")]);
+        surface.ReplaceExternal([], [], outside);
+        var selected = surface.Tools.Select(ToolPermissions.FromAllowList(names), new ModelSettings("deepseek-v4.1-flash"), canSpawn: true);
+
+        var description = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code").Description;
+        Assert.Contains("- mcp_resource", description, StringComparison.Ordinal);
+        Assert.Contains("- spec_search", description, StringComparison.Ordinal);
+        Assert.Contains("- Also callable (`Tools.Describe(name)` has the schema): ", description, StringComparison.Ordinal);
+        Assert.Contains("aa_plugin", description.Split('\n')[^1], StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_cut_script_catalog_still_names_the_tools_it_could_not_describe()
     {
-        var tools = new List<ITool> { new ProbeTool("run_code"), new ProbeTool("spec_get") };
-        var names = new List<string> { "run_code", "spec_get" };
+        var tools = new List<ITool> { new ProbeTool("run_code"), new ProbeTool("spec_search") };
+        var names = new List<string> { "run_code", "spec_search" };
         for (var index = 0; index < 60; index++)
         {
-            // Alphabetically before spec_get, each with a full-length description: these fill the catalog budget first.
-            var name = $"a__tool{index:00}";
+            // Built-in tools alphabetically before spec_search, each with a full-length description: these fill the budget first.
+            var name = $"aa_tool{index:00}";
             tools.Add(new ProbeTool(name, description: new string('x', 140)));
             names.Add(name);
         }
@@ -236,9 +260,9 @@ public sealed class ToolExposureTests
         var selected = registry.Select(ToolPermissions.FromAllowList(names), new ModelSettings("deepseek-v4.1-flash"), canSpawn: true);
 
         var description = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code").Description;
-        Assert.DoesNotContain("- spec_get", description, StringComparison.Ordinal);
+        Assert.DoesNotContain("- spec_search", description, StringComparison.Ordinal);
         Assert.Contains("- Also callable (`Tools.Describe(name)` has the schema): ", description, StringComparison.Ordinal);
-        Assert.Contains("spec_get", description.Split('\n')[^1], StringComparison.Ordinal);
+        Assert.Contains("spec_search", description.Split('\n')[^1], StringComparison.Ordinal);
     }
 
 }

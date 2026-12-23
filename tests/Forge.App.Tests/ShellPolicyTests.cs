@@ -22,13 +22,19 @@ public sealed class ShellPolicyTests : IDisposable
             ValueTask.FromResult(new ToolResult("ok"));
     }
 
-    private sealed class FakeRegistry(params string[] names) : IToolRegistry
+    private sealed class FakeRegistry(string[] names, HashSet<string>? scriptOnly = null) : IToolRegistry
     {
+        public FakeRegistry(params string[] names) : this(names, scriptOnly: null)
+        {
+        }
+
         private readonly Dictionary<string, ITool> byName = names.ToDictionary(name => name, name => (ITool)new FakeTool(name));
 
         public IReadOnlyList<ITool> Tools => [.. byName.Values];
 
         public bool TryGet(string name, out ITool tool) => byName.TryGetValue(name, out tool!);
+
+        public bool IsScriptOnly(string name) => scriptOnly is not null && scriptOnly.Contains(name);
     }
 
     private sealed class RecordingRunner : IProcessRunner
@@ -96,6 +102,25 @@ public sealed class ShellPolicyTests : IDisposable
         Assert.False(result.IsError, result.Content);
         Assert.Single(runner.Requests);
         Assert.Contains($"note: '{what}' is the {owner} tool's job; prefer {owner} next time", result.Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Script_only_tools_are_pointed_to_inside_run_code_for_both_prefer_and_owned_messages()
+    {
+        var runner = new RecordingRunner();
+        var shell = new ShellTool(runner, static () => ToolOptions.Default, new ExecutionGate());
+        var context = new ToolContext("session", workspace)
+        {
+            Tools = new FakeRegistry(["shell", "git_fetch", "git_branch"], new HashSet<string>(["git_fetch", "git_branch"], StringComparer.Ordinal)),
+        };
+
+        var fetchResult = await shell.InvokeAsync(Call("git fetch origin"), context, CancellationToken.None);
+        Assert.False(fetchResult.IsError, fetchResult.Content);
+        Assert.Contains("prefer git_fetch inside run_code next time (new GitFetchRequest(...))", fetchResult.Content, StringComparison.Ordinal);
+
+        var branchResult = await shell.InvokeAsync(Call("git switch main"), context, CancellationToken.None);
+        Assert.True(branchResult.IsError);
+        Assert.Equal("shell does not run 'git switch': use the git_branch tool inside run_code (new GitBranchRequest(...)).", branchResult.Content);
     }
 
     [Theory]

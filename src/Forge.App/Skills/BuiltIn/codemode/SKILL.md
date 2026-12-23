@@ -2,9 +2,9 @@
 name: codemode
 description: >-
   Use `run_code` when one C# script replaces multi-step tool chains (loops, filtering, aggregation,
-  parallel fan-out, edit-then-build) or calls script-only tools (`copy`, `move`, `delete`, `repo_map`,
-  `spec_*`, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`,
-  `review_comments`, `review_comment_resolve`, MCP, plugins). Keep single isolated calls to direct tools direct; use
+  parallel fan-out, edit-then-build) or calls script-only tools (`copy`, `move`, `delete`,
+  `spec_graph`/`spec_search`/`spec_edit`/`spec_validate`, `git_fetch`/`git_branch`/`git_sync`, `models`,
+  `review_comments`, `review_comment_resolve`, `mcp_resource`, MCP, plugins). Keep single isolated calls to direct tools direct; use
   `csharp-file-apps` for standalone programs. Requires `run_code`.
 ---
 
@@ -16,7 +16,7 @@ description: >-
 
 | Need | Use |
 |---|---|
-| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `git_diff`, `git_commit`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
+| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `spec_get`, `verify_specs`, `web_fetch`, `web_search`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
 | Any **Script-only** tool (below) | `run_code` |
 | Dependent chain (search → read hits → edit → build) or cross-file aggregation | One `run_code` script returning only the compact result |
 | Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via direct `shell` (`dotnet run --file <path>`) |
@@ -25,8 +25,8 @@ description: >-
 
 A tool is callable inside `run_code` **only if your agent holds it AND it is on the script surface**. `Tools.Names` is the authoritative runtime list for the current session.
 
-- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `verify_specs`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
-- **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `repo_map`, `spec_*` (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, MCP tools, and plugin tools.
+- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `repo_map`, `git_status`, `git_log`, `spec_get`, `web_fetch`, `web_search`, `verify_specs`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
+- **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, `mcp_resource`, MCP tools, and plugin tools.
 - **Direct-only — NEVER callable inside `run_code`**: harness tools (`run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`), `git_diff`, `git_commit`, `mcp_tool_search`, and `extension`.
 
 ## Script API
@@ -65,6 +65,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `edit` | `EditRequest` | `string path, string oldString, string newString, bool replaceAll = false` |
 | `file_symbols` | `FileSymbolsRequest` | `string path` |
 | `find` | `FindRequest` | `string? glob = null, string? path = null, int? depth = null, int? totalBytes = null, bool includeIgnored = false` |
+| `find_definition` | `FindDefinitionRequest` | `string path, int line, string symbol, int? column = null` |
 | `find_references` | `FindReferencesRequest` | `string path, int line, string symbol, int? column = null` |
 | `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
 | `git_branch` | `GitBranchRequest` | `string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false` |
@@ -72,10 +73,9 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
 | `git_status` | `GitStatusRequest` | none |
 | `git_sync` | `GitSyncRequest` | `string operation, string? onto = null, string? remote = null, bool? setUpstream = null, bool forceWithLease = false` |
-| `find_definition` | `FindDefinitionRequest` | `string path, int line, string symbol, int? column = null` |
 | `grep` | `GrepRequest` | `string pattern, string? path = null, string? glob = null, bool regex = false, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false` |
-| `symbol_info` | `SymbolInfoRequest` | `string path, int line, string symbol, int? column = null` |
 | `ls` | `LsRequest` | `string? path = null, int? totalBytes = null, bool includeIgnored = false` |
+| `mcp_resource` | `McpResourceRequest` | `string action, string? server = null, string? uri = null` |
 | `models` | `ModelsRequest` | `string? provider = null, string? model = null` |
 | `move` | `MoveRequest` | `StringOrArray from, string to, bool overwrite = false` |
 | `patch` | `PatchRequest` | `string patchText` |
@@ -89,6 +89,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `spec_graph` | `SpecGraphRequest` | `string id, string? direction = null, string? edge = null, int? depth = null` |
 | `spec_search` | `SpecSearchRequest` | `StringOrArray? query = null, string? pattern = null, bool? regex = null, bool? ignoreCase = null, string? type = null, string? tag = null, string? parent = null, string? dependsOn = null, int? limit = null, int? offset = null` |
 | `spec_validate` | `SpecValidateRequest` | none |
+| `symbol_info` | `SymbolInfoRequest` | `string path, int line, string symbol, int? column = null` |
 | `verify_specs` | `VerifySpecsRequest` | `string? action = null, IReadOnlyList<string>? rules = null, string? seed = null` |
 | `web_fetch` | `WebFetchRequest` | `string url, int? maxBytes = null` |
 | `web_search` | `WebSearchRequest` | `string query, int? limit = null` |
@@ -120,6 +121,26 @@ return string.Join('\n', targets.Select((x, i) =>
 (await Tools.CallAsync(new EditRequest("tests/RetryTests.cs", "Assert.Equal(3, policy.MaxAttempts);", "Assert.Equal(5, policy.MaxAttempts);"))).ValueOrThrow();
 var build = (await Tools.CallAsync(new ShellRequest("dotnet build src/Retry"))).ValueOrThrow();
 return build.Contains("0 Error", StringComparison.Ordinal) ? "built" : build;
+```
+
+**Semantic trace (`find_symbol` → `find_references` → parallel `read`):**
+```csharp
+var decl = (await Tools.CallAsync(new FindSymbolRequest("ToolExposure"))).ValueOrThrow();
+var hit = Regex.Match(decl, @"^(.+?):(\d+):\d+", RegexOptions.Multiline);
+if (!hit.Success) return decl;
+var refs = (await Tools.CallAsync(new FindReferencesRequest(hit.Groups[1].Value, int.Parse(hit.Groups[2].Value), "ToolExposure"))).ValueOrThrow();
+var locs = Regex.Matches(refs, @"^(.+?):(\d+):\d+", RegexOptions.Multiline)
+    .Select(m => (Path: m.Groups[1].Value, Line: int.Parse(m.Groups[2].Value)))
+    .DistinctBy(x => x.Path).Take(10).ToArray();
+var reads = await Tools.WhenAll(locs.Select(x => Tools.CallAsync(new ReadRequest(x.Path, offset: Math.Max(1, x.Line - 3), limit: 12))));
+return string.Join("\n---\n", locs.Select((x, i) => reads[i].IsSuccess ? $"{x.Path}:{x.Line}\n{reads[i].Value}" : $"{x.Path}:{x.Line} ERR: {reads[i].Error}"));
+```
+
+**Batch resolve review comments:**
+```csharp
+var resolved = new (int Id, string Verdict, string Note)[] { (12, "apply", "Fixed null check."), (15, "push_back", "Intentional per spec-1.") };
+var results = await Tools.WhenAll(resolved.Select(c => Tools.CallAsync(new ReviewCommentResolveRequest(c.Id, c.Verdict, c.Note))));
+return string.Join('\n', resolved.Select((c, i) => $"#{c.Id}: {(results[i].IsSuccess ? "ok" : results[i].Error)}"));
 ```
 
 **Discover & call an MCP/plugin tool (sync helpers take no `await`):**
