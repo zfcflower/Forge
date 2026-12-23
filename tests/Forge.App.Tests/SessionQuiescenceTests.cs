@@ -270,7 +270,7 @@ public sealed class SessionQuiescenceTests : IDisposable
                     runtime,
                     checkpoints: null,
                     store,
-                    new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                    ConfiguredProviders(http))
                 {
                     AutoResumeDelay = TimeSpan.FromMinutes(5),
                 };
@@ -392,6 +392,32 @@ public sealed class SessionQuiescenceTests : IDisposable
             }
         });
 
+    /// <summary>The shell gates sending on a configured provider; this harness registers one so SendCommand runs.</summary>
+    private ProviderServices ConfiguredProviders(HttpClient http)
+    {
+        var path = Path.Combine(directory, "settings.json");
+        var providers = new ProviderServices(path, directory, http);
+        providers.Store.Save(
+            [
+                new ProviderDefinition
+                {
+                    Id = "probe",
+                    PresetId = "custom",
+                    DisplayName = "Probe",
+                    Protocol = ProviderProtocol.OpenAiCompatible,
+                    BaseUrl = "https://example.invalid",
+                    CredentialKind = ProviderCredentialKind.ApiKey,
+                    Models = ["test-model"],
+                    DefaultModel = "test-model",
+                    Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
+                },
+            ],
+            "probe",
+            ContextWindowDefault.Empty,
+            providers.Catalog.ModelCatalogSourceUrl);
+        providers.Reload();
+        return providers;
+    }
     /// <summary>One live tab on a provider that holds its answer until released; every later request answers at once.</summary>
     private async Task<(SqliteSessionStore Store, GatedProvider Provider, SessionWorkspaceViewModel Tab)> NewTabAsync()
     {
@@ -415,7 +441,7 @@ public sealed class SessionQuiescenceTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            ConfiguredProviders(http))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
@@ -449,7 +475,7 @@ public sealed class SessionQuiescenceTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            ConfiguredProviders(http))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
@@ -532,7 +558,7 @@ public sealed class SessionQuiescenceTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            ConfiguredProviders(http))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
