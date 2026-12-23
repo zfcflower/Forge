@@ -17,8 +17,8 @@ Agree on product behavior and design before touching source files so requirement
 2. **Design** — owning module/spec, minimal approach, verification.
 3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
 4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
-5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available). For follow-up work of the same kind (another review, another Scout question), continue the child that already did it (`subagent {"action":"list"}` shows this session's running and continuable children) instead of starting a fresh one. In a verification workspace, run a full `verify_specs` when finishing the plan.
-6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec with their verification tags and layer bindings, run `spec_validate` and `verify_specs`, delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); review each code step via `spawn_agent` with `kind: "Reviewer"` (passing `review.stepId` when the `review` parameter is available). For follow-up work of the same kind (another review, another Scout question), continue the child that already did it (`subagent {"action":"list"}` shows this session's running and continuable children) instead of starting a fresh one. In a verification workspace, run a full `verify_specs` (via `run_code` when active) when finishing the plan.
+6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec with their verification tags and layer bindings, run `spec_validate` and `verify_specs` (batch in one `run_code` script when active), delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
 
 For proposal-only requests, stop after step 3 (write the accepted design where requested and finish). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
 
@@ -34,7 +34,7 @@ Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only u
 
 ## Phase 2: Design
 
-- **Owning spec/module**: call `spec_get` directly (and `spec_graph` through `run_code` when active; or `grep`/`read` if unavailable).
+- **Owning spec/module**: query `spec_get` / `spec_graph` through `run_code` when active (or directly without it; fall back to `grep`/`read` if unavailable).
 - **Minimal design**: prefer extending existing code over parallel implementations; name what you reuse.
 - **Rejected alternatives**: note what was rejected and why in one line each.
 - **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change). When the workspace has active Spec rules, name each rule's tag and layer (`[invariant]`, `[formal:*]`, `[e2e]`, `[unit]`, `[manual]`), its `.FormalTests`/`.E2ETests`/`.UnitTests` `[SpecRule]` bindings, and the `verify_specs` run; in `FormalE2E` mode plan no unit-test edits or Mock frameworks.
@@ -44,15 +44,11 @@ For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per in
 
 ## Interview rules (`ask_user_question`)
 
-Load `skill {"name": "asking-user-questions"}` for the shared interview norms: rounds over the open
-frontier, facts looked up instead of asked, decidable options, previews, and degradation.
+When open decisions require asking the user, load `skill {"name": "asking-user-questions"}` for shared interview norms, with these brainstorming-specific rules:
 
-- Separate rounds: **product round first**, then **design round** — never mix "what should it do" with "which class owns it" in one call.
-- One call = one round, holding every question answerable now; dependent questions wait for a later round. Ask follow-up rounds until no material decision is left assumed.
-- Options: 2–4 choices (a single "Looks right" only to confirm an inference); recommended option first with "(Recommended)" in its label and a short `recommendedReason`; `header` ≤ 16 characters.
-- Use `questions[].preview` for what the question is about and `options[].preview` (or `previewFile` for a workspace artifact such as a mockup under `.forge/context/mockups/`) for visual alternatives; single-select only.
-- Already-stated requirements, edge cases, or design choices are pre-approved: record them in the task spec without re-asking. If the request settles both product and design, write the task spec and ask nothing.
-- If a question or the whole round is skipped or declined, proceed on best judgment, record the assumption in `## Unconfirmed assumptions`, and continue. A composer message sent while the card is open supersedes the round; treat it as the user's reply.
+- **Separate phases:** settle **product** before **design** — never mix "what should it do" with "which class owns it" in one call.
+- **Pre-approved input:** record already-stated requirements, edge cases, or design choices directly in the task spec without re-asking; if both product and design are settled, write the task spec and ask nothing.
+- **Unconfirmed assumptions:** record skipped or declined decisions in `## Unconfirmed assumptions`.
 
 ## Task spec (`.forge/context/_work/TASK-<slug>.md`)
 
@@ -65,7 +61,7 @@ Update after each round. Exactly five sections:
 
 **Gate**: Do not edit source files or create todo plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request).
 
-In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — with a verification tag on every rule and a `[SpecRule]` binding in the required layer; then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound. Run `spec_validate` and a full `verify_specs` before closing.
+In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — with a verification tag on every rule and a `[SpecRule]` binding in the required layer; then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound. Run `spec_validate` and a full `verify_specs` (via `run_code` when active) before closing.
 
 ## Bug-fix fast path
 

@@ -88,12 +88,12 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     [Fact]
     public void Opencode_direct_policy_model_hiding_and_permission_actions_are_one_rule()
     {
-        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "repo_map", "git_status", "git_log", "spec_get", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references" })
+        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "repo_map", "git_status", "git_log", "todo_list", "review_comments", "review_comment_resolve", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_update", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references" })
         {
             Assert.False(ToolExposure.IsScriptable(name), $"'{name}' is direct-only");
         }
 
-        foreach (var name in new[] { "copy", "move", "delete", "spec_graph", "spec_search", "spec_edit", "spec_validate", "git_fetch", "git_branch", "git_sync", "models", "review_comments", "review_comment_resolve", "mcp_resource", "mcp__x" })
+        foreach (var name in new[] { "copy", "move", "delete", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", VerificationToolNames.VerifySpecs, "todo_add", "todo_promote", "todo_remove", "git_fetch", "git_branch", "git_sync", "models", "mcp_resource", "mcp__x" })
         {
             Assert.True(ToolExposure.IsScriptable(name), $"'{name}' defaults into the script catalog");
         }
@@ -159,10 +159,9 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 Assert.DoesNotContain(registry.Scripted, tool => tool.Definition.Name == name);
             }
 
-            Assert.Contains("spec_get", offered);
-            Assert.DoesNotContain(registry.Scripted, static tool => tool.Definition.Name == "spec_get");
+            Assert.DoesNotContain("spec_get", offered);
             Assert.DoesNotContain("spec_graph", offered);
-            string[] scriptNames = ["spec_graph", "spec_search", "spec_edit", "spec_validate"];
+            string[] scriptNames = ["spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate"];
             foreach (var name in scriptNames)
             {
                 Assert.Contains(registry.Scripted, tool => tool.Definition.Name == name);
@@ -197,6 +196,143 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 new HashSet<string>(services.SpecTools.All.Select(static tool => tool.Definition.Name), StringComparer.Ordinal));
             Assert.DoesNotContain(reservedTest, tool => ReferenceEquals(tool, pluginSpec));
             Assert.Contains(reservedTest, static tool => tool.Definition.Name == "spec_get");
+        }
+    }
+
+    [Fact]
+    public async Task Spec_and_scriptable_todo_tools_are_script_only_while_update_write_summary_stay_direct_only()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = TempDirectories.Sessions(directory);
+        var root = await ((ISessionCatalog)store).CreateAsync(new SessionCreate(directory, "root"), ct);
+        await using var host = new RunCodeTestHost(directory);
+        await File.WriteAllTextAsync(
+            Path.Combine(directory, "SPEC.md"),
+            "---\nid: sample-spec\ntitle: Sample\ntype: module-design\nstatus: active\n---\n## Rules\n- `sample-spec-1` [manual] Rule.\n",
+            ct);
+        var requests = new List<ChatRequest>();
+        var step = 0;
+        var script =
+            """
+            var add1 = (await Tools.CallAsync(new TodoAddRequest("Queued ask"))).ValueOrThrow();
+            var id1 = add1.Split('\n')[0].Split(" — ").Last().Trim();
+            var promoted = (await Tools.CallAsync(new TodoPromoteRequest(id1, title: "Fix redirect"))).ValueOrThrow();
+            var add2 = (await Tools.CallAsync(new TodoAddRequest("Update cookie", group: "Fix redirect"))).ValueOrThrow();
+            var id2 = add2.Split('\n')[0].Split(" — ").Last().Trim();
+            var listed = (await Tools.CallAsync(new TodoListRequest())).ValueOrThrow();
+            var updated = (await Tools.CallAsync(new TodoUpdateRequest(id2, status: "done", summary: "done", verification: "verified"))).ValueOrThrow();
+            var written = (await Tools.CallAsync(new TodoWriteRequest([new TodoWriteGroupRequest("Fix redirect", [new TodoWriteItemRequest("Follow up")])]))).ValueOrThrow();
+            var summary = (await Tools.CallAsync(new TodoPlanSummaryRequest("## Summary\nDone"))).ValueOrThrow();
+            var removed = (await Tools.CallAsync(new TodoRemoveRequest(id2)));
+            var spec = (await Tools.CallAsync(new SpecGetRequest(id: "sample-spec"))).ValueOrThrow();
+            var subagents = (await Tools.CallAsync(new SubagentRequest("list"))).ValueOrThrow();
+            var refAsk = await Tools.CallExternalAsync("ask_user_question", new { });
+            return string.Join("|",
+                listed.Contains("Fix redirect"),
+                listed.Contains("Update cookie"),
+                updated.Contains("[x]"),
+                written.Contains("Follow up"),
+                summary.Contains("saved"),
+                !removed.IsSuccess,
+                spec.Contains("sample-spec"),
+                subagents.Length > 0,
+                !refAsk.IsSuccess,
+                promoted.Contains("Fix redirect"));
+            """;
+        var provider = new ScriptedToolProvider(request =>
+        {
+            requests.Add(request);
+            step++;
+            return step == 1
+                ? new ToolCall("c1", "run_code", JsonSerializer.Serialize(new { code = script }))
+                : null;
+        });
+        var reviews = new ReviewStore(Path.Combine(directory, "reviews"));
+        try
+        {
+        var services = new AgentRuntimeServices(
+            ProviderFactory: _ => provider,
+            RunCode: host.Service,
+            Store: store,
+            Catalog: store,
+            Todos: TempDirectories.Todos(directory),
+            Model: new ModelSettings("test-model"))
+        {
+            SpecTools = new SpecTools(),
+            Verification = new VerificationEngine(),
+            VerificationPolicy = static _ => VerificationPolicy.Default,
+            ReviewTools = [.. ReviewCommentTools.Create(new GitCli(), reviews, markStale: null)],
+        };
+        using var runtime = new SessionRuntime(services, root);
+        await runtime.RunTurnAsync("check placement", static _ => { }, ct);
+
+        Assert.Equal(2, requests.Count);
+        var direct = requests[0].Tools.Select(static t => t.Name).ToArray();
+        Assert.Contains("run_code", direct);
+        Assert.Contains("todo_list", direct);
+        Assert.Contains("todo_update", direct);
+        Assert.Contains("todo_write", direct);
+        Assert.Contains("todo_plan_summary", direct);
+        Assert.Contains("review_comments", direct);
+        Assert.Contains("review_comment_resolve", direct);
+        string[] moved =
+        [
+            "todo_add", "todo_promote", "todo_remove",
+            "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate",
+            VerificationToolNames.VerifySpecs,
+        ];
+        var runCodeDef = Assert.Single(requests[0].Tools, static t => t.Name == "run_code");
+        foreach (var name in moved)
+        {
+            Assert.DoesNotContain(name, direct);
+            Assert.Contains("- " + name, runCodeDef.Description, StringComparison.Ordinal);
+        }
+
+        foreach (var name in new[] { "todo_list", "review_comments", "review_comment_resolve" })
+        {
+            Assert.DoesNotContain("- " + name, runCodeDef.Description, StringComparison.Ordinal);
+        }
+
+        var toolResult = Assert.Single(
+            requests[1].Messages.Last(static m => m.Role == MessageRole.Tool).Content.OfType<ToolResultBlock>());
+        Assert.False(toolResult.IsError, Assert.IsType<TextBlock>(toolResult.Blocks[0]).Text);
+        var output = Assert.IsType<TextBlock>(toolResult.Blocks[0]).Text;
+        Assert.StartsWith("[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True", output, StringComparison.Ordinal);
+
+        // Sub-agent (Worker, isRoot: false) receives its spec/verification tools in run_code, never todo_list/add/promote/remove.
+        var workerExternal = runtime.BuildTools();
+        var workerRunCode = Assert.Single(workerExternal.Conditional, static t => t.Definition.Name == "run_code");
+        var workerHeld = new ToolRegistry(
+            [.. workerExternal.All, new RunCodeEndToEndTests.RecordingTool("todo_list", ToolSideEffect.ReadOnly, _ => ""),
+             new RunCodeEndToEndTests.RecordingTool("todo_add", ToolSideEffect.Write, _ => ""),
+             new RunCodeEndToEndTests.RecordingTool("todo_promote", ToolSideEffect.Write, _ => ""),
+             new RunCodeEndToEndTests.RecordingTool("todo_remove", ToolSideEffect.Write, _ => "")])
+            .Select(
+                Forge.Core.Prompts.BuiltInAgents.Worker.Permissions,
+                new ModelSettings("test-model"),
+                canSpawn: false,
+                isRoot: false);
+        var workerResult = await workerRunCode.InvokeAsync(
+            new ToolCall("c2", "run_code", JsonSerializer.Serialize(new { code = "return string.Join(\",\", Tools.Names);" })),
+            new ToolContext("child-1", directory) { Tools = workerHeld },
+            ct);
+        Assert.False(workerResult.IsError, workerResult.Content);
+        const string Head = "[--- result ---]\n";
+        Assert.StartsWith(Head, workerResult.Content, StringComparison.Ordinal);
+        var workerNames = workerResult.Content[Head.Length..].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var name in new[] { "todo_list", "todo_add", "todo_promote", "todo_remove" })
+        {
+            Assert.DoesNotContain(name, workerNames);
+        }
+
+        foreach (var name in new[] { "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate", VerificationToolNames.VerifySpecs })
+        {
+            Assert.Contains(name, workerNames);
+        }
+        }
+        finally
+        {
+            reviews.Dispose();
         }
     }
 
@@ -420,7 +556,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
         // Excluding copy from the script list moves it back to the direct surface and removes it from the catalog.
         var second = requests[1].Tools;
         Assert.Contains(second, static tool => tool.Name == "copy");
-        Assert.DoesNotContain("Script catalog", Assert.Single(second, static tool => tool.Name == "run_code").Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("Script catalog (", Assert.Single(second, static tool => tool.Name == "run_code").Description, StringComparison.Ordinal);
 
         var third = requests[2].Tools;
         Assert.DoesNotContain(third, static tool => tool.Name == "copy");
@@ -716,12 +852,12 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
                 Assert.DoesNotContain(registry.Scripted, tool => tool.Definition.Name == name);
             }
 
-            // Even when the calling agent holds git_diff, run_code must neither advertise nor execute it.
+            // git_diff and git_commit stay direct AND are now callable inside run_code; ask_user_question remains refused.
             var runCode = Assert.Single(external.Conditional, static tool => tool.Definition.Name == "run_code");
             var held = new ToolRegistry(external.All);
             var scriptCode =
                 "var names = string.Join(\",\", Tools.Names); "
-                + "var r = await Tools.CallExternalAsync(\"git_diff\", new { }); "
+                + "var r = await Tools.CallExternalAsync(\"ask_user_question\", new { }); "
                 + "return names + \"|\" + (r.IsSuccess ? \"ok\" : r.Error);";
             var scriptResult = await runCode.InvokeAsync(
                 new ToolCall("c1", "run_code", JsonSerializer.Serialize(new { code = scriptCode })),
@@ -735,9 +871,9 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var separator = body.IndexOf('|');
             Assert.True(separator > 0, body);
             Assert.Equal(
-                [GitTools.BranchName, GitTools.FetchName, GitTools.LogName, GitTools.StatusName, GitTools.SyncName, "spec_edit", "spec_validate"],
+                [GitTools.BranchName, GitTools.DiffName, GitTools.FetchName, GitTools.LogName, GitTools.StatusName, GitTools.SyncName, "skill", "spec_edit", "spec_validate"],
                 body[..separator].Split(',', StringSplitOptions.RemoveEmptyEntries));
-            Assert.Contains("git_diff", body[(separator + 1)..], StringComparison.Ordinal);
+            Assert.Contains("ask_user_question", body[(separator + 1)..], StringComparison.Ordinal);
         }
     }
 

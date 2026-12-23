@@ -13,7 +13,7 @@ Forge has no pull-request tools. The branch is prepared here; the pull request i
 "Open PR" row, which fills the description from the plan - and a person merges it. This skill carries the order and the
 non-negotiables of getting the branch to that point.
 
-When `run_code` is active, call script-only tools (`git_sync`, `git_branch`, `git_fetch`, `review_comments`, `review_comment_resolve`) inside `run_code`; `git_status`, `git_log`, `git_diff`, `git_commit`, and `verify_specs` remain direct.
+When `run_code` is active, call script-only tools (`git_sync`, `git_branch`, `git_fetch`, `verify_specs`) inside `run_code`; `git_status`, `git_log`, `git_diff`, `git_commit`, `todo_list`, `todo_update`, `review_comments`, and `review_comment_resolve` remain direct (batch multiple `review_comment_resolve` calls in `run_code` when resolving many).
 
 Whatever the hosting platform reports is read with `shell` (`gh pr view <n>`, `gh pr diff <n>`, `gh pr checks <n>`,
 `gh run view <id> --log-failed`, and `glab` on GitLab): read the output, never assume it. A one-off command is fine

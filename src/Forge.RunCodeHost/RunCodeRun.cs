@@ -51,6 +51,7 @@ internal sealed class RunCodeRun
         chain[^1] = RunCodeService.RunCodeIdentity;
         Chain = chain;
         TrustedCall = new RunCodeService.TrustedCall(runId, chain, depth + 1);
+        CallerContext = ExecutionContext.Capture();
         WorkerContext = new WorkerCallContext
         {
             RunId = runId,
@@ -72,6 +73,9 @@ internal sealed class RunCodeRun
 
     /// <summary>Pre-built ambient trusted-call record shared by every inner call of this run.</summary>
     internal RunCodeService.TrustedCall TrustedCall { get; }
+
+    /// <summary>The calling agent's ambient execution context (e.g. <c>AgentScope.Current</c>), restored for inner calls.</summary>
+    internal ExecutionContext? CallerContext { get; }
 
     /// <summary>The trusted context the run was started with (session, working directory, depth).</summary>
     internal ToolContext Context { get; }
@@ -107,24 +111,25 @@ internal sealed class RunCodeRun
         return attached;
     }
 
-    internal ToolContext ChildContextFor(ToolSideEffect toolSideEffect, ToolCallScope scope)
+    internal ToolContext ChildContextFor(string toolName, ToolSideEffect toolSideEffect, ToolCallScope scope)
     {
         var writes = toolSideEffect != ToolSideEffect.ReadOnly;
-        if (scope != ToolCallScope.OutsideWorkspace)
+        var isCancel = string.Equals(toolName, "cancel", StringComparison.Ordinal);
+        if (scope != ToolCallScope.OutsideWorkspace && !isCancel)
         {
             return writes
-                ? writeInsideContext ??= BuildChildContext(writes: true, outOfWorkspace: false)
-                : readInsideContext ??= BuildChildContext(writes: false, outOfWorkspace: false);
+                ? writeInsideContext ??= BuildChildContext(writes: true, outOfWorkspace: false, keepBackgroundJobs: false)
+                : readInsideContext ??= BuildChildContext(writes: false, outOfWorkspace: false, keepBackgroundJobs: false);
         }
 
-        return BuildChildContext(writes, outOfWorkspace: true);
+        return BuildChildContext(writes, outOfWorkspace: scope == ToolCallScope.OutsideWorkspace, keepBackgroundJobs: isCancel);
     }
 
-    private ToolContext BuildChildContext(bool writes, bool outOfWorkspace) => Context with
+    private ToolContext BuildChildContext(bool writes, bool outOfWorkspace, bool keepBackgroundJobs) => Context with
     {
-        AgentDepth = Depth + 1,
+        AgentDepth = Depth,
         InnerCalls = null,
-        BackgroundJobs = null,
+        BackgroundJobs = keepBackgroundJobs ? Context.BackgroundJobs : null,
         OutOfWorkspaceAllowed = outOfWorkspace,
         FileVersions = FileVersions?.For(writes ? ToolSideEffect.Write : ToolSideEffect.ReadOnly),
     };
@@ -230,6 +235,7 @@ internal sealed class RunCodeRun
 
     private void DisposeResources()
     {
+        CallerContext?.Dispose();
         Budget?.Dispose();
         lifetime.Dispose();
         Gate.Dispose();

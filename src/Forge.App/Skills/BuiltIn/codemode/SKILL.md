@@ -2,9 +2,10 @@
 name: codemode
 description: >-
   Use `run_code` when one C# script replaces multi-step tool chains (loops, filtering, aggregation,
-  parallel fan-out, edit-then-build) or calls script-only tools (`copy`, `move`, `delete`,
-  `spec_graph`/`spec_search`/`spec_edit`/`spec_validate`, `git_fetch`/`git_branch`/`git_sync`, `models`,
-  `review_comments`, `review_comment_resolve`, `mcp_resource`, MCP, plugins). Keep single isolated calls to direct tools direct; use
+  parallel fan-out, edit-then-build) or calls Script-catalog tools (`copy`, `move`, `delete`,
+  `spec_get`/`spec_graph`/`spec_search`/`spec_edit`/`spec_validate`/`verify_specs`,
+  `todo_add`/`todo_promote`/`todo_remove`, `git_fetch`/`git_branch`/`git_sync`, `models`,
+  `mcp_resource`, MCP, plugins). Keep single isolated calls to direct tools direct; use
   `csharp-file-apps` for standalone programs. Requires `run_code`.
 ---
 
@@ -16,8 +17,8 @@ description: >-
 
 | Need | Use |
 |---|---|
-| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `spec_get`, `verify_specs`, `web_fetch`, `web_search`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
-| Any **Script-only** tool (below) | `run_code` |
+| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `review_comments`, `review_comment_resolve`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
+| Any **Script-catalog** tool (below) | `run_code` (preferred; direct calls also work if held) |
 | Dependent chain (search → read hits → edit → build) or cross-file aggregation | One `run_code` script returning only the compact result |
 | Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via direct `shell` (`dotnet run --file <path>`) |
 
@@ -25,9 +26,9 @@ description: >-
 
 A tool is callable inside `run_code` **only if your agent holds it AND it is on the script surface**. `Tools.Names` is the authoritative runtime list for the current session.
 
-- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `repo_map`, `git_status`, `git_log`, `spec_get`, `web_fetch`, `web_search`, `verify_specs`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
-- **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, `mcp_resource`, MCP tools, and plugin tools.
-- **Direct-only — NEVER callable inside `run_code`**: harness tools (`run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`), `git_diff`, `git_commit`, `mcp_tool_search`, and `extension`.
+- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches — your choice): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `todo_update`, `todo_write`, `todo_plan_summary`, `review_comments`, `review_comment_resolve`, `session_read`, `session_search`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
+- **Script-catalog** (schema listed in `run_code`'s Script catalog rather than direct tool definitions; prefer `run_code`, though held built-ins can also be called directly): `copy`, `move`, `delete`, `spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `verify_specs`, `todo_add`, `todo_promote`, `todo_remove`, `git_fetch`, `git_branch`, `git_sync`, `models`, `mcp_resource`, MCP tools, and plugin tools.
+- **Not callable inside `run_code`** (technical/security boundaries only): `run_code`, `ask_user_question`, `mcp_tool_search`, and `extension`.
 
 ## Script API
 
@@ -60,6 +61,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 
 | tool | request | constructor (schema order) |
 |---|---|---|
+| `cancel` | `CancelRequest` | `IReadOnlyList<string> ids` |
 | `copy` | `CopyRequest` | `StringOrArray from, string to, bool overwrite = false` |
 | `delete` | `DeleteRequest` | `StringOrArray path, bool recursive = false, bool includeIgnored = false` |
 | `edit` | `EditRequest` | `string path, string oldString, string newString, bool replaceAll = false` |
@@ -69,6 +71,8 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `find_references` | `FindReferencesRequest` | `string path, int line, string symbol, int? column = null` |
 | `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
 | `git_branch` | `GitBranchRequest` | `string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false` |
+| `git_commit` | `GitCommitRequest` | `string subject, string? body = null` |
+| `git_diff` | `GitDiffRequest` | `string? base = null, IReadOnlyList<string>? paths = null, bool statOnly = false` |
 | `git_fetch` | `GitFetchRequest` | `string? remote = null` |
 | `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
 | `git_status` | `GitStatusRequest` | none |
@@ -76,6 +80,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `grep` | `GrepRequest` | `string pattern, string? path = null, string? glob = null, bool regex = false, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false` |
 | `ls` | `LsRequest` | `string? path = null, int? totalBytes = null, bool includeIgnored = false` |
 | `mcp_resource` | `McpResourceRequest` | `string action, string? server = null, string? uri = null` |
+| `message_session` | `MessageSessionRequest` | `string target, string message` |
 | `models` | `ModelsRequest` | `string? provider = null, string? model = null` |
 | `move` | `MoveRequest` | `StringOrArray from, string to, bool overwrite = false` |
 | `patch` | `PatchRequest` | `string patchText` |
@@ -83,17 +88,31 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `repo_map` | `RepoMapRequest` | `string? path = null, int? depth = null` |
 | `review_comment_resolve` | `ReviewCommentResolveRequest` | `int commentId, string verdict, string? note = null` |
 | `review_comments` | `ReviewCommentsRequest` | `bool all = false` |
+| `session_read` | `SessionReadRequest` | `string? sessionID = null, string? messageID = null, string? direction = null, int? limit = null, bool full = false` |
+| `session_search` | `SessionSearchRequest` | `string? query = null, string? scope = null, string? sessionID = null, string? directory = null, bool? subagents = null, int? limit = null, int? offset = null` |
 | `shell` | `ShellRequest` | `string command, int? timeoutSeconds = null, string? workdir = null, bool background = false` |
+| `skill` | `SkillRequest` | `string name` |
+| `spawn_agent` | `SpawnAgentRequest` | `string kind, string task, string? resumeId = null, bool fresh = false, string? model = null, string? provider = null, string? thinking = null, SpawnReviewRequest? review = null` |
 | `spec_edit` | `SpecEditRequest` | `string action, string? id = null, string? path = null, string? type = null, string? title = null, string? status = null, string? parent = null, IReadOnlyList<string>? dependsOn = null, IReadOnlyList<string>? references = null, IReadOnlyList<string>? implements = null, IReadOnlyList<string>? tags = null, IReadOnlyDictionary<string, string>? set = null, IReadOnlyList<string>? remove = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? addList = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? removeList = null` |
 | `spec_get` | `SpecGetRequest` | `string? id = null, string? path = null, string? section = null` |
 | `spec_graph` | `SpecGraphRequest` | `string id, string? direction = null, string? edge = null, int? depth = null` |
 | `spec_search` | `SpecSearchRequest` | `StringOrArray? query = null, string? pattern = null, bool? regex = null, bool? ignoreCase = null, string? type = null, string? tag = null, string? parent = null, string? dependsOn = null, int? limit = null, int? offset = null` |
 | `spec_validate` | `SpecValidateRequest` | none |
+| `subagent` | `SubagentRequest` | `string action, string? agentId = null, string? instruction = null, string? reason = null` |
 | `symbol_info` | `SymbolInfoRequest` | `string path, int line, string symbol, int? column = null` |
+| `todo_add` | `TodoAddRequest` | `string title, string? group = null, string? after = null, string? note = null` |
+| `todo_list` | `TodoListRequest` | `string? status = null, int? offset = null` |
+| `todo_plan_summary` | `TodoPlanSummaryRequest` | `string summary` |
+| `todo_promote` | `TodoPromoteRequest` | `string id, string? title = null` |
+| `todo_remove` | `TodoRemoveRequest` | `string id` |
+| `todo_update` | `TodoUpdateRequest` | `string id, string? status = null, string? title = null, string? note = null, string? summary = null, string? verification = null, string? commitSubject = null` |
+| `todo_write` | `TodoWriteRequest` | `IReadOnlyList<TodoWriteGroupRequest> groups` |
 | `verify_specs` | `VerifySpecsRequest` | `string? action = null, IReadOnlyList<string>? rules = null, string? seed = null` |
 | `web_fetch` | `WebFetchRequest` | `string url, int? maxBytes = null` |
 | `web_search` | `WebSearchRequest` | `string query, int? limit = null` |
 | `write` | `WriteRequest` | `string path, string content, bool append = false` |
+
+Helper structs: `TodoWriteGroupRequest(string title, IReadOnlyList<TodoWriteItemRequest> todos)`, `TodoWriteItemRequest(string title, string? status = null, string? note = null)`, `SpawnReviewRequest(string? stepId = null, string? @base = null, IReadOnlyList<string>? paths = null, string? focus = null)` (in C#, write `@base` when naming the `base` parameter).
 
 ## Recipes
 
@@ -141,6 +160,15 @@ return string.Join("\n---\n", locs.Select((x, i) => reads[i].IsSuccess ? $"{x.Pa
 var resolved = new (int Id, string Verdict, string Note)[] { (12, "apply", "Fixed null check."), (15, "push_back", "Intentional per spec-1.") };
 var results = await Tools.WhenAll(resolved.Select(c => Tools.CallAsync(new ReviewCommentResolveRequest(c.Id, c.Verdict, c.Note))));
 return string.Join('\n', resolved.Select((c, i) => $"#{c.Id}: {(results[i].IsSuccess ? "ok" : results[i].Error)}"));
+```
+
+**Promote a loose TODO and add its steps:**
+```csharp
+(await Tools.CallAsync(new TodoPromoteRequest("t_123", title: "Fix redirect"))).ValueOrThrow();
+var added = await Tools.WhenAll(
+    Tools.CallAsync(new TodoAddRequest("Locate redirect bug", group: "Fix redirect")),
+    Tools.CallAsync(new TodoAddRequest("Add regression test", group: "Fix redirect")));
+return string.Join('\n', added.Select(r => r.ValueOrThrow()));
 ```
 
 **Discover & call an MCP/plugin tool (sync helpers take no `await`):**

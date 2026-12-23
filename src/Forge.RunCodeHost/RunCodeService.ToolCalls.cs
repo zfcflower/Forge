@@ -189,14 +189,12 @@ public sealed partial class RunCodeService
                 }
 
                 // Derived from the run's own context so the nested call keeps what the calling agent holds (its tool set,
-                // its parallelism slot, file versions).
-                var childContext = run.ChildContextFor(tool.SideEffect, scope);
-                var previous = trustedCall.Value;
-                trustedCall.Value = run.TrustedCall;
+                // its parallelism slot, file versions, and ambient AgentScope).
+                var childContext = run.ChildContextFor(call.ToolName, tool.SideEffect, scope);
                 ToolResult result;
                 try
                 {
-                    var invokeTask = tool.InvokeAsync(toolCall, childContext, token);
+                    var invokeTask = InvokeInnerTool(run, tool, toolCall, childContext, token);
                     result = invokeTask.IsCompletedSuccessfully
                         ? invokeTask.Result
                         : await invokeTask.ConfigureAwait(false);
@@ -221,10 +219,6 @@ public sealed partial class RunCodeService
                         number,
                         $"{ex.GetType().Name}: {ex.Message}",
                         InnerCallOutcome.Failed);
-                }
-                finally
-                {
-                    trustedCall.Value = previous;
                 }
 
                 var content = result.Content ?? string.Empty;
@@ -267,6 +261,49 @@ public sealed partial class RunCodeService
             IsError = outcome != InnerCallOutcome.Ok,
             Index = number,
         };
+    }
+
+    private ValueTask<ToolResult> InvokeInnerTool(
+        RunCodeRun run,
+        ITool tool,
+        ToolCall toolCall,
+        ToolContext childContext,
+        CancellationToken token)
+    {
+        if (run.CallerContext is { } caller)
+        {
+            ValueTask<ToolResult> invokeTask = default;
+            ExecutionContext.Run(
+                caller.CreateCopy(),
+                state =>
+                {
+                    var (self, currentRun, target, call, ctx, ct) =
+                        ((RunCodeService, RunCodeRun, ITool, ToolCall, ToolContext, CancellationToken))state!;
+                    var previous = self.trustedCall.Value;
+                    self.trustedCall.Value = currentRun.TrustedCall;
+                    try
+                    {
+                        invokeTask = target.InvokeAsync(call, ctx, ct);
+                    }
+                    finally
+                    {
+                        self.trustedCall.Value = previous;
+                    }
+                },
+                (this, run, tool, toolCall, childContext, token));
+            return invokeTask;
+        }
+
+        var prev = trustedCall.Value;
+        trustedCall.Value = run.TrustedCall;
+        try
+        {
+            return tool.InvokeAsync(toolCall, childContext, token);
+        }
+        finally
+        {
+            trustedCall.Value = prev;
+        }
     }
 
     private static ToolCallResponse Refused(string content) => new()

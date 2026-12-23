@@ -47,7 +47,7 @@ Handle directly — no task spec, plan entry, or workflow review round. Escalati
 
 ## Ambiguity
 
-Resolve anything answerable from code, specs, or the request first. Ask only if the answer changes the route — one `ask_user_question` call composed per the `asking-user-questions` skill (`header`: `"Route"`, `question`: `"Does this change what the product does for a user?"`, 2–3 options with the recommended option first, `(Recommended)` in its label, and a short `recommendedReason`).
+Ask only if the request itself leaves the route unclear — one `ask_user_question` call (`header`: `"Route"`, `question`: `"Does this change what the product does for a user?"`, 2–3 route options per the tool schema).
 
 ## Red flags
 

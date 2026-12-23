@@ -5,6 +5,8 @@ using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Providers;
 using Forge.App.Verification;
+using Forge.Core.Agents;
+using Forge.Core.Tools;
 using Forge.Core.Tools.Web;
 using Forge.Editor.Languages;
 using Forge.Editor.Lsp;
@@ -291,13 +293,27 @@ public sealed class ScriptBuiltInCallsTests
         var webFetch = new WebFetchTool(http);
         var webSearch = new WebSearchTool(static () => null);
         var gitCli = new GitCli();
-        var git = new GitTools(gitCli, new GitToolSettings());
+        var git = new GitTools(gitCli, new GitToolSettings(), new NoopCommitScopes());
         await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
         var codeTools = CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default);
         var specTools = new SpecTools();
         var state = TempDirectories.Create("forge-request-parity-");
         try
         {
+            var todos = TempDirectories.Todos(state);
+            var sessions = TempDirectories.Sessions(state);
+            using var coreHost = new AgentHost(new AgentHostOptions
+            {
+                Providers = static _ => throw new InvalidOperationException("not called here"),
+                Tools = [],
+                Layers = new PromptLayers("sys", null, null),
+                Store = sessions,
+                Todos = todos,
+                Reviews = new NoopReviewChangeSets(),
+                SpawnModels = static _ => throw new InvalidOperationException("not called here"),
+                AgentReview = static () => true,
+            });
+            var skill = new SkillTool(static () => null);
             var verification = new VerificationEngine();
             using var reviews = new ReviewStore(Path.Combine(state, "reviews"));
             var models = new ModelsTool(static () => throw new InvalidOperationException("models is not called here"), null);
@@ -307,15 +323,13 @@ public sealed class ScriptBuiltInCallsTests
 
             IReadOnlyList<ITool> allBuiltIns =
             [
+                .. coreHost.AllTools.BuiltIns,
+                skill,
                 .. fileTools.All,
                 fileTools.RepoMap,
                 webFetch,
                 webSearch,
-                git.Status,
-                git.Log,
-                git.Fetch,
-                git.Branch,
-                git.Sync,
+                .. git.All,
                 models,
                 verifySpecs,
                 mcpResource,
@@ -334,8 +348,8 @@ public sealed class ScriptBuiltInCallsTests
                     static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
                     StringComparer.Ordinal);
 
-            Assert.Equal(34, tools.Count);
-            Assert.Equal(34, requestTypes.Count);
+            Assert.Equal(50, tools.Count);
+            Assert.Equal(50, requestTypes.Count);
 
             var gaps = new List<string>();
             foreach (var (name, tool) in tools)
@@ -369,6 +383,7 @@ public sealed class ScriptBuiltInCallsTests
         }
         finally
         {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             TempDirectories.Delete(state);
         }
 
@@ -466,6 +481,54 @@ public sealed class ScriptBuiltInCallsTests
                 ("mcp_resource", """{"action":"read","server":"docs","uri":"file:///a.md"}"""),
             ],
             host.Calls);
+    }
+
+    [Fact]
+    public async Task Todo_requests_serialize_and_validate_locally_without_calling_the_host()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var r1 = await Tools.CallAsync(new TodoListRequest(status: "pending", offset: 0));
+            var r2 = await Tools.CallAsync(new TodoAddRequest("Fix redirect", group: "Auth", after: "t_1", note: "check cookie"));
+            var r3 = await Tools.CallAsync(new TodoPromoteRequest("t_2", title: "Login"));
+            var r4 = await Tools.CallAsync(new TodoRemoveRequest("t_3"));
+            var bad1 = await Tools.CallAsync(new TodoListRequest(status: "bogus"));
+            var bad2 = await Tools.CallAsync(new TodoListRequest(offset: -1));
+            var bad3 = await Tools.CallAsync(new TodoAddRequest("  "));
+            var bad4 = await Tools.CallAsync(new TodoPromoteRequest(""));
+            var bad5 = await Tools.CallAsync(new TodoRemoveRequest("  "));
+            return string.Join("\n",
+                $"{r1.IsSuccess}|{r2.IsSuccess}|{r3.IsSuccess}|{r4.IsSuccess}",
+                $"{bad1.IsSuccess}|{bad1.Error}",
+                $"{bad2.IsSuccess}|{bad2.Error}",
+                $"{bad3.IsSuccess}|{bad3.Error}",
+                $"{bad4.IsSuccess}|{bad4.Error}",
+                $"{bad5.IsSuccess}|{bad5.Error}");
+            """,
+            host,
+            [Declared("todo_list"), Declared("todo_add"), Declared("todo_promote"), Declared("todo_remove")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            [
+                ("todo_list", """{"status":"pending","offset":0}"""),
+                ("todo_add", """{"title":"Fix redirect","group":"Auth","after":"t_1","note":"check cookie"}"""),
+                ("todo_promote", """{"id":"t_2","title":"Login"}"""),
+                ("todo_remove", """{"id":"t_3"}"""),
+            ],
+            host.Calls);
+        Assert.Equal(
+            string.Join(
+                "\n",
+                "[--- result ---]",
+                "True|True|True|True",
+                "False|todo_list 'status' must be one of pending, in_progress or done.",
+                "False|Use a nonnegative integer offset.",
+                "False|todo_add requires a non-empty 'title'.",
+                "False|todo_promote requires the 'id' string.",
+                "False|todo_remove requires the 'id' string."),
+            result.Content);
     }
 
     [Fact]
@@ -743,17 +806,96 @@ public sealed class ScriptBuiltInCallsTests
     // wrong place, not making a typo, and the bare "Unknown tool" cost a real session six turns. Both refusal sites - CallExternalAsync
     // and Describe - have to name that, so the script re-sent for the right reason is one the model already knows.
     [Fact]
+    public async Task Newly_scriptable_direct_tools_serialize_and_validate_locally_without_calling_the_host()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var ok = new[]
+            {
+                await Tools.CallAsync(new TodoUpdateRequest("t_1", status: "done", title: "Done", note: "", summary: "s", verification: "v", commitSubject: "fix: x")),
+                await Tools.CallAsync(new TodoWriteRequest([new TodoWriteGroupRequest("G", [new TodoWriteItemRequest("S", status: "pending", note: "n")])])),
+                await Tools.CallAsync(new TodoPlanSummaryRequest("")),
+                await Tools.CallAsync(new GitDiffRequest(@base: "main", paths: ["src/A.cs"], statOnly: true)),
+                await Tools.CallAsync(new GitCommitRequest("feat: add x", body: "why")),
+                await Tools.CallAsync(new SessionReadRequest(sessionID: "s1", messageID: "m1", direction: "before", limit: 10, full: true)),
+                await Tools.CallAsync(new SessionSearchRequest(query: "foo", scope: "all", sessionID: "s1", directory: "src", subagents: true, limit: 5, offset: 0)),
+                await Tools.CallAsync(new SkillRequest("todos")),
+                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check", model: "m", provider: "p", thinking: "high", review: new SpawnReviewRequest(stepId: "t_1", @base: "main", paths: ["src/A.cs"], focus: "bugs"))),
+                await Tools.CallAsync(new SubagentRequest("list")),
+                await Tools.CallAsync(new MessageSessionRequest("main-2", "hello")),
+                await Tools.CallAsync(new CancelRequest([" job-1 "])),
+            };
+            var bad = new[]
+            {
+                await Tools.CallAsync(new TodoUpdateRequest("", status: "bogus")),
+                await Tools.CallAsync(new TodoUpdateRequest("t_1", status: "bogus")),
+                await Tools.CallAsync(new TodoWriteRequest([new TodoWriteGroupRequest("", [])])),
+                await Tools.CallAsync(new TodoWriteRequest([new TodoWriteGroupRequest("G", [new TodoWriteItemRequest("S", status: "bad")])])),
+                await Tools.CallAsync(new GitCommitRequest("  ")),
+                await Tools.CallAsync(new SessionReadRequest(direction: "sideways")),
+                await Tools.CallAsync(new SessionSearchRequest(scope: "global")),
+                await Tools.CallAsync(new SkillRequest("")),
+                await Tools.CallAsync(new SpawnAgentRequest("Scout", "q", resumeId: "r1", fresh: true)),
+                await Tools.CallAsync(new SubagentRequest("steer", agentId: "a1")),
+                await Tools.CallAsync(new MessageSessionRequest("s2", " ")),
+                await Tools.CallAsync(new CancelRequest([" "])),
+            };
+            return string.Join("|", ok.Select(static r => r.IsSuccess)) + "\n" + string.Join("|", bad.Select(static r => r.IsSuccess));
+            """,
+            host,
+            [
+                Declared("todo_update"), Declared("todo_write"), Declared("todo_plan_summary"),
+                Declared("git_diff"), Declared("git_commit"), Declared("session_read"), Declared("session_search"),
+                Declared("skill"), Declared("spawn_agent"), Declared("subagent"), Declared("message_session"), Declared("cancel"),
+            ]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True|True|True\nFalse|False|False|False|False|False|False|False|False|False|False|False",
+            result.Content);
+        Assert.Equal(
+            [
+                ("todo_update", """{"id":"t_1","status":"done","title":"Done","note":"","summary":"s","verification":"v","commitSubject":"fix: x"}"""),
+                ("todo_write", """{"groups":[{"title":"G","todos":[{"title":"S","status":"pending","note":"n"}]}]}"""),
+                ("todo_plan_summary", """{"summary":""}"""),
+                ("git_diff", """{"base":"main","paths":["src/A.cs"],"statOnly":true}"""),
+                ("git_commit", """{"subject":"feat: add x","body":"why"}"""),
+                ("session_read", """{"sessionID":"s1","messageID":"m1","direction":"before","limit":10,"full":true}"""),
+                ("session_search", """{"query":"foo","scope":"all","sessionID":"s1","directory":"src","subagents":true,"limit":5,"offset":0}"""),
+                ("skill", """{"name":"todos"}"""),
+                ("spawn_agent", """{"kind":"Reviewer","task":"check","model":"m","provider":"p","thinking":"high","review":{"stepId":"t_1","base":"main","paths":["src/A.cs"],"focus":"bugs"}}"""),
+                ("subagent", """{"action":"list"}"""),
+                ("message_session", """{"target":"main-2","message":"hello"}"""),
+                ("cancel", """{"ids":["job-1"]}"""),
+            ],
+            host.Calls);
+    }
+
+    private sealed class NoopReviewChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Failed("not used"));
+    }
+
+    private sealed class NoopCommitScopes : ISessionCommitScopeSource
+    {
+        public Task<SessionCommitScope> ResolveAsync(string sessionId, CancellationToken ct) =>
+            Task.FromResult(SessionCommitScope.None("not used"));
+    }
+
+    [Fact]
     public async Task An_undeclared_name_says_the_harness_tools_are_called_directly()
     {
         var result = await RunAsync(
             """
-            var refused = await Tools.CallExternalAsync("git_diff", new { });
+            var refused = await Tools.CallExternalAsync("ask_user_question", new { });
             var called = refused.IsSuccess ? "no refusal" : refused.Error!;
 
             string described;
             try
             {
-                Tools.Describe("session_read");
+                Tools.Describe("extension");
                 described = "no refusal";
             }
             catch (ToolCallException refusal)
@@ -769,9 +911,9 @@ public sealed class ScriptBuiltInCallsTests
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
             "[--- result ---]\n"
-            + "Unknown tool 'git_diff'. Scripts cannot call harness or conversation tools (session, agent tree, `run_code`, delegation), `git_diff`, `git_commit`, MCP tool search or extension authoring — call them directly instead. Available here: echo.\n"
+            + "Unknown tool 'ask_user_question'. Scripts cannot call `run_code`, `ask_user_question`, `mcp_tool_search`, or `extension` — call them directly instead. Available here: echo.\n"
             + "---\n"
-            + "Unknown tool 'session_read'. Scripts cannot call harness or conversation tools (session, agent tree, `run_code`, delegation), `git_diff`, `git_commit`, MCP tool search or extension authoring — call them directly instead. Available here: echo.",
+            + "Unknown tool 'extension'. Scripts cannot call `run_code`, `ask_user_question`, `mcp_tool_search`, or `extension` — call them directly instead. Available here: echo.",
             result.Content);
     }
 

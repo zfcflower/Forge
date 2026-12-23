@@ -12,7 +12,7 @@ public sealed class TodoWriteTool : ITool
         """{"type":"object","properties":{"groups":{"type":"array","description":"Task groups to reconcile (never touches loose items).","items":{"type":"object","properties":{"title":{"type":"string","description":"Short outcome title."},"todos":{"type":"array","description":"Ordered steps.","items":{"type":"object","properties":{"title":{"type":"string","description":"Imperative outcome title."},"status":{"type":"string","enum":["pending","in_progress","done"],"description":"Initial status (default pending; ignored for existing steps)."},"note":{"type":"string","description":"Short secondary detail."}},"required":["title"],"additionalProperties":false}}},"required":["title","todos"],"additionalProperties":false}}},"required":["groups"],"additionalProperties":false}""";
 
     private const string Description =
-        "Reconcile grouped plan tasks losslessly: matches existing steps by group+step title (preserving status/summary/id; never resets in_progress/done), creates unmatched steps, drops omitted uncompleted steps, and preserves loose and done items. Use `todo_add`/`todo_update` for single edits.";
+        "Reconcile grouped plan tasks losslessly: matches existing steps by group+step title (preserving status/summary/id; never resets in_progress/done), creates unmatched steps, drops omitted uncompleted steps, and preserves loose and done items. Use `todo_update`, or `todo_add` (via `run_code` when active), for single edits.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;

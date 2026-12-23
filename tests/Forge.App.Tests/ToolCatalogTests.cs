@@ -206,8 +206,7 @@ public sealed class ToolCatalogTests : IDisposable
         var skill = File.ReadAllText(Path.Combine(
             RepositoryRoot(), "src", "Forge.App", "Skills", "BuiltIn", "codemode", "SKILL.md"));
 
-        var expected = ToolCatalog.CoreNames.Concat(["skill"]).ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(expected.Order(StringComparer.Ordinal), RunCodeDescription.NeverCallable.Order(StringComparer.Ordinal));
+        Assert.Equal(["ask_user_question", "run_code"], RunCodeDescription.NeverCallable.Order(StringComparer.Ordinal));
 
         foreach (var name in RunCodeDescription.NeverCallable)
         {

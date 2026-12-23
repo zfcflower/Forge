@@ -17,10 +17,10 @@ internal sealed class ReviewCommentsTool(
     Func<string, IReadOnlyList<ReviewComment>, CancellationToken, Task<IReadOnlyList<ReviewComment>>>? markStale) : GitToolBase(
     git,
     ReviewCommentsTool.Name,
-    "List this session's local review comments (user comments + step-reviewer findings; isolated per session in shared worktrees). " +
-    "Shows id, file:lines (or region), author, severity (`note`/`minor`/`major`/`blocking`), state (`open`/`disputed`/`awaiting an answer`/`resolved`/`dismissed`), sent/draft, and `stale` (ignore `draft` unless asked). " +
-    "Open, non-stale step-bound reviewer findings keep a step's review from settling until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; draft findings cannot be answered; branch-wide findings are notes and gate no step; stale findings were overlapped by newer step work and do not gate). " +
-    "Judge all open non-stale comments first, edit code, then resolve each with `review_comment_resolve`.",
+    "List this session's local review comments (user comments + step-reviewer findings; isolated per session). " +
+    "Shows id, location, author, severity, state, sent/draft, and `stale` (ignore `draft` unless asked). " +
+    "Open non-stale step-bound reviewer findings gate step approval until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; stale/branch-wide findings do not gate). " +
+    "Judge all open non-stale comments before editing, then resolve each with `review_comment_resolve` (batch via `run_code` when resolving many).",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Include resolved and dismissed comments (default false: open only)."}},"additionalProperties":false}
     """,

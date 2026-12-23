@@ -19,17 +19,15 @@ public static class ToolExposure
             // The harness loop writes calls to these pointers and handles directly; they must never be hidden behind a script.
             "run_code", "session_read", "session_search", "cancel",
             // Root/user conversation and delegation tools (OpenCode: codemode: false).
-            "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
+            "todo_update", "todo_write", "todo_plan_summary",
             "ask_user_question", "skill", "spawn_agent", "subagent", "message_session",
             // Forge-specific direct contracts.
             "extension", "git_diff", "git_commit", "mcp_tool_search",
-            // The verification tool is direct-only and mode-independent.
-            VerificationToolNames.VerifySpecs,
             // The direct tools of a Code Mode request, matching OpenCode's built-ins, plus the five language-server
-            // (code-intelligence) tools and the lightweight read-only orientation/history/spec lookups: one call answers one
+            // (code-intelligence) tools and the lightweight read-only orientation/history lookups: one call answers one
             // question, and a script-only placement kept them out of the tool list where the model chooses its tools at all.
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
-            "repo_map", "git_status", "git_log", "spec_get",
+            "repo_map", "git_status", "git_log", "todo_list", "review_comments", "review_comment_resolve",
             .. CodeToolNames.All,
         ]);
 

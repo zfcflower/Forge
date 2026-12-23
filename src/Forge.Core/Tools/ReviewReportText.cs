@@ -70,7 +70,7 @@ public static class ReviewReportText
                 var count = blockedByOpenFindings.ToString(CultureInfo.InvariantCulture);
                 return "Review verdict: approve, but the step is NOT settled: " + count
                     + (blockedByOpenFindings == 1 ? " earlier finding on this step is" : " earlier findings on this step are")
-                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (inside run_code as `new ReviewCommentResolveRequest(commentId, \"apply\", note)` when run_code is active; commentId is the number in [#N] from the findings list, or call review_comments / `new ReviewCommentsRequest()`), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any reviewer finding on it is open.";
+                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any reviewer finding on it is open.";
             }
 
             return stepReview
@@ -88,12 +88,12 @@ public static class ReviewReportText
 
             if (!stepReview)
             {
-                return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (inside run_code as `new ReviewCommentResolveRequest(commentId, \"apply\", note)` when run_code is active; commentId is the number in [#N] from the findings list, or call review_comments / `new ReviewCommentsRequest()`), then review the change set again with spawn_agent (kind Reviewer and the same review request). Branch-review findings are recorded as notes and do not gate a step.";
+                return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then review the change set again with spawn_agent (kind Reviewer and the same review request). Branch-review findings are recorded as notes and do not gate a step.";
             }
 
             if (adoptedCommit)
             {
-                return "Address the findings in the working tree and resolve addressed findings via review_comment_resolve (inside run_code as `new ReviewCommentResolveRequest(commentId, \"apply\", note)` when run_code is active; commentId is the number in [#N] from the findings list, or call review_comments / `new ReviewCommentsRequest()`). This commit belongs to no plan step, so there is nothing to reopen; make the fix and commit it, then review the follow-up commit when it appears as a new adopted entry.";
+                return "Address the findings in the working tree and resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). This commit belongs to no plan step, so there is nothing to reopen; make the fix and commit it, then review the follow-up commit when it appears as a new adopted entry.";
             }
 
             if (round < 0)
@@ -106,7 +106,7 @@ public static class ReviewReportText
                 return $"This was review round {round}, beyond the limit of {Math.Max(1, policy.MaxRounds)} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed. Do not report the step as done.";
             }
 
-            return "Fix all reviewer findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (inside run_code as `new ReviewCommentResolveRequest(commentId, \"apply\", note)` when run_code is active; commentId is the number in [#N] from the findings list, or call review_comments / `new ReviewCommentsRequest()`), then review the change set again with spawn_agent (kind Reviewer and the same review request)"
+            return "Fix all reviewer findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then review the change set again with spawn_agent (kind Reviewer and the same review request)"
                 + (round > 0 ? $" (round {round} of {Math.Max(1, policy.MaxRounds)} used)" : string.Empty)
                 + ". Do not report the step as done while any reviewer finding on it remains open.";
         }

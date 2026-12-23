@@ -193,11 +193,12 @@ public sealed class ToolExposureTests
             canSpawn: true);
 
         var runCode = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code");
+        Assert.DoesNotContain(selected.Definitions, static tool => tool.Name == "spec_get");
         Assert.Contains("Script catalog", runCode.Description, StringComparison.Ordinal);
         Assert.Contains("- mcp__x", runCode.Description, StringComparison.Ordinal);
+        Assert.Contains("- spec_get", runCode.Description, StringComparison.Ordinal);
         Assert.Contains("- spec_search", runCode.Description, StringComparison.Ordinal);
         Assert.DoesNotContain("- repo_map", runCode.Description, StringComparison.Ordinal);
-        Assert.DoesNotContain("- spec_get", runCode.Description, StringComparison.Ordinal);
         Assert.DoesNotContain("- read", runCode.Description, StringComparison.Ordinal);
     }
 

@@ -686,24 +686,6 @@ internal static class ComposerSuggestions
         return (text[..token.Start] + inserted + after, token.Start + inserted.Length);
     }
 
-    /// <summary>The draft with <paramref name="token"/> removed (an inline action such as switching the agent takes no text).</summary>
-    public static (string Text, int Caret) RemoveToken(string text, ComposerToken token)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        if (token.Kind == ComposerTokenKind.None || token.Start < 0 || token.Start + token.Length > text.Length)
-        {
-            return (text, text.Length);
-        }
-
-        var after = text[(token.Start + token.Length)..];
-        if (after.Length > 0 && char.IsWhiteSpace(after[0]))
-        {
-            after = after[1..];
-        }
-
-        return (text[..token.Start] + after, token.Start);
-    }
-
     private static int Rank(string name, string query)
     {
         if (query.Length == 0)

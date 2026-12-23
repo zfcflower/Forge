@@ -176,13 +176,11 @@ public static class RunCodeToolSurface
 /// </summary>
 public static class RunCodeDescription
 {
-    /// <summary>Tools a script can never call, whatever the agent holds.</summary>
+    /// <summary>Tools a script can never call, whatever the agent holds (nesting and exclusive interactive UI).</summary>
     public static readonly string[] NeverCallable =
     [
-        "run_code", "session_read", "session_search",
-        "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary",
-        "skill", "spawn_agent",
-        "subagent", "message_session", "cancel",
+        "run_code",
+        "ask_user_question",
     ];
 
     public static string Build(RunCodeProxyOptions options, CodeExecutionOptions execution)
@@ -191,7 +189,7 @@ public static class RunCodeDescription
         ArgumentNullException.ThrowIfNull(execution);
         var text = new StringBuilder(1600);
         text.Append("Run a C# 15/.NET 11 top-level script in an isolated sandbox (`await`/`var`/`return`; last expression is the result; no direct file/network/process/reflection APIs — `Environment`/`Console`/`Thread`/unsafe/`#r`/`#load` are blocked; LINQ, collections, `System.Text.Json`, `Regex`, `Path`/`Uri`, local types).\n")
-            .Append("Use for multi-call chains and for tools not offered directly (e.g. `spec_graph`/`spec_search`/`spec_edit`/`spec_validate`, `git_fetch`/`git_branch`/`git_sync`, `copy`/`move`/`delete`, `models`, `review_comments`/`review_comment_resolve`, `mcp_resource`, MCP, plugins); the direct file, web, orientation/history (`repo_map`/`git_status`/`git_log`/`spec_get`), code-intelligence and verification tools stay callable inside a script too. Call `Tools.Names` first when unsure what this agent holds. Full API/landmines/recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
+            .Append("Use for (1) multi-step chains, parallel fan-outs, and cross-file aggregates over any held tool (keep single isolated calls to direct tools direct), and (2) every tool in the Script catalog below (omitted from direct definitions to save context, though held tools remain directly callable). `Tools.Names` is the authoritative runtime list for this agent. Full API/landmines/recipes: skill `codemode`; standalone programs: skill `csharp-file-apps`.\n\n")
             .Append("Async API (`await` required — `Tools.CallAsync` for built-ins, `Tools.CallExternalAsync` for MCP/plugin tools, `Tools.WhenAll` for batches):\n")
             .Append("- Built-in tools MUST use their request object: `Tools.CallAsync(new <PascalCase>Request(...))`. Request type = PascalCase(tool) + `Request`; constructor parameters = that tool's schema property names in schema order (`Tools.Describe(name)` is that schema; all signatures: skill `codemode`), required ones first with no default, optional ones after with theirs. C# types: `string`/`string?`, `int?`, `bool`/`bool?` (where unset differs from false), `IReadOnlyList<string>?`, `StringOrArray` for `string|string[]` (`copy`/`move`/`delete` take `string`, `string[]`, or `List<string>`); e.g. `new ReadRequest(\"a.cs\", offset: 1, limit: 50)`, `new CopyRequest([\"a.txt\", \"b.txt\"], \"out/\")`. Whether a tool is callable is checked at call time, not when the script compiles.\n")
             .Append("- MCP server tools and plugin tools have no request object — call them by name with `Tools.CallExternalAsync(\"name\", new { arg = 1 })` (omit args for `{}`); argument names come from `Tools.Describe(name)` — never assume a casing. Never call a built-in this way: every built-in has a `<X>Request` for `Tools.CallAsync`.\n")
@@ -210,7 +208,7 @@ public static class RunCodeDescription
             .Append(execution.MaxResultBytes.ToString(CultureInfo.InvariantCulture))
             .Append(" bytes including its note (larger results are truncated before returning).\n")
             .Append("Long scripts: pass `background: true` to return at once and get the result later as a `<background-result>`; do not poll for it.\n")
-            .Append("Boundaries: a run that calls tools ends with a `[--- calls N total ... ---]` ledger, and a call that changed files carries a `[--- changed N files ---]` list; no nesting (a script cannot call `run_code`); excludes harness and conversation tools, `git_diff`, `git_commit`, MCP tool search and extension authoring.\n");
+            .Append("Boundaries: a run that calls tools ends with a `[--- calls N total ... ---]` ledger, and a call that changed files carries a `[--- changed N files ---]` list; no nesting (`run_code`), interactive question (`ask_user_question`), MCP tool search, or extension authoring.\n");
         return text.ToString();
     }
 

@@ -110,9 +110,9 @@ public sealed class ToolRegistry : IToolRegistry
     public bool TryGet(string name, out ITool tool) => byName.TryGetValue(name, out tool!);
 
     /// <summary>
-    /// True when this agent holds <paramref name="name"/> but is offered it only inside <c>run_code</c>: it resolves (a script's
-    /// inner call is held-checked against this registry) and is not in <see cref="Definitions"/>. The loop answers a direct
-    /// call of such a tool with the way to make it, rather than running a call the model built without the tool's definition.
+    /// True when this agent holds <paramref name="name"/> in <c>run_code</c>'s Script catalog rather than in direct
+    /// <see cref="Definitions"/> (keeping schema cost at zero). It still resolves through <see cref="TryGet"/>, so it is
+    /// callable both inside <c>run_code</c> and directly when invoked by name.
     /// </summary>
     public bool IsScriptOnly(string name) => scriptOnly.Contains(name);
 

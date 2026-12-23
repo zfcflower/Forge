@@ -284,6 +284,22 @@ internal static class BuiltInToolSlots
     internal const int McpResource = 31;
     internal const int ReviewComments = 32;
     internal const int ReviewCommentResolve = 33;
+    internal const int TodoList = 34;
+    internal const int TodoAdd = 35;
+    internal const int TodoPromote = 36;
+    internal const int TodoRemove = 37;
+    internal const int TodoUpdate = 38;
+    internal const int TodoWrite = 39;
+    internal const int TodoPlanSummary = 40;
+    internal const int GitDiff = 41;
+    internal const int GitCommit = 42;
+    internal const int SessionRead = 43;
+    internal const int SessionSearch = 44;
+    internal const int Skill = 45;
+    internal const int SpawnAgent = 46;
+    internal const int Subagent = 47;
+    internal const int MessageSession = 48;
+    internal const int Cancel = 49;
 
     public static int GetSlot(string toolName) => toolName switch
     {
@@ -321,6 +337,22 @@ internal static class BuiltInToolSlots
         "mcp_resource" => McpResource,
         "review_comments" => ReviewComments,
         "review_comment_resolve" => ReviewCommentResolve,
+        "todo_list" => TodoList,
+        "todo_add" => TodoAdd,
+        "todo_promote" => TodoPromote,
+        "todo_remove" => TodoRemove,
+        "todo_update" => TodoUpdate,
+        "todo_write" => TodoWrite,
+        "todo_plan_summary" => TodoPlanSummary,
+        "git_diff" => GitDiff,
+        "git_commit" => GitCommit,
+        "session_read" => SessionRead,
+        "session_search" => SessionSearch,
+        "skill" => Skill,
+        "spawn_agent" => SpawnAgent,
+        "subagent" => Subagent,
+        "message_session" => MessageSession,
+        "cancel" => Cancel,
         _ => -1,
     };
 }
@@ -1569,5 +1601,646 @@ public readonly record struct ReviewCommentResolveRequest(int commentId, string 
         {
             writer.WriteString("note"u8, note.Trim());
         }
+    }
+}
+
+public readonly record struct TodoListRequest(string? status = null, int? offset = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "todo_list";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoList;
+    public string? Subject => status;
+
+    public string? Validate()
+    {
+        if (status is not null && status is not ("pending" or "in_progress" or "done"))
+        {
+            return "todo_list 'status' must be one of pending, in_progress or done.";
+        }
+
+        return offset is < 0 ? "Use a nonnegative integer offset." : null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (status is not null)
+        {
+            writer.WriteString("status"u8, status);
+        }
+
+        if (offset.HasValue)
+        {
+            writer.WriteNumber("offset"u8, offset.Value);
+        }
+    }
+}
+
+public readonly record struct TodoAddRequest(
+    string title,
+    string? group = null,
+    string? after = null,
+    string? note = null) : IScriptToolRequest
+{
+    public static string ToolName => "todo_add";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoAdd;
+    public string? Subject => title;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(title) ? "todo_add requires a non-empty 'title'." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("title"u8, title);
+        if (group is not null)
+        {
+            writer.WriteString("group"u8, group);
+        }
+
+        if (after is not null)
+        {
+            writer.WriteString("after"u8, after);
+        }
+
+        if (note is not null)
+        {
+            writer.WriteString("note"u8, note);
+        }
+    }
+}
+
+public readonly record struct TodoPromoteRequest(string id, string? title = null)
+    : IScriptToolRequest
+{
+    public static string ToolName => "todo_promote";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoPromote;
+    public string? Subject => id;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(id) ? "todo_promote requires the 'id' string." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("id"u8, id);
+        if (title is not null)
+        {
+            writer.WriteString("title"u8, title);
+        }
+    }
+}
+
+public readonly record struct TodoRemoveRequest(string id) : IScriptToolRequest
+{
+    public static string ToolName => "todo_remove";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoRemove;
+    public string? Subject => id;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(id) ? "todo_remove requires the 'id' string." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer) => writer.WriteString("id"u8, id);
+}
+
+public readonly record struct TodoWriteItemRequest(string title, string? status = null, string? note = null);
+
+public readonly record struct TodoWriteGroupRequest(string title, IReadOnlyList<TodoWriteItemRequest> todos);
+
+public readonly record struct SpawnReviewRequest(
+    string? stepId = null,
+    string? @base = null,
+    IReadOnlyList<string>? paths = null,
+    string? focus = null);
+
+public readonly record struct TodoUpdateRequest(
+    string id,
+    string? status = null,
+    string? title = null,
+    string? note = null,
+    string? summary = null,
+    string? verification = null,
+    string? commitSubject = null) : IScriptToolRequest
+{
+    public static string ToolName => "todo_update";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoUpdate;
+    public string? Subject => id;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return "todo_update requires the 'id' string.";
+        }
+
+        return status is not null && status is not ("pending" or "in_progress" or "done")
+            ? "todo_update 'status' must be one of pending, in_progress or done."
+            : null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("id"u8, id);
+        if (status is not null)
+        {
+            writer.WriteString("status"u8, status);
+        }
+
+        if (title is not null)
+        {
+            writer.WriteString("title"u8, title);
+        }
+
+        if (note is not null)
+        {
+            writer.WriteString("note"u8, note);
+        }
+
+        if (summary is not null)
+        {
+            writer.WriteString("summary"u8, summary);
+        }
+
+        if (verification is not null)
+        {
+            writer.WriteString("verification"u8, verification);
+        }
+
+        if (commitSubject is not null)
+        {
+            writer.WriteString("commitSubject"u8, commitSubject);
+        }
+    }
+}
+
+public readonly record struct TodoWriteRequest(IReadOnlyList<TodoWriteGroupRequest> groups) : IScriptToolRequest
+{
+    public static string ToolName => "todo_write";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoWrite;
+    public string? Subject => null;
+
+    public string? Validate()
+    {
+        if (groups is null)
+        {
+            return "todo_write requires a 'groups' array.";
+        }
+
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var group = groups[i];
+            if (string.IsNullOrWhiteSpace(group.title))
+            {
+                return $"todo_write group {i + 1} requires a non-empty 'title'.";
+            }
+
+            if (group.todos is null)
+            {
+                return $"todo_write group {i + 1} requires a 'todos' array.";
+            }
+
+            for (var j = 0; j < group.todos.Count; j++)
+            {
+                var item = group.todos[j];
+                if (string.IsNullOrWhiteSpace(item.title))
+                {
+                    return $"todo_write group {i + 1} item {j + 1} requires a non-empty 'title'.";
+                }
+
+                if (item.status is not null && item.status is not ("pending" or "in_progress" or "done"))
+                {
+                    return "todo_write 'status' must be one of pending, in_progress or done.";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteStartArray("groups"u8);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var group = groups[i];
+            writer.WriteStartObject();
+            writer.WriteString("title"u8, group.title);
+            writer.WriteStartArray("todos"u8);
+            for (var j = 0; j < group.todos.Count; j++)
+            {
+                var item = group.todos[j];
+                writer.WriteStartObject();
+                writer.WriteString("title"u8, item.title);
+                if (item.status is not null)
+                {
+                    writer.WriteString("status"u8, item.status);
+                }
+
+                if (item.note is not null)
+                {
+                    writer.WriteString("note"u8, item.note);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+}
+
+public readonly record struct TodoPlanSummaryRequest(string summary) : IScriptToolRequest
+{
+    public static string ToolName => "todo_plan_summary";
+    public static int BuiltInSlot => BuiltInToolSlots.TodoPlanSummary;
+    public string? Subject => null;
+
+    public string? Validate() =>
+        summary is null ? "todo_plan_summary requires the 'summary' string." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer) => writer.WriteString("summary"u8, summary);
+}
+
+public readonly record struct GitDiffRequest(
+    string? @base = null,
+    IReadOnlyList<string>? paths = null,
+    bool statOnly = false) : IScriptToolRequest
+{
+    public static string ToolName => "git_diff";
+    public static int BuiltInSlot => BuiltInToolSlots.GitDiff;
+    public string? Subject => paths is { Count: > 0 } ? paths[0] : @base;
+
+    public string? Validate() => null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (@base is not null)
+        {
+            writer.WriteString("base"u8, @base);
+        }
+
+        if (paths is not null)
+        {
+            writer.WriteStartArray("paths"u8);
+            for (var i = 0; i < paths.Count; i++)
+            {
+                writer.WriteStringValue(paths[i]);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        if (statOnly)
+        {
+            writer.WriteBoolean("statOnly"u8, true);
+        }
+    }
+}
+
+public readonly record struct GitCommitRequest(string subject, string? body = null) : IScriptToolRequest
+{
+    public static string ToolName => "git_commit";
+    public static int BuiltInSlot => BuiltInToolSlots.GitCommit;
+    string? IScriptToolRequest.Subject => subject;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(subject) ? "'subject' must be a non-empty string." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("subject"u8, subject);
+        if (body is not null)
+        {
+            writer.WriteString("body"u8, body);
+        }
+    }
+}
+
+public readonly record struct SessionReadRequest(
+    string? sessionID = null,
+    string? messageID = null,
+    string? direction = null,
+    int? limit = null,
+    bool full = false) : IScriptToolRequest
+{
+    public static string ToolName => "session_read";
+    public static int BuiltInSlot => BuiltInToolSlots.SessionRead;
+    public string? Subject => sessionID ?? messageID;
+
+    public string? Validate()
+    {
+        if (direction is not null && direction is not ("around" or "before" or "after"))
+        {
+            return "session_read takes direction \"around\", \"before\" or \"after\".";
+        }
+
+        return RequestValidation.PositiveInt(limit, "limit");
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (sessionID is not null)
+        {
+            writer.WriteString("sessionID"u8, sessionID);
+        }
+
+        if (messageID is not null)
+        {
+            writer.WriteString("messageID"u8, messageID);
+        }
+
+        if (direction is not null)
+        {
+            writer.WriteString("direction"u8, direction);
+        }
+
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+
+        if (full)
+        {
+            writer.WriteBoolean("full"u8, true);
+        }
+    }
+}
+
+public readonly record struct SessionSearchRequest(
+    string? query = null,
+    string? scope = null,
+    string? sessionID = null,
+    string? directory = null,
+    bool? subagents = null,
+    int? limit = null,
+    int? offset = null) : IScriptToolRequest
+{
+    public static string ToolName => "session_search";
+    public static int BuiltInSlot => BuiltInToolSlots.SessionSearch;
+    public string? Subject => query ?? sessionID;
+
+    public string? Validate()
+    {
+        if (scope is not null && scope is not ("project" or "all"))
+        {
+            return "session_search takes scope \"project\" or \"all\".";
+        }
+
+        return RequestValidation.PositiveInt(limit, "limit")
+            ?? (offset is < 0 ? "'offset' must be at least 0." : null);
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        if (query is not null)
+        {
+            writer.WriteString("query"u8, query);
+        }
+
+        if (scope is not null)
+        {
+            writer.WriteString("scope"u8, scope);
+        }
+
+        if (sessionID is not null)
+        {
+            writer.WriteString("sessionID"u8, sessionID);
+        }
+
+        if (directory is not null)
+        {
+            writer.WriteString("directory"u8, directory);
+        }
+
+        if (subagents.HasValue)
+        {
+            writer.WriteBoolean("subagents"u8, subagents.Value);
+        }
+
+        if (limit.HasValue)
+        {
+            writer.WriteNumber("limit"u8, limit.Value);
+        }
+
+        if (offset.HasValue)
+        {
+            writer.WriteNumber("offset"u8, offset.Value);
+        }
+    }
+}
+
+public readonly record struct SkillRequest(string name) : IScriptToolRequest
+{
+    public static string ToolName => "skill";
+    public static int BuiltInSlot => BuiltInToolSlots.Skill;
+    public string? Subject => name;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(name) ? "'name' must not be empty." : null;
+
+    public void WriteArguments(Utf8JsonWriter writer) => writer.WriteString("name"u8, name);
+}
+
+public readonly record struct SpawnAgentRequest(
+    string kind,
+    string task,
+    string? resumeId = null,
+    bool fresh = false,
+    string? model = null,
+    string? provider = null,
+    string? thinking = null,
+    SpawnReviewRequest? review = null) : IScriptToolRequest
+{
+    public static string ToolName => "spawn_agent";
+    public static int BuiltInSlot => BuiltInToolSlots.SpawnAgent;
+    public string? Subject => kind;
+
+    public string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(task))
+        {
+            return "spawn_agent requires a non-empty 'kind' and 'task'.";
+        }
+
+        if (fresh && resumeId is not null)
+        {
+            return "spawn_agent cannot combine 'fresh' with 'resumeId'.";
+        }
+
+        if ((model is not null && string.IsNullOrWhiteSpace(model))
+            || (provider is not null && string.IsNullOrWhiteSpace(provider))
+            || (thinking is not null && string.IsNullOrWhiteSpace(thinking)))
+        {
+            return "spawn_agent's 'model', 'provider' and 'thinking' must not be empty when given.";
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("kind"u8, kind);
+        writer.WriteString("task"u8, task);
+        if (resumeId is not null)
+        {
+            writer.WriteString("resumeId"u8, resumeId);
+        }
+
+        if (fresh)
+        {
+            writer.WriteBoolean("fresh"u8, true);
+        }
+
+        if (model is not null)
+        {
+            writer.WriteString("model"u8, model);
+        }
+
+        if (provider is not null)
+        {
+            writer.WriteString("provider"u8, provider);
+        }
+
+        if (thinking is not null)
+        {
+            writer.WriteString("thinking"u8, thinking);
+        }
+
+        if (review is { } r)
+        {
+            writer.WriteStartObject("review"u8);
+            if (r.stepId is not null)
+            {
+                writer.WriteString("stepId"u8, r.stepId);
+            }
+
+            if (r.@base is not null)
+            {
+                writer.WriteString("base"u8, r.@base);
+            }
+
+            if (r.paths is not null)
+            {
+                writer.WriteStartArray("paths"u8);
+                for (var i = 0; i < r.paths.Count; i++)
+                {
+                    writer.WriteStringValue(r.paths[i]);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (r.focus is not null)
+            {
+                writer.WriteString("focus"u8, r.focus);
+            }
+
+            writer.WriteEndObject();
+        }
+    }
+}
+
+public readonly record struct SubagentRequest(
+    string action,
+    string? agentId = null,
+    string? instruction = null,
+    string? reason = null) : IScriptToolRequest
+{
+    public static string ToolName => "subagent";
+    public static int BuiltInSlot => BuiltInToolSlots.Subagent;
+    public string? Subject => agentId ?? action;
+
+    public string? Validate()
+    {
+        var normalized = action?.Trim().ToLowerInvariant();
+        if (normalized is not ("list" or "steer" or "follow_up" or "stop"))
+        {
+            return "subagent requires an 'action' string (list, steer, follow_up or stop).";
+        }
+
+        if (normalized != "list" && string.IsNullOrWhiteSpace(agentId))
+        {
+            return "subagent requires a non-empty 'agentId'.";
+        }
+
+        if (normalized is "steer" or "follow_up" && string.IsNullOrWhiteSpace(instruction))
+        {
+            return $"subagent requires a non-empty 'instruction' for action '{normalized}'.";
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("action"u8, action.Trim().ToLowerInvariant());
+        if (agentId is not null)
+        {
+            writer.WriteString("agentId"u8, agentId);
+        }
+
+        if (instruction is not null)
+        {
+            writer.WriteString("instruction"u8, instruction);
+        }
+
+        if (reason is not null)
+        {
+            writer.WriteString("reason"u8, reason);
+        }
+    }
+}
+
+public readonly record struct MessageSessionRequest(string target, string message) : IScriptToolRequest
+{
+    public static string ToolName => "message_session";
+    public static int BuiltInSlot => BuiltInToolSlots.MessageSession;
+    public string? Subject => target;
+
+    public string? Validate() =>
+        string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(message)
+            ? "message_session needs both 'target' and 'message', as strings."
+            : null;
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteString("target"u8, target);
+        writer.WriteString("message"u8, message);
+    }
+}
+
+public readonly record struct CancelRequest(IReadOnlyList<string> ids) : IScriptToolRequest
+{
+    public static string ToolName => "cancel";
+    public static int BuiltInSlot => BuiltInToolSlots.Cancel;
+    public string? Subject => ids is { Count: > 0 } ? ids[0] : null;
+
+    public string? Validate()
+    {
+        if (ids is null || ids.Count == 0)
+        {
+            return "cancel requires a non-empty 'ids' array.";
+        }
+
+        for (var i = 0; i < ids.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(ids[i]))
+            {
+                return "cancel 'ids' entries must be non-empty strings.";
+            }
+        }
+
+        return null;
+    }
+
+    public void WriteArguments(Utf8JsonWriter writer)
+    {
+        writer.WriteStartArray("ids"u8);
+        for (var i = 0; i < ids.Count; i++)
+        {
+            writer.WriteStringValue(ids[i].Trim());
+        }
+
+        writer.WriteEndArray();
     }
 }

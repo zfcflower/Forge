@@ -402,6 +402,13 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
     private readonly List<PickedMention> pickedMentions = [];
     private string lastText = string.Empty;
     private int lastCaret;
+
+    /// <summary>
+    /// The <c>/Name </c> token the <c>/</c> picker inserted for an agent pick, with its exact range in the draft. Sending
+    /// removes that token (the switch happened when the row was picked); <c>/name args</c> typed by hand is never tracked
+    /// and stays ordinary message text. Editing or deleting the token forgets it.
+    /// </summary>
+    private (int Start, int End, string Text)? pickedAgentToken;
     private int selectedSuggestion = -1;
     private bool isSuggestionOpen;
 
@@ -850,6 +857,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             NotifyPickedMentionsChanged();
         }
 
+        ReconcilePickedAgentToken(lastText, incoming);
         lastText = incoming;
         lastCaret = caret;
         if (hadSlotSession)
@@ -906,6 +914,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
 
         var transition = TemplateSlots.Step(incoming, slotSession, direction);
         slotSession = transition.Session;
+        ReconcilePickedAgentToken(lastText, transition.Value);
         lastText = transition.Value;
         lastCaret = transition.SelectionEnd;
         NotifySlotChanged();
@@ -932,9 +941,51 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         slotSession = null;
+        ReconcilePickedAgentToken(lastText, finalized);
         lastText = finalized;
         lastCaret = finalized.Length;
         NotifySlotChanged();
+    }
+
+    /// <summary>
+    /// Maps the picked agent token through a draft edit: an edit before it shifts its range, an edit after it leaves it
+    /// alone, and an edit intersecting it or changing its text forgets it.
+    /// </summary>
+    private void ReconcilePickedAgentToken(string oldText, string newText)
+    {
+        if (pickedAgentToken is not { } token || string.Equals(oldText, newText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var prefix = 0;
+        var limit = Math.Min(oldText.Length, newText.Length);
+        while (prefix < limit && oldText[prefix] == newText[prefix])
+        {
+            prefix++;
+        }
+
+        var suffix = 0;
+        while (suffix < limit - prefix
+               && oldText[oldText.Length - 1 - suffix] == newText[newText.Length - 1 - suffix])
+        {
+            suffix++;
+        }
+
+        var oldEditEnd = oldText.Length - suffix;
+        var delta = newText.Length - oldText.Length;
+        if (oldEditEnd > token.Start && prefix < token.End)
+        {
+            pickedAgentToken = null;
+            return;
+        }
+
+        var start = oldEditEnd <= token.Start ? token.Start + delta : token.Start;
+        var end = oldEditEnd <= token.Start ? token.End + delta : token.End;
+        pickedAgentToken = start >= 0 && end <= newText.Length
+                           && string.Equals(newText[start..end], token.Text, StringComparison.Ordinal)
+            ? (start, end, token.Text)
+            : null;
     }
 
     private void NotifySlotChanged()
@@ -1167,6 +1218,7 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
             var transition = TemplateSlots.Begin(parsed);
             var previousText = lastText;
             slotSession = transition.Session;
+            pickedAgentToken = null;
             lastText = transition.Value;
             lastCaret = transition.SelectionEnd;
             var before = pickedMentions.Count;
@@ -1182,45 +1234,41 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         ClearSlotSession();
-        (string Text, int Caret) result;
         var oldText = lastText;
         if (item.IsAgent)
         {
+            // Picking an agent switches the root agent; the token stays in the draft as `/Name ` so the choice remains
+            // visible, and the send strips that picked token again so only the message after it goes out.
             SwitchAgent(item.AgentName);
-            result = ComposerSuggestions.RemoveToken(oldText, token);
-            lastText = result.Text;
-            lastCaret = result.Caret;
-            var before = pickedMentions.Count;
-            ComposerMentions.Reconcile(pickedMentions, oldText, result.Text);
-            if (pickedMentions.Count != before)
-            {
-                NotifyPickedMentionsChanged();
-            }
         }
-        else
-        {
-            result = ComposerSuggestions.Apply(oldText, token, item.Value);
-            lastText = result.Text;
-            lastCaret = result.Caret;
-            var before = pickedMentions.Count;
-            ComposerMentions.Reconcile(pickedMentions, oldText, result.Text);
-            if (pickedMentions.Count != before)
-            {
-                NotifyPickedMentionsChanged();
-            }
 
-            if (item.MentionKind is { } kind)
-            {
-                // Only a row picked here becomes a structured mention: the token it inserts is plain text in the draft, and
-                // the exact range is what keeps it tied to this pick when the draft is edited.
-                var tokenText = "@" + item.Value;
-                var start = token.Start;
-                var end = start + tokenText.Length;
-                pickedMentions.RemoveAll(mention => mention.Start < end && mention.End > start);
-                pickedMentions.Add(CreatePickedMention(kind, item, start, end, tokenText));
-                pickedMentions.Sort(static (left, right) => left.Start.CompareTo(right.Start));
-                NotifyPickedMentionsChanged();
-            }
+        var result = ComposerSuggestions.Apply(oldText, token, item.Value);
+        ReconcilePickedAgentToken(oldText, result.Text);
+        if (item.IsAgent)
+        {
+            pickedAgentToken = (token.Start, result.Caret, result.Text[token.Start..result.Caret]);
+        }
+
+        lastText = result.Text;
+        lastCaret = result.Caret;
+        var mentionsBefore = pickedMentions.Count;
+        ComposerMentions.Reconcile(pickedMentions, oldText, result.Text);
+        if (pickedMentions.Count != mentionsBefore)
+        {
+            NotifyPickedMentionsChanged();
+        }
+
+        if (item.MentionKind is { } kind)
+        {
+            // Only a row picked here becomes a structured mention: the token it inserts is plain text in the draft, and
+            // the exact range is what keeps it tied to this pick when the draft is edited.
+            var tokenText = "@" + item.Value;
+            var start = token.Start;
+            var end = start + tokenText.Length;
+            pickedMentions.RemoveAll(mention => mention.Start < end && mention.End > start);
+            pickedMentions.Add(CreatePickedMention(kind, item, start, end, tokenText));
+            pickedMentions.Sort(static (left, right) => left.Start.CompareTo(right.Start));
+            NotifyPickedMentionsChanged();
         }
 
         CloseSuggestions();
@@ -1479,6 +1527,26 @@ internal sealed partial class ComposerViewModel : NotifyingObject, IDisposable
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Removes the <c>/Name </c> token the <c>/</c> picker inserted for an agent pick from <paramref name="text"/> and
+    /// returns the message the user wrote around it, or null when no picked agent token still stands unchanged at its
+    /// tracked range. Only a picked token is removed: <c>/name args</c> typed by hand is ordinary message text.
+    /// </summary>
+    internal string? StripPickedAgentToken(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (pickedAgentToken is not { } token
+            || token.End > text.Length
+            || !string.Equals(text[token.Start..token.End], token.Text, StringComparison.Ordinal))
+        {
+            pickedAgentToken = null;
+            return null;
+        }
+
+        pickedAgentToken = null;
+        return text[..token.Start] + text[token.End..];
     }
 
     /// <summary>Commands first, then skills; a skill sharing a command's name is hidden. Agent kinds are listed among them.</summary>

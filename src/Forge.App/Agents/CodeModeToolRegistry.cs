@@ -12,9 +12,9 @@ namespace Forge.App.Agents;
 /// the user switched off is neither listed to a script nor callable by one.
 /// <para>
 /// The candidate set is the security boundary and lives in code (<see cref="SessionRuntime"/>, <see cref="CodeModeTools"/>):
-/// the plugin runtime's tools plus the file and shell tools, web, the read-only git tools (not
-/// <c>git_diff</c>) and MCP. The git write tools and the extension authoring tools are not in it. A script's inner call still
-/// goes through the session's approval path, exactly like a direct call. The filters can only remove from the candidates.
+/// every held Core and external tool except <c>run_code</c>, <c>ask_user_question</c>, <c>mcp_tool_search</c>, and
+/// <c>extension</c>. A script's inner call still goes through the session's approval path, exactly like a direct call. The
+/// filters can only remove from the candidates.
 /// </para>
 /// <para>
 /// Reads of <see cref="Tools"/> allocate a filtered list only when something is hidden; with a blank list and nothing

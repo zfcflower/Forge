@@ -2928,7 +2928,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // The user typing is the answer to the failure: an automatic continue that is still waiting gives way, so the next
         // turn is the one they asked for and not two turns racing for the same session.
         CancelAutoResume();
-        if (TryTakeLocalCommand())
+        if (TryTakePickedAgentCommand() || TryTakeLocalCommand())
         {
             return;
         }
@@ -3141,6 +3141,30 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
+    /// Consumes the agent token the <c>/</c> picker inserted: removes it from the draft (the root agent was already
+    /// switched when the row was picked) and returns true when nothing was left to send. Hand-typed <c>/agent args</c>
+    /// text is not tracked and goes out as ordinary message text. The text after the token continues through the
+    /// caller's normal send path.
+    /// </summary>
+    private bool TryTakePickedAgentCommand()
+    {
+        if (disposed || isReadOnlyView || Composer.StripPickedAgentToken(draft) is not { } remaining)
+        {
+            return false;
+        }
+
+        Composer.ClearSlotSession();
+        if (string.IsNullOrWhiteSpace(remaining))
+        {
+            Draft = string.Empty;
+            return true;
+        }
+
+        Draft = remaining;
+        return false;
+    }
+
+    /// <summary>
     /// Consumes a local composer command (<c>/cd</c>, <c>/shell</c>) before any queue or turn path sees it. The command runs
     /// as a standalone action with no model turn; it is refused while a turn or child holds the host, and a refusal keeps
     /// the typed draft.
@@ -3277,7 +3301,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void Queue()
     {
-        if (TryTakeLocalCommand() || TryTakeCompactCommand())
+        if (TryTakePickedAgentCommand() || TryTakeLocalCommand() || TryTakeCompactCommand())
         {
             return;
         }
@@ -3557,7 +3581,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void Interject()
     {
-        if (TryTakeLocalCommand() || TryTakeCompactCommand())
+        if (TryTakePickedAgentCommand() || TryTakeLocalCommand() || TryTakeCompactCommand())
         {
             return;
         }
@@ -3617,7 +3641,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     private void Redirect()
     {
-        if (TryTakeLocalCommand() || TryTakeCompactCommand())
+        if (TryTakePickedAgentCommand() || TryTakeLocalCommand() || TryTakeCompactCommand())
         {
             return;
         }

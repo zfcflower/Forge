@@ -24,14 +24,14 @@ internal static class ReviewFixPackageText
         {
             builder.Append("Review of commit ").Append(AdoptedCommitItem.ShortSha(adoptedSha)).Append(" \"").Append(step.Title)
                 .Append("\" requested changes. Fix every finding below in this worktree and resolve each one you addressed with ")
-                .Append("review_comment_resolve (inside run_code as `new ReviewCommentResolveRequest(commentId, \"apply\", note)` when run_code is active). This commit belongs to no plan step, so there is nothing to ")
+                .Append("review_comment_resolve (batch via run_code when resolving many). This commit belongs to no plan step, so there is nothing to ")
                 .Append("reopen; make the fix and commit it, and leave unrelated commits untouched.");
         }
         else
         {
             builder.Append("Review of step #").Append(step.Id).Append(" \"").Append(step.Title)
                 .Append("\" requested changes. Fix every finding below in this worktree, resolve each one you addressed with ")
-                .Append("review_comment_resolve (inside run_code as `new ReviewCommentResolveRequest(commentId, \"apply\", note)` when run_code is active), then set the step back to in_progress with todo_update, make ")
+                .Append("review_comment_resolve (batch via run_code when resolving many), then set the step back to in_progress with todo_update, make ")
                 .Append("the fixes, and mark it done with a fresh summary, verification and commitSubject describing the fix. Do not ")
                 .Append("create a new step for this; the host re-reviews the completed fix automatically.");
         }

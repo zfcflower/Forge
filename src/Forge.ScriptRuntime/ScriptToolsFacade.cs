@@ -696,8 +696,7 @@ public sealed class ToolsFacade
     /// conditional tools stay unnamed so a session without them is not sent looking (`Tools.Names` is what lists the rest).
     /// </summary>
     private const string NotCallable =
-        "Scripts cannot call harness or conversation tools (session, agent tree, `run_code`, delegation), `git_diff`, "
-        + "`git_commit`, MCP tool search or extension authoring — call them directly instead.";
+        "Scripts cannot call `run_code`, `ask_user_question`, `mcp_tool_search`, or `extension` — call them directly instead.";
 
     private string AvailableNames()
     {

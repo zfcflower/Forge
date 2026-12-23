@@ -11,8 +11,9 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer a sent local review comment of this session: `apply` resolves after fixing code; `push_back` (requires `note`) marks `disputed` and stays open while user decides (cannot be re-answered; dismissed if accepted, reopened if rejected); `clarify` (requires `note`) marks awaiting answer (can be re-answered later). " +
-    "Refuses drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` is refused. Later answers replace earlier ones.",
+    "Answer one sent local review comment of this session (`apply` resolves after fixing; `push_back` with `note` disputes until user decides; `clarify` with `note` asks the user and stays open). " +
+    "Refuses drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. " +
+    "Call directly for one comment, or batch multiple via `run_code` (`Tools.WhenAll`).",
     """
     {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id: the number in `[#N]` from the review report, or an id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of fix, disagreement reason, or question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,

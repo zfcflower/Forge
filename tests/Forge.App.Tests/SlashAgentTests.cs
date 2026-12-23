@@ -10,7 +10,8 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The <c>/</c> picker lists the available agents (<c>main</c> plus the built-in/user kinds), never the hidden compaction
-/// agent, and picking one switches the current root agent and follows that kind's configured model without inserting text.
+/// agent, and picking one switches the current root agent and follows that kind's configured model, keeping its
+/// <c>/name</c> token in the draft so the chosen agent stays visible.
 /// </summary>
 public sealed class SlashAgentTests : IDisposable
 {
@@ -62,7 +63,9 @@ public sealed class SlashAgentTests : IDisposable
 
         var accepted = composer.Accept(worker);
         Assert.NotNull(accepted);
-        Assert.Equal(string.Empty, accepted!.Value.Text);
+        Assert.Equal("/Worker ", accepted!.Value.Text);
+        Assert.False(composer.IsSuggestionOpen);
+        composer.UpdateSuggestions(accepted.Value.Text, accepted.Value.SelectionEnd);
         Assert.False(composer.IsSuggestionOpen);
         Assert.Equal("Worker", composer.ActiveAgentName);
         Assert.Equal(WorkerModel, composer.Model);
@@ -75,7 +78,7 @@ public sealed class SlashAgentTests : IDisposable
         var main = Assert.Single(composer.Suggestions, static item => item.IsAgent && item.AgentName is null);
         var back = composer.Accept(main);
         Assert.NotNull(back);
-        Assert.Equal(string.Empty, back!.Value.Text);
+        Assert.Equal("/main ", back!.Value.Text);
         Assert.Null(composer.ActiveAgentName);
         Assert.Equal(MainModel, composer.Model);
         Assert.Equal(ThinkingEffort.High, composer.Effort);

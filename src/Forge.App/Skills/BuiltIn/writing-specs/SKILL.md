@@ -107,7 +107,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 ## One fact, one place
 
 - Define each rule, limit, or default once in its owning spec. Elsewhere, cite it by `<spec-id>` and section title — never copy values or duplicate rules.
-- Search existing specs before adding a rule (`spec_search` through `run_code` when active, or direct `spec_get` for a known id); move or link instead of restating.
+- Search existing specs before adding a rule (`spec_search` / `spec_get` through `run_code` when active, or directly without it); move or link instead of restating.
 - If two specs conflict, do not let code break the tie: fix the non-owning spec.
 
 ## Anchors, frontmatter, and size
@@ -118,7 +118,7 @@ A repository that already states its own spec policy keeps it: these lines are t
 
 ## Tools
 
-When `run_code` is active, `spec_get` stays direct (and scriptable), while `spec_graph`, `spec_search`, `spec_edit`, and `spec_validate` are reached through one `run_code` script; read and edit direct files with `read`/`write`/`edit`.
+When `run_code` is active, **all** spec and verification tools (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `verify_specs`) live in `run_code`'s Script catalog — prefer invoking and chaining them in one `run_code` script via their `*Request` structs (`SpecGetRequest`, `SpecGraphRequest`, `SpecSearchRequest`, `SpecEditRequest`, `SpecValidateRequest`, `VerifySpecsRequest`); direct calls also work when held, and full direct schemas appear when `run_code` is unavailable. Read and edit prose files directly with `read`/`write`/`edit`.
 
 - `spec_get` — one spec by `id`, or the owning specs of a code `path`; pass `section` for one section in full. Works on any status by `id`.
 - `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.
@@ -129,7 +129,6 @@ When `run_code` is active, `spec_get` stays direct (and scriptable), while `spec
 
 ## Before finishing
 
-1. Run `spec_validate` (through `run_code` when non-direct) and fix every issue it reports.
+1. Run `spec_validate` (and in a verification workspace `verify_specs {"action":"verify"}` — batch both in one `run_code` script when active) and fix every issue it reports.
 2. Check what `spec_validate` cannot see: each rule line's identifier matches its spec id, is not reused from a deleted rule, carries its valid `[tag]`, and is protected by a `[SpecRule("<id>")]` binding in the required layer (or `[manual]` with its criteria in the body); file line limits.
-3. In a verification workspace run `verify_specs {"action":"verify"}` before finishing implementation and resolve every gap/diagnostic.
-4. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.
+3. Re-read your diff: every added line must be a checkable standard or boundary — zero evidence, zero background narrative, zero history, zero duplication.

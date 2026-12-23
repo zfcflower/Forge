@@ -1,11 +1,16 @@
 using System.Collections.Specialized;
 using System.Runtime.CompilerServices;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Forge.Abstractions;
 using Forge.App.Agents;
 using Forge.App.Localization;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
+using Forge.App.Views;
 using Forge.Core.Agents;
 using Forge.Core.Providers;
 using Forge.Core.Storage;
@@ -13,6 +18,7 @@ using Forge.IO;
 using Forge.IO.Tools;
 using Microsoft.Data.Sqlite;
 using Xunit;
+using TextBlock = Forge.Abstractions.TextBlock;
 
 namespace Forge.App.Tests;
 
@@ -146,6 +152,93 @@ public sealed class LocalCommandRoutingTests : IDisposable
             tab.Dispose();
             runtime.Dispose();
         }
+    });
+
+    [Fact]
+    public Task Hand_typed_agent_slash_text_is_sent_as_an_ordinary_message() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "agent", ct);
+        using var http = new HttpClient();
+        var provider = new CapturingProvider();
+        var runtime = Runtime(store, root, _ => provider);
+        using var tab = Tab(root, runtime, store, http);
+        try
+        {
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            tab.Draft = "/worker fix the bug";
+            tab.SendCommand.Execute(null);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+
+            Assert.Null(tab.Composer.ActiveAgentName);
+            var messages = await MessagesAsync(store, root.Id);
+            Assert.Equal(2, messages.Count);
+            Assert.Equal(MessageKind.Standard, messages[0].Kind);
+            Assert.Equal("/worker fix the bug", Assert.IsType<TextBlock>(Assert.Single(messages[0].Content)).Text);
+            Assert.DoesNotContain("You are Worker", provider.Requests[^1].SystemPrompt, StringComparison.Ordinal);
+        }
+        finally
+        {
+            tab.Dispose();
+            runtime.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task Picking_an_agent_row_keeps_the_command_text_in_the_input_box() => SharedUi.RunAsync(async () =>
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var root = await store.CreateSessionAsync(directory, "agent view", ct);
+        using var http = new HttpClient();
+        var provider = new CapturingProvider();
+        var runtime = Runtime(store, root, _ => provider);
+        using var tab = Tab(root, runtime, store, http);
+        var window = new Window { Width = 900, Height = 640, Content = new SessionView { DataContext = tab } };
+        window.Show();
+        SharedUi.Settle(window);
+        try
+        {
+            var input = window.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Input");
+            input.Focus();
+            input.Text = "/worker";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            Assert.True(tab.Composer.IsSuggestionOpen);
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            SharedUi.Settle(window);
+
+            Assert.Equal("/Worker ", input.Text);
+            Assert.Equal("Worker", tab.Composer.ActiveAgentName);
+            Assert.False(tab.Composer.IsSuggestionOpen);
+            Assert.Empty(provider.Requests);
+
+            input.Text = "/Worker fix the bug";
+            input.CaretIndex = input.Text.Length;
+            SharedUi.Settle(window);
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tab.TurnCompleted += _ => completed.TrySetResult();
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            SharedUi.Settle(window);
+
+            Assert.Equal(string.Empty, input.Text);
+            var messages = await MessagesAsync(store, root.Id);
+            Assert.Equal(2, messages.Count);
+            Assert.Equal(MessageKind.Standard, messages[0].Kind);
+            Assert.Equal("fix the bug", Assert.IsType<TextBlock>(Assert.Single(messages[0].Content)).Text);
+            Assert.Contains("You are Worker", provider.Requests[^1].SystemPrompt, StringComparison.Ordinal);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        tab.Dispose();
+        runtime.Dispose();
     });
 
     [Fact]
@@ -688,6 +781,38 @@ public sealed class LocalCommandRoutingTests : IDisposable
             }
 
             throw new InvalidOperationException("The blocking runner was not cancelled.");
+        }
+    }
+
+    private sealed class CapturingProvider : IChatProvider
+    {
+        private readonly List<ChatRequest> requests = [];
+
+        public IReadOnlyList<ChatRequest> Requests
+        {
+            get { lock (requests) { return [.. requests]; } }
+        }
+
+        public string Id => "capturing";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (!request.SystemPrompt.Contains("You name conversations", StringComparison.Ordinal))
+            {
+                lock (requests)
+                {
+                    requests.Add(request);
+                }
+            }
+
+            await Task.CompletedTask;
+            ct.ThrowIfCancellationRequested();
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
+                StopReason.EndTurn);
         }
     }
 

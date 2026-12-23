@@ -2985,7 +2985,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             verifySpecsOn |= nextVerify;
             try
             {
-                target.ReplaceExternalTools(CollectExternalTools());
+                target.ReplaceExternalTools(CollectExternalTools(target.AllTools.BuiltIns));
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -3101,7 +3101,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// </summary>
     private void PublishExternalTools(AgentHost target)
     {
-        target.ReplaceExternalTools(CollectExternalTools());
+        target.ReplaceExternalTools(CollectExternalTools(target.AllTools.BuiltIns));
         if (services.Mcp is { } mcp)
         {
             ApplyMcpInstructions(target, mcp);
@@ -3205,7 +3205,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                         // model and must be callable on its very next step, while its instructions block stays frozen
                         // with the rest of the cached prefix until the next turn start (see ApplyMcpInstructions). This
                         // is the one place the two halves of the advertised surface are allowed to differ.
-                        live.ReplaceExternalTools(CollectExternalTools());
+                        live.ReplaceExternalTools(CollectExternalTools(live.AllTools.BuiltIns));
                     }
                     catch (Exception exception) when (exception is not OutOfMemoryException)
                     {
@@ -3586,15 +3586,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             ? [.. ToolCatalog.EffectiveDisabled(storedDisabledTools())]
             : [];
         spawnAgentOffered = Array.IndexOf(disabledTools, SpawnAgentTool.Name) < 0;
-        var toolSegments = BuildTools();
         var agentDefinitions = DecorateAgents(ResolveAgentDefaults(templates), skills);
         var built = new AgentHost(
             new AgentHostOptions
             {
                 Providers = ResolveProvider,
                 InstanceProviders = ResolveInstanceProvider,
-                Tools = toolSegments.All,
-                ToolSegments = toolSegments,
+                Tools = [],
                 DisabledTools = disabledTools,
                 Layers = layers,
                 Policy = Policy,
@@ -3666,6 +3664,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     ScriptToolVisible = name => CurrentCodeMode().Allows(name),
                 },
             });
+        built.ReplaceExternalTools(CollectExternalTools(built.AllTools.BuiltIns));
         appliedCompaction = compaction;
         appliedMaxParallel = subAgents.MaxParallel;
         appliedCodeModeVisibility = string.Join('\0', CurrentCodeMode().VisibleTools);
@@ -4049,16 +4048,15 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// approval wiring exists, the extension tool, then the git tools. Recomputed on every registration change so a hot reload reaches
     /// the loop before its next model request.
     /// <para>
-    /// The <c>run_code</c> proxy gets its own registry, collected in the same pass: the plugin tools
-    /// (minus names the session already owns and reserved built-in names), the file and shell tools, web tools, git tools
-    /// except <c>git_diff</c>/<c>git_commit</c>, spec/code-intelligence/repo-map tools, review-comment tools, models and
-    /// the MCP adapters (see <see cref="CodeModeTools"/>). Harness tools and extension authoring stay out of that registry
-    /// so the script cannot even name them; every inner call still goes through the session's approval path. The registry
-    /// also honours the user's tool switches live. The proxy is registered only while the run_code service is available and
-    /// the user has not switched <c>run_code</c> off; without it, every held tool is offered directly.
+    /// The <c>run_code</c> proxy gets its own registry, collected in the same pass: every held Core and external tool
+    /// except the hard boundaries (<c>run_code</c>, <c>ask_user_question</c>, <c>mcp_tool_search</c>, <c>extension</c>),
+    /// minus plugin tools whose names are reserved by built-ins (see <see cref="CodeModeTools"/>). Every inner call still
+    /// goes through the session's approval path. The registry also honours the user's tool switches live. The proxy is
+    /// registered only while the run_code service is available and the user has not switched <c>run_code</c> off; without it,
+    /// every held tool is offered directly.
     /// </para>
     /// </summary>
-    private ExternalTools CollectExternalTools()
+    private ExternalTools CollectExternalTools(IReadOnlyList<ITool>? builtIns = null)
     {
         // Three segments, in this order in the tool array: the always-present tools, the conditional built-ins, then what comes
         // from outside the product. A change in a later segment (an MCP server connecting, a plugin installed) leaves every
@@ -4168,9 +4166,13 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             }
         }
 
-        // The script surface is the set of held tools that are not direct-only under the same OpenCode placement policy
-        // the agent registry applies; reserved-name plugins are left out so an inner call cannot shadow a built-in.
-        var scriptTools = CodeModeTools.Collect(tools, plugins, reserved);
+        // The script surface is the set of held tools (including scriptable Core built-ins) that are not direct-only under
+        // the same OpenCode placement policy the agent registry applies; reserved-name plugins are left out so an inner call
+        // cannot shadow a built-in.
+        IReadOnlyList<ITool> scriptSource = builtIns is { Count: > 0 }
+            ? [.. builtIns, .. tools]
+            : tools;
+        var scriptTools = CodeModeTools.Collect(scriptSource, plugins, reserved);
 
         // A script needs something to call: with nothing to fan out over, run_code would be a prompt line that can only
         // compute. Its own surface is not part of the loop's tools, only the proxy holds it.
@@ -4351,7 +4353,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>The tool surface one session runs with (see <see cref="CollectExternalTools"/>).</summary>
-    internal ExternalTools BuildTools() => CollectExternalTools();
+    internal ExternalTools BuildTools() => CollectExternalTools(builtHost?.AllTools.BuiltIns);
 
     /// <summary>
     /// This session's primary ACP conversation, built on the first model request that names an ACP provider and released

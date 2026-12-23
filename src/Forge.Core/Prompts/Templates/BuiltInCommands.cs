@@ -17,7 +17,7 @@ public static class BuiltInCommands
         """
         Review this branch's changes over the default branch (including uncommitted edits), or only the specified scope: $ARGUMENTS
 
-        Read the diff (`git_diff`), surrounding code and callers (`read`/`find_references`), and owning specs (`spec_get`, if available). Report correctness bugs, broken contracts, missed call sites, unhandled failure/cancellation, and missing tests — ordered most severe first, each with `path:line`, a concrete failure scenario, and a concrete fix (or state cleanly if none). Do not edit files.
+        Read the diff (`git_diff`), surrounding code and callers (`read`/`find_references`), and owning specs (`spec_get` via `run_code` when active, if available). Report correctness bugs, broken contracts, missed call sites, unhandled failure/cancellation, and missing tests — ordered most severe first, each with `path:line`, a concrete failure scenario, and a concrete fix (or state cleanly if none). Do not edit files.
         """,
         [],
         ArgumentHint: "[paths or focus]");

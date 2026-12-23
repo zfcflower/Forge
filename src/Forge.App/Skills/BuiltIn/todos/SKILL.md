@@ -25,7 +25,8 @@ description: "Use when the user asks for a shared plan, a task needs at least th
   atomic call: the loose item disappears from the queue and a group inherits its id and title. No
   duplicate window, no `todo_remove` dance, and if the session dies right after, the plan still
   honestly shows the user's ask as its own group. Then `todo_add group:"<same title>"` the first
-  substantive step and flip it `in_progress` — even a one-liner like "Investigate the ask and sketch
+  substantive step (when `run_code` is active, chain `TodoPromoteRequest` and `TodoAddRequest` in one
+  script) and flip it `in_progress` — even a one-liner like "Investigate the ask and sketch
   the plan" is a real step, so the user sees her task is being worked on from the first beat. Only
   pass `title:` to `todo_promote` when the user's wording is unusable as a group title; otherwise keep
   it verbatim. Size doesn't matter: a pending loose item is already in the plan, so even a 1–2-step
@@ -178,16 +179,18 @@ reviewer, not for yourself.
 
 ## Tools
 
-- `todo_list` — read the current plan (the source of truth; re-read to catch the user's edits).
-- `todo_add` — add one step (into a `group`, `after` an existing step, or loose when both are omitted;
-  leaves the rest untouched).
-- `todo_update` — progress one step (`in_progress` on start, `done` when finished — with a `summary`
-  when the step changed code; done stays).
-- `todo_promote` — turn one loose item into a group of its own (same id, same title) in one atomic
-  call; this is how a user-origin loose ask enters execution.
-- `todo_remove` — delete one item (only when the user asks — a promoted loose item is already gone,
-  `todo_promote` consumed it).
-- `todo_write` — lay out or reconcile the plan (groups only — one per task; matches steps by title and
-  keeps their progress; prefer `todo_add`/`todo_update` for a single change).
-- `todo_plan_summary` — after the last item is done: a short overall summary of what the plan
-  accomplished.
+- **Direct (also callable in `run_code` for chains)**:
+  - `todo_list` (`TodoListRequest`) — read the current plan (the source of truth; re-read to catch the user's edits).
+  - `todo_write` (`TodoWriteRequest`) — lay out or reconcile the plan (groups only — one per task; matches steps by title and
+    keeps their progress; prefer `todo_add`/`todo_update` for a single change).
+  - `todo_update` (`TodoUpdateRequest`) — progress one step (`in_progress` on start, `done` when finished — with a `summary`
+    when the step changed code; done stays).
+  - `todo_plan_summary` (`TodoPlanSummaryRequest`) — after the last item is done: a short overall summary of what the plan
+    accomplished.
+- **Script-catalog when `run_code` is active** (prefer `run_code`, though directly callable too; full direct schemas appear when `run_code` is unavailable): chain promote + add + `TodoUpdateRequest(..., status: "in_progress")` in one `run_code` script.
+  - `todo_add` (`TodoAddRequest`) — add one step (into a `group`, `after` an existing step, or loose when both are omitted;
+    leaves the rest untouched).
+  - `todo_promote` (`TodoPromoteRequest`) — turn one loose item into a group of its own (same id, same title) in one atomic
+    call; this is how a user-origin loose ask enters execution.
+  - `todo_remove` (`TodoRemoveRequest`) — delete one item (only when the user asks — a promoted loose item is already gone,
+    `todo_promote` consumed it).

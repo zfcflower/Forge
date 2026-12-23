@@ -6,19 +6,19 @@ using Forge.RunCodeHost;
 namespace Forge.App.Agents;
 
 /// <summary>
-/// Which of a session's tools a <c>run_code</c> script may call. Every non-harness workspace tool is callable so a script
-/// can batch direct calls (read/grep/edit/shell) and reach the script catalog; only harness tools, the script itself,
-/// delegation/question/interaction tools and explicitly excluded file tools stay out. Plugin tools whose name is reserved
-/// by a built-in or approval rule are left out of the script surface, so an inner call's approval and execution are about
-/// the same tool. Every inner call still goes through the session approval path; the held registry intersection in
+/// Which of a session's tools a <c>run_code</c> script may call. Every held tool is callable so a script can batch calls and
+/// reach the script catalog; only the hard technical/security boundaries (<see cref="RunCodeDescription.NeverCallable"/>,
+/// <c>mcp_tool_search</c>, and <c>extension</c>) stay out. Plugin tools whose name is reserved by a built-in or approval
+/// rule are left out of the script surface, so an inner call's approval and execution are about the same tool. Every inner
+/// call still goes through the session approval path; the held registry intersection in
 /// <c>RunCodeToolSurface.Declarations</c> is the per-agent boundary.
 /// </summary>
 internal static class CodeModeTools
 {
-    /// <summary>Tools a script never calls, whatever the agent holds (OpenCode's harness tools plus Forge's direct contracts).</summary>
+    /// <summary>Tools a script never calls, whatever the agent holds (nesting, interactive card, MCP search fallback, extension authoring).</summary>
     private static readonly FrozenSet<string> NotCallable = FrozenSet.Create(
         StringComparer.Ordinal,
-        [.. RunCodeDescription.NeverCallable, "mcp_tool_search", "git_diff", "git_commit", "extension"]);
+        [.. RunCodeDescription.NeverCallable, "mcp_tool_search", "extension"]);
 
     internal static List<ITool> Collect(
         IReadOnlyList<ITool> tools,

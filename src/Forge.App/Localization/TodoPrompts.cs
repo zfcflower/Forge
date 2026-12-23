@@ -13,5 +13,5 @@ internal static class TodoPrompts
     /// </summary>
     public static string WorkItemPrompt(string title, string id) =>
         $"The user queued a todo item: \"{title}\" (id `{id}`).\n"
-        + "Run `todo_list`, promote this item with `todo_promote` if it is loose, add its steps with `todo_add`, complete the work, and mark each step `done` with `todo_update` including its summary and verification.";
+        + "Read the plan with `todo_list`, then promote this item with `todo_promote` (if loose) and add its steps with `todo_add` (via `run_code` when active); complete the work and mark each step `done` with `todo_update` including its summary and verification.";
 }

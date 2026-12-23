@@ -47,12 +47,15 @@ public sealed class ScriptPlacementTests
     private static ExternalTools Tools(params ITool[] tools) => new([], tools, []);
 
     [Fact]
-    public async Task A_direct_call_of_a_script_only_tool_is_not_run_and_says_how_to_make_it()
+    public async Task A_direct_call_of_a_script_catalog_tool_still_executes_when_held()
     {
         var copy = new StubTool("copy", ToolSideEffect.Write);
-        var provider = new CapturingProvider(index => index == 1
-            ? new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "copy", """{"from":"a.cs","to":"b.cs"}""")])
-            : new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]));
+        var provider = new CapturingProvider(index => index switch
+        {
+            1 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c1", "copy", """{"from":"a.cs","to":"b.cs"}""")]),
+            2 => new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "not_held", "{}")]),
+            _ => new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+        });
         var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => provider,
@@ -70,20 +73,17 @@ public sealed class ScriptPlacementTests
         Assert.Contains("read", offered);
         Assert.Contains("run_code", offered);
         Assert.DoesNotContain("copy", offered);
-        Assert.Equal(0, copy.Calls);
-        var result = Assert.Single(provider.Requests[1].Messages.Last(message => message.Role == MessageRole.Tool)
-            .Content.OfType<ToolResultBlock>());
-        Assert.True(result.IsError);
-        Assert.Equal(
-            "'copy' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new CopyRequest(...))).ValueOrThrow()`; for plugin tools (no request object) use `(await Tools.CallExternalAsync(\"copy\", new { ... })).ValueOrThrow()`. Check parameters in `run_code`'s Script catalog or sync `Tools.Describe(\"copy\")` (no `await`).",
-            Assert.IsType<TextBlock>(Assert.Single(result.Blocks)).Text);
+        Assert.Equal(1, copy.Calls);
 
-        Assert.Equal(
-            "'github__get_repo' is only callable inside `run_code`: use `(await Tools.CallExternalAsync(\"github__get_repo\", new { ... })).ValueOrThrow()` with arguments from sync `Tools.Describe(\"github__get_repo\")` (no `await`).",
-            AgentLoop.ScriptOnlyMessage("github__get_repo"));
-        Assert.Equal(
-            "'my-plugin-tool' is only callable inside `run_code`: use `(await Tools.CallExternalAsync(\"my-plugin-tool\", new { ... })).ValueOrThrow()` with arguments from sync `Tools.Describe(\"my-plugin-tool\")` (no `await`).",
-            AgentLoop.ScriptOnlyMessage("my-plugin-tool"));
+        var copyResult = Assert.Single(provider.Requests[1].Messages.Last(message => message.Role == MessageRole.Tool)
+            .Content.OfType<ToolResultBlock>());
+        Assert.False(copyResult.IsError);
+        Assert.Equal("ran", Assert.IsType<TextBlock>(Assert.Single(copyResult.Blocks)).Text);
+
+        var unknownResult = Assert.Single(provider.Requests[2].Messages.Last(message => message.Role == MessageRole.Tool)
+            .Content.OfType<ToolResultBlock>());
+        Assert.True(unknownResult.IsError);
+        Assert.StartsWith("Unknown tool 'not_held'.", Assert.IsType<TextBlock>(Assert.Single(unknownResult.Blocks)).Text, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1401,16 +1401,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return null;
     }
 
-    internal static string ScriptOnlyMessage(string name)
-    {
-        if (ScriptToolNaming.TryToPascalRequest(name, out var request))
-        {
-            return $"'{name}' is only callable inside `run_code`: for built-in tools use `(await Tools.CallAsync(new {request}(...))).ValueOrThrow()`; for plugin tools (no request object) use `(await Tools.CallExternalAsync(\"{name}\", new {{ ... }})).ValueOrThrow()`. Check parameters in `run_code`'s Script catalog or sync `Tools.Describe(\"{name}\")` (no `await`).";
-        }
-
-        return $"'{name}' is only callable inside `run_code`: use `(await Tools.CallExternalAsync(\"{name}\", new {{ ... }})).ValueOrThrow()` with arguments from sync `Tools.Describe(\"{name}\")` (no `await`).";
-    }
-
     /// <summary>
     /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call
     /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source,
@@ -2108,14 +2098,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             var unknown = await SpillAsync(new ToolResult(UnknownToolMessage(registry, call.Name), IsError: true), ct).ConfigureAwait(false);
             return new ToolResultBlock(call.Id, unknown.Blocks, unknown.IsError);
-        }
-
-        // Held, but offered only inside scripts: the model built this call without the tool's definition, so it is not run -
-        // the answer is the way to make it.
-        if (registry.IsScriptOnly(call.Name))
-        {
-            var scriptOnly = await SpillAsync(new ToolResult(ScriptOnlyMessage(call.Name), IsError: true), ct).ConfigureAwait(false);
-            return new ToolResultBlock(call.Id, scriptOnly.Blocks, scriptOnly.IsError);
         }
 
         // A tool that declares a same-argument repeat as one call: this turn already answered it, so answer again from that

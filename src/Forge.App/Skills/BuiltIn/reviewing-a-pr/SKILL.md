@@ -52,9 +52,9 @@ Build the map of what the change reaches: for every changed member, its callers 
 `file_symbols`, `find_symbol`); for every changed contract, the places that consume it; for every changed file, the spec
 that governs it.
 
-This is where `spec_get` (direct) earns its place: a change that breaks a rule the project already wrote down is the cheapest
+This is where `spec_get` earns its place: a change that breaks a rule the project already wrote down is the cheapest
 finding there is, and the rule can be quoted. Read the owning spec's numbered rule lines (`<spec-id>-<n>` items) first,
-then the section the change touches (`spec_graph` runs through `run_code` when active).
+then the section the change touches (`spec_get` / `spec_graph` run through `run_code` when active, and can be batched across changed files).
 
 ## 4. Hunt
 
