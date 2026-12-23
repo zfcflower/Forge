@@ -100,6 +100,19 @@ public sealed class SubAgentScheduler : ISubAgentControl
     private long backgroundRunSequence;
 
     /// <summary>
+    /// Spawn calls still waiting for a run slot or preparing their instance (<see cref="SpawnAsync"/> and
+    /// <see cref="StartBackgroundAsync"/>): the run is not registered yet, but the work is already the session's. Bumped
+    /// and dropped on any thread; <see cref="HasLiveRuns"/> reads it.
+    /// </summary>
+    private int liveSpawns;
+
+    /// <summary>
+    /// Raised (on any thread) whenever <see cref="HasLiveRuns"/> may have changed: a spawn call starts or ends, or a run is
+    /// attached, detached, or has its background report handed over.
+    /// </summary>
+    public event Action? LiveRunsChanged;
+
+    /// <summary>
     /// Every background run whose report has not been handed over yet, keyed by its own run number rather than by the agent's id:
     /// a child becomes reusable the moment its run ends, so a second run of the same child can finish and be forgotten while the
     /// first one's report is still being shaped. Guarded by <see cref="gate"/>.
@@ -300,12 +313,20 @@ public sealed class SubAgentScheduler : ISubAgentControl
     {
         get
         {
+            if (Volatile.Read(ref liveSpawns) > 0)
+            {
+                return true;
+            }
+
             lock (gate)
             {
                 return runs.Count > 0 || liveBackgroundRuns.Count > 0;
             }
         }
     }
+
+    /// <summary>Announces that <see cref="HasLiveRuns"/> may have changed; called after the state change, outside the lock.</summary>
+    private void NotifyLiveRunsChanged() => LiveRunsChanged?.Invoke();
 
     /// <summary>Whether a background run of <paramref name="sessionId"/> or of a descendant it owns has not finished and reported yet.</summary>
     internal bool HasOutstandingBackground(string sessionId)
@@ -778,6 +799,33 @@ public sealed class SubAgentScheduler : ISubAgentControl
         ModelSettings? model = null,
         bool reuse = true)
     {
+        // The whole call counts as live work, from the slot wait in preparation until the child has ended and reported: the
+        // run counters only start once the instance is attached, and a blocking spawn has no background report to cover its
+        // tail, so without this a waiting child would read as no work at all.
+        Interlocked.Increment(ref liveSpawns);
+        NotifyLiveRunsChanged();
+        try
+        {
+            return await SpawnCoreAsync(kind, task, resumeId, context, sink, parentId, ct, model, reuse).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref liveSpawns);
+            NotifyLiveRunsChanged();
+        }
+    }
+
+    private async Task<SubAgentOutcome> SpawnCoreAsync(
+        string kind,
+        string task,
+        string? resumeId,
+        ToolContext context,
+        IAgentEventSink sink,
+        string parentId,
+        CancellationToken ct,
+        ModelSettings? model = null,
+        bool reuse = true)
+    {
         var prepared = await PrepareAsync(kind, task, resumeId, context, sink, parentId, model, reuse, allowAutoReuse: true, ct).ConfigureAwait(false);
         if (prepared.Refusal is { } refusal)
         {
@@ -812,6 +860,48 @@ public sealed class SubAgentScheduler : ISubAgentControl
     /// null delegate delivers the child's own text.
     /// </param>
     public async Task<BackgroundSpawn> StartBackgroundAsync(
+        string kind,
+        string task,
+        string? resumeId,
+        ToolContext context,
+        IAgentEventSink sink,
+        string parentId,
+        ModelSettings? model = null,
+        bool reuse = true,
+        Func<SubAgentOutcome, ValueTask<string?>>? shapeReport = null,
+        Action? onCompleted = null,
+        bool allowAutoReuse = true,
+        CancellationToken ct = default)
+    {
+        // Live from the preparation wait on (the slot may be held by another child) until this call has registered the
+        // background run that then keeps <see cref="HasLiveRuns"/> true through its report.
+        Interlocked.Increment(ref liveSpawns);
+        NotifyLiveRunsChanged();
+        try
+        {
+            return await StartBackgroundCoreAsync(
+                    kind,
+                    task,
+                    resumeId,
+                    context,
+                    sink,
+                    parentId,
+                    model,
+                    reuse,
+                    shapeReport,
+                    onCompleted,
+                    allowAutoReuse,
+                    ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref liveSpawns);
+            NotifyLiveRunsChanged();
+        }
+    }
+
+    private async Task<BackgroundSpawn> StartBackgroundCoreAsync(
         string kind,
         string task,
         string? resumeId,
@@ -877,6 +967,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 }
             }
         }
+
+        NotifyLiveRunsChanged();
 
         if (stale)
         {
@@ -1220,9 +1312,20 @@ public sealed class SubAgentScheduler : ISubAgentControl
                     RemoveBackgroundRunLocked(instance, run);
                 }
 
+                // The run just left the live set; announce it before the report's continuation decides whether another run
+                // starts, so no quiet-append window is mistaken for the end of the work.
+                NotifyLiveRunsChanged();
+
                 // Only after this round's report: notices queued while reporting (and a leftover from this run's end) drive the
                 // child's next round in arrival order instead of overtaking the report that round is still owed.
-                await FinishReportingAsync(instance, continuation, context.SessionId).ConfigureAwait(false);
+                try
+                {
+                    await FinishReportingAsync(instance, continuation, context.SessionId).ConfigureAwait(false);
+                }
+                finally
+                {
+                    NotifyLiveRunsChanged();
+                }
             }
         }
     }
@@ -1331,14 +1434,22 @@ public sealed class SubAgentScheduler : ISubAgentControl
             }
         }
 
+        if (wake)
+        {
+            NotifyLiveRunsChanged();
+        }
+
         if (!acquired)
         {
             target.Interject(message);
+            NotifyLiveRunsChanged();
             return true;
         }
 
         if (!wake)
         {
+            Interlocked.Increment(ref liveSpawns);
+            NotifyLiveRunsChanged();
             var stored = false;
             try
             {
@@ -1347,6 +1458,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
             finally
             {
                 target.Release();
+                Interlocked.Decrement(ref liveSpawns);
+                NotifyLiveRunsChanged();
             }
 
             return stored;
@@ -1366,6 +1479,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 RemoveBackgroundRunLocked(target, run);
             }
 
+            NotifyLiveRunsChanged();
             target.Release();
             throw;
         }
@@ -1417,9 +1531,18 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 RemoveBackgroundRunLocked(instance, run);
             }
 
-            if (driven)
+            NotifyLiveRunsChanged();
+
+            try
             {
-                await FinishReportingAsync(instance, continuation, parentSessionId).ConfigureAwait(false);
+                if (driven)
+                {
+                    await FinishReportingAsync(instance, continuation, parentSessionId).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                NotifyLiveRunsChanged();
             }
         }
     }
@@ -1468,6 +1591,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 instance.Interject(message);
             }
 
+            NotifyLiveRunsChanged();
             return;
         }
 
@@ -1482,6 +1606,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 backgroundRuns[instance.Id] = new BackgroundRun(parentSessionId, run);
                 liveBackgroundRuns.Add(run);
             }
+        }
+
+        if (wake)
+        {
+            NotifyLiveRunsChanged();
         }
 
         if (!wake)
@@ -1501,6 +1630,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 instance.Release();
             }
 
+            NotifyLiveRunsChanged();
             return;
         }
 
@@ -1525,6 +1655,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 RemoveBackgroundRunLocked(instance, run);
             }
 
+            NotifyLiveRunsChanged();
             instance.Release();
             throw;
         }
@@ -1586,9 +1717,11 @@ public sealed class SubAgentScheduler : ISubAgentControl
 
         if (!wake)
         {
-            _ = PersistQuietlyAndReleaseAsync(instance, message);
+            _ = PersistQuietlyAndReleaseTrackedAsync(instance, message);
             return;
         }
+
+        NotifyLiveRunsChanged();
 
         try
         {
@@ -1602,8 +1735,28 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 RemoveBackgroundRunLocked(instance, run);
             }
 
+            NotifyLiveRunsChanged();
             instance.Release();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The quiet continuation with the live-spawn count held for its lifetime: no background run is registered for it, so
+    /// without this the session would read quiet between acquiring the child and its appended notice landing.
+    /// </summary>
+    private async Task PersistQuietlyAndReleaseTrackedAsync(AgentInstance instance, ChatMessage message)
+    {
+        Interlocked.Increment(ref liveSpawns);
+        NotifyLiveRunsChanged();
+        try
+        {
+            await PersistQuietlyAndReleaseAsync(instance, message).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref liveSpawns);
+            NotifyLiveRunsChanged();
         }
     }
 
@@ -2759,6 +2912,7 @@ public sealed class SubAgentScheduler : ISubAgentControl
         }
 
         instance.Control = run;
+        NotifyLiveRunsChanged();
         return run;
     }
 
@@ -2773,6 +2927,8 @@ public sealed class SubAgentScheduler : ISubAgentControl
                 finished[instance.SessionId] = instance.OwningSession;
             }
         }
+
+        NotifyLiveRunsChanged();
     }
 
     private bool TryGetRun(string agentId, out SubAgentRun run)

@@ -752,6 +752,8 @@ internal sealed partial class SessionWorkspaceViewModel
         }
 
         Transcript.RefreshUserActions();
+        // Clearing the staged rewind is a busy source going away; a remote commit can be the last thing holding the tab.
+        PulseIdle();
     }
 
     private UserMessageViewModel? FindRemoteUserMessage(long seq) =>

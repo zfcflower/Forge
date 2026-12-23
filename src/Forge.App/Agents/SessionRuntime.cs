@@ -443,6 +443,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private readonly SemaphoreSlim hostGate = new(1, 1);
     private readonly BackgroundJobTracker backgroundJobs;
     private AgentHost? host;
+    private AgentHost? liveRunsHost;
     private SessionInfo session;
     private int localCommandBusy;
     private AgentInstance? root;
@@ -665,8 +666,34 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     /// <summary>Raised (on any thread) when a tracked background job leaves the live set.</summary>
     public event Action? BackgroundJobsChanged;
 
+    /// <summary>Raised (on any thread) when the agent tree's live-run count may have changed: a spawn begins or ends, or a run
+    /// attaches, detaches, or hands its report over.</summary>
+    internal event Action? LiveSubAgentsChanged;
+
     /// <summary>True while this session's runtime still tracks a running background job.</summary>
     public bool HasOutstandingBackgroundJobs => backgroundJobs.HasOutstanding(SessionId);
+
+    /// <summary>
+    /// True while any run of this session's agent tree is still executing, waiting for a run slot, or has not handed its
+    /// report over yet: the stretch between a job or child ending and its receipt landing is covered by the scheduler's own
+    /// run count (see <see cref="SubAgentScheduler.HasLiveRuns"/>). Read from the shell's quiescence check, so a report that
+    /// is still being delivered is work the session has not finished.
+    /// </summary>
+    internal bool HasLiveSubAgents
+    {
+        get
+        {
+            if (Volatile.Read(ref outsideChildren) > 0)
+            {
+                return true;
+            }
+
+            lock (gate)
+            {
+                return !disposed && host is { HasLiveSubAgents: true };
+            }
+        }
+    }
 
     /// <summary>Snapshots of this session's running background jobs, for a reopened view.</summary>
     public IReadOnlyList<BackgroundJobSnapshot> RunningBackgroundJobs()
@@ -695,6 +722,12 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private void OnBackgroundJobEvent(AgentEvent value) => OnSessionOwnedEvent(value);
 
     private void OnBackgroundJobsMembershipChanged() => BackgroundJobsChanged?.Invoke();
+
+    /// <summary>The host scheduler's live-run set changed on whatever thread ran the child: relayed; the view marshals to the UI.</summary>
+    private void OnHostLiveRunsChanged() => NotifyLiveSubAgentsChanged();
+
+    /// <summary>Announces that <see cref="HasLiveSubAgents"/> may have changed; subscribers marshal to their UI thread.</summary>
+    private void NotifyLiveSubAgentsChanged() => LiveSubAgentsChanged?.Invoke();
 
     private async ValueTask DeliverBackgroundResultAsync(string sessionId, ChatMessage message)
     {
@@ -1663,6 +1696,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         Interlocked.Increment(ref outsideChildren);
+        NotifyLiveSubAgentsChanged();
         try
         {
             AgentHost host;
@@ -1682,6 +1716,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         finally
         {
             Interlocked.Decrement(ref outsideChildren);
+            NotifyLiveSubAgentsChanged();
         }
     }
 
@@ -1713,6 +1748,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
 
         Interlocked.Increment(ref outsideChildren);
+        NotifyLiveSubAgentsChanged();
         try
         {
             AgentHost? live;
@@ -1732,6 +1768,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         finally
         {
             Interlocked.Decrement(ref outsideChildren);
+            NotifyLiveSubAgentsChanged();
         }
     }
 
@@ -1751,6 +1788,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         // so a prompt reload must not swap the host (and dispose its approval handlers) while it is being started. Once it is
         // running, the host's own live-sub-agent count keeps the reload off for as long as it reads.
         Interlocked.Increment(ref outsideChildren);
+        NotifyLiveSubAgentsChanged();
 
         try
         {
@@ -1771,6 +1809,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         finally
         {
             Interlocked.Decrement(ref outsideChildren);
+            NotifyLiveSubAgentsChanged();
         }
     }
 
@@ -1786,6 +1825,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
         // Counted before the host is resolved, so a reload can never swap the host (and dispose its approval handlers) in between.
         Interlocked.Increment(ref outsideChildren);
+        NotifyLiveSubAgentsChanged();
 
         try
         {
@@ -1804,6 +1844,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         finally
         {
             Interlocked.Decrement(ref outsideChildren);
+            NotifyLiveSubAgentsChanged();
         }
     }
 
@@ -2654,6 +2695,17 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         lock (gate)
         {
             host = built;
+            if (!ReferenceEquals(liveRunsHost, built))
+            {
+                if (liveRunsHost is not null)
+                {
+                    liveRunsHost.SubAgents.LiveRunsChanged -= OnHostLiveRunsChanged;
+                }
+
+                liveRunsHost = built;
+                built.SubAgents.LiveRunsChanged += OnHostLiveRunsChanged;
+            }
+
             reloadPending = false;
             reloadBuilt = false;
             root = agent;
@@ -4625,6 +4677,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         string[] aliases;
         AgentHost? hostToRelease;
         AgentHost? builtToRelease;
+        AgentHost? liveRunsToRelease;
         AcpChannel[] acpToRelease;
         TaskCompletionSource? released;
         CompactionOperation[] compactions;
@@ -4646,6 +4699,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             builtHost = null;
             hostToRelease = host;
             host = null;
+            liveRunsToRelease = liveRunsHost;
+            liveRunsHost = null;
             root = null;
             activeRoot = null;
             compactions = [.. compactionOperations];
@@ -4707,6 +4762,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         {
             pluginTools.Changed -= OnToolsChanged;
         }
+
+        liveRunsToRelease?.SubAgents.LiveRunsChanged -= OnHostLiveRunsChanged;
 
         // Releasing the runtime withdraws this session's approval cards; every waiting loop then sees a denial.
         handler?.Dispose();

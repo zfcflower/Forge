@@ -135,6 +135,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private int turnNumber;
     private bool turnExecuting;
     private TaskCompletionSource? turnIdle;
+
+    /// <summary>Next-turn actions posted to the dispatcher whose turn has not started yet; a session that owes one is not quiescent.</summary>
+    private int scheduledNext;
+
+    /// <summary>What the last quiescence check read; <see cref="BecameQuiescent"/> is the false → true edge only.</summary>
+    private bool wasQuiescent = true;
+
     private bool stopPending;
     private int stopAttempt;
     private CancellationTokenSource? stopTimeout;
@@ -899,9 +906,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.AcpContextMeasured += OnAcpContextMeasured;
         runtime.PromptsStaleChanged += OnRuntimePromptsStaleChanged;
         runtime.CompactionChanged += OnRuntimeCompactionChanged;
+        runtime.BackgroundJobsChanged += RecheckQuiescenceOnUiThread;
+        runtime.LiveSubAgentsChanged += RecheckQuiescenceOnUiThread;
         // A host picked up after its files already changed (a tab reopened onto a runtime that outlived it) is stale before
         // the first event: the strip's dot is seeded from the runtime, not only from changes that arrive later.
         Instruments.NotePromptsStale(runtime.PromptsStale);
+        // The reopened runtime may already be carrying work: quiescence starts from what it holds, not from the fresh view's
+        // empty default, so a job that settles later is still seen as the end of it.
+        RecheckQuiescence();
     }
 
     /// <summary>Withdraws everything <see cref="AttachRuntime"/> installed; a no-op on a runtime this view is not hooked to.</summary>
@@ -918,6 +930,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         runtime.AcpContextMeasured -= OnAcpContextMeasured;
         runtime.PromptsStaleChanged -= OnRuntimePromptsStaleChanged;
         runtime.CompactionChanged -= OnRuntimeCompactionChanged;
+        runtime.BackgroundJobsChanged -= RecheckQuiescenceOnUiThread;
+        runtime.LiveSubAgentsChanged -= RecheckQuiescenceOnUiThread;
         // The funnel this tab registered from its runs: closed, read-only or taken over means no view to deliver to, and a
         // background child's next event must not reach a released view model. A draft never registered its own id; an agent
         // session registers its row's id, which is what both of these cover.
@@ -996,6 +1010,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     internal event Action<SessionWorkspaceViewModel>? WorkspaceDirectoryChanged;
 
     public event Action<SessionWorkspaceViewModel>? TurnCompleted;
+
+    /// <summary>
+    /// Raised on the UI thread when the session's last piece of work ends: every turn, queued prompt, sub-agent, background
+    /// job and scheduled continuation is gone (see <see cref="IsQuiescent"/>). Fires on the edge only - a later work source
+    /// that starts and ends raises it again, while a session nothing was running on never raises it at all.
+    /// </summary>
+    internal event Action? BecameQuiescent;
 
     /// <summary>A turn passed the gate and started; the flag is true for a turn an automation delivered.</summary>
     public event Action<SessionWorkspaceViewModel, bool>? TurnStarted;
@@ -1482,13 +1503,61 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>
     /// Wakes every delivery waiting for this tab (see <see cref="IdleSignal"/>). Called wherever a busy source changed, busy
     /// or not: the waiter re-reads the whole state after waking, so a pulse that arrives while still busy costs one extra
-    /// look, while a missing pulse would be a delivery that waits for good.
+    /// look, while a missing pulse would be a delivery that waits for good. The same call re-reads quiescence for the edge
+    /// <see cref="BecameQuiescent"/> reports, so a source that changes has to pulse once whether or not a delivery waits.
     /// </summary>
     private void PulseIdle()
     {
         var signal = idleSignal;
         idleSignal = null;
         signal?.TrySetResult();
+        RecheckQuiescence();
+    }
+
+    /// <summary>
+    /// True when this session has no work left: no turn in flight or scheduled next, no queued or undelivered prompt, no
+    /// running or queued sub-agent (nor an agent-tree run still delivering its report - see
+    /// <see cref="SessionRuntime.HasLiveSubAgents"/>), no outstanding background job, and no compaction, rewind, handover,
+    /// local command or automatic continue under way. Derived, never stored.
+    /// </summary>
+    internal bool IsQuiescent =>
+        !disposed && !isReadOnlyView
+        && CurrentBusySources() == BusySources.None
+        && scheduledNext == 0
+        && autoResumePending is null
+        && runtime is { HasOutstandingBackgroundJobs: false, HasLiveSubAgents: false };
+
+    /// <summary>
+    /// Reads <see cref="IsQuiescent"/> and raises <see cref="BecameQuiescent"/> on the false → true edge; called on the UI
+    /// thread wherever a work source changes.
+    /// </summary>
+    private void RecheckQuiescence()
+    {
+        var quiescent = IsQuiescent;
+        if (quiescent && !wasQuiescent)
+        {
+            wasQuiescent = true;
+            BecameQuiescent?.Invoke();
+            return;
+        }
+
+        wasQuiescent = quiescent;
+    }
+
+    /// <summary>
+    /// The runtime's background-job set or live-sub-agent set changed, on whatever thread the job or child ran on: read
+    /// quiescence again on the UI thread.
+    /// </summary>
+    private void RecheckQuiescenceOnUiThread()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            RecheckQuiescence();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(RecheckQuiescence);
+        }
     }
 
     public bool IsIdle => !isRunning;
@@ -2847,6 +2916,68 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
+    /// <summary>What keeps the session busy; one flag per source, so the boolean busy check allocates nothing.</summary>
+    [Flags]
+    private enum BusySources
+    {
+        None = 0,
+        Turn = 1 << 0,
+        Rewind = 1 << 1,
+        Compaction = 1 << 2,
+        LocalCommand = 1 << 3,
+        SubAgents = 1 << 4,
+        Queue = 1 << 5,
+        Interjections = 1 << 6,
+        Handover = 1 << 7,
+    }
+
+    /// <summary>The busy sources right now; derived, never stored (see <see cref="BusyReasons"/> and <see cref="IsQuiescent"/>).</summary>
+    private BusySources CurrentBusySources()
+    {
+        var busy = BusySources.None;
+        if (HasActiveTurn)
+        {
+            busy |= BusySources.Turn;
+        }
+
+        if (revertInProgress || revertSettling || pendingRevert is not null)
+        {
+            busy |= BusySources.Rewind;
+        }
+
+        if (IsCompacting)
+        {
+            busy |= BusySources.Compaction;
+        }
+
+        if (localCommandRunning)
+        {
+            busy |= BusySources.LocalCommand;
+        }
+
+        if (subAgents.Any(CountsAsRunning))
+        {
+            busy |= BusySources.SubAgents;
+        }
+
+        if (queued.Count > 0)
+        {
+            busy |= BusySources.Queue;
+        }
+
+        if (runtime?.HasUndeliveredInterjections == true)
+        {
+            busy |= BusySources.Interjections;
+        }
+
+        if (isHandingOver)
+        {
+            busy |= BusySources.Handover;
+        }
+
+        return busy;
+    }
+
     /// <summary>
     /// Why the session is busy (lifecycle section 2): a running turn, sub-agents running or waiting for a slot, queued
     /// composer messages, undelivered interjections, or a handover already under way. Empty = not busy. Derived, never
@@ -2854,41 +2985,47 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     internal IReadOnlyList<string> BusyReasons()
     {
+        var busy = CurrentBusySources();
+        if (busy == BusySources.None)
+        {
+            return [];
+        }
+
         var reasons = new List<string>(6);
-        if (HasActiveTurn)
+        if ((busy & BusySources.Turn) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyTurn);
         }
-        else if (revertInProgress || revertSettling || pendingRevert is not null)
+        else if ((busy & BusySources.Rewind) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyRewind);
         }
-        else if (IsCompacting)
+        else if ((busy & BusySources.Compaction) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyCompacting);
         }
 
-        if (localCommandRunning)
+        if ((busy & BusySources.LocalCommand) != 0)
         {
             reasons.Add(SessionStrings.SessionLocalCommandBusy);
         }
 
-        if (subAgents.Any(CountsAsRunning))
+        if ((busy & BusySources.SubAgents) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusySubAgents);
         }
 
-        if (queued.Count > 0)
+        if ((busy & BusySources.Queue) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyQueued);
         }
 
-        if (runtime?.HasUndeliveredInterjections == true)
+        if ((busy & BusySources.Interjections) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyInterjections);
         }
 
-        if (isHandingOver)
+        if ((busy & BusySources.Handover) != 0)
         {
             reasons.Add(HandoverStrings.LifecycleHandoverBusyHandingOver);
         }
@@ -3423,8 +3560,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>Idle in the lifecycle sense (section 2) and able to run a turn now: what an automation waits for.</summary>
     public bool IsAutomationIdle =>
-        !disposed && !isReadOnlyView && runtime is not null && !gating && !revertInProgress && !revertSettling &&
-        pendingRevert is null && BusyReasons().Count == 0;
+        !disposed && !isReadOnlyView && runtime is not null && CurrentBusySources() == BusySources.None;
 
     /// <summary>The session can no longer take automation turns here: the tab closed, or it was taken over / archived / removed.</summary>
     public bool IsAutomationClosed => disposed || isReadOnlyView || runtime is null;
@@ -3864,10 +4000,26 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
+        scheduledNext++;
         Dispatcher.UIThread.Post(() => _ = RunNextAsync(redirect));
     }
 
     private async Task RunNextAsync(ComposerPrompt? redirect)
+    {
+        try
+        {
+            await RunNextCoreAsync(redirect).ConfigureAwait(true);
+        }
+        finally
+        {
+            // The posted action is only over once the turn it started has finished (or it decided to run nothing): holding
+            // the count until here keeps the gap between taking the queue's head and entering the turn from reading quiet.
+            scheduledNext--;
+            RecheckQuiescence();
+        }
+    }
+
+    private async Task RunNextCoreAsync(ComposerPrompt? redirect)
     {
         if (disposed)
         {
@@ -4257,6 +4409,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 turnIdle = null;
                 idle.TrySetResult();
             }
+
+            // The turn object is gone now: whether ScheduleNext or ScheduleAutoResume lined up more work after
+            // TurnCompleted decides if this was actually the session's last piece of it.
+            RecheckQuiescence();
         }
     }
 
@@ -4531,7 +4687,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         autoResumePending = pending;
         SetAutomationBanner(
             SessionStrings.TurnAutoResume((int)Math.Ceiling(AutoResumeDelay.TotalSeconds), autoResumeRounds, MaxAutoResumeRounds),
-            CancelAutoResume);
+            CancelAutoResumeFromBanner);
         _ = RunAutoResumeAsync(pending);
     }
 
@@ -4568,6 +4724,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                     autoResumePending = null;
                     SetAutomationBanner(null, null);
                     _ = ContinueTurnAsync();
+                    RecheckQuiescence();
                     return null;
                 });
                 if (wait is null)
@@ -4600,6 +4757,17 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         autoResumePending = null;
         pending.Cancel();
         SetAutomationBanner(null, null);
+    }
+
+    /// <summary>
+    /// The banner's own cancel button. The core cancel stays silent because a send or a starting turn clears the pending
+    /// continue right before becoming busy itself; a click from the banner is the only path where this may be the last
+    /// busy source, so it is the one that re-reads quiescence.
+    /// </summary>
+    private void CancelAutoResumeFromBanner()
+    {
+        CancelAutoResume();
+        RecheckQuiescence();
     }
 
     /// <summary>One continue message through the ordinary turn path; called by the button and by the automatic round alike.</summary>
@@ -4908,6 +5076,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         OnPropertyChanged(nameof(HasBackgroundJobs));
         OnPropertyChanged(nameof(RunningBackgroundJobCount));
         BackgroundJobsChanged?.Invoke();
+        RecheckQuiescence();
     }
 
     private BackgroundJobViewModel EnsureBackgroundJob(
