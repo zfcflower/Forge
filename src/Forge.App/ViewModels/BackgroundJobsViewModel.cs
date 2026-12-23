@@ -94,9 +94,7 @@ internal sealed class BackgroundJobViewModel : NotifyingObject
         ? Loc.Instance["session.backgroundJobs.agent.main"]
         : AgentId!;
 
-    public string Summary => ToolRowViewModel.Compact(Description, 120);
-
-    public string Title => KindLabel + " · " + Summary;
+    public string Title => KindLabel;
 
     public TimeSpan Elapsed => elapsed;
 
@@ -197,8 +195,6 @@ internal sealed class BackgroundJobViewModel : NotifyingObject
 
         lastDescription = description;
         OnPropertyChanged(nameof(Description));
-        OnPropertyChanged(nameof(Summary));
-        OnPropertyChanged(nameof(Title));
     }
 
     internal void RefreshText()

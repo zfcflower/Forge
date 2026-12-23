@@ -7,6 +7,19 @@
              x:DataType="vm:BackgroundJobsPanelViewModel">
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+    <!-- A dashed rule between two jobs of the list: one rectangle stretched across the item and stroked with a dash
+         pattern, because Border has no dashed stroke. The first item sits under the header's solid rule and draws none. -->
+    <Style Selector="Rectangle.job-divider">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Margin" Value="2" />
+      <Setter Property="Stroke" Value="{DynamicResource DividerSubtleBrush}" />
+      <Setter Property="StrokeThickness" Value="1" />
+      <Setter Property="StrokeDashArray" Value="2,2" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="ListBoxItem:nth-child(1) Rectangle.job-divider">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*" Background="Transparent">
     <Border Grid.Row="0"
@@ -46,33 +59,36 @@
                  AutomationProperties.AutomationId="background-jobs-list">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:BackgroundJobViewModel">
-              <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
-                <Ellipse Grid.Column="0"
-                         Classes="status-dot"
-                         Classes.running="{Binding IsRunning}"
-                         Classes.failed="{Binding IsError}"
-                         VerticalAlignment="Center"
-                         ToolTip.Tip="{Binding StatusText}" />
-                <StackPanel Grid.Column="1" Margin="8,0,8,0" Spacing="1">
-                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
-                             FontWeight="SemiBold"
-                             TextTrimming="CharacterEllipsis"
-                             Text="{Binding Title}" />
-                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
-                             Foreground="{DynamicResource TextSecondaryBrush}"
-                             TextTrimming="CharacterEllipsis"
-                             Text="{Binding AgentLabel}" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <TextBlock FontFamily="{DynamicResource FontMono}"
-                             FontSize="{DynamicResource FontSizeSm}"
-                             Foreground="{DynamicResource TextSecondaryBrush}"
-                             Text="{Binding ElapsedText}" />
-                  <TextBlock FontSize="{DynamicResource FontSizeSm}"
-                             Foreground="{DynamicResource TextSecondaryBrush}"
-                             Text="{Binding StatusText}" />
-                </StackPanel>
-              </Grid>
+              <StackPanel>
+                <Rectangle Classes="job-divider" />
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+                  <Ellipse Grid.Column="0"
+                           Classes="status-dot"
+                           Classes.running="{Binding IsRunning}"
+                           Classes.failed="{Binding IsError}"
+                           VerticalAlignment="Center"
+                           ToolTip.Tip="{Binding StatusText}" />
+                  <StackPanel Grid.Column="1" Margin="8,0,8,0" Spacing="1">
+                    <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"
+                               Text="{Binding Title}" />
+                    <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               Text="{Binding AgentLabel}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock FontFamily="{DynamicResource FontMono}"
+                               FontSize="{DynamicResource FontSizeSm}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Text="{Binding ElapsedText}" />
+                    <TextBlock FontSize="{DynamicResource FontSizeSm}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Text="{Binding StatusText}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>

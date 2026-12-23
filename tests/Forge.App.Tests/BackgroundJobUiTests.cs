@@ -253,6 +253,106 @@ public sealed class BackgroundJobUiTests : IDisposable
         }
     });
 
+    /// <summary>
+    /// The job panel's list names a job by its kind alone (the command lives in the right-hand command block) and rules
+    /// every pair of neighbouring rows with one dashed line: none above the first row, none after the last, and the count
+    /// follows the list when a completed job is cleared.
+    /// </summary>
+    [Fact]
+    public Task The_job_panel_lists_kind_labels_dashed_between_rows_and_keeps_the_command_on_the_right() => SharedUi.RunAsync(async () =>
+    {
+        var session = await SessionAsync();
+        Window? panelWindow = null;
+        try
+        {
+            var started = DateTimeOffset.UtcNow.AddSeconds(-5);
+            session.OnAgentEvent(new AgentBackgroundJobStarted(
+                "root",
+                "shell-11",
+                BackgroundJobKinds.Shell,
+                "echo first",
+                session.SessionId,
+                session.SessionId,
+                "call-bg-11",
+                started));
+            session.OnAgentEvent(new AgentBackgroundJobFinished(
+                "root",
+                "shell-11",
+                BackgroundJobKinds.Shell,
+                false,
+                "echo first",
+                session.SessionId,
+                session.SessionId,
+                "call-bg-11",
+                BackgroundJobState.Completed,
+                TimeSpan.FromSeconds(1),
+                "first output"));
+            session.OnAgentEvent(new AgentBackgroundJobStarted(
+                "root",
+                "codemode-11",
+                BackgroundJobKinds.CodeMode,
+                "Code Mode script",
+                session.SessionId,
+                session.SessionId,
+                "call-bg-12",
+                DateTimeOffset.UtcNow));
+            Dispatcher.UIThread.RunJobs();
+            session.BackgroundJobsPanel.SelectedJob = session.BackgroundJobs[0];
+
+            var panelView = new BackgroundJobsView { DataContext = session.BackgroundJobsPanel };
+            panelWindow = new Window { Width = 900, Height = 600, Content = panelView };
+            panelWindow.Show();
+            SharedUi.Settle(panelWindow);
+
+            var list = Assert.Single(
+                panelWindow.GetVisualDescendants().OfType<ListBox>(),
+                box => AutomationProperties.GetAutomationId(box) == "background-jobs-list");
+            string[] listTexts =
+            [
+                .. list.GetVisualDescendants().OfType<AvaloniaTextBlock>()
+                    .Where(static text => text.IsEffectivelyVisible)
+                    .Select(static text => text.Text ?? string.Empty),
+            ];
+            Assert.Contains(Loc.Instance["session.backgroundJobs.kind.shell"], listTexts);
+            Assert.Contains(Loc.Instance["session.backgroundJobs.kind.script"], listTexts);
+            Assert.DoesNotContain(listTexts, text => text.Contains("echo first", StringComparison.Ordinal));
+            Assert.DoesNotContain(listTexts, text => text.Contains("Code Mode script", StringComparison.Ordinal));
+
+            var dividers = list.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>()
+                .Where(static shape => shape.Classes.Contains("job-divider"))
+                .ToArray();
+            Assert.Equal(2, dividers.Length);
+            var divider = Assert.Single(dividers, static shape => shape.IsEffectivelyVisible);
+            Assert.Equal([2d, 2d], divider.StrokeDashArray!.ToArray());
+
+            string[] panelTexts =
+            [
+                .. panelWindow.GetVisualDescendants().OfType<AvaloniaTextBlock>()
+                    .Where(static text => text.IsEffectivelyVisible)
+                    .Select(static text => text.Text ?? string.Empty),
+            ];
+            Assert.Contains("echo first", panelTexts);
+            Assert.DoesNotContain(panelTexts, text => text.Contains("Code Mode script", StringComparison.Ordinal));
+            Assert.DoesNotContain(
+                panelTexts,
+                text => text.StartsWith(Loc.Instance["session.backgroundJobs.kind.shell"] + " · ", StringComparison.Ordinal)
+                    || text.StartsWith(Loc.Instance["session.backgroundJobs.kind.script"] + " · ", StringComparison.Ordinal));
+
+            // Clearing the completed job leaves one row: its divider is the first row's and is hidden.
+            session.BackgroundJobsPanel.ClearCompletedCommand.Execute(null);
+            SharedUi.Settle(panelWindow);
+            divider = Assert.Single(
+                list.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>(),
+                static shape => shape.Classes.Contains("job-divider"));
+            Assert.False(divider.IsEffectivelyVisible);
+        }
+        finally
+        {
+            panelWindow?.Close();
+            session.Dispose();
+        }
+    });
+
     [Fact]
     public Task Background_call_without_a_live_job_keeps_its_tool_output_in_the_drawer() => SharedUi.RunAsync(async () =>
     {
