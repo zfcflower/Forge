@@ -1796,21 +1796,37 @@ internal static class TurnBarLayout
         // Every step belongs to one slot, so the sum of slot weights equals total without a third pass.
         var totalAvailable = Math.Max(0, width - Gap * (slotCount - 1));
         var fixedSlotCount = 0;
+        var weightedFloorTotal = 0d;
         for (var slot = 0; slot < slotCount; slot++)
         {
             ref var geometry = ref slots[slot];
             if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
             {
                 fixedSlotCount++;
+                continue;
             }
+
+            weightedFloorTotal += Floor(geometry, flags);
         }
 
-        // A fixed segment keeps its full width while the bar has room; only a bar too narrow for all fixed segments shares
-        // what it has between them, so the proportional steps never make a background segment shrink.
+        // A fixed segment keeps its full width while the bar has room for it beside the minimums the timed steps need: a
+        // background job never takes a timed step below its floor. A bar with no timed step at all is a stage of background
+        // jobs alone, and they share the width instead of leaving the rest of the bar empty.
         var fixedWidth = FixedWidth;
-        if (fixedSlotCount > 0 && fixedSlotCount * FixedWidth > totalAvailable)
+        if (fixedSlotCount > 0)
         {
-            fixedWidth = totalAvailable / fixedSlotCount;
+            if (total <= 0)
+            {
+                fixedWidth = totalAvailable / fixedSlotCount;
+            }
+            else
+            {
+                var room = Math.Max(0, totalAvailable - weightedFloorTotal);
+                if (fixedSlotCount * FixedWidth > room)
+                {
+                    fixedWidth = room / fixedSlotCount;
+                }
+            }
         }
 
         var fixedTotal = fixedSlotCount * fixedWidth;
