@@ -253,7 +253,7 @@ public sealed class PromptAndToolSetTests
         var workspace = Directory.GetCurrentDirectory();
 
         // The shared layer stays generic: a workspace without a language server offers none of these tools.
-        Assert.DoesNotContain(BuiltInPrompts.SemanticTools, BuiltInPrompts.System, StringComparison.Ordinal);
+        Assert.DoesNotContain(SemanticGuidance.Prompt, BuiltInPrompts.System, StringComparison.Ordinal);
         Assert.DoesNotContain("file_outline", BuiltInPrompts.System, StringComparison.Ordinal);
 
         using var withTools = new AgentHost(new AgentHostOptions
@@ -264,7 +264,7 @@ public sealed class PromptAndToolSetTests
         });
         withTools.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_outline")], []));
         var guided = withTools.CreateRoot("session-semantic-guided", workspace);
-        Assert.Contains(BuiltInPrompts.SemanticTools, guided.Prompt.StablePrefix, StringComparison.Ordinal);
+        Assert.Contains(SemanticGuidance.Prompt, guided.Prompt.StablePrefix, StringComparison.Ordinal);
 
         using var bare = new AgentHost(new AgentHostOptions
         {
@@ -273,7 +273,7 @@ public sealed class PromptAndToolSetTests
             Layers = new PromptLayers(BuiltInPrompts.System, null, null),
         });
         var unguided = bare.CreateRoot("session-semantic-bare", workspace);
-        Assert.DoesNotContain(BuiltInPrompts.SemanticTools, unguided.Prompt.StablePrefix, StringComparison.Ordinal);
+        Assert.DoesNotContain(SemanticGuidance.Prompt, unguided.Prompt.StablePrefix, StringComparison.Ordinal);
     }
 
     [Fact]
