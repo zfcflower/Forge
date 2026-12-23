@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Text.Json;
 using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
@@ -77,9 +78,9 @@ public static class ToolExposure
 
     /// <summary>
     /// OpenCode's Code Mode catalog: a compact, budgeted list of the tools this request holds only inside <c>run_code</c>,
-    /// appended to the <c>execute</c> definition. Sorted by name and cut at a 4,000-character budget approximating
-    /// OpenCode's 2,000-token catalog; tools past the budget stay reachable through the script's
-    /// <c>Tools.Names</c>/<c>Tools.Describe</c>.
+    /// appended to the <c>run_code</c> definition. Sorted by name and cut at a 6,000-character budget; tools past the
+    /// budget stay reachable through the script's <c>Tools.Names</c>/<c>Tools.Describe</c>. Each line states the tool's
+    /// parameter shape (<see cref="ParameterShape"/>) so the request constructor does not have to be guessed or fetched.
     /// </summary>
     public static string BuildScriptCatalog(IReadOnlyList<ITool> scripted)
     {
@@ -88,7 +89,7 @@ public static class ToolExposure
             return string.Empty;
         }
 
-        const int BudgetChars = 4_000;
+        const int BudgetChars = 6_000;
         var ordered = new ITool[scripted.Count];
         for (var index = 0; index < ordered.Length; index++)
         {
@@ -98,14 +99,15 @@ public static class ToolExposure
         Array.Sort(ordered, static (left, right) =>
             string.CompareOrdinal(left.Definition.Name, right.Definition.Name));
         var builder = new System.Text.StringBuilder(512)
-            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
+            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; the parenthesised names are the arguments in schema order, required first, `?` optional; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
         var used = 0;
         var listed = 0;
         foreach (var tool in ordered)
         {
             var name = tool.Definition.Name;
             var summary = FirstLine(tool.Definition.Description);
-            var line = "- " + name + (summary.Length == 0 ? "\n" : ": " + summary + "\n");
+            var shape = ParameterShape(tool.Definition.InputSchemaJson);
+            var line = "- " + name + shape + (summary.Length == 0 ? "\n" : ": " + summary + "\n");
             if (used + line.Length > BudgetChars)
             {
                 break;
@@ -122,6 +124,69 @@ public static class ToolExposure
         }
 
         return builder.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The top-level parameters of a tool's own input schema as <c>(required, optional?)</c> in schema order, required
+    /// ones first: the exact argument list its script request constructor takes. A schema without top-level properties
+    /// (no arguments, or an opaque MCP schema) yields nothing rather than a guess.
+    /// </summary>
+    private static string ParameterShape(string schemaJson)
+    {
+        if (string.IsNullOrWhiteSpace(schemaJson))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(schemaJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("properties", out var properties)
+                || properties.ValueKind != JsonValueKind.Object)
+            {
+                return string.Empty;
+            }
+
+            var requiredNames = new HashSet<string>(StringComparer.Ordinal);
+            if (root.TryGetProperty("required", out var requiredArray) && requiredArray.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in requiredArray.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } name)
+                    {
+                        requiredNames.Add(name);
+                    }
+                }
+            }
+
+            var required = new List<string>();
+            var optional = new List<string>();
+            foreach (var property in properties.EnumerateObject())
+            {
+                if (requiredNames.Contains(property.Name))
+                {
+                    required.Add(property.Name);
+                }
+                else
+                {
+                    optional.Add(property.Name + "?");
+                }
+            }
+
+            if (required.Count == 0 && optional.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            return "(" + string.Join(", ", required.Concat(optional)) + ")";
+        }
+        catch (JsonException)
+        {
+            // A tool whose schema is not valid JSON has nothing to state; the call itself reports the real failure.
+            return string.Empty;
+        }
     }
 
     private static string FirstLine(string description)

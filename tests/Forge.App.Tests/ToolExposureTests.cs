@@ -11,9 +11,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ToolExposureTests
 {
-    private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly) : ITool
+    private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly, string schema = "{}") : ITool
     {
-        public ToolDefinition Definition { get; } = new(name, name, "{}");
+        public ToolDefinition Definition { get; } = new(name, name, schema);
 
         public ToolSideEffect SideEffect => effect;
 
@@ -198,6 +198,25 @@ public sealed class ToolExposureTests
         Assert.Contains("- repo_map", runCode.Description, StringComparison.Ordinal);
         Assert.Contains("- spec_get", runCode.Description, StringComparison.Ordinal);
         Assert.DoesNotContain("- read", runCode.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_script_catalog_states_each_tool_parameter_shape_with_required_arguments_first()
+    {
+        var registry = new ToolRegistry(
+        [
+            new ProbeTool("run_code"),
+            new ProbeTool(
+                "spec_get",
+                schema: """{"type":"object","properties":{"section":{"type":"string"},"id":{"type":"string"},"path":{"type":"string"}},"required":["id","path"]}"""),
+        ]);
+        var selected = registry.Select(
+            ToolPermissions.FromAllowList(["run_code", "spec_get"]),
+            new ModelSettings("deepseek-v4.1-flash"),
+            canSpawn: true);
+
+        var runCode = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code");
+        Assert.Contains("- spec_get(id, path, section?): spec_get", runCode.Description, StringComparison.Ordinal);
     }
 
 }
