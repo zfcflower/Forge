@@ -416,8 +416,10 @@ internal sealed class TurnDurationBar : Control
         var step = bar.Steps[geometry.First];
 
         // The slot the open drawer belongs to stays at full strength while every other closed segment sits back: the panel below
-        // names it, and a segment that dims as the reader opens it is the one thing they cannot find again.
-        var current = bar.SelectionCount > 0 && geometry.First == bar.SelectionFirst && geometry.Count == bar.SelectionCount;
+        // names it, and a segment that dims as the reader opens it is the one thing they cannot find again. It is the slot
+        // holding the selected step, not the shape the slot had when the drawer opened - a step landing or a running one
+        // growing re-cuts the bar under it.
+        var current = bar.SelectionCovers(geometry.First, geometry.Count);
 
         if (geometry.IsCluster)
         {

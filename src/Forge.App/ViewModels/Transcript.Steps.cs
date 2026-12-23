@@ -911,6 +911,30 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
     /// <summary>How many steps the open slot stands for; 0 when no drawer is open.</summary>
     public int SelectionCount => selected is null ? 0 : slotCount;
 
+    /// <summary>
+    /// Whether the slot spanning <c>[first, first + count)</c> is the one the open drawer belongs to. The slot is found by
+    /// the step inside it, not by the shape it had when the drawer opened: a step landing or a running one growing re-cuts
+    /// the bar under the open drawer, and the segment the panel describes has to stay the segment the reader sees.
+    /// </summary>
+    internal bool SelectionCovers(int first, int count)
+    {
+        if (selected is null)
+        {
+            return false;
+        }
+
+        var end = Math.Min(first + count, steps.Count);
+        for (var index = first; index < end; index++)
+        {
+            if (ReferenceEquals(steps[index], selected))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>`#12`, or `聚合块` when the selection is a merged run.</summary>
     public string DrawerIndex => selected is null
         ? string.Empty
