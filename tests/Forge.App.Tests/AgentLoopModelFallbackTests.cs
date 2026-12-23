@@ -104,7 +104,8 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         Func<ModelSettings, IChatProvider> providers,
         Func<AgentDefinition, ModelSettings?>? fallback,
         out List<AgentDefinition> asked,
-        ISessionStore? store = null)
+        ISessionStore? store = null,
+        CompactionPolicy? compaction = null)
     {
         var questions = new List<AgentDefinition>();
         asked = questions;
@@ -122,11 +123,92 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
                     questions.Add(definition);
                     return fallback(definition);
                 },
+            Options = new AgentOptions { Compaction = compaction ?? new CompactionPolicy() },
         });
     }
 
     private static Exception ModelGone() =>
         new ProviderException("scripted-fallback returned 410 Gone: model_not_found", retryable: false, statusCode: 410);
+
+    /// <summary>Refuses the retired model, then answers summaries and normal prompts on the fallback model.</summary>
+    private sealed class FallbackCompactingProvider : IChatProvider
+    {
+        private readonly List<ChatRequest> requests = [];
+
+        public IReadOnlyList<ChatRequest> Snapshot()
+        {
+            lock (requests)
+            {
+                return [.. requests];
+            }
+        }
+
+        public string Id => "scripted-fallback";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            lock (requests)
+            {
+                requests.Add(request);
+            }
+
+            if (request.Model.Model == Retired.Model)
+            {
+                throw ModelGone();
+            }
+
+            var summary = IsCompactionRequest(request);
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock(summary ? "## Objective\n- fallback summary" : "done")]),
+                summary ? new TokenUsage(20, 2) : new TokenUsage(10, 5),
+                StopReason.EndTurn);
+        }
+    }
+
+    private static bool IsCompactionRequest(ChatRequest request) =>
+        request.Messages.Count > 0
+        && request.Messages[^1].Content.OfType<TextBlock>()
+            .Any(block => block.Text.StartsWith("You MUST summarize the conversation above", StringComparison.Ordinal));
+
+    // forge-core-loop「轮内模型回退」：回退换模型后先按新模型的 ceiling 跑请求前压缩检查，再发重试请求
+    [Fact]
+    public async Task A_child_fallback_compacts_for_the_replacement_models_window_before_resending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteSessionStore(workspace);
+        var provider = new FallbackCompactingProvider();
+        var compaction = new CompactionPolicy
+        {
+            Auto = true,
+            Background = false,
+            KeepTokens = 15_000,
+            ContextWindow = static model => model.Model == Fallback.Model ? 100 : 1_000_000,
+        };
+        using var host = Host(_ => provider, _ => Fallback, out var asked, store, compaction);
+        var root = host.CreateRoot("session-fallback-compaction", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", new string('x', 600), sink, ct);
+
+        Assert.False(outcome.IsError, outcome.Text);
+        Assert.Single(asked);
+        var requests = provider.Snapshot();
+        Assert.Equal(3, requests.Count);
+        Assert.Equal(Retired.Model, requests[0].Model.Model);
+        Assert.Equal(Fallback.Model, requests[1].Model.Model);
+        Assert.True(IsCompactionRequest(requests[1]));
+        Assert.Equal(Fallback.Model, requests[2].Model.Model);
+        Assert.False(IsCompactionRequest(requests[2]));
+        Assert.Contains(
+            requests[2].Messages,
+            message => message.Content.OfType<TextBlock>()
+                .Any(block => block.Text.Contains("<conversation-checkpoint>", StringComparison.Ordinal)));
+        var ended = Assert.Single(sink.Events.OfType<AgentCompactionEnded>());
+        Assert.Equal(CompactionReason.Auto, ended.Reason);
+    }
 
     private static async Task<List<AgentEvent>> RunAsync(AgentHost host, AgentInstance root, string text = "go")
     {

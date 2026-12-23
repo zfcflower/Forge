@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.App.Approval;
 using Forge.Core.Agents;
+using Forge.Core.Storage;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -110,6 +111,92 @@ public sealed class AskUserFlowTests
         finally
         {
             Directory.Delete(workspace, recursive: true);
+        }
+    }
+
+    // 回合被 ask_user_question 的 deferred 结果终止（execution.Log.Terminate）时，回合尾的预计算仍要执行
+    [Fact]
+    public async Task A_terminating_ask_user_turn_still_arms_the_turn_end_precompute()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workspace = TempDirectories.Create("forge-ask-compaction-");
+        try
+        {
+            await using var store = new SqliteSessionStore(workspace);
+            var row = await store.CreateSessionAsync(workspace, "ask compaction", ct);
+            var provider = new AskingUsageProvider();
+            using var host = new AgentHost(new AgentHostOptions
+            {
+                Providers = _ => provider,
+                Tools = [],
+                Layers = new PromptLayers("sys", null, null),
+                Store = store,
+                QuestionHandler = new DeferredQuestionHandler(),
+                Options = new AgentOptions
+                {
+                    DefaultModel = new ModelSettings("model"),
+                    Compaction = new CompactionPolicy
+                    {
+                        Auto = true,
+                        Background = true,
+                        KeepTokens = 15_000,
+                        ContextWindow = static _ => 100_000,
+                    },
+                },
+            });
+            var root = await host.ResumeRootAsync(row.Id, workspace, ct);
+
+            var events = new List<AgentEvent>();
+            await foreach (var value in host.RunAsync(root, "ask me", ct))
+            {
+                events.Add(value);
+            }
+
+            Assert.Single(events.OfType<AgentTurnCompleted>());
+            var summary = host.BackgroundSummaryTask(row.Id);
+            Assert.NotNull(summary);
+            await summary!.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(2, provider.Calls);
+        }
+        finally
+        {
+            TempDirectories.Delete(workspace);
+        }
+    }
+
+    private sealed class AskingUsageProvider : IChatProvider
+    {
+        private int calls;
+
+        public int Calls => Volatile.Read(ref calls);
+
+        public string Id => "scripted-ask-compaction";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant,
+                    [
+                        new TextBlock("asking"),
+                        new ToolCallBlock("q1", AskUserTool.Name, """{"questions":[{"header":"Scope","question":"Which?","options":[{"label":"A","description":"alpha"}]}]}"""),
+                    ]),
+                    new TokenUsage(84_800, 100),
+                    StopReason.ToolUse);
+                yield break;
+            }
+
+            var summary = request.Messages.Count > 0
+                          && request.Messages[^1].Content.OfType<TextBlock>().Any(block =>
+                              block.Text.StartsWith("You MUST summarize the conversation above", StringComparison.Ordinal));
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock(summary ? "## Objective\n- summary" : "unexpected")]),
+                summary ? new TokenUsage(20, 2) : TokenUsage.Empty,
+                StopReason.EndTurn);
         }
     }
 

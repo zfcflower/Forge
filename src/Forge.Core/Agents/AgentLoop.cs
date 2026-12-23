@@ -356,6 +356,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             var requestStartedMs = 0L;
             var overflowRetried = false;
             PromptCacheProbe.Pending? cacheProbe = null;
+            int? requestToolTokens = null;
             while (true)
             {
                 var registry = tools.Current();
@@ -368,6 +369,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 var request = providerOwned
                     ? BuildProviderOwnedRequest(instance)
                     : BuildRequest(instance, registry.Definitions, out cacheProbe);
+                requestToolTokens = providerOwned ? null : CompactionTokens.EstimateTools(registry.Definitions);
                 requestStartedMs = services.Options.CacheTtlClock.GetUtcNow().ToUnixTimeMilliseconds();
                 instance.BeginText();
                 instance.BeginRunRequest();
@@ -451,6 +453,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     if (!providerOwned)
                     {
                         await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
+                        // Newer input may have landed while the overflow summary ran; re-enter the normal request check the
+                        // way OpenCode's attempt loop does before resending on the compacted context.
+                        await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
+                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                     }
 
                     continue;
@@ -520,6 +526,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     if (!providerOwned)
                     {
                         await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
+                        // The replacement model has its own window and ceiling: run the check every other request gets before
+                        // resending on it, so a smaller window compacts first instead of relying on an overflow rejection.
+                        await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
+                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                     }
 
                     continue;
@@ -550,7 +560,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             var answerText = Text(assistant);
             var calls = ToolCalls(assistant);
             instance.CommitText(answerText);
-            var lastSeq = await PersistAsync(instance, assistant, usage, ct).ConfigureAwait(false);
+            var lastSeq = await PersistAsync(instance, assistant, usage, ct, requestToolTokens).ConfigureAwait(false);
             if (lastSeq > 0)
             {
                 sink.Emit(new AgentAssistantPersisted(instance.Id, lastSeq, CountThinkingBlocks(assistant)));
@@ -605,13 +615,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (!providerOwned)
                 {
-                    await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
-                    await ProcessManualCompactionsAsync(instance, tools, "queue", ct).ConfigureAwait(false);
-                    await PrecomputeAfterTurnAsync(
-                        instance,
-                        tools,
-                        requestStartedMs,
-                        cacheTtl).ConfigureAwait(false);
+                    await FinalizeTurnCompactionAsync(instance, tools, sink, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
                 }
 
                 var finalText = instance.FinalizeFollowUpText(answerText);
@@ -709,6 +713,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
             if (execution.Log.Terminate)
             {
+                if (!providerOwned)
+                {
+                    await FinalizeTurnCompactionAsync(instance, tools, sink, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
+                }
+
                 var finalText = instance.FinalizeFollowUpText(answerText);
                 sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, toolSeq));
                 return new AgentRunResult(finalText, instance.Usage, stop);
@@ -725,7 +734,15 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 else
                 {
                     return await StopByHarnessAsync(
-                            instance, NoEvidenceText(instance, noEvidenceTurns), stop, turnStartedAt, sink, ct)
+                            instance,
+                            tools,
+                            NoEvidenceText(instance, noEvidenceTurns),
+                            stop,
+                            requestStartedMs,
+                            cacheTtl,
+                            turnStartedAt,
+                            sink,
+                            ct)
                         .ConfigureAwait(false);
                 }
             }
@@ -1196,8 +1213,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// </summary>
     private async ValueTask<AgentRunResult> StopByHarnessAsync(
         AgentInstance instance,
+        ToolSelection tools,
         string text,
         StopReason stop,
+        long requestStartedMs,
+        string? cacheTtl,
         DateTimeOffset turnStartedAt,
         IAgentEventSink sink,
         CancellationToken ct)
@@ -1206,6 +1226,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         instance.CommitText(text);
         var lastSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Assistant, [new TextBlock(text)]), null, ct).ConfigureAwait(false);
         sink.Emit(new AgentTextDelta(instance.Id, text));
+        await FinalizeTurnCompactionAsync(instance, tools, sink, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
         sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, lastSeq));
         return new AgentRunResult(text, instance.Usage, stop);
     }
@@ -2484,7 +2505,12 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     /// Persists one conversation message and answers the seq the store gave it, 0 when no store is attached: the run-end
     /// event carries that seq so the turn's metrics row can name its exact stream position.
     /// </summary>
-    private async Task<long> PersistAsync(AgentInstance instance, ChatMessage message, TokenUsage? usage, CancellationToken ct)
+    private async Task<long> PersistAsync(
+        AgentInstance instance,
+        ChatMessage message,
+        TokenUsage? usage,
+        CancellationToken ct,
+        int? toolTokens = null)
     {
         var modelKey = usage is not null && message.Role == MessageRole.Assistant
             ? AnchorKey(instance.Definition.Model, instance.Definition.Name)
@@ -2495,7 +2521,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var seq = services.Store is null
             ? 0
             : await services.Store.AppendAsync(instance.SessionId, message, usage, ct, modelKey).ConfigureAwait(false);
-        instance.Add(message, seq, usage, modelKey, prefixTokens);
+        instance.Add(message, seq, usage, modelKey, prefixTokens, toolTokens);
         return seq;
     }
 

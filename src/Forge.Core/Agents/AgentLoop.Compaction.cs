@@ -469,7 +469,7 @@ public sealed partial class AgentLoop
             if (!needsShaping)
             {
                 return new CompactionEstimate(
-                    MeasuredAnchorTokens(entries[anchorIndex], stablePrefix),
+                    MeasuredAnchorTokens(entries[anchorIndex], stablePrefix, tools),
                     (int)Math.Min(int.MaxValue, direct));
             }
 
@@ -487,15 +487,11 @@ public sealed partial class AgentLoop
             }
 
             return new CompactionEstimate(
-                MeasuredAnchorTokens(entries[anchorIndex], stablePrefix),
+                MeasuredAnchorTokens(entries[anchorIndex], stablePrefix, tools),
                 (int)Math.Min(int.MaxValue, estimated));
         }
 
-        direct = CompactionTokens.Count(stablePrefix);
-        foreach (var definition in tools.Current().Definitions)
-        {
-            direct += CompactionTokens.EstimateTool(definition);
-        }
+        direct = CompactionTokens.Count(stablePrefix) + CompactionTokens.EstimateTools(tools.Current().Definitions);
 
         var currentCredential = CredentialIdFor(model);
         foreach (var entry in entries)
@@ -514,15 +510,21 @@ public sealed partial class AgentLoop
     /// The anchor's prompt and reply size, less the legacy injected-token estimate recorded in an older measured prompt: before
     /// system updates became durable rows, a request-time tail lived outside history and only its estimated token count was
     /// persisted in <c>injected_tokens</c>. New rows carry zero, while old sessions keep subtracting that estimate. A
-    /// stable-prefix change since the anchor request is applied as the estimated token difference, so the measured anchor
-    /// follows the prompt its next request actually carries.
+    /// stable-prefix change or tool-definition change since the anchor request is applied as the estimated token difference,
+    /// so the measured anchor follows the prompt its next request actually carries.
     /// </summary>
-    private static int MeasuredAnchorTokens(CompactionEntry anchor, string currentPrefix) =>
+    private static int MeasuredAnchorTokens(CompactionEntry anchor, string currentPrefix, ToolSelection tools) =>
         Math.Max(0, CompactionTokens.MeasuredTokens(anchor.Usage!.Value) - anchor.InjectedTokens
-                    + PrefixDelta(anchor, currentPrefix));
+                    + PrefixDelta(anchor, currentPrefix)
+                    + ToolDelta(anchor, tools));
 
     private static int PrefixDelta(CompactionEntry anchor, string currentPrefix) =>
         anchor.PrefixTokens is { } recorded ? CompactionTokens.Count(currentPrefix) - recorded : 0;
+
+    private static int ToolDelta(CompactionEntry anchor, ToolSelection tools) =>
+        anchor.ToolTokens is { } recorded
+            ? CompactionTokens.EstimateTools(tools.Current().Definitions) - recorded
+            : 0;
 
     private static int EstimateEntry(CompactionEntry entry, ModelSettings model, string? credentialId, ref bool needsShaping)
     {
@@ -725,11 +727,12 @@ public sealed partial class AgentLoop
         var state = await EnsureCompactionStateAsync(instance, ct).ConfigureAwait(false);
         var entries = state.Snapshot();
         var estimate = EstimatePrompt(instance, tools, entries);
-        if (Due(
-                entries,
-                estimate,
-                policy.Ceiling(instance.Definition.Model),
-                instance.Definition.Model))
+        var model = instance.Definition.Model;
+        var ceiling = policy.Ceiling(model);
+        // A completed checkpoint ends Due until a message is appended after it. A message that landed while the summary
+        // was running can leave the rebuilt context over the ceiling again, so re-check once and compact that tail too
+        // (OpenCode's runner re-enters its attempt loop after a compaction for the same reason).
+        for (var attempt = 0; attempt < 2 && Due(entries, estimate, ceiling, model); attempt++)
         {
             await CompactCoreAsync(
                 instance,
@@ -747,6 +750,24 @@ public sealed partial class AgentLoop
         {
             await PrecomputeAsync(instance, tools, entries, estimate, idle: null, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The compaction work every way a turn can finish owes: queued manual requests settle to this turn's outcome, then
+    /// the background summary / idle timer is armed for the next prompt. Shared by the normal reply end, a terminating
+    /// tool (<c>execution.Log.Terminate</c>) and the no-evidence stop so those early ends do not skip it.
+    /// </summary>
+    private async Task FinalizeTurnCompactionAsync(
+        AgentInstance instance,
+        ToolSelection tools,
+        IAgentEventSink sink,
+        long requestStartedMs,
+        string? cacheTtl,
+        CancellationToken ct)
+    {
+        await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
+        await ProcessManualCompactionsAsync(instance, tools, "queue", ct).ConfigureAwait(false);
+        await PrecomputeAfterTurnAsync(instance, tools, requestStartedMs, cacheTtl).ConfigureAwait(false);
     }
 
     private async Task PrecomputeAfterTurnAsync(
@@ -816,7 +837,8 @@ public sealed partial class AgentLoop
         var currentPrefix = instance.Prompt.StablePrefix;
         var cycleStart = firstIndex >= 0
             ? Math.Max(0, CompactionTokens.PromptTokens(entries[firstIndex].Usage!.Value) - entries[firstIndex].InjectedTokens
-                          + PrefixDelta(entries[firstIndex], currentPrefix))
+                          + PrefixDelta(entries[firstIndex], currentPrefix)
+                          + ToolDelta(entries[firstIndex], tools))
             : 0;
         var window = idle is { } preparation
             ? await ComputeIdleWindowAsync(instance, entries, policy, preparation, ct).ConfigureAwait(false)
@@ -3156,12 +3178,7 @@ public sealed partial class AgentLoop
         ModelSettings model)
     {
         var stablePrefix = instance.Prompt.StablePrefix;
-        long total = CompactionTokens.Count(stablePrefix);
-        foreach (var definition in tools.Current().Definitions)
-        {
-            total += CompactionTokens.EstimateTool(definition);
-        }
-
+        long total = CompactionTokens.Count(stablePrefix) + CompactionTokens.EstimateTools(tools.Current().Definitions);
         var shaped = ProviderRequestShaper.AnyNeedShaping(messages)
             ? ProviderRequestShaper.Shape(
                 messages,

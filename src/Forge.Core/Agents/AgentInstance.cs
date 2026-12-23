@@ -514,7 +514,8 @@ public sealed class AgentInstance
         long seq,
         TokenUsage? usage = null,
         string? modelKey = null,
-        int? prefixTokens = null)
+        int? prefixTokens = null,
+        int? toolTokens = null)
     {
         // Guarded: a delivery can append to an idle instance while a spawn reads its history to judge reuse, and the two
         // must not see each other's half-written list.
@@ -526,7 +527,7 @@ public sealed class AgentInstance
                 activeDynamicContext = state;
             }
 
-            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, prefixTokens);
+            CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, prefixTokens, toolTokens);
         }
     }
 

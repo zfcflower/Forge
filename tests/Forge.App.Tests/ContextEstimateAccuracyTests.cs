@@ -24,6 +24,8 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
 
         public int Calls => Volatile.Read(ref calls);
 
+        public List<ChatRequest> Requests { get; } = [];
+
         public string Id => "scripted-estimate";
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
@@ -31,6 +33,7 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
             [EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
+            Requests.Add(request);
             var call = Interlocked.Increment(ref calls);
             var usage = call <= usages.Length ? usages[call - 1] : new TokenUsage(5, 5);
             var summary = request.Messages.Any(message =>
@@ -333,6 +336,37 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
         Assert.NotNull(summary);
         await summary!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Single(provider.Snapshot(), IsCompactionRequest);
+    }
+
+    [Fact]
+    public async Task Tool_definitions_added_since_the_anchor_count_toward_the_ceiling()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var row = await store.CreateSessionAsync(directory, "tool delta", ct);
+        var provider = new ScriptedProvider(new TokenUsage(80_000, 0), new TokenUsage(30, 4), new TokenUsage(10, 2));
+        using var host = CreateHost(store, provider, window: static _ => 100_000);
+        var root = await host.ResumeRootAsync(row.Id, directory, ct);
+
+        await Drain(host.RunAsync(root, "first question", ct));
+        host.ReplaceExternalTools([new BigTool(new string('t', 40_000))]);
+        await Drain(host.RunAsync(root, "second question", ct));
+
+        Assert.Equal(3, provider.Calls);
+        Assert.Equal(3, provider.Requests.Count);
+        Assert.True(IsCompactionRequest(provider.Requests[1]));
+        Assert.False(IsCompactionRequest(provider.Requests[2]));
+    }
+
+    private sealed class BigTool(string description) : ITool
+    {
+        public ToolDefinition Definition { get; } = new("big", description, "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("ok"));
     }
 
     private async Task<List<AgentEvent>> RunTurn(Func<string, string?>? dynamicContext)

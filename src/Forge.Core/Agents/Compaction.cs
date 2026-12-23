@@ -29,11 +29,19 @@ internal sealed class SessionCompactionState
         TokenUsage? usage,
         DateTimeOffset at,
         string? modelKey,
-        int? prefixTokens = null)
+        int? prefixTokens = null,
+        int? toolTokens = null)
     {
         lock (gate)
         {
-            entries.Add(new CompactionEntry(seq, message, usage, at, ModelKey: modelKey, PrefixTokens: prefixTokens));
+            entries.Add(new CompactionEntry(
+                seq,
+                message,
+                usage,
+                at,
+                ModelKey: modelKey,
+                PrefixTokens: prefixTokens,
+                ToolTokens: toolTokens));
         }
     }
 
@@ -95,7 +103,8 @@ internal sealed record CompactionEntry(
     string RecentText = "",
     string? ModelKey = null,
     int InjectedTokens = 0,
-    int? PrefixTokens = null)
+    int? PrefixTokens = null,
+    int? ToolTokens = null)
 {
     public bool IsCompaction => Compaction is not null;
 }
@@ -1172,17 +1181,23 @@ internal static class CompactionTokens
     public static int EstimateTool(ToolDefinition tool) =>
         CountLength((long)tool.Name.Length + tool.Description.Length + tool.InputSchemaJson.Length);
 
-    public static int EstimateRequest(
-        string? system,
-        IReadOnlyList<ToolDefinition> tools,
-        IReadOnlyList<ChatMessage> messages)
+    public static int EstimateTools(IReadOnlyList<ToolDefinition> tools)
     {
-        long total = Count(system);
+        long total = 0;
         foreach (var tool in tools)
         {
             total += EstimateTool(tool);
         }
 
+        return (int)Math.Min(int.MaxValue, total);
+    }
+
+    public static int EstimateRequest(
+        string? system,
+        IReadOnlyList<ToolDefinition> tools,
+        IReadOnlyList<ChatMessage> messages)
+    {
+        long total = Count(system) + EstimateTools(tools);
         foreach (var message in messages)
         {
             total += EstimateMessage(message);

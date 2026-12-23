@@ -149,6 +149,51 @@ public sealed class OpenCodeCompactionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_message_appended_while_a_summary_runs_is_compacted_before_the_next_request()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var row = await store.CreateSessionAsync(directory, "post-compaction recheck", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User(new string('a', 400_000)), null, ct);
+        AgentInstance? root = null;
+        var summaries = 0;
+        var arrived = ChatMessage.User(new string('b', 400_000));
+        var provider = new ScriptedProvider(async request =>
+        {
+            if (!IsCompactionRequest(request))
+            {
+                return new ScriptedResponse("done", new TokenUsage(10, 2));
+            }
+
+            var summary = Interlocked.Increment(ref summaries);
+            if (summary == 1)
+            {
+                // The message lands after the running compaction row was reserved, as when a delivery appends while the
+                // summary is being written; it belongs after the checkpoint and still has to fit the ceiling.
+                var seq = await store.AppendAsync(row.Id, arrived, null, CancellationToken.None).ConfigureAwait(false);
+                root!.Add(arrived, seq);
+            }
+
+            return new ScriptedResponse("## Objective\n- summary " + summary, new TokenUsage(20, 2));
+        });
+        using var host = CreateHost(store, provider, Policy(window: 100_000));
+        root = await host.ResumeRootAsync(row.Id, directory, ct);
+
+        await Drain(host.RunAsync(root, "new question", ct));
+
+        var requests = provider.Requests;
+        Assert.Equal(3, requests.Count);
+        Assert.Equal(2, requests.Count(IsCompactionRequest));
+        var main = requests[^1];
+        Assert.False(IsCompactionRequest(main));
+        Assert.Contains(
+            main.Messages,
+            message => MessageText(message).Contains("<conversation-checkpoint>", StringComparison.Ordinal));
+        Assert.DoesNotContain(MessageTexts(main.Messages), new string('b', 64), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Background_precompute_is_swapped_in_without_a_second_compaction_call()
     {
         Directory.CreateDirectory(directory);
@@ -1299,10 +1344,18 @@ public sealed class OpenCodeCompactionTests : IDisposable
         StopReason Stop = StopReason.EndTurn,
         string? CacheTtl = null);
 
-    private sealed class ScriptedProvider(Func<ChatRequest, ScriptedResponse> handler) : IChatProvider
+    private sealed class ScriptedProvider : IChatProvider
     {
         private readonly Lock gate = new();
+        private readonly Func<ChatRequest, Task<ScriptedResponse>> handler;
         private readonly List<ChatRequest> requests = [];
+
+        public ScriptedProvider(Func<ChatRequest, ScriptedResponse> handler)
+            : this(request => Task.FromResult(handler(request)))
+        {
+        }
+
+        public ScriptedProvider(Func<ChatRequest, Task<ScriptedResponse>> handler) => this.handler = handler;
 
         public string Id => "scripted-compaction";
 
@@ -1328,7 +1381,7 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
             await Task.Yield();
             ct.ThrowIfCancellationRequested();
-            var response = handler(request);
+            var response = await handler(request).ConfigureAwait(false);
             if (response.Error is { } error)
             {
                 throw error;
