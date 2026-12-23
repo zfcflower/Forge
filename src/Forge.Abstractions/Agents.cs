@@ -95,6 +95,14 @@ public sealed record AgentCompactionEnded(
     public string? MetadataJson { get; init; }
 
     public string? InputId { get; init; }
+
+    /// <summary>
+    /// The first stored message the completed checkpoint still serializes into the context (the persisted row's
+    /// <see cref="CompactionRecord.KeepSeq"/>); null when the checkpoint kept no stored message — a provider-native window
+    /// without a retained tail, or a summary written before the boundary was recorded. Everything below it is no longer
+    /// sent verbatim, so a host draws the retain boundary from this and never from a guess.
+    /// </summary>
+    public long? KeepSeq { get; init; }
 }
 
 public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reason, string Error) : AgentEvent(AgentId)

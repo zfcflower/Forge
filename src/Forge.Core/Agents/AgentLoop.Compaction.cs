@@ -1471,6 +1471,7 @@ public sealed partial class AgentLoop
             NativeJson = payload.NativeJson,
             MetadataJson = metadataJson,
             InputId = payload.InputId,
+            KeepSeq = completed.KeepSeq,
         });
         if (sink is not null && (!native || instance.LastReportedContextTokens is not null))
         {
