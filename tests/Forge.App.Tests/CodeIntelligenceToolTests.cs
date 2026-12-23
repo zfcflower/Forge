@@ -163,7 +163,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task File_outline_prints_nesting_and_one_based_lines()
+    public async Task File_symbols_prints_nesting_and_one_based_lines()
     {
         Make("shape.cs", "namespace N\n{\n    class Outer\n    {\n        void Inner() { }\n    }\n}\n");
         using var server = new FakeLspServer
@@ -305,7 +305,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task File_outline_reports_a_server_without_document_symbol_provider_instead_of_no_symbols()
+    public async Task File_symbols_reports_a_server_without_document_symbol_provider_instead_of_no_symbols()
     {
         // an outline of "no symbols" is a claim about the file; a server without
         // textDocument/documentSymbol never made one.
@@ -322,7 +322,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         Assert.True(result.IsError);
         Assert.Equal(
             "file_symbols: the csharp language server does not implement textDocument/documentSymbol, "
-            + "so it cannot outline 'shape.cs'.",
+            + "so it cannot list the symbols of 'shape.cs'.",
             result.Content);
         Assert.DoesNotContain("no symbols", result.Content, StringComparison.Ordinal);
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/documentSymbol");

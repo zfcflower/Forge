@@ -525,7 +525,7 @@ internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions
         "file_symbols",
         "List symbols declared in a file (name, kind, line, nested) from its language server without reading it whole. "
         + "Use before reading long files (`grep` for text, `find_symbol` for declarations by name).",
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to outline."}},"required":["path"],"additionalProperties":false}""")
+        """{"type":"object","properties":{"path":{"type":"string","description":"File whose symbols to list."}},"required":["path"],"additionalProperties":false}""")
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -543,7 +543,7 @@ internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions
             {
                 if (session.Client?.Capabilities is { SupportsDocumentSymbols: false })
                 {
-                    failure = Unsupported(session, "textDocument/documentSymbol", $"outline '{requested}'");
+                    failure = Unsupported(session, "textDocument/documentSymbol", $"list the symbols of '{requested}'");
                     return Task.FromResult<IReadOnlyList<DocumentSymbol>?>([]);
                 }
 
@@ -567,7 +567,7 @@ internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions
             Append(lines, symbol, depth: 0);
         }
 
-        return Lines(context, lines, lines.Count, $"{requested}: no symbols. The server returned an empty outline for this file.");
+        return Lines(context, lines, lines.Count, $"{requested}: no symbols. The server returned an empty symbol list for this file.");
 
         void Append(List<string> into, DocumentSymbol symbol, int depth)
         {

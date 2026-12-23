@@ -119,7 +119,7 @@ public sealed class PromptAndToolSetTests
     [Fact]
     public void The_editing_kind_routes_a_type_or_a_definition_to_its_own_tool()
     {
-        // Worker is the only kind that edits, so hover and find_definition save it the most: "what does this parameter take"
+        // Worker is the only kind that edits, so symbol_info and find_definition save it the most: "what does this parameter take"
         // and "where is this declared" were whole-file reads before those tools existed. It held all five from the start
         // while its prompt named none, which left the model to discover them from the schema alone - the same unreachable-
         // in-practice shape the caller-scan routing had. file_symbols and find_references are pinned too: one bullet, one
