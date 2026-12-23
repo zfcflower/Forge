@@ -233,11 +233,13 @@
                        AutomationProperties.AutomationId="question-needs-choice" />
             <Button Classes="outline"
                     IsVisible="{Binding ShowsPrevious}"
+                    Click="OnPageButtonClick"
                     Command="{Binding PreviousCommand}"
                     Content="{Binding [questions.panel.previous], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="question-previous" />
             <Button Classes="primary small"
                     IsVisible="{Binding ShowsNext}"
+                    Click="OnPageButtonClick"
                     Command="{Binding NextCommand}"
                     Content="{Binding [questions.panel.next], Source={x:Static loc:Loc.Instance}}"
                     AutomationProperties.AutomationId="question-next" />
@@ -589,7 +591,7 @@
         </ItemsControl>
       </ScrollViewer>
 
-      <!-- Footer: the keyboard legend stays pinned; Skip and Next/Submit live in the header. -->
+      <!-- Footer: the keyboard legend stays pinned; Previous/Next/Submit live in the header. -->
       <Border Grid.Row="2"
               IsVisible="{Binding !IsCollapsed}"
               BorderThickness="0,1,0,0"

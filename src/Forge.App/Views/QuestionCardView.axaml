@@ -74,7 +74,7 @@
       </StackPanel>
     </Button>
 
-    <!-- Closed record: skipped / superseded / stopped / closed. -->
+    <!-- Closed record: declined / superseded / stopped / closed. -->
     <StackPanel IsVisible="{Binding IsQuestionRecord}" Orientation="Horizontal" Spacing="6">
       <wc:FluentIcon Data="{StaticResource IconInfo}"
                      Width="13"
@@ -130,8 +130,8 @@
                   <TextBlock Classes="caption"
                              FontStyle="Italic"
                              Foreground="{DynamicResource TextMutedBrush}"
-                             Text="{Binding SkippedText}"
-                             IsVisible="{Binding IsSkipped}" />
+                             Text="{Binding DeclinedText}"
+                             IsVisible="{Binding IsDeclined}" />
                   <TextBlock IsVisible="{Binding IsDiscuss}"
                              Foreground="{DynamicResource AccentWarmBrush}"
                              TextWrapping="Wrap"

@@ -54,6 +54,21 @@ public partial class QuestionPanelView : UserControl
         Dispatcher.UIThread.Post(() => FocusChoice(card, first: true), DispatcherPriority.Input);
     }
 
+    /// <summary>
+    /// The clicked page button hides itself on the page it moves to (Previous on the first page, Next on the last), so the
+    /// keyboard focus would leave the card with it; park it on the new page's first choice instead. Posted because the
+    /// button raises Click before it runs its command.
+    /// </summary>
+    private void OnPageButtonClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not UserQuestionCardViewModel card)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() => FocusChoice(card, first: true), DispatcherPriority.Input);
+    }
+
     private void FocusChoice(UserQuestionCardViewModel card, bool first = false)
     {
         if (!card.IsCollapsed)

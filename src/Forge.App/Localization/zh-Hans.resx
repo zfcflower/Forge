@@ -6640,11 +6640,11 @@
   <data name="questions.receipt.toDiscuss" feature="questions" xml:space="preserve">
     <value>· {0} 个待讨论</value>
   </data>
-  <data name="questions.receipt.skippedAll" feature="questions" xml:space="preserve">
-    <value>已跳过问题</value>
+  <data name="questions.receipt.declinedAll" feature="questions" xml:space="preserve">
+    <value>已拒绝问题</value>
   </data>
-  <data name="questions.receipt.skippedQuestion" feature="questions" xml:space="preserve">
-    <value>已跳过</value>
+  <data name="questions.receipt.declinedQuestion" feature="questions" xml:space="preserve">
+    <value>已拒绝</value>
   </data>
   <data name="questions.receipt.options" feature="questions" xml:space="preserve">
     <value>选项</value>

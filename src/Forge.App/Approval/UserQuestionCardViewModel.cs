@@ -951,8 +951,9 @@ internal sealed class QuestionItemViewModel : NotifyingObject
 
 /// <summary>
 /// An <c>ask_user_question</c> card. It is docked above the session's composer (not in the approval overlay): Submit completes
-/// it as <see cref="ApprovalCardDecision.Allow"/> with <see cref="Response"/> set, Skip as a denial (declined), a composer
-/// reply supersedes it (<see cref="ApprovalCardDecision.Superseded"/>), and a withdrawal (turn cancelled, session released,
+/// it as <see cref="ApprovalCardDecision.Allow"/> with <see cref="Response"/> set, a remote decline completes it as
+/// <see cref="ApprovalCardDecision.Deny"/> (declined), a composer reply supersedes it (<see cref="ApprovalCardDecision.Superseded"/>),
+/// and a withdrawal (turn cancelled, session released,
 /// shutdown) completes it as <see cref="ApprovalCardDecision.Withdrawn"/> (abandoned).
 /// </summary>
 internal sealed partial class UserQuestionCardViewModel : ApprovalCardViewModel

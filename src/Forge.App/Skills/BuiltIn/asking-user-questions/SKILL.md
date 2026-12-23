@@ -61,6 +61,6 @@ progression, framing, what the card can show, and reply handling.
 | **Marked "discuss first"** (`unclear`, `not relevant`, `needs more context`) | **Not answered** — never guess (discard it if it was an inference). Explain in plain words what is being decided and why it matters (or drop if irrelevant), then re-ask in a later round. |
 | **"I don't know / help me understand"** | Treat as a **framing failure**, not missing user knowledge. Re-explain from user-visible behavior and re-ask with outcome-framed options — do not repeat technical options with more detail. |
 | **Chat reply while card is open** | The card is superseded and that turn ended. Treat the chat message as the reply, settle what it covers, and ask only what remains open. |
-| **Single question skipped / declined** | Settle on your recommended option, record it as **unconfirmed** in the workflow artifact, and continue without re-asking. |
-| **Whole round skipped / declined** | Stop interviewing; record assumptions for all remaining open decisions and proceed. |
+| **Single question declined / left unanswered** | Settle on your recommended option, record it as **unconfirmed** in the workflow artifact, and continue without re-asking. |
+| **Whole round declined** | Stop interviewing; record assumptions for all remaining open decisions and proceed. |
 | **`ask_user_question` unavailable (interactive chat)** | Ask the same frontier in plain chat (numbered options, recommended first with reason) and **end the turn to wait** — never substitute guesses. Treat unanswered items in the reply as declined. *(Sub-agents have no interactive chat and return blockers in their report.)* |

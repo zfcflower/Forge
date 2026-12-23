@@ -6682,11 +6682,11 @@ Try again once it is idle.</value>
   <data name="questions.receipt.toDiscuss" feature="questions" xml:space="preserve">
     <value>· {0} to discuss</value>
   </data>
-  <data name="questions.receipt.skippedAll" feature="questions" xml:space="preserve">
-    <value>Questions skipped</value>
+  <data name="questions.receipt.declinedAll" feature="questions" xml:space="preserve">
+    <value>Questions declined</value>
   </data>
-  <data name="questions.receipt.skippedQuestion" feature="questions" xml:space="preserve">
-    <value>Skipped</value>
+  <data name="questions.receipt.declinedQuestion" feature="questions" xml:space="preserve">
+    <value>Declined</value>
   </data>
   <data name="questions.receipt.options" feature="questions" xml:space="preserve">
     <value>Options</value>

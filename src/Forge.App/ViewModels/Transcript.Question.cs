@@ -19,7 +19,7 @@ internal sealed class QuestionReceiptPairViewModel : NotifyingObject
     public QuestionReceiptPairViewModel(
         string header,
         string prompt,
-        bool isSkipped,
+        bool isDeclined,
         bool isDiscuss,
         string selectedText,
         string ownAnswer,
@@ -29,7 +29,7 @@ internal sealed class QuestionReceiptPairViewModel : NotifyingObject
     {
         Header = header;
         Prompt = prompt;
-        IsSkipped = isSkipped;
+        IsDeclined = isDeclined;
         IsDiscuss = isDiscuss;
         SelectedText = selectedText;
         OwnAnswer = ownAnswer;
@@ -43,11 +43,11 @@ internal sealed class QuestionReceiptPairViewModel : NotifyingObject
 
     public string Prompt { get; }
 
-    public bool IsSkipped { get; }
+    public bool IsDeclined { get; }
 
     public bool IsDiscuss { get; }
 
-    public bool IsAnswered => !IsSkipped && !IsDiscuss;
+    public bool IsAnswered => !IsDeclined && !IsDiscuss;
 
     public string SelectedText { get; }
 
@@ -69,7 +69,7 @@ internal sealed class QuestionReceiptPairViewModel : NotifyingObject
         ? QuestionsStrings.QuestionsReceiptDiscussFirst + " · " + ReasonText
         : QuestionsStrings.QuestionsReceiptDiscussFirst;
 
-    public string SkippedText => QuestionsStrings.QuestionsReceiptSkippedQuestion;
+    public string DeclinedText => QuestionsStrings.QuestionsReceiptDeclinedQuestion;
 
     public bool HasOptions => Options.Count > 0;
 
@@ -87,9 +87,9 @@ internal sealed class QuestionReceiptPairViewModel : NotifyingObject
     {
         get
         {
-            if (IsSkipped)
+            if (IsDeclined)
             {
-                return QuestionsStrings.QuestionsReceiptSkippedQuestion;
+                return QuestionsStrings.QuestionsReceiptDeclinedQuestion;
             }
 
             if (IsDiscuss)
@@ -140,7 +140,7 @@ internal sealed partial class ToolRowViewModel
             || string.Equals(text, "cancelled", StringComparison.OrdinalIgnoreCase)
             || text.StartsWith("Question cancelled", StringComparison.Ordinal));
 
-    private bool IsSkippedResult => Result is { } text
+    private bool IsDeclinedResult => Result is { } text
         && (string.Equals(text, AskUserTool.DeclinedText, StringComparison.Ordinal)
             || text.StartsWith("The user dismissed", StringComparison.Ordinal)
             || text.StartsWith("User declined to answer", StringComparison.Ordinal));
@@ -179,9 +179,9 @@ internal sealed partial class ToolRowViewModel
                 return QuestionsStrings.QuestionsTranscriptCancelled;
             }
 
-            if (IsSkippedResult)
+            if (IsDeclinedResult)
             {
-                return QuestionsStrings.QuestionsReceiptSkippedAll;
+                return QuestionsStrings.QuestionsReceiptDeclinedAll;
             }
 
             return Result ?? QuestionsStrings.QuestionsReceiptClosed;
@@ -204,7 +204,7 @@ internal sealed partial class ToolRowViewModel
         {
             var pairs = QuestionPairs;
             var discuss = pairs.Count(static pair => pair.IsDiscuss);
-            var answered = pairs.Count(static pair => !pair.IsDiscuss && !pair.IsSkipped);
+            var answered = pairs.Count(static pair => !pair.IsDiscuss && !pair.IsDeclined);
             if (answered == 0 && discuss > 0)
             {
                 return QuestionsStrings.QuestionsReceiptAllDiscuss(discuss);
@@ -225,7 +225,7 @@ internal sealed partial class ToolRowViewModel
         {
             var pairs = QuestionPairs;
             var discuss = pairs.Count(static pair => pair.IsDiscuss);
-            var answered = pairs.Count(static pair => !pair.IsDiscuss && !pair.IsSkipped);
+            var answered = pairs.Count(static pair => !pair.IsDiscuss && !pair.IsDeclined);
             return discuss > 0 && answered > 0;
         }
     }
@@ -362,7 +362,7 @@ internal sealed partial class ToolRowViewModel
             var needle = "\"" + question.Prompt + "\"=";
             if (cursor >= body.Length || !body.AsSpan(cursor).StartsWith(needle, StringComparison.Ordinal))
             {
-                pairs.Add(SkippedPair(question));
+                pairs.Add(DeclinedPair(question));
                 continue;
             }
 
@@ -418,11 +418,11 @@ internal sealed partial class ToolRowViewModel
         return end;
     }
 
-    private static QuestionReceiptPairViewModel SkippedPair(ParsedQuestion question) =>
+    private static QuestionReceiptPairViewModel DeclinedPair(ParsedQuestion question) =>
         new(
             question.Header,
             question.Prompt,
-            isSkipped: true,
+            isDeclined: true,
             isDiscuss: false,
             selectedText: string.Empty,
             ownAnswer: string.Empty,
@@ -461,7 +461,7 @@ internal sealed partial class ToolRowViewModel
             return new QuestionReceiptPairViewModel(
                 question.Header,
                 question.Prompt,
-                isSkipped: false,
+                isDeclined: false,
                 isDiscuss: true,
                 selectedText: string.Empty,
                 ownAnswer: string.Empty,
@@ -528,7 +528,7 @@ internal sealed partial class ToolRowViewModel
             return new QuestionReceiptPairViewModel(
                 question.Header,
                 question.Prompt,
-                isSkipped: false,
+                isDeclined: false,
                 isDiscuss: false,
                 selectedText: display,
                 ownAnswer: own,
@@ -544,7 +544,7 @@ internal sealed partial class ToolRowViewModel
             return new QuestionReceiptPairViewModel(
                 question.Header,
                 question.Prompt,
-                isSkipped: false,
+                isDeclined: false,
                 isDiscuss: false,
                 selectedText: DisplayLabel(option.Label),
                 ownAnswer: string.Empty,
@@ -562,7 +562,7 @@ internal sealed partial class ToolRowViewModel
         return new QuestionReceiptPairViewModel(
             question.Header,
             question.Prompt,
-            isSkipped: false,
+            isDeclined: false,
             isDiscuss: false,
             selectedText: string.Empty,
             ownAnswer: scalar,

@@ -145,7 +145,7 @@ public sealed class QuestionCardTests
         Assert.True(row.IsQuestionCard);
         Assert.True(row.IsQuestionAnsweredReceipt);
         Assert.Equal("已回答 1/2 个问题", row.QuestionReceiptHeadline);
-        Assert.Equal("· a.cs, c.cs, also d.cs · 已跳过", row.QuestionReceiptSummary);
+        Assert.Equal("· a.cs, c.cs, also d.cs · 已拒绝", row.QuestionReceiptSummary);
 
         var first = row.QuestionPairs[0];
         Assert.Equal("Which?", first.Prompt);
@@ -160,8 +160,8 @@ public sealed class QuestionCardTests
         Assert.Equal("also d.cs", custom.Label);
 
         var second = row.QuestionPairs[1];
-        Assert.True(second.IsSkipped);
-        Assert.Equal("已跳过", second.SkippedText);
+        Assert.True(second.IsDeclined);
+        Assert.Equal("已拒绝", second.DeclinedText);
     }
 
     [Fact]
@@ -300,7 +300,7 @@ public sealed class QuestionCardTests
         var skipped = new ToolRowViewModel("ask_user_question", Arguments);
         skipped.Complete(new ToolResult([new TextBlock(AskUserTool.DeclinedText)]));
         Assert.True(skipped.IsQuestionRecord);
-        Assert.Equal("已跳过问题", skipped.QuestionRecordText);
+        Assert.Equal("已拒绝问题", skipped.QuestionRecordText);
 
         var pending = new ToolRowViewModel("ask_user_question", Arguments);
         Assert.True(pending.IsQuestionStub);

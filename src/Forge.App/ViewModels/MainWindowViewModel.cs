@@ -873,10 +873,10 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Projects.SetActiveSession(sessionId);
     }
 
-    private void SetTreesActiveAgent(string? agentId)
+    private void SetTreesActiveAgent(string? sessionId, string? agentId)
     {
-        GeneralChats.SetActiveAgent(agentId);
-        Projects.SetActiveAgent(agentId);
+        GeneralChats.SetActiveAgent(sessionId, agentId);
+        Projects.SetActiveAgent(sessionId, agentId);
     }
 
     /// <summary>
@@ -923,7 +923,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             OpenSubAgentTab(agent);
         }
 
-        SetTreesActiveAgent(agent.AgentId);
+        SetTreesActiveAgent(agent.SessionId, agent.AgentId);
     }
 
     /// <summary>
@@ -2634,7 +2634,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     {
         Workbench.OpenTab(
             Workbench.BottomTabs,
-            WorkbenchIds.SubAgentTab(agent.AgentId),
+            WorkbenchIds.SubAgentTab(agent.SessionId, agent.AgentId),
             TabKind.SubAgent,
             agent,
             agent.TabTitle,
@@ -2707,8 +2707,16 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// to the session that just left; an emptied group reports nothing at all, because a null active tab raises no change.
     /// Taking the group's real state last is what keeps the tree free of a row the user cannot see.
     /// </summary>
-    private void SyncTreeActiveAgent() =>
-        SetTreesActiveAgent((Workbench.BottomTabs.ActiveTab?.Content as SubAgentViewModel)?.AgentId);
+    private void SyncTreeActiveAgent()
+    {
+        if (Workbench.BottomTabs.ActiveTab?.Content is SubAgentViewModel agent)
+        {
+            SetTreesActiveAgent(agent.SessionId, agent.AgentId);
+            return;
+        }
+
+        SetTreesActiveAgent(null, null);
+    }
 
     private void PruneSubAgentTabs(SessionWorkspaceViewModel? session, HashSet<string> live)
     {
@@ -2980,7 +2988,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         ScheduleLayoutSave();
 
         // The tree mirrors what is on screen: a sub-agent tab marks its row, anything else clears the mark.
-        SetTreesActiveAgent(tab.Content is SubAgentViewModel agent ? agent.AgentId : null);
+        var subAgent = tab.Content as SubAgentViewModel;
+        SetTreesActiveAgent(subAgent?.SessionId, subAgent?.AgentId);
 
         if (tab.Content is not SessionWorkspaceViewModel session)
         {

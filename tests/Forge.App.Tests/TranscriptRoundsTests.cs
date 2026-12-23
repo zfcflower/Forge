@@ -614,7 +614,7 @@ public sealed class TranscriptRoundsTests
 
         Assert.Equal("已回答 1/2 个问题", row.QuestionReceiptHeadline);
         Assert.True(row.QuestionPairs[0].Options[0].IsChosen);
-        Assert.True(row.QuestionPairs[1].IsSkipped);
+        Assert.True(row.QuestionPairs[1].IsDeclined);
     }
 
     [Fact]

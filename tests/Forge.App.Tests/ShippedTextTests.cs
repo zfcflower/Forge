@@ -53,7 +53,7 @@ public sealed class ShippedTextTests
         Assert.Equal("已回答 2 个问题", QuestionsStrings.QuestionsReceiptAnswered(2));
         Assert.Equal("已回答 1/2 个问题", QuestionsStrings.QuestionsReceiptAnsweredOf(1, 2));
         Assert.Equal("2 个问题待讨论", QuestionsStrings.QuestionsReceiptAllDiscuss(2));
-        Assert.Equal("已跳过问题", QuestionsStrings.QuestionsReceiptSkippedAll);
+        Assert.Equal("已拒绝问题", QuestionsStrings.QuestionsReceiptDeclinedAll);
         Assert.Equal("已取代——你在聊天中回复而没有回答这些问题。", QuestionsStrings.QuestionsReceiptSuperseded);
         Assert.Equal("不清楚", QuestionsStrings.QuestionsDiscussReasonUnclear);
 

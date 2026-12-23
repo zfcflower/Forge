@@ -559,7 +559,19 @@ public sealed class BackgroundJobTracker : IDisposable
                 }
             }
 
-            return list ?? (IReadOnlyList<BackgroundJobSnapshot>)[];
+            if (list is null)
+            {
+                return [];
+            }
+
+            // The map's enumeration order is not start order (a settled job leaves the map and a new one reuses its slot),
+            // so the snapshots are ordered here: a reopened view seeds its start sequence from this list.
+            list.Sort(static (left, right) =>
+            {
+                var byStart = left.StartedAt.CompareTo(right.StartedAt);
+                return byStart != 0 ? byStart : string.CompareOrdinal(left.Id, right.Id);
+            });
+            return list;
         }
     }
 
