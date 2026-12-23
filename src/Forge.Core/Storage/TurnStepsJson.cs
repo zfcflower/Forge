@@ -39,7 +39,8 @@ public sealed record TurnStepRecord(
     int StartMs,
     int EndMs,
     TurnStepStatus Status,
-    int Stage = 0)
+    int Stage = 0,
+    string ToolKind = "")
 {
     /// <summary>How long the step took; never negative, whatever a clock did in between.</summary>
     public TimeSpan Duration => TimeSpan.FromMilliseconds(Math.Max(0, EndMs - StartMs));
@@ -48,7 +49,8 @@ public sealed record TurnStepRecord(
 /// <summary>
 /// The compact text a turn's steps are stored in (<c>turn_metrics.steps_json</c>): an array of objects with one-letter
 /// keys — <c>k</c> kind (<c>t</c> tool, <c>x</c> thinking), <c>n</c> name, <c>c</c> call id, <c>g</c> the segment it belonged
-/// to (written only when known), <c>s</c>/<c>e</c> start and end in milliseconds, <c>r</c> outcome
+/// to (written only when known), <c>tk</c> optional provider tool kind (written only when known), <c>s</c>/<c>e</c> start and
+/// end in milliseconds, <c>r</c> outcome
 /// (<c>ok</c>/<c>err</c>/<c>deny</c>). Hand-written rather than serializer-based: the App is AOT-published, the shape is a
 /// handful of fields, and the reader must tolerate a row a newer or older build wrote instead of failing the whole page.
 /// </summary>
@@ -83,6 +85,11 @@ public static class TurnStepsJson
                 if (step.Stage > 0)
                 {
                     writer.WriteNumber("g", step.Stage);
+                }
+
+                if (step.ToolKind.Length > 0)
+                {
+                    writer.WriteString("tk", step.ToolKind);
                 }
 
                 writer.WriteNumber("s", step.StartMs);
@@ -143,7 +150,8 @@ public static class TurnStepsJson
                     (int)Number(element, "s"),
                     (int)Number(element, "e"),
                     status,
-                    (int)Number(element, "g")));
+                    (int)Number(element, "g"),
+                    Text(element, "tk")));
             }
 
             return steps;

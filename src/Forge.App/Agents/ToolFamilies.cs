@@ -17,6 +17,9 @@ internal enum StepFamily
     Script,
     Files,
     Retrieval,
+    Edit,
+    Delete,
+    Execute,
     Web,
     Git,
     Session,
@@ -26,51 +29,53 @@ internal enum StepFamily
 }
 
 /// <summary>
-/// The name → family table the bar and the drawer's step list colour a step by. It mirrors the groups
-/// <see cref="ToolCatalog.Describe"/> publishes for the <c>tools</c> page, at the granularity of a segment, with two
-/// deliberate differences: a reasoning stretch is its own family (it is not a tool), and <c>run_code</c> is its own as well
-/// even though the catalog files it under extensions — it is the script layer over every other tool, so it must not wear a
-/// group's colour. Everything else — a plugin's tool, an MCP server's, a name this build does not know — is
-/// <see cref="StepFamily.Other"/>.
+/// The name and provider-kind → family table the bar and the drawer's step list colour a step by. It distinguishes tool
+/// action kinds (read/inspect, search/retrieval, edit/write, delete, execute, script, web, git, session, agents, extensions)
+/// so a reader can tell an edit from a read or shell command at a glance. Everything else — an unknown plugin or MCP tool
+/// with no kind — is <see cref="StepFamily.Other"/>.
 /// <para>
-/// The table is static because a replayed transcript has only the name the messages kept, while the catalog needs the
-/// composition's services to describe itself. <c>ToolCatalogTests</c> walks both and fails when one gains a tool the other
-/// does not know, so the two cannot drift apart silently.
+/// The table is static because a replayed transcript has only the name and optional kind the messages kept, while the
+/// catalog needs the composition's services to describe itself. <c>ToolCatalogTests</c> walks both and fails when one gains
+/// a tool the other does not know, so the two cannot drift apart silently.
 /// </para>
 /// </summary>
 internal static class ToolFamilies
 {
     private static readonly FrozenDictionary<string, StepFamily> Table = new Dictionary<string, StepFamily>(StringComparer.Ordinal)
     {
-        // The file and shell tools, the repository map, and the five code-intelligence tools the catalog files under files.
+        // Read / inspect file and repository structure tools.
         ["read"] = StepFamily.Files,
-        ["write"] = StepFamily.Files,
-        ["edit"] = StepFamily.Files,
-        ["patch"] = StepFamily.Files,
         ["ls"] = StepFamily.Files,
-        ["find"] = StepFamily.Files,
-        ["grep"] = StepFamily.Files,
-        ["copy"] = StepFamily.Files,
-        ["move"] = StepFamily.Files,
-        ["delete"] = StepFamily.Files,
-        ["shell"] = StepFamily.Files,
         ["repo_map"] = StepFamily.Files,
         [CodeToolNames.FileSymbols] = StepFamily.Files,
-        [CodeToolNames.FindSymbol] = StepFamily.Files,
         [CodeToolNames.SymbolInfo] = StepFamily.Files,
-        [CodeToolNames.FindDefinition] = StepFamily.Files,
-        [CodeToolNames.FindReferences] = StepFamily.Files,
 
-        // A session's own past, and the specs that answer for it.
+        // Search, symbol lookup, session past, and specs.
+        ["find"] = StepFamily.Retrieval,
+        ["grep"] = StepFamily.Retrieval,
+        [CodeToolNames.FindSymbol] = StepFamily.Retrieval,
+        [CodeToolNames.FindDefinition] = StepFamily.Retrieval,
+        [CodeToolNames.FindReferences] = StepFamily.Retrieval,
         ["session_search"] = StepFamily.Retrieval,
         ["session_read"] = StepFamily.Retrieval,
         ["spec_get"] = StepFamily.Retrieval,
         ["spec_graph"] = StepFamily.Retrieval,
         ["spec_search"] = StepFamily.Retrieval,
         ["spec_validate"] = StepFamily.Retrieval,
-        ["spec_edit"] = StepFamily.Retrieval,
         [VerificationToolNames.VerifySpecs] = StepFamily.Retrieval,
         [McpResourceTool.Name] = StepFamily.Retrieval,
+
+        // Mutations: write, edit, patch, copy, move, and spec edits.
+        ["write"] = StepFamily.Edit,
+        ["edit"] = StepFamily.Edit,
+        ["patch"] = StepFamily.Edit,
+        ["copy"] = StepFamily.Edit,
+        ["move"] = StepFamily.Edit,
+        ["spec_edit"] = StepFamily.Edit,
+
+        ["delete"] = StepFamily.Delete,
+
+        ["shell"] = StepFamily.Execute,
 
         ["web_fetch"] = StepFamily.Web,
         ["web_search"] = StepFamily.Web,
@@ -108,9 +113,37 @@ internal static class ToolFamilies
         [ToolCatalog.RunCode] = StepFamily.Script,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    /// <summary>The family a tool's segments wear; an unknown name is <see cref="StepFamily.Other"/>, never a guess.</summary>
-    public static StepFamily Of(string name) =>
-        name.Length > 0 && Table.TryGetValue(name, out var family) ? family : StepFamily.Other;
+    /// <summary>The family a tool's segments wear by name alone; an unknown name is <see cref="StepFamily.Other"/>.</summary>
+    public static StepFamily Of(string name) => Of(name, null);
+
+    /// <summary>
+    /// The family a tool's segments wear: prefers the provider-reported action <paramref name="toolKind"/> (e.g. ACP
+    /// <c>read</c>, <c>search</c>, <c>edit</c>, <c>delete</c>, <c>execute</c>, <c>fetch</c>) when recognized, then falls back
+    /// to <paramref name="name"/>.
+    /// </summary>
+    public static StepFamily Of(string name, string? toolKind)
+    {
+        if (!string.IsNullOrEmpty(toolKind) && FromKind(toolKind) is { } byKind)
+        {
+            return byKind;
+        }
+
+        return name.Length > 0 && Table.TryGetValue(name, out var family) ? family : StepFamily.Other;
+    }
+
+    private static StepFamily? FromKind(string toolKind)
+    {
+        if (toolKind.Equals("think", StringComparison.OrdinalIgnoreCase)) return StepFamily.Thinking;
+        if (toolKind.Equals("read", StringComparison.OrdinalIgnoreCase)) return StepFamily.Files;
+        if (toolKind.Equals("search", StringComparison.OrdinalIgnoreCase)) return StepFamily.Retrieval;
+        if (toolKind.Equals("edit", StringComparison.OrdinalIgnoreCase)
+            || toolKind.Equals("move", StringComparison.OrdinalIgnoreCase)) return StepFamily.Edit;
+        if (toolKind.Equals("delete", StringComparison.OrdinalIgnoreCase)) return StepFamily.Delete;
+        if (toolKind.Equals("execute", StringComparison.OrdinalIgnoreCase)) return StepFamily.Execute;
+        if (toolKind.Equals("fetch", StringComparison.OrdinalIgnoreCase)) return StepFamily.Web;
+        if (toolKind.Equals("switch_mode", StringComparison.OrdinalIgnoreCase)) return StepFamily.Session;
+        return null;
+    }
 
     /// <summary>The whole table, for the guard that holds it against the catalog.</summary>
     internal static IReadOnlyDictionary<string, StepFamily> Known => Table;

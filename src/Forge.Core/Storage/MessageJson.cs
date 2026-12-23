@@ -330,6 +330,11 @@ public static class MessageJson
                     writer.WriteString("signature", call.Signature);
                 }
 
+                if (!string.IsNullOrEmpty(call.ToolKind))
+                {
+                    writer.WriteString("kind", call.ToolKind);
+                }
+
                 break;
             case ToolResultBlock result:
                 writer.WriteString(TypeKey, "tool_result");
@@ -462,7 +467,10 @@ public static class MessageJson
                 RequiredString(block, "id"u8),
                 RequiredString(block, "name"u8),
                 RequiredString(block, "arguments"u8),
-                OptionalNonEmpty(block, "signature"u8));
+                OptionalNonEmpty(block, "signature"u8))
+            {
+                ToolKind = OptionalNonEmpty(block, "kind"u8),
+            };
         if (type.ValueEquals("tool_result"u8))
             return ReadToolResult(block);
         if (type.ValueEquals("artifact"u8))

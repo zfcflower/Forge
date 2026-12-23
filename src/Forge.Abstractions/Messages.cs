@@ -56,6 +56,9 @@ public sealed record ToolCallBlock(string Id, string Name, string ArgumentsJson)
     /// </summary>
     public ToolCallSource Source { get; init; }
 
+    /// <summary>Optional provider-reported tool action kind (e.g. ACP <c>read</c>, <c>search</c>, <c>edit</c>, <c>delete</c>, <c>execute</c>, <c>fetch</c>).</summary>
+    public string? ToolKind { get; init; }
+
     public ToolCallBlock(string id, string name, string argumentsJson, string? signature)
         : this(id, name, argumentsJson) => Signature = signature;
 }

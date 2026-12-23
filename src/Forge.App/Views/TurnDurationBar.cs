@@ -29,6 +29,11 @@ internal sealed class TurnDurationBar : Control
 
     private const double BarHeight = 24;
 
+    /// <summary>Space beneath the bar reserved for the active-drawer triangle pointer.</summary>
+    private const double IndicatorHeight = 8;
+
+    private const double TotalHeight = BarHeight + IndicatorHeight;
+
     /// <summary>Two corners' worth of width: a segment narrower than this could not show both rounds, so it merges instead.</summary>
     private const double Radius = 3;
 
@@ -59,6 +64,12 @@ internal sealed class TurnDurationBar : Control
     private DispatcherTimer? pulse;
     private Palette? palette;
     private int hotSlot = -1;
+    private double hotPointerX = double.NaN;
+    private int tipLayoutVersion = -1;
+    private bool tipRefreshQueued;
+    private bool tipHideQueued;
+    private readonly Action hideTipAction;
+    private readonly Action refreshTipAction;
     private Border? tip;
     private TextBlock? tipText;
     private OverlayLayer? tipLayer;
@@ -82,6 +93,8 @@ internal sealed class TurnDurationBar : Control
 
     private static Cursor? handCursor;
     private static Cursor HandCursor => handCursor ??= new Cursor(StandardCursorType.Hand);
+    private static StreamGeometry? activePointerGeometry;
+    private static StreamGeometry ActivePointerGeometry => activePointerGeometry ??= CreateActivePointerGeometry();
     private static readonly Typeface DefaultTypeface = new(FontFamily.Default);
     private static readonly object PaletteGate = new();
     private static readonly Dictionary<ThemeVariant, Palette> SharedPalettes = [];
@@ -123,8 +136,13 @@ internal sealed class TurnDurationBar : Control
     {
         ClipToBounds = true;
         Cursor = HandCursor;
+        hideTipAction = HideTipIfStillUnhovered;
+        refreshTipAction = RefreshTipIfStillHovered;
         ActualThemeVariantChanged += OnThemeVariantChanged;
     }
+
+    /// <summary>Horizontal centre of the active-drawer triangle pointer when painted, or null when no drawer indicator is shown.</summary>
+    internal double? ActiveIndicatorX { get; private set; }
 
     public TurnBarViewModel? Bar
     {
@@ -133,7 +151,7 @@ internal sealed class TurnDurationBar : Control
     }
 
     protected override Size MeasureOverride(Size availableSize) =>
-        new(double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width, BarHeight);
+        new(double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width, TotalHeight);
 
     protected override Size ArrangeOverride(Size finalSize) => finalSize;
 
@@ -198,6 +216,10 @@ internal sealed class TurnDurationBar : Control
 
         topLevel = null;
         pulse?.Stop();
+        hotPointerX = double.NaN;
+        hotSlot = -1;
+        tipRefreshQueued = false;
+        tipHideQueued = false;
         if (Bar is { } bar)
         {
             bar.VisualInvalidated -= OnBarVisualInvalidated;
@@ -220,6 +242,7 @@ internal sealed class TurnDurationBar : Control
 
     public override void Render(DrawingContext context)
     {
+        ActiveIndicatorX = null;
         var bar = Bar;
         if (bar is null)
         {
@@ -231,7 +254,9 @@ internal sealed class TurnDurationBar : Control
         if (steps.Count == 0)
         {
             slotCount = 0;
-            DropStaleHover();
+            hotPointerX = double.NaN;
+            hotSlot = -1;
+            SyncHoverAfterLayout(bar, recomputed: true);
             return;
         }
 
@@ -243,41 +268,50 @@ internal sealed class TurnDurationBar : Control
             measuredFor = bar;
             measuredVersion = -1;
             measuredWidth = -1;
+            hotPointerX = double.NaN;
+            hotSlot = -1;
         }
 
         var usableWidth = Math.Max(0, Bounds.Width - Inset);
         var scale = (topLevel ??= TopLevel.GetTopLevel(this))?.RenderScaling ?? 1.0;
         var barVersion = bar.LayoutVersion;
+        var recomputed = false;
         if (measuredVersion != barVersion || measuredWidth != usableWidth || bar.HasTickingStep)
         {
             EnsureSlotCapacity(steps.Count);
             slotCount = ComputeSlots(steps, usableWidth);
             measuredVersion = barVersion;
             measuredWidth = usableWidth;
+            recomputed = true;
         }
 
-        // A bar that lost the hovered slot (a rebuild, a collapse) must drop the tip with it.
-        DropStaleHover();
+        // Re-resolve a stationary pointer after the bar re-cuts, or drop a hover whose slot is gone.
+        SyncHoverAfterLayout(bar, recomputed);
 
         var pulseBucket = bar.HasTickingStep
             ? (int)((Environment.TickCount64 % 1400) * Palette.PulseSteps / 1400)
             : 0;
         var x = 0.0;
+        var visible = 0;
         for (var slot = 0; slot < slotCount; slot++)
         {
             var geometry = slots[slot];
             // A segment the layout had to zero - a bar too narrow for the minimums it protects - has no box to paint, and
-            // its gap is not a segment either: skipping it here is what keeps a starved bar from drawing hairlines.
+            // its gap is not a segment either: skipping it without advancing x keeps a starved bar free of double gaps.
             if (geometry.Width <= 0)
             {
-                x += TurnBarLayout.Gap;
                 continue;
             }
 
+            if (visible++ > 0)
+            {
+                x += TurnBarLayout.Gap;
+            }
+
             var left = Snap(x, scale);
-            var right = Snap(x + Math.Max(0, geometry.Width), scale);
-            DrawSlot(context, bar, activePalette, pulseBucket, slot, geometry, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
-            x += geometry.Width + TurnBarLayout.Gap;
+            var right = Snap(x + geometry.Width, scale);
+            DrawSlot(context, bar, activePalette, pulseBucket, scale, slot, geometry, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
+            x += geometry.Width;
         }
     }
 
@@ -404,11 +438,23 @@ internal sealed class TurnDurationBar : Control
     /// <summary>Snaps a horizontal position onto the device pixel grid, so no edge lands on a half-scanline.</summary>
     private static double Snap(double value, double scale) => scale > 0 ? Math.Round(value * scale) / scale : value;
 
+    private static StreamGeometry CreateActivePointerGeometry()
+    {
+        var geometry = new StreamGeometry();
+        using var context = geometry.Open();
+        context.BeginFigure(new Point(0, 0), isFilled: true);
+        context.LineTo(new Point(-4.5, 6.5));
+        context.LineTo(new Point(4.5, 6.5));
+        context.EndFigure(isClosed: true);
+        return geometry;
+    }
+
     private void DrawSlot(
         DrawingContext context,
         TurnBarViewModel bar,
         Palette activePalette,
         int pulseBucket,
+        double scale,
         int slot,
         TurnBarSlot geometry,
         Rect rect)
@@ -420,12 +466,14 @@ internal sealed class TurnDurationBar : Control
         // holding the selected step, not the shape the slot had when the drawer opened - a step landing or a running one
         // growing re-cuts the bar under it.
         var current = bar.SelectionCovers(geometry.First, geometry.Count);
+        IBrush pointerBrush;
 
         if (geometry.IsCluster)
         {
             context.DrawRectangle(activePalette.ClusterFill, activePalette.ClusterPen, rect, Radius, Radius);
             DrawHatch(context, activePalette.HatchPen, rect);
             DrawClusterLabel(context, activePalette, geometry.Count, rect);
+            pointerBrush = activePalette.ClusterInk;
         }
         else
         {
@@ -445,6 +493,18 @@ internal sealed class TurnDurationBar : Control
             }
 
             DrawStepLabel(context, activePalette, face, geometry.First, step, rect);
+            pointerBrush = face.Fill;
+        }
+
+        if (current && bar.HasDrawer)
+        {
+            var cx = Snap(rect.X + (rect.Width / 2), scale);
+            using (context.PushTransform(Matrix.CreateTranslation(cx, BarHeight + 1.5)))
+            {
+                context.DrawGeometry(pointerBrush, null, ActivePointerGeometry);
+            }
+
+            ActiveIndicatorX = cx;
         }
     }
 
@@ -912,7 +972,22 @@ internal sealed class TurnDurationBar : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        var slot = SlotAt(e.GetPosition(this).X);
+        var pos = e.GetPosition(this);
+        if (pos.Y > BarHeight)
+        {
+            hotPointerX = double.NaN;
+            if (hotSlot >= 0)
+            {
+                hotSlot = -1;
+                HideTip();
+                InvalidateVisual();
+            }
+
+            return;
+        }
+
+        hotPointerX = pos.X;
+        var slot = SlotAt(pos.X);
         if (slot == hotSlot)
         {
             return;
@@ -934,7 +1009,10 @@ internal sealed class TurnDurationBar : Control
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
+        hotPointerX = double.NaN;
         hotSlot = -1;
+        tipRefreshQueued = false;
+        tipHideQueued = false;
         HideTip();
         InvalidateVisual();
     }
@@ -948,6 +1026,7 @@ internal sealed class TurnDurationBar : Control
     private void ShowTip(int slot)
     {
         tipAnchor = SlotRect(slot);
+        tipLayoutVersion = Bar?.LayoutVersion ?? -1;
         if (OverlayLayer.GetOverlayLayer(this) is not { } layer)
         {
             return;
@@ -1015,25 +1094,64 @@ internal sealed class TurnDurationBar : Control
     }
 
     /// <summary>
-    /// Drops a hover whose slot no longer exists. Changing the tip's visibility here would invalidate layout inside the render
-    /// pass, which Avalonia forbids, so the hide is posted past this frame and skipped if the pointer already found a slot.
+    /// Keeps a stationary pointer's hover synced with the latest layout without mutating tip layout inside the render pass:
+    /// re-resolves <see cref="hotSlot"/> by pointer X when available, and posts any tip hide or refresh onto the UI thread.
     /// </summary>
-    private void DropStaleHover()
+    private void SyncHoverAfterLayout(TurnBarViewModel bar, bool recomputed)
     {
-        if (hotSlot < slotCount)
+        if (!double.IsNaN(hotPointerX))
         {
+            var resolved = SlotAt(hotPointerX);
+            var slotChanged = resolved != hotSlot;
+            hotSlot = resolved;
+            if (hotSlot < 0)
+            {
+                if (tip is { IsVisible: true } && !tipHideQueued)
+                {
+                    tipHideQueued = true;
+                    Dispatcher.UIThread.Post(hideTipAction, DispatcherPriority.Background);
+                }
+            }
+            else if (slotChanged || (recomputed && (SlotRect(hotSlot) != tipAnchor || bar.HasTickingStep || bar.LayoutVersion != tipLayoutVersion)))
+            {
+                if (!tipRefreshQueued)
+                {
+                    tipRefreshQueued = true;
+                    Dispatcher.UIThread.Post(refreshTipAction, DispatcherPriority.Background);
+                }
+            }
+
             return;
         }
 
-        hotSlot = -1;
-        if (tip is { IsVisible: true })
+        if (hotSlot >= 0 && (hotSlot >= slotCount || slots[hotSlot].Width <= 0))
         {
-            Dispatcher.UIThread.Post(HideTipIfStillUnhovered, DispatcherPriority.Background);
+            hotSlot = -1;
+        }
+
+        if (hotSlot < 0 && tip is { IsVisible: true } && !tipHideQueued)
+        {
+            tipHideQueued = true;
+            Dispatcher.UIThread.Post(hideTipAction, DispatcherPriority.Background);
+        }
+    }
+
+    private void RefreshTipIfStillHovered()
+    {
+        tipRefreshQueued = false;
+        if (hotSlot >= 0 && hotSlot < slotCount && slots[hotSlot].Width > 0 && Bar is not null && !double.IsNaN(hotPointerX))
+        {
+            ShowTip(hotSlot);
+        }
+        else
+        {
+            HideTip();
         }
     }
 
     private void HideTipIfStillUnhovered()
     {
+        tipHideQueued = false;
         if (hotSlot < 0)
         {
             HideTip();
@@ -1044,18 +1162,42 @@ internal sealed class TurnDurationBar : Control
     private Rect SlotRect(int slot)
     {
         var left = 0.0;
+        var visible = 0;
         for (var index = 0; index < slot; index++)
         {
-            left += slots[index].Width + TurnBarLayout.Gap;
+            var width = slots[index].Width;
+            if (width <= 0)
+            {
+                continue;
+            }
+
+            if (visible++ > 0)
+            {
+                left += TurnBarLayout.Gap;
+            }
+
+            left += width;
         }
 
-        return new Rect(left, 0, Math.Max(0, slots[slot].Width), BarHeight);
+        var targetWidth = slots[slot].Width;
+        if (targetWidth > 0 && visible > 0)
+        {
+            left += TurnBarLayout.Gap;
+        }
+
+        return new Rect(left, 0, Math.Max(0, targetWidth), BarHeight);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        var slot = SlotAt(e.GetPosition(this).X);
+        var pos = e.GetPosition(this);
+        if (pos.Y > BarHeight)
+        {
+            return;
+        }
+
+        var slot = SlotAt(pos.X);
         if (slot < 0 || Bar is not { } bar)
         {
             return;
@@ -1069,17 +1211,27 @@ internal sealed class TurnDurationBar : Control
     private int SlotAt(double x)
     {
         var left = 0.0;
+        var visible = 0;
         for (var slot = 0; slot < slotCount; slot++)
         {
-            var right = left + slots[slot].Width;
-            // A zero-width slot has its two edges on the same point: there is no box the pointer could be over, so the
-            // point belongs to no segment (its neighbours already own everything either side of it).
-            if (right > left && x >= left && x <= right)
+            var width = slots[slot].Width;
+            if (width <= 0)
+            {
+                continue;
+            }
+
+            if (visible++ > 0)
+            {
+                left += TurnBarLayout.Gap;
+            }
+
+            var right = left + width;
+            if (x >= left && x <= right)
             {
                 return slot;
             }
 
-            left = right + TurnBarLayout.Gap;
+            left = right;
         }
 
         return -1;

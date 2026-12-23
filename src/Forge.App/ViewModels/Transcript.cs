@@ -1761,7 +1761,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
             {
                 if (finishedRows is not null && finishedRows.TryGetValue(record.CallId, out var row))
                 {
-                    bar.Add(ReplayStep(new TurnStepViewModel(0, row, startedAt), record));
+                    bar.Add(ReplayStep(new TurnStepViewModel(0, row, startedAt, record.ToolKind), record));
                 }
 
                 continue;
@@ -2127,7 +2127,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
 
         SealText();
         SealThinking(at);
-        var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, messageSeq);
+        var row = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, messageSeq, call.ToolKind);
         (toolRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = row;
         toolCallsTotal++;
         var stub = AddQuestionBlock(row);
@@ -2225,7 +2225,7 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         // A result whose call the card never opened (a replayed tool message without its call block): it still counts, and it
         // joins the bar its start would have opened so the call is never invisible.
         toolCallsTotal++;
-        var late = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource);
+        var late = new ToolRowViewModel(call.Name, call.ArgumentsJson, call.Id, Owner?.MessageSource, toolKind: call.ToolKind);
         late.Complete(result, resultSeq);
         (finishedRows ??= new Dictionary<string, ToolRowViewModel>(StringComparer.Ordinal))[call.Id] = late;
         AddQuestionBlock(late);

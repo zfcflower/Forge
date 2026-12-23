@@ -9,6 +9,7 @@ using Forge.Acp.Registry;
 using Forge.Acp.Segments;
 using Forge.App.Providers;
 using Forge.App.Views;
+using Forge.Core.Storage;
 
 namespace Forge.App.Tests;
 
@@ -42,6 +43,7 @@ public sealed class AcpCoreTests
         var call = Assert.IsType<ToolCallBlock>(first.Content[1]);
         Assert.Equal("c1", call.Id);
         Assert.Equal("edit file", call.Name);
+        Assert.Equal("edit", call.ToolKind);
         Assert.Equal(ToolCallSource.ProviderOwned, call.Source);
 
         mapper.OnUpdate(Params("""{"sessionId":"s","update":{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}"""));
@@ -597,7 +599,8 @@ public sealed class AcpCoreTests
         mapper.OnUpdate(Params("""{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"read","kind":"read","status":"completed","content":[{"type":"content","content":{"type":"text","text":"file contents"}}]}}"""));
 
         var segment = Assert.Single(segments);
-        Assert.IsType<ToolCallBlock>(Assert.Single(segment.Content));
+        var settledCall = Assert.IsType<ToolCallBlock>(Assert.Single(segment.Content));
+        Assert.Equal("read", settledCall.ToolKind);
 
         var task = mapper.WhenResultAsync("c1", CancellationToken.None);
         Assert.True(task.IsCompletedSuccessfully);
@@ -640,6 +643,38 @@ public sealed class AcpCoreTests
     public void Turn_duration_bar_compacts_path_titles_and_keeps_short_or_multi_word_labels(string title, string expected)
     {
         Assert.Equal(expected, TurnDurationBar.CompactSegmentLabel(title));
+    }
+
+    [Fact]
+    public void Tool_kind_round_trips_through_message_and_step_json_and_defaults_when_absent()
+    {
+        var mapper = new AcpSegmentMapper();
+        var segments = new List<AcpSegment>();
+        mapper.SegmentReady = segments.Add;
+        mapper.OnUpdate(Params("""{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Edit app.ts","kind":"edit","status":"pending","rawInput":{"path":"app.ts"}}}"""));
+        var mapped = Assert.IsType<ToolCallBlock>(Assert.Single(Assert.Single(segments).Content));
+        Assert.Equal("Edit app.ts", mapped.Name);
+        Assert.Equal("edit", mapped.ToolKind);
+
+        var messageJson = MessageJson.Serialize(new ChatMessage(MessageRole.Assistant, [mapped]));
+        Assert.Contains("\"kind\":\"edit\"", messageJson, StringComparison.Ordinal);
+        var restored = Assert.IsType<ToolCallBlock>(Assert.Single(MessageJson.Deserialize(messageJson).Content));
+        Assert.Equal("edit", restored.ToolKind);
+
+        var emptyKindJson = MessageJson.Serialize(new ChatMessage(MessageRole.Assistant, [new ToolCallBlock("c2", "read", "{}") { ToolKind = "" }]));
+        Assert.DoesNotContain("\"kind\"", emptyKindJson, StringComparison.Ordinal);
+        Assert.Null(Assert.IsType<ToolCallBlock>(Assert.Single(MessageJson.Deserialize(emptyKindJson).Content)).ToolKind);
+
+        var legacyMessage = MessageJson.Deserialize("""{"role":"assistant","content":[{"type":"tool_call","id":"c0","name":"read","arguments":"{}"}]}""");
+        Assert.Null(Assert.IsType<ToolCallBlock>(Assert.Single(legacyMessage.Content)).ToolKind);
+
+        var stepJson = TurnStepsJson.Encode([new TurnStepRecord(TurnStepKind.Tool, "Edit app.ts", "c1", 10, 50, TurnStepStatus.Ok, Stage: 1, ToolKind: "edit")]);
+        Assert.Contains("\"tk\":\"edit\"", stepJson, StringComparison.Ordinal);
+        var decoded = Assert.Single(TurnStepsJson.Decode(stepJson));
+        Assert.Equal("edit", decoded.ToolKind);
+
+        var legacyStep = Assert.Single(TurnStepsJson.Decode("""[{"k":"t","n":"read","c":"c0","s":0,"e":20,"r":"ok"}]"""));
+        Assert.Equal(string.Empty, legacyStep.ToolKind);
     }
 
     private sealed class StubRegistryHttp(string body) : HttpMessageHandler

@@ -2036,7 +2036,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         long messageSeq,
         CancellationToken ct)
     {
-        var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned };
+        var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned, ToolKind = block.ToolKind };
         sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
         ToolResult result;
         var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) : null;
@@ -2092,7 +2092,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             return await RunProviderOwnedAsync(instance, block, bridge, log, sink, messageSeq, ct).ConfigureAwait(false);
         }
 
-        var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson);
+        var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { ToolKind = block.ToolKind };
         var registry = tools.Current();
         if (!registry.TryGet(call.Name, out var tool))
         {

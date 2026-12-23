@@ -284,9 +284,10 @@ public sealed class AcpSegmentMapper
             return;
         }
 
+        var toolKind = AcpJson.GetString(update, "kind"u8);
         var name = AcpJson.GetString(update, "name"u8)
             ?? AcpJson.GetString(update, "title"u8)
-            ?? AcpJson.GetString(update, "kind"u8)
+            ?? toolKind
             ?? "tool";
         var args = AcpJson.GetRawStructured(update, "rawInput"u8) ?? AcpJson.GetRawStructured(update, "args"u8) ?? "{}";
         var settledCompleted = update.TryGetProperty("status"u8, out var statusElement)
@@ -302,7 +303,7 @@ public sealed class AcpSegmentMapper
         lock (gate)
         {
             var blocks = FlushLocked(forceText: false);
-            blocks.Add(new ToolCallBlock(callId, name, args) { Source = ToolCallSource.ProviderOwned });
+            blocks.Add(new ToolCallBlock(callId, name, args) { Source = ToolCallSource.ProviderOwned, ToolKind = toolKind });
             if (settledResult is not null)
             {
                 ResolveLocked(callId, settledResult);

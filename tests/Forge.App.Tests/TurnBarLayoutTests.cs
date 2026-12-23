@@ -5,7 +5,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The duration bar's geometry: linear shares of the steps' durations, narrow neighbours merged into one target, a failure
+/// The duration bar's geometry: square-root shares of the steps' durations, narrow neighbours merged into one target, a failure
 /// never merged and never thinner than its minimum, and a bar that always ends exactly at its container's edge - the four
 /// rules a reader sees as "the bar shows where the time went".
 /// </summary>
@@ -20,10 +20,22 @@ public sealed class TurnBarLayoutTests
 
     private static double Span(int count, TurnBarSlot[] slots)
     {
-        var total = TurnBarLayout.Gap * (count - 1);
+        var total = 0d;
+        var visible = 0;
         for (var slot = 0; slot < count; slot++)
         {
-            total += slots[slot].Width;
+            var width = slots[slot].Width;
+            if (width <= 0)
+            {
+                continue;
+            }
+
+            if (visible++ > 0)
+            {
+                total += TurnBarLayout.Gap;
+            }
+
+            total += width;
         }
 
         return total;
@@ -40,27 +52,27 @@ public sealed class TurnBarLayoutTests
         {
             Assert.False(slot.IsCluster);
             Assert.Equal(1, slot.Count);
-            Assert.Equal(23.5, slot.Width, 3);
+            Assert.Equal(24.25, slot.Width, 3);
         }
     }
 
     [Fact]
-    public void A_step_twice_as_long_as_its_neighbour_is_twice_as_wide()
+    public void A_step_four_times_as_long_as_its_neighbour_is_twice_as_wide()
     {
-        var (count, slots) = Compute([3000, 1000], [0, 0], 202);
+        var (count, slots) = Compute([4000, 1000], [0, 0], 202);
 
         Assert.Equal(2, count);
         Assert.Equal(202, Span(count, slots), 3);
-        Assert.Equal(3 * slots[1].Width, slots[0].Width, 3);
+        Assert.Equal(2 * slots[1].Width, slots[0].Width, 3);
     }
 
     [Fact]
     public void A_failure_is_never_merged_and_its_thin_neighbours_keep_their_own_target()
     {
-        // 1s, 20ms, 20ms (failed), 20ms, 1s at 200px: the failed step is exempt, the two 20ms neighbours have no narrow
+        // 10s, 2ms, 2ms (failed), 2ms, 10s at 200px: the failed step is exempt, the two 2ms neighbours have no narrow
         // companion on the side the failure separates them from, so each stays a (minimum-width) target of its own.
         var (count, slots) = Compute(
-            [1000, 20, 20, 20, 1000],
+            [10000, 2, 2, 2, 10000],
             [0, 0, TurnBarLayout.FlagError, 0, 0],
             200);
 
@@ -76,7 +88,7 @@ public sealed class TurnBarLayoutTests
     [Fact]
     public void Two_narrow_neighbours_become_one_cluster_wide_enough_to_click()
     {
-        var (count, slots) = Compute([1000, 20, 20, 1000], [0, 0, 0, 0], 240);
+        var (count, slots) = Compute([10000, 2, 2, 10000], [0, 0, 0, 0], 240);
 
         Assert.Equal(3, count);
         Assert.Equal(1, slots[1].First);
@@ -90,7 +102,7 @@ public sealed class TurnBarLayoutTests
     public void A_running_step_is_never_merged_into_a_cluster()
     {
         var (count, slots) = Compute(
-            [1000, 10, 10, 1000],
+            [10000, 2, 2, 10000],
             [0, TurnBarLayout.FlagActive, TurnBarLayout.FlagActive, 0],
             220);
 
@@ -169,12 +181,58 @@ public sealed class TurnBarLayoutTests
     }
 
     [Fact]
+    public void A_cluster_is_weighted_by_the_square_root_of_its_combined_duration()
+    {
+        // Twenty 2ms steps merge beside one 10s step at 400px: weighting by sqrt(40) keeps the cluster compact (~23.67px),
+        // whereas summing individual square roots would inflate it by subadditivity (~87.87px).
+        var durations = new double[21];
+        Array.Fill(durations, 2, 0, 20);
+        durations[20] = 10000;
+
+        var (count, slots) = Compute(durations, new byte[21], 400);
+
+        var expectedCluster = Math.Sqrt(40) / (Math.Sqrt(40) + Math.Sqrt(10000)) * (400 - TurnBarLayout.Gap);
+        Assert.Equal(2, count);
+        Assert.Equal(0, slots[0].First);
+        Assert.Equal(20, slots[0].Count);
+        Assert.True(slots[0].IsCluster);
+        Assert.Equal(expectedCluster, slots[0].Width, 3);
+        Assert.Equal(400 - TurnBarLayout.Gap - expectedCluster, slots[1].Width, 3);
+        Assert.Equal(400, Span(count, slots), 3);
+    }
+
+    [Fact]
+    public void Floor_water_filling_converges_across_multiple_passes_and_keeps_free_slots_proportional()
+    {
+        // Weights [1, 4, 10, 20] (sum 35), floors [18, 9, 6, 6], budget 87 (90px minus 3×1px gaps):
+        // pass 1 (lambda = 87/35 ≈ 2.486) clamps only slot 0 (2.486 <= 18) while slot 1 is above its floor (9.943 > 9);
+        // pass 2 (lambda = (87-18)/34 = 69/34 ≈ 2.029) pulls slot 1 below its floor (276/34 ≈ 8.118 <= 9) and clamps it too;
+        // pass 3 (lambda = (87-27)/30 = 2.0) gives exact widths [18, 9, 20, 40] with slots 2 and 3 in exact 1:2 ratio.
+        var (count, slots) = Compute(
+            [1, 16, 100, 400],
+            [TurnBarLayout.FlagActive, TurnBarLayout.FlagError, 0, 0],
+            90);
+
+        Assert.Equal(4, count);
+        Assert.All(slots.AsSpan(0, count).ToArray(), slot =>
+        {
+            Assert.False(slot.IsCluster);
+            Assert.Equal(1, slot.Count);
+        });
+        Assert.Equal(18, slots[0].Width, 6);
+        Assert.Equal(9, slots[1].Width, 6);
+        Assert.Equal(20, slots[2].Width, 6);
+        Assert.Equal(40, slots[3].Width, 6);
+        Assert.Equal(90, Span(count, slots), 6);
+    }
+
+    [Fact]
     public void A_background_job_segment_is_fixed_width_and_excluded_from_duration_shares()
     {
-        // 1s + 9s + 2s at 506px with the middle step a fixed background job: the 104px job slot is reserved, and the two
-        // timed steps share only the remaining width in their 1:2 duration ratio.
+        // 1s + 9s + 4s at 506px with the middle step a fixed background job: the 104px job slot is reserved, and the two
+        // timed steps share only the remaining width in their 1:2 square-root ratio (sqrt(1000):sqrt(4000)).
         var (count, slots) = Compute(
-            [1000, 9000, 2000],
+            [1000, 9000, 4000],
             [0, TurnBarLayout.FlagFixed, 0],
             506);
 
@@ -238,7 +296,7 @@ public sealed class TurnBarLayoutTests
         var (count, slots) = Compute(durations, flags, 120);
 
         Assert.Equal(11, count);
-        Assert.Equal(10, slots[5].Width, 3);
+        Assert.Equal(20, slots[5].Width, 3);
         for (var index = 0; index < count; index++)
         {
             if (index == 5)
@@ -252,6 +310,44 @@ public sealed class TurnBarLayoutTests
         }
 
         Assert.Equal(120, Span(count, slots), 3);
+    }
+
+    [Fact]
+    public void A_zero_width_fixed_slot_frees_its_gap_for_the_visible_segments()
+    {
+        // Twelve failed steps (9px floor each = 108px) plus one fixed background job in a 120px bar:
+        // with 12 gaps of 1px the room left for the fixed slot is 0px, so it disappears and its 1px gap returns to the
+        // twelve visible error slots (120 - 11×1 = 109px total, 109/12 each).
+        var durations = new double[13];
+        var flags = new byte[13];
+        for (var index = 0; index < durations.Length; index++)
+        {
+            durations[index] = 1000;
+            flags[index] = TurnBarLayout.FlagError;
+        }
+
+        flags[6] = TurnBarLayout.FlagFixed;
+
+        var (count, slots) = Compute(durations, flags, 120);
+
+        Assert.Equal(13, count);
+        Assert.Equal(0, slots[6].Width, 6);
+        Assert.Equal(1, slots[6].Count);
+        Assert.Equal(TurnBarLayout.FlagFixed, flags[slots[6].First]);
+
+        const double expectedErrorWidth = 109d / 12;
+        for (var index = 0; index < count; index++)
+        {
+            if (index == 6)
+            {
+                continue;
+            }
+
+            Assert.Equal(expectedErrorWidth, slots[index].Width, 6);
+            Assert.True(slots[index].Width >= TurnBarLayout.ErrorMin);
+        }
+
+        Assert.Equal(120, Span(count, slots), 6);
     }
 
     [Fact]

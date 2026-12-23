@@ -23,7 +23,8 @@ internal sealed partial class ToolRowViewModel(
     string argumentsJson,
     string callId = "",
     TranscriptMessageSource? source = null,
-    long argumentsSeq = 0)
+    long argumentsSeq = 0,
+    string? toolKind = null)
     : TurnBlockViewModel
 {
     private const int SummaryLimit = 160;
@@ -94,6 +95,9 @@ internal sealed partial class ToolRowViewModel(
     private bool resultVerificationStarted;
 
     public string Name { get; } = name;
+
+    /// <summary>Optional provider-reported tool action kind (e.g. ACP <c>read</c>, <c>edit</c>, <c>execute</c>).</summary>
+    public string ToolKind { get; } = toolKind ?? string.Empty;
 
     /// <summary>The provider's id for this call; the card maps a finished result back to its row through it.</summary>
     public string CallId { get; } = callId;

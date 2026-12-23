@@ -29,7 +29,7 @@
                      Text="{Binding LiveText}" />
         </Grid>
       </Border>
-      <views:TurnDurationBar Bar="{Binding}" Height="24" Margin="10,6,10,8" />
+      <views:TurnDurationBar Bar="{Binding}" Margin="10,6,10,0" />
       <!-- The drawer exists only while something is selected: the content is null when it is closed, so the template (and
            its seventy controls) is never built for a bar nobody opened. -->
       <ContentControl x:Name="DrawerHost" Content="{Binding DrawerBody}">

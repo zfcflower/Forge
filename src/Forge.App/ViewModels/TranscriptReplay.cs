@@ -731,7 +731,7 @@ internal static class TranscriptReplay
                             card.AppendThinkingStored(thinking.Text, from, stored.Seq, thinkingBlock++);
                             break;
                         case ToolCallBlock call:
-                            card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson), stored.At, stored.Seq);
+                            card.AddTool(new ToolCall(call.Id, call.Name, call.ArgumentsJson) { ToolKind = call.ToolKind }, stored.At, stored.Seq);
                             break;
                     }
 

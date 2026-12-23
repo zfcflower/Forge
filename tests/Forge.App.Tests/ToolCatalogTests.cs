@@ -3,6 +3,7 @@ using Forge.App.Agents;
 using Forge.App.ViewModels.Settings;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
+using Forge.Core.Tools;
 using Forge.RunCodeHost;
 using CodeExecutionOptions = Forge.Plugin.Sdk.CodeExecutionOptions;
 using Xunit;
@@ -119,11 +120,13 @@ public sealed class ToolCatalogTests : IDisposable
     }
 
     /// <summary>
-    /// The duration bar colours a step by its family, and a replayed transcript has only the name the stored messages kept -
-    /// so the family table is static while the catalog needs the composition's services. This walks what the catalog publishes
-    /// and holds the table against it: a tool the installation lists must land in the family of its own group (run_code is the
-    /// one deliberate exception - it is the script layer over every group and wears its own colour), or the bar would paint a
-    /// new tool as an unclassified grey step without anyone noticing.
+    /// The duration bar colours a step by its action family, and a replayed transcript has only the name and optional provider
+    /// kind the messages kept - so the family table is static while the catalog needs the composition's services. This walks
+    /// what the catalog publishes and holds the table against it across every action-kind family (<see cref="StepFamily.Files"/>,
+    /// <see cref="StepFamily.Retrieval"/>, <see cref="StepFamily.Edit"/>, <see cref="StepFamily.Delete"/>,
+    /// <see cref="StepFamily.Execute"/>, <see cref="StepFamily.Script"/>, <see cref="StepFamily.Git"/>,
+    /// <see cref="StepFamily.Web"/>, <see cref="StepFamily.Session"/>, <see cref="StepFamily.Agents"/>, and
+    /// <see cref="StepFamily.Extensions"/>), so a new tool cannot silently fall back to grey.
     /// </summary>
     [Fact]
     public async Task Every_catalogued_tool_lands_in_the_family_of_its_group()
@@ -135,23 +138,66 @@ public sealed class ToolCatalogTests : IDisposable
         Assert.NotEmpty(descriptors);
         foreach (var descriptor in descriptors)
         {
-            var expected = string.Equals(descriptor.Name, ToolCatalog.RunCode, StringComparison.Ordinal)
-                ? StepFamily.Script
-                : FamilyOf(descriptor.Group);
+            var expected = ExpectedFamily(descriptor.Name, descriptor.Group);
             Assert.True(expected == ToolFamilies.Of(descriptor.Name), $"{descriptor.Name} ({descriptor.Group})");
         }
 
-        static StepFamily FamilyOf(string group) => group switch
+        // Also pin the action-kind split for built-in names Services(store) does not attach (git/web/extensions/script/mutations).
+        Assert.Equal(StepFamily.Files, ToolFamilies.Of("read"));
+        Assert.Equal(StepFamily.Retrieval, ToolFamilies.Of("grep"));
+        Assert.Equal(StepFamily.Edit, ToolFamilies.Of("edit"));
+        Assert.Equal(StepFamily.Delete, ToolFamilies.Of("delete"));
+        Assert.Equal(StepFamily.Execute, ToolFamilies.Of("shell"));
+        Assert.Equal(StepFamily.Script, ToolFamilies.Of(ToolCatalog.RunCode));
+        Assert.Equal(StepFamily.Git, ToolFamilies.Of("git_status"));
+        Assert.Equal(StepFamily.Web, ToolFamilies.Of("web_fetch"));
+        Assert.Equal(StepFamily.Session, ToolFamilies.Of(TodoListTool.Name));
+        Assert.Equal(StepFamily.Agents, ToolFamilies.Of("spawn_agent"));
+        Assert.Equal(StepFamily.Extensions, ToolFamilies.Of(ExtensionToolNames.Extension));
+
+        static StepFamily ExpectedFamily(string name, string group) => name switch
         {
-            ToolGroups.Files => StepFamily.Files,
-            ToolGroups.Git => StepFamily.Git,
-            ToolGroups.Web => StepFamily.Web,
-            ToolGroups.Session => StepFamily.Session,
-            ToolGroups.Agents => StepFamily.Agents,
-            ToolGroups.Retrieval => StepFamily.Retrieval,
-            ToolGroups.Extensions => StepFamily.Extensions,
-            _ => StepFamily.Other,
+            ToolCatalog.RunCode => StepFamily.Script,
+            "write" or "edit" or "patch" or "copy" or "move" or "spec_edit" => StepFamily.Edit,
+            "delete" => StepFamily.Delete,
+            "shell" => StepFamily.Execute,
+            "find" or "grep" or CodeToolNames.FindSymbol or CodeToolNames.FindDefinition or CodeToolNames.FindReferences => StepFamily.Retrieval,
+            _ => group switch
+            {
+                ToolGroups.Files => StepFamily.Files,
+                ToolGroups.Git => StepFamily.Git,
+                ToolGroups.Web => StepFamily.Web,
+                ToolGroups.Session => StepFamily.Session,
+                ToolGroups.Agents => StepFamily.Agents,
+                ToolGroups.Retrieval => StepFamily.Retrieval,
+                ToolGroups.Extensions => StepFamily.Extensions,
+                _ => StepFamily.Other,
+            },
         };
+    }
+
+    [Theory]
+    [InlineData("custom_tool", "read", "Files")]
+    [InlineData("custom_tool", "search", "Retrieval")]
+    [InlineData("custom_tool", "edit", "Edit")]
+    [InlineData("custom_tool", "move", "Edit")]
+    [InlineData("custom_tool", "delete", "Delete")]
+    [InlineData("custom_tool", "execute", "Execute")]
+    [InlineData("custom_tool", "fetch", "Web")]
+    [InlineData("custom_tool", "think", "Thinking")]
+    [InlineData("custom_tool", "switch_mode", "Session")]
+    [InlineData("custom_tool", "EDIT", "Edit")]
+    [InlineData("read", "execute", "Execute")]
+    [InlineData("read", null, "Files")]
+    [InlineData("read", "", "Files")]
+    [InlineData("edit", "unknown_kind", "Edit")]
+    [InlineData("unknown_tool", "unknown_kind", "Other")]
+    public void Tool_families_prefer_recognized_provider_kind_and_fall_back_to_name(
+        string name,
+        string? toolKind,
+        string expected)
+    {
+        Assert.Equal(Enum.Parse<StepFamily>(expected), ToolFamilies.Of(name, toolKind));
     }
 
     [Fact]

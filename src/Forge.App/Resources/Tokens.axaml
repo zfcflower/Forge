@@ -347,6 +347,15 @@
       <SolidColorBrush x:Key="SegmentRetrievalBrush" Color="#15864D" />
       <SolidColorBrush x:Key="SegmentRetrievalEdgeBrush" Color="#1E6B45" />
       <SolidColorBrush x:Key="SegmentRetrievalInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentEditBrush" Color="#B53068" />
+      <SolidColorBrush x:Key="SegmentEditEdgeBrush" Color="#8E2250" />
+      <SolidColorBrush x:Key="SegmentEditInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentDeleteBrush" Color="#A63232" />
+      <SolidColorBrush x:Key="SegmentDeleteEdgeBrush" Color="#7E2222" />
+      <SolidColorBrush x:Key="SegmentDeleteInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentExecuteBrush" Color="#4B52C8" />
+      <SolidColorBrush x:Key="SegmentExecuteEdgeBrush" Color="#393FA0" />
+      <SolidColorBrush x:Key="SegmentExecuteInkBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="SegmentWebBrush" Color="#16818D" />
       <SolidColorBrush x:Key="SegmentWebEdgeBrush" Color="#1F676F" />
       <SolidColorBrush x:Key="SegmentWebInkBrush" Color="#FFFFFF" />
@@ -628,6 +637,15 @@
       <SolidColorBrush x:Key="SegmentRetrievalBrush" Color="#15864D" />
       <SolidColorBrush x:Key="SegmentRetrievalEdgeBrush" Color="#1E6B45" />
       <SolidColorBrush x:Key="SegmentRetrievalInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentEditBrush" Color="#B53068" />
+      <SolidColorBrush x:Key="SegmentEditEdgeBrush" Color="#8E2250" />
+      <SolidColorBrush x:Key="SegmentEditInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentDeleteBrush" Color="#A63232" />
+      <SolidColorBrush x:Key="SegmentDeleteEdgeBrush" Color="#7E2222" />
+      <SolidColorBrush x:Key="SegmentDeleteInkBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="SegmentExecuteBrush" Color="#4B52C8" />
+      <SolidColorBrush x:Key="SegmentExecuteEdgeBrush" Color="#393FA0" />
+      <SolidColorBrush x:Key="SegmentExecuteInkBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="SegmentWebBrush" Color="#16818D" />
       <SolidColorBrush x:Key="SegmentWebEdgeBrush" Color="#1F676F" />
       <SolidColorBrush x:Key="SegmentWebInkBrush" Color="#FFFFFF" />

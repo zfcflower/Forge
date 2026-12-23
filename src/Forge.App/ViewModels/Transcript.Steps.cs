@@ -1,4 +1,5 @@
-﻿using System.Collections.ObjectModel;
+﻿using System.Buffers;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -83,14 +84,15 @@ internal sealed class TurnStepViewModel : ObservableObject
     private string? cachedDurationText;
     private string? cachedIndexText;
 
-    private TurnStepViewModel(int index, TurnStepKind kind, string name, string callId, DateTimeOffset startedAt)
+    private TurnStepViewModel(int index, TurnStepKind kind, string name, string callId, DateTimeOffset startedAt, string? toolKind = null)
     {
         Index = index;
         Kind = kind;
         Name = name;
         CallId = callId;
+        ToolKind = toolKind ?? string.Empty;
         StartedAt = startedAt;
-        family = kind == TurnStepKind.Thinking ? StepFamily.Thinking : ToolFamilies.Of(name);
+        family = kind == TurnStepKind.Thinking ? StepFamily.Thinking : ToolFamilies.Of(name, ToolKind);
         excludesWait = kind == TurnStepKind.Tool && string.Equals(name, Forge.Core.Agents.AskUserTool.Name, StringComparison.Ordinal);
     }
 
@@ -99,8 +101,17 @@ internal sealed class TurnStepViewModel : ObservableObject
         : this(index, TurnStepKind.Thinking, string.Empty, string.Empty, startedAt) => Thinking = thinking;
 
     /// <summary>A tool call: the row keeps its facts and live tail; the drawer reads dropped text back from the store.</summary>
-    public TurnStepViewModel(int index, ToolRowViewModel tool, DateTimeOffset startedAt)
-        : this(index, TurnStepKind.Tool, tool.Name, tool.CallId, startedAt) => Tool = tool;
+    public TurnStepViewModel(int index, ToolRowViewModel tool, DateTimeOffset startedAt, string? toolKind = null)
+        : this(
+            index,
+            TurnStepKind.Tool,
+            tool.Name,
+            tool.CallId,
+            startedAt,
+            string.IsNullOrEmpty(tool.ToolKind) ? toolKind : tool.ToolKind) => Tool = tool;
+
+    /// <summary>Optional provider-reported tool action kind preserved for colour family lookup and replay.</summary>
+    public string ToolKind { get; }
 
     /// <summary>The background job this tool call started; null on a replayed call or before the job event arrives.</summary>
     public BackgroundJobViewModel? BackgroundJob => backgroundJob;
@@ -1701,7 +1712,8 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
                 start,
                 Math.Max(start, end),
                 step.Status,
-                Stage));
+                Stage,
+                step.ToolKind));
         }
     }
 
@@ -1713,15 +1725,17 @@ internal sealed class TurnBarViewModel : TurnBlockViewModel
 }
 
 /// <summary>
-/// The bar's geometry as a pure function of the steps' durations, their state and the width available: linear shares of the
-/// total duration, then the narrow neighbours merged into a cluster, then the minimums enforced and the remainder taken back
-/// from the steps that still have slack. A running turn recomputes it every frame (the active step grows, the others shrink
-/// by the same total), so it allocates nothing and knows nothing about Avalonia - the tests drive it directly.
+/// The bar's geometry as a pure function of the steps' durations, their state and the width available: square-root shares of
+/// the step durations (with clusters weighted by the square root of their combined duration so many tiny steps do not bloat),
+/// narrow neighbours merged into a cluster, then minimums enforced via exact floor water-filling so free segments stay
+/// proportional to their square-root weight. A running turn recomputes it every frame (the active step grows, the others
+/// shrink by the same total), so it stack-allocates for typical bars, pools larger scratch buffers, and knows nothing about
+/// Avalonia - the tests drive it directly.
 /// </summary>
 internal static class TurnBarLayout
 {
     /// <summary>Space between two segments.</summary>
-    public const double Gap = 2;
+    public const double Gap = 1;
 
     /// <summary>A non-error step narrower than this is merged with its narrow neighbours.</summary>
     public const double MergeBelow = 6;
@@ -1747,14 +1761,17 @@ internal static class TurnBarLayout
     /// <summary>A fixed-width segment (a background tool job): excluded from duration weighting and never clustered.</summary>
     public const byte FlagFixed = 4;
 
+    /// <summary>Stack scratch cutoff for weighted-slot water-filling; larger bars rent pooled buffers instead.</summary>
+    private const int StackLimit = 64;
+
     /// <summary>
     /// Lays out one bar. <paramref name="durations"/> and <paramref name="flags"/> are parallel and index the bar's steps;
     /// <paramref name="slots"/> is written from index 0 and may end up holding fewer entries than there are steps (narrow
     /// neighbours share one). Returns how many slots were written; their widths plus the gaps between them add up to
     /// <paramref name="width"/>, so a bar never overflows its container.
-    /// <para>A running turn calls this once per repaint (33 ms), so it reads the caller's buffers and writes <paramref name="slots"/>
-    /// and nothing else: no array, no iterator, no string. The per-slot figures it needs again in the correction pass are
-    /// recomputed from the steps (a handful of adds each) rather than kept in an array that every frame would have to allocate.</para>
+    /// <para>A running turn calls this once per repaint (33 ms), so it reads the caller's buffers, writes <paramref name="slots"/>,
+    /// and allocates nothing on the managed heap (stackalloc up to <see cref="StackLimit"/> weighted slots, <see cref="ArrayPool{T}.Shared"/>
+    /// beyond that).</para>
     /// </summary>
     public static int Compute(
         ReadOnlySpan<double> durations,
@@ -1817,9 +1834,9 @@ internal static class TurnBarLayout
             slots[slotCount++] = new TurnBarSlot { First = index, Count = 1 };
         }
 
-        // Every step belongs to one slot, so the sum of slot weights equals total without a third pass.
         var totalAvailable = Math.Max(0, width - Gap * (slotCount - 1));
         var fixedSlotCount = 0;
+        var weightedSlotCount = 0;
         var weightedFloorTotal = 0d;
         for (var slot = 0; slot < slotCount; slot++)
         {
@@ -1830,6 +1847,7 @@ internal static class TurnBarLayout
                 continue;
             }
 
+            weightedSlotCount++;
             weightedFloorTotal += Floor(geometry, flags);
         }
 
@@ -1839,7 +1857,7 @@ internal static class TurnBarLayout
         var fixedWidth = FixedWidth;
         if (fixedSlotCount > 0)
         {
-            if (total <= 0)
+            if (weightedSlotCount == 0)
             {
                 fixedWidth = totalAvailable / fixedSlotCount;
             }
@@ -1853,13 +1871,75 @@ internal static class TurnBarLayout
             }
         }
 
-        var fixedTotal = fixedSlotCount * fixedWidth;
-        var weightedAvailable = Math.Max(0, totalAvailable - fixedTotal);
-        var invTotal = total > 0 ? weightedAvailable / total : 0d;
-        var sumWidths = 0d;
-        var minimumTotal = 0d;
-        var slack = 0d;
-        for (var slot = 0; slot < slotCount; slot++)
+        if (weightedSlotCount == 0)
+        {
+            for (var slot = 0; slot < slotCount; slot++)
+            {
+                slots[slot].Width = fixedWidth;
+                slots[slot].IsCluster = false;
+            }
+
+            return slotCount;
+        }
+
+        // When fixed background slots are squeezed to zero width they are not painted, so their gaps are returned to the
+        // visible timed slots instead of leaving double gaps across the bar.
+        var weightedAvailable = fixedSlotCount > 0 && fixedWidth <= 0
+            ? Math.Max(0, width - Gap * (weightedSlotCount - 1))
+            : Math.Max(0, totalAvailable - (fixedSlotCount * fixedWidth));
+        var activeSlots = slots[..slotCount];
+        if (weightedSlotCount <= StackLimit)
+        {
+            Span<double> scratch = stackalloc double[weightedSlotCount * 2];
+            AssignWeightedWidths(
+                durations,
+                flags,
+                activeSlots,
+                weightedSlotCount,
+                weightedAvailable,
+                fixedWidth,
+                scratch[..weightedSlotCount],
+                scratch[weightedSlotCount..]);
+        }
+        else
+        {
+            var pooled = ArrayPool<double>.Shared.Rent(weightedSlotCount * 2);
+            try
+            {
+                var scratch = pooled.AsSpan(0, weightedSlotCount * 2);
+                AssignWeightedWidths(
+                    durations,
+                    flags,
+                    activeSlots,
+                    weightedSlotCount,
+                    weightedAvailable,
+                    fixedWidth,
+                    scratch[..weightedSlotCount],
+                    scratch[weightedSlotCount..]);
+            }
+            finally
+            {
+                ArrayPool<double>.Shared.Return(pooled);
+            }
+        }
+
+        return slotCount;
+    }
+
+    private static void AssignWeightedWidths(
+        ReadOnlySpan<double> durations,
+        ReadOnlySpan<byte> flags,
+        Span<TurnBarSlot> slots,
+        int weightedSlotCount,
+        double weightedAvailable,
+        double fixedWidth,
+        Span<double> weights,
+        Span<double> floors)
+    {
+        var sumWeights = 0d;
+        var sumFloors = 0d;
+        var wi = 0;
+        for (var slot = 0; slot < slots.Length; slot++)
         {
             ref var geometry = ref slots[slot];
             if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
@@ -1869,69 +1949,107 @@ internal static class TurnBarLayout
                 continue;
             }
 
-            var floor = Floor(geometry, flags);
-            var share = SlotWeight(durations, geometry.First, geometry.Count) * invTotal;
-            var own = share > floor ? share : floor;
-            geometry.Width = own;
             geometry.IsCluster = geometry.Count > 1;
-            sumWidths += own;
-            minimumTotal += floor;
-            if (own > floor)
-            {
-                slack += own - floor;
-            }
+            var weight = SlotWeight(durations, geometry.First, geometry.Count);
+            var floor = Floor(geometry, flags);
+            weights[wi] = weight;
+            floors[wi] = floor;
+            sumWeights += weight;
+            sumFloors += floor;
+            wi++;
         }
 
-        if (sumWidths > weightedAvailable)
+        // At exact equality (sumFloors == weightedAvailable) scale is 1.0, so every timed step keeps its exact floor;
+        // at weightedAvailable == 0 scale is 0.0, assigning 0 to every timed slot.
+        if (sumFloors >= weightedAvailable)
         {
-            if (minimumTotal >= weightedAvailable)
+            var scale = sumFloors > 0 ? weightedAvailable / sumFloors : 0d;
+            wi = 0;
+            for (var slot = 0; slot < slots.Length; slot++)
             {
-                var scale = sumWidths > 0 ? weightedAvailable / sumWidths : 0d;
-                for (var slot = 0; slot < slotCount; slot++)
+                if (slots[slot].Count == 1 && (flags[slots[slot].First] & FlagFixed) != 0)
                 {
-                    if (slots[slot].Count == 1 && (flags[slots[slot].First] & FlagFixed) != 0)
-                    {
-                        continue;
-                    }
-
-                    slots[slot].Width = Math.Max(0, slots[slot].Width * scale);
+                    continue;
                 }
-            }
-            else
-            {
-                var shrink = slack > 0 ? (sumWidths - weightedAvailable) / slack : 0d;
-                for (var slot = 0; slot < slotCount; slot++)
-                {
-                    ref var geometry = ref slots[slot];
-                    if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
-                    {
-                        continue;
-                    }
 
-                    var floor = Floor(geometry, flags);
-                    if (geometry.Width > floor)
-                    {
-                        geometry.Width = Math.Max(0, geometry.Width - ((geometry.Width - floor) * shrink));
-                    }
-                }
+                slots[slot].Width = floors[wi++] * scale;
             }
+
+            return;
         }
 
-        return slotCount;
+        // Single-sided floor water-filling: lambda decreases monotonically until every active slot stays strictly above its floor.
+        var lambda = weightedAvailable / sumWeights;
+        for (var iter = 0; iter < weightedSlotCount; iter++)
+        {
+            var fixedSum = 0d;
+            var activeWeight = 0d;
+            for (var i = 0; i < weightedSlotCount; i++)
+            {
+                var floor = floors[i];
+                var weight = weights[i];
+                if (lambda * weight <= floor)
+                {
+                    fixedSum += floor;
+                }
+                else
+                {
+                    activeWeight += weight;
+                }
+            }
+
+            var totalWidth = fixedSum + (lambda * activeWeight);
+            if (totalWidth - weightedAvailable <= 1e-9 || activeWeight <= 0)
+            {
+                break;
+            }
+
+            var next = (weightedAvailable - fixedSum) / activeWeight;
+            if (next >= lambda)
+            {
+                break;
+            }
+
+            lambda = next;
+        }
+
+        wi = 0;
+        for (var slot = 0; slot < slots.Length; slot++)
+        {
+            ref var geometry = ref slots[slot];
+            if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
+            {
+                continue;
+            }
+
+            var share = lambda * weights[wi];
+            geometry.Width = share > floors[wi] ? share : floors[wi];
+            wi++;
+        }
     }
 
-    /// <summary>A step's share of the width: its duration, with a floor so a sub-millisecond step still takes room.</summary>
-    private static double Weight(double durationMs) => durationMs > 0.5 ? durationMs : 0.5;
+    /// <summary>A step's share of the width: the square root of its duration, floored at 0.5 ms so tiny steps still take room.</summary>
+    private static double Weight(double durationMs) => Math.Sqrt(durationMs > 0.5 ? durationMs : 0.5);
 
+    /// <summary>
+    /// A slot's weight: for a merged cluster, the square root of its combined duration rather than the sum of member square
+    /// roots, so twenty tiny steps stay compact instead of inflating by subadditivity.
+    /// </summary>
     private static double SlotWeight(ReadOnlySpan<double> durations, int first, int count)
     {
-        var sum = 0d;
-        for (var offset = first; offset < first + count; offset++)
+        if (count == 1)
         {
-            sum += Weight(durations[offset]);
+            return Weight(durations[first]);
         }
 
-        return sum;
+        var durationSum = 0d;
+        for (var offset = first; offset < first + count; offset++)
+        {
+            var duration = durations[offset];
+            durationSum += duration > 0.5 ? duration : 0.5;
+        }
+
+        return Math.Sqrt(durationSum);
     }
 
     /// <summary>The narrowest a slot may be drawn: a merged run stays a target, a failure stays clickable, a running step stays findable.</summary>
