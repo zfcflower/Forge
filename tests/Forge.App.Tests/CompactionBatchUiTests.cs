@@ -50,13 +50,14 @@ public sealed class CompactionBatchUiTests : IDisposable
         Pump();
 
         Assert.Equal(string.Concat(chunks), row.Content.Summary);
-        Assert.True(row.Content.HasSummary);
+        Assert.True(row.Content.ShowInlineSummary);
         Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.Summary)));
-        Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.HasSummary)));
+        Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.ShowInlineSummary)));
 
         session.OnAgentEvent(new AgentCompactionEnded("root", CompactionReason.Auto, "final summary", Usage: new TokenUsage(10, 2)));
         Pump();
         Assert.Equal("final summary", row.Content.Summary);
+        Assert.True(row.Content.IsDivider);
     });
 
     private static void Pump()

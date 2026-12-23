@@ -304,18 +304,76 @@
       </Border>
     </DataTemplate>
 
-    <!-- A standalone compaction row: its own round between turns, like OpenCode's compaction message. -->
+    <!-- A compaction row: its own round between turns when it ran idle. Three shapes off one model — the newest completed
+         compaction is the divider the context was cut at (its summary folded behind the row), an older one is a quiet
+         superseded line, and a running or failed run keeps the notice box with the summary or the error printed inline. -->
     <DataTemplate DataType="vm:CompactionItemViewModel" x:DataType="vm:CompactionItemViewModel">
-      <Grid>
-        <Border Classes="notice" Classes.error="{Binding Content.IsError}" Margin="0,4,0,6" Padding="10,6">
+      <StackPanel>
+        <Panel IsVisible="{Binding Content.IsDivider}" Margin="0,5,8,8">
+          <views:WavyUnderline Height="5" VerticalAlignment="Center" Stroke="{DynamicResource BorderBrush}" />
+          <Button Classes="divider-pad"
+                  Classes.collapsible="True"
+                  Command="{Binding Content.ToggleCommand}"
+                  AutomationProperties.AutomationId="compaction-divider"
+                  AutomationProperties.Name="{Binding Content.Title}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                             Classes="tree-chevron"
+                             Rotated="{Binding Content.IsExpanded}"
+                             Width="10"
+                             Height="10"
+                             VerticalAlignment="Center" />
+              <TextBlock Classes="compaction-line" Text="{Binding Content.Title}" />
+            </StackPanel>
+          </Button>
+        </Panel>
+        <Button Classes="compaction-superseded"
+                IsVisible="{Binding Content.IsSuperseded}"
+                Command="{Binding Content.ToggleCommand}"
+                AutomationProperties.AutomationId="compaction-superseded">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                           Classes="tree-chevron"
+                           Rotated="{Binding Content.IsExpanded}"
+                           Width="10"
+                           Height="10"
+                           VerticalAlignment="Center" />
+            <TextBlock Classes="compaction-line superseded" Text="{Binding Content.Title}" VerticalAlignment="Center" />
+            <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Border Classes="notice"
+                Classes.error="{Binding Content.IsError}"
+                IsVisible="{Binding Content.IsNotice}"
+                Margin="0,4,0,6"
+                Padding="10,6">
           <StackPanel Spacing="2">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.Title}" />
               <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
             </StackPanel>
-            <TextBlock Classes="caption" IsVisible="{Binding Content.HasSummary}" Text="{Binding Content.Summary}" TextWrapping="Wrap" />
+            <TextBlock Classes="caption" IsVisible="{Binding Content.ShowInlineSummary}" Text="{Binding Content.Summary}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
+        <Border Classes="compaction-summary" IsVisible="{Binding Content.ShowSummaryPanel}">
+          <StackPanel Spacing="2">
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding Content.ShowSummaryMeta}">
+              <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.SummaryHeading}" />
+              <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
+            </StackPanel>
+            <TextBlock Classes="compaction-summary-text" Text="{Binding Content.Summary}" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- The retain boundary: the row above the message a completed compaction's retained tail starts at, so the transcript
+         says from where down the history is still sent. Lighter than the divider on purpose: it marks a fact, not a state. -->
+    <DataTemplate DataType="vm:KeepBoundaryItemViewModel" x:DataType="vm:KeepBoundaryItemViewModel">
+      <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="8" Margin="0,8,8,8">
+        <Border Grid.Column="0" Height="1" VerticalAlignment="Center" Background="{DynamicResource DividerSubtleBrush}" />
+        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Text}" AutomationProperties.AutomationId="compaction-keep-boundary" />
+        <Border Grid.Column="2" Height="1" VerticalAlignment="Center" Background="{DynamicResource DividerSubtleBrush}" />
       </Grid>
     </DataTemplate>
 
@@ -467,19 +525,82 @@
       </Grid>
     </DataTemplate>
 
-    <!-- A compaction row inside a running turn card, before the request it made room for. -->
+    <!-- The same compaction row inside a turn card, on the rail, before the request the compaction made room for. Every
+         shape sits 17 px in, like the card's other blocks; the folded summary drops its own indent because the block
+         already carries it. -->
     <DataTemplate DataType="vm:TurnCompactionViewModel" x:DataType="vm:TurnCompactionViewModel">
       <Grid>
         <Border Classes="rail" />
-        <Border Classes="notice" Classes.error="{Binding Content.IsError}" Margin="17,2,0,4" Padding="10,6">
-          <StackPanel Spacing="2">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.Title}" />
-              <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
+        <StackPanel Margin="17,2,0,4">
+          <Panel IsVisible="{Binding Content.IsDivider}" Margin="0,5,8,8">
+            <views:WavyUnderline Height="5" VerticalAlignment="Center" Stroke="{DynamicResource BorderBrush}" />
+            <Button Classes="divider-pad"
+                    Classes.collapsible="True"
+                    Command="{Binding Content.ToggleCommand}"
+                    AutomationProperties.AutomationId="compaction-divider"
+                    AutomationProperties.Name="{Binding Content.Title}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                               Classes="tree-chevron"
+                               Rotated="{Binding Content.IsExpanded}"
+                               Width="10"
+                               Height="10"
+                               VerticalAlignment="Center" />
+                <TextBlock Classes="compaction-line" Text="{Binding Content.Title}" />
+              </StackPanel>
+            </Button>
+          </Panel>
+          <Button Classes="compaction-superseded"
+                  Classes.inset="True"
+                  IsVisible="{Binding Content.IsSuperseded}"
+                  Command="{Binding Content.ToggleCommand}"
+                  AutomationProperties.AutomationId="compaction-superseded">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <wc:FluentIcon Data="{StaticResource TreeChevronGeometry}"
+                             Classes="tree-chevron"
+                             Rotated="{Binding Content.IsExpanded}"
+                             Width="10"
+                             Height="10"
+                             VerticalAlignment="Center" />
+              <TextBlock Classes="compaction-line superseded" Text="{Binding Content.Title}" VerticalAlignment="Center" />
+              <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" VerticalAlignment="Center" />
             </StackPanel>
-            <TextBlock Classes="caption" IsVisible="{Binding Content.HasSummary}" Text="{Binding Content.Summary}" TextWrapping="Wrap" />
-          </StackPanel>
-        </Border>
+          </Button>
+          <Border Classes="notice"
+                  Classes.error="{Binding Content.IsError}"
+                  IsVisible="{Binding Content.IsNotice}"
+                  Margin="0,3,0,4"
+                  Padding="10,6">
+            <StackPanel Spacing="2">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.Title}" />
+                <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
+              </StackPanel>
+              <TextBlock Classes="caption" IsVisible="{Binding Content.ShowInlineSummary}" Text="{Binding Content.Summary}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <Border Classes="compaction-summary" Classes.inset="True" IsVisible="{Binding Content.ShowSummaryPanel}">
+            <StackPanel Spacing="2">
+              <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding Content.ShowSummaryMeta}">
+                <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding Content.SummaryHeading}" />
+                <TextBlock Classes="caption" IsVisible="{Binding Content.HasUsage}" Text="{Binding Content.UsageText}" />
+              </StackPanel>
+              <TextBlock Classes="compaction-summary-text" Text="{Binding Content.Summary}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </DataTemplate>
+
+    <!-- The retain boundary inside a turn card: same quiet tick, on the rail with the card's other blocks. -->
+    <DataTemplate DataType="vm:TurnKeepBoundaryViewModel" x:DataType="vm:TurnKeepBoundaryViewModel">
+      <Grid>
+        <Border Classes="rail" />
+        <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="8" Margin="17,8,8,8">
+          <Border Grid.Column="0" Height="1" VerticalAlignment="Center" Background="{DynamicResource DividerSubtleBrush}" />
+          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Text}" AutomationProperties.AutomationId="compaction-keep-boundary" />
+          <Border Grid.Column="2" Height="1" VerticalAlignment="Center" Background="{DynamicResource DividerSubtleBrush}" />
+        </Grid>
       </Grid>
     </DataTemplate>
 

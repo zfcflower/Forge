@@ -490,29 +490,31 @@ public class CompactionBudgetTests
 
         var combined = string.Concat(chunks);
         Assert.Equal(combined, content.Summary);
-        Assert.True(content.HasSummary);
+        Assert.True(content.ShowInlineSummary);
         Assert.DoesNotContain(nameof(CompactionViewModel.Summary), changed);
         content.Flush();
         Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.Summary)));
-        Assert.Contains(nameof(CompactionViewModel.HasSummary), changed);
+        Assert.Contains(nameof(CompactionViewModel.ShowInlineSummary), changed);
         content.Flush();
         Assert.Equal(1, changed.Count(static property => property == nameof(CompactionViewModel.Summary)));
         Assert.False(content.HasUsage);
         Assert.Equal(string.Empty, content.UsageText);
 
-        content.Fail("Compaction failed", new TokenUsage(10, 2));
+        content.Fail("Compaction failed", new TokenUsage(10, 2), interrupted: false);
 
         Assert.True(content.IsError);
         Assert.Equal("Compaction failed", content.Summary);
         Assert.True(content.HasUsage);
         Assert.Equal(CompactionStrings.RowUsage("10", "2"), content.UsageText);
-        Assert.Equal(CompactionStrings.RowTitle(provider: false), content.Title);
+        Assert.Equal(CompactionStrings.FailedTitle(), content.Title);
 
-        content.Fail("Interrupted");
+        content.Fail("Interrupted", null, interrupted: true);
 
+        Assert.True(content.IsError);
         Assert.False(content.HasUsage);
         Assert.Equal(string.Empty, content.UsageText);
         Assert.Equal("Interrupted", content.Summary);
+        Assert.Equal(CompactionStrings.InterruptedTitle(), content.Title);
     }
 
     [Fact]
@@ -523,10 +525,11 @@ public class CompactionBudgetTests
         content.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
         content.Append("partial ");
         content.Append("stream");
-        content.Complete("final summary", new TokenUsage(12, 3), provider: false);
+        content.Complete("final summary", new TokenUsage(12, 3), provider: false, superseded: false);
 
         Assert.Equal("final summary", content.Summary);
-        Assert.True(content.HasSummary);
+        Assert.True(content.IsDivider);
+        Assert.False(content.ShowSummaryPanel);
         Assert.Contains(nameof(CompactionViewModel.Summary), changed);
         var notifications = changed.Count;
         content.Flush();

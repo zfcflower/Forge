@@ -116,13 +116,16 @@ public sealed class SessionProjectionTests : IDisposable
         var (transcript, _) = TranscriptReplay.ReplayPage(load);
 
         var standalone = Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
-        Assert.Equal(CompactionStrings.RowTitle(provider: false), standalone.Content.Title);
+        Assert.True(standalone.Content.IsSuperseded);
+        Assert.Equal(CompactionStrings.SupersededTitle(), standalone.Content.Title);
         Assert.Equal("## Objective\n- between turns", standalone.Content.Summary);
         Assert.Equal(CompactionStrings.RowUsage("10", "2"), standalone.Content.UsageText);
 
         var cards = transcript.Rounds.Select(static round => round.Card).OfType<TurnCardViewModel>().ToArray();
         Assert.Equal(2, cards.Length);
         var folded = Assert.Single(cards[1].Blocks.OfType<TurnCompactionViewModel>());
+        Assert.True(folded.Content.IsDivider);
+        Assert.Equal(CompactionStrings.MarkerTitle(), folded.Content.Title);
         Assert.Equal("## Objective\n- inside turn", folded.Content.Summary);
         Assert.Equal(CompactionStrings.RowUsage("20", "4"), folded.Content.UsageText);
         Assert.DoesNotContain(cards[0].Blocks, static block => block is TurnCompactionViewModel);
@@ -219,7 +222,8 @@ public sealed class SessionProjectionTests : IDisposable
 
         var item = Assert.Single(transcript.FlatRows().OfType<CompactionItemViewModel>());
         Assert.True(item.Content.IsError);
-        Assert.Equal("Compaction was interrupted", item.Content.Summary);
+        Assert.Equal(CompactionStrings.InterruptedMessage(), item.Content.Summary);
+        Assert.Equal(CompactionStrings.InterruptedTitle(), item.Content.Title);
         Assert.True(item.Content.HasUsage);
         Assert.Equal(CompactionStrings.RowUsage("34", "12"), item.Content.UsageText);
         Assert.Equal(new TokenUsage(34, 12), usage);

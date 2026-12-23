@@ -1116,6 +1116,24 @@
   <data name="compaction.row.usage" feature="compaction" xml:space="preserve">
     <value>{0} 输入 · {1} 输出</value>
   </data>
+  <data name="compaction.row.superseded" feature="compaction" xml:space="preserve">
+    <value>上下文压缩 · 已被后续压缩取代</value>
+  </data>
+  <data name="compaction.row.failed" feature="compaction" xml:space="preserve">
+    <value>上下文压缩失败 · 未压缩</value>
+  </data>
+  <data name="compaction.row.interrupted" feature="compaction" xml:space="preserve">
+    <value>上下文压缩已中断 · 未压缩</value>
+  </data>
+  <data name="compaction.marker.title" feature="compaction" xml:space="preserve">
+    <value>上下文已在此压缩</value>
+  </data>
+  <data name="compaction.keepBoundary" feature="compaction" xml:space="preserve">
+    <value>从此处起仍留在上下文中</value>
+  </data>
+  <data name="compaction.summary.heading" feature="compaction" xml:space="preserve">
+    <value>摘要</value>
+  </data>
   <data name="compaction.manual.interrupted" feature="compaction" xml:space="preserve">
     <value>压缩已中断</value>
   </data>

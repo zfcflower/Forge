@@ -1951,7 +1951,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 await HydrateInboxFromStoreAsync(ct).ConfigureAwait(true);
             }
 
-            var total = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions);
+            var total = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions, load.LatestCompletedCompactionSeq);
             historyPagesLoaded = 1;
             if (!historySeeded)
             {
@@ -5972,19 +5972,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
                 break;
             case AgentCompactionEnded ended:
-                TakeCompactionRow(ended.AgentId, card).Complete(
-                    ended.Text,
-                    ended.Usage,
-                    ended.NativeJson is { Length: > 0 });
+                var row = TakeCompactionRow(ended.AgentId, card);
+                row.Complete(ended.Text, ended.Usage, ended.NativeJson is { Length: > 0 }, superseded: false);
+                // The completed checkpoint is the boundary now: an earlier divider and its retain boundary give way, and
+                // KeepSeq puts the new retain boundary above the message the retained tail starts at.
+                (card?.Owner ?? Target(ended.AgentId))?.SetCompactionBoundary(row, ended.KeepSeq);
                 break;
             case AgentCompactionFailed failed:
-                var error = string.Equals(failed.ErrorType, "compaction.interrupted", StringComparison.Ordinal)
-                    ? CompactionStrings.InterruptedMessage()
-                    : failed.Error;
-                TakeCompactionRow(failed.AgentId, card).Fail(error, failed.Usage);
+                var interrupted = string.Equals(failed.ErrorType, "compaction.interrupted", StringComparison.Ordinal);
+                TakeCompactionRow(failed.AgentId, card).Fail(
+                    interrupted ? CompactionStrings.InterruptedMessage() : failed.Error,
+                    failed.Usage,
+                    interrupted);
                 break;
-            case AgentCompactionInterrupted interrupted:
-                TakeCompactionRow(interrupted.AgentId, card).Fail(CompactionStrings.InterruptedMessage());
+            case AgentCompactionInterrupted halted:
+                TakeCompactionRow(halted.AgentId, card).Fail(CompactionStrings.InterruptedMessage(), null, interrupted: true);
                 break;
         }
     }
@@ -6809,7 +6811,7 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         historyPagesLoaded = 1;
         HasOlderHistory = load.Page.HasMore && historyPagesLoaded < SessionWorkspaceViewModel.HistoryPageLimit;
         Transcript.MessageSource ??= TranscriptMessageSource.Create(store, ChildSessionId);
-        var usage = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions);
+        var usage = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions, load.LatestCompletedCompactionSeq);
         return (usage, TranscriptReplay.LastMeasuredContextTokens(load.Page.Messages, load.Compactions));
     }
 

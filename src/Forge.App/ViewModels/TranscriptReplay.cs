@@ -19,7 +19,8 @@ internal static class TranscriptReplay
     public sealed record Load(
         SessionPage Page,
         IReadOnlyList<TurnMetric> Metrics,
-        IReadOnlyList<CompactionRecord> Compactions);
+        IReadOnlyList<CompactionRecord> Compactions,
+        long? LatestCompletedCompactionSeq);
 
     /// <summary>
     /// Reads one page backwards from the end of the session (<paramref name="beforeSeq"/> = long.MaxValue for the newest page,
@@ -59,7 +60,13 @@ internal static class TranscriptReplay
         var compactions = page.Messages.Count == 0
             ? (IReadOnlyList<CompactionRecord>)[]
             : await store.GetCompactionsAsync(sessionId, page.Messages[0].Seq, beforeSeq, ct).ConfigureAwait(false);
-        return new Load(page, rows, compactions);
+        // Which completed row still describes the session's context: a page of its own cannot say (an older page's
+        // checkpoint may long have been superseded by one on a page the reader has not scrolled to), so the store names
+        // it. A page without a completed row never draws a boundary, so it asks nothing.
+        var latestCompleted = compactions.Any(static row => row.Status == CompactionStatus.Completed)
+            ? (await store.GetLatestCompletedCompactionAsync(sessionId, ct).ConfigureAwait(false))?.Seq
+            : null;
+        return new Load(page, rows, compactions, latestCompleted);
     }
 
     /// <summary>
@@ -177,7 +184,7 @@ internal static class TranscriptReplay
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns) { MessageSource = messageSource };
         transcript.SeedRoundCounter(load.Page.TurnsBefore);
-        var usage = Apply(transcript, load.Page.Messages, load.Metrics, load.Compactions);
+        var usage = Apply(transcript, load.Page.Messages, load.Metrics, load.Compactions, load.LatestCompletedCompactionSeq);
         return (transcript, usage);
     }
 
@@ -201,7 +208,7 @@ internal static class TranscriptReplay
         TranscriptViewModel transcript,
         IReadOnlyList<StoredMessage> messages,
         IReadOnlyList<TurnMetric> metrics) =>
-        Apply(transcript, messages, metrics, []);
+        Apply(transcript, messages, metrics, [], null);
 
     /// <summary>
     /// The last context size a stored history measured: the newest assistant message carrying usage, its
@@ -243,7 +250,8 @@ internal static class TranscriptReplay
         TranscriptViewModel transcript,
         IReadOnlyList<StoredMessage> messages,
         IReadOnlyList<TurnMetric> metrics,
-        IReadOnlyList<CompactionRecord> compactions)
+        IReadOnlyList<CompactionRecord> compactions,
+        long? latestCompletedCompactionSeq)
     {
         var ends = SortMetricsByLastSeq(metrics);
         var bySeq = ends.Length > 0 ? new Dictionary<long, TurnMetric>(ends.Length) : null;
@@ -304,7 +312,11 @@ internal static class TranscriptReplay
             while (compactionIndex < orderedCompactions.Length && orderedCompactions[compactionIndex].Seq < stored.Seq)
             {
                 var compaction = orderedCompactions[compactionIndex++];
-                AddUsage(ApplyCompaction(transcript, compaction, InCard(rowAt, ends, turnOpen, compaction.Seq)));
+                AddUsage(ApplyCompaction(
+                    transcript,
+                    compaction,
+                    InCard(rowAt, ends, turnOpen, compaction.Seq),
+                    IsBoundary(compaction, latestCompletedCompactionSeq)));
             }
 
             while (rowAt < ends.Length && ends[rowAt].LastSeq < stored.Seq)
@@ -388,7 +400,11 @@ internal static class TranscriptReplay
         while (compactionIndex < orderedCompactions.Length)
         {
             var compaction = orderedCompactions[compactionIndex++];
-            AddUsage(ApplyCompaction(transcript, compaction, InCard(rowAt, ends, turnOpen, compaction.Seq)));
+            AddUsage(ApplyCompaction(
+                    transcript,
+                    compaction,
+                    InCard(rowAt, ends, turnOpen, compaction.Seq),
+                    IsBoundary(compaction, latestCompletedCompactionSeq)));
         }
 
         // The page closes on its own last message: a call whose result the window cut off keeps a length inside its turn.
@@ -530,6 +546,9 @@ internal static class TranscriptReplay
         return result;
     }
 
+    private static bool IsBoundary(CompactionRecord record, long? latestCompletedSeq) =>
+        record.Status == CompactionStatus.Completed && record.Seq == latestCompletedSeq;
+
     private static bool InCard(int rowAt, TurnMetric[] ends, bool turnOpen, long compactionSeq) =>
         rowAt < ends.Length
             ? ends[rowAt].LastSeq is { } last && last >= compactionSeq
@@ -537,19 +556,29 @@ internal static class TranscriptReplay
 
     /// <summary>
     /// Draws one persisted compaction where it happened: inside the turn card that was open at its sequence (an automatic
-    /// or mid-turn manual compaction) or as its own round between turns (an idle manual compaction). Returns the spend
-    /// stored on the row so the reopened session's usage total covers the same page as its messages.
+    /// or mid-turn manual compaction) or as its own round between turns (an idle manual compaction). A completed row that
+    /// is still the session's boundary becomes the divider and puts the retain boundary above the message its retained
+    /// tail starts at; every other completed row is a superseded line. Returns the spend stored on the row so the reopened
+    /// session's usage total covers the same page as its messages.
     /// </summary>
-    private static TokenUsage ApplyCompaction(TranscriptViewModel transcript, CompactionRecord record, bool inCard)
+    private static TokenUsage ApplyCompaction(
+        TranscriptViewModel transcript,
+        CompactionRecord record,
+        bool inCard,
+        bool boundary)
     {
         var content = new CompactionViewModel();
         if (record.Status == CompactionStatus.Completed)
         {
-            content.Complete(record.Summary, record.Usage, record.NativeJson is { Length: > 0 });
+            content.Complete(record.Summary, record.Usage, record.NativeJson is { Length: > 0 }, superseded: !boundary);
         }
         else if (record.Status == CompactionStatus.Failed)
         {
-            content.Fail(record.Error ?? string.Empty, record.Usage);
+            var interrupted = string.Equals(record.ErrorType, "compaction.interrupted", StringComparison.Ordinal);
+            content.Fail(
+                interrupted ? CompactionStrings.InterruptedMessage() : record.Error ?? string.Empty,
+                record.Usage,
+                interrupted);
         }
 
         // A Running row stays in its live shape (title, no summary): it is not a failure yet and must not be hidden from
@@ -562,6 +591,11 @@ internal static class TranscriptReplay
         else
         {
             transcript.AddCompaction(content);
+        }
+
+        if (boundary)
+        {
+            transcript.SetCompactionBoundary(content, record.KeepSeq);
         }
 
         return record.Usage ?? TokenUsage.Empty;
@@ -674,6 +708,10 @@ internal static class TranscriptReplay
                 return ReplayMessage.Opened;
             case MessageRole.Assistant:
                 var card = transcript.Current ?? transcript.BeginTurn(at);
+
+                // Where this message's blocks begin: a compaction whose retained tail starts at this message takes the
+                // block index from here when the compaction row is replayed later in the stream.
+                card.BeginAssistantMessage(stored.Seq);
 
                 // The content is replayed in its stored order: a provider records the reasoning of a request before the answer
                 // of that request, and a reopened session must show the thinking rows the live one showed. A reasoning block

@@ -139,6 +139,7 @@ public sealed class OpenCodeCompactionTests : IDisposable
         Assert.Equal(CompactionStatus.Completed, record.Status);
         Assert.Equal(CompactionReason.Auto, record.Reason);
         Assert.Equal(3, record.KeepSeq);
+        Assert.Equal(record.KeepSeq, ended.KeepSeq);
         Assert.Equal(summaryUsage, record.Usage);
         var history = root.History;
         Assert.Equal(2, history.Count);

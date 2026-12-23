@@ -267,4 +267,64 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
 
+  <!-- 上下文压缩的那条分隔线：与 round-end 同一档 12px、次级墨色 —— 它说的是一次边界，不是一轮的成败，
+       所以不穿状态色。旧的（已被后续压缩取代）降一档到 11px 静默色，只占一行、不占边界。 -->
+  <Style Selector="TextBlock.compaction-line">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    <Setter Property="TextAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <Style Selector="TextBlock.compaction-line.superseded">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeXs}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+
+  <!-- 被后续压缩取代的旧行：一行可点开的次级标注，贴内容列 17px(left)与卡内其它块同一条线，不画线、不占边界。 -->
+  <Style Selector="Button.compaction-superseded">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Padding" Value="17,0" />
+    <Setter Property="Margin" Value="0,2,8,4" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <Style Selector="Button.compaction-superseded.inset">
+    <Setter Property="Padding" Value="0,0" />
+  </Style>
+
+  <Style Selector="Button.compaction-superseded /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="Button.compaction-superseded:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+  </Style>
+
+  <!-- 分隔线展开后的摘要面板：贴在分隔线下方的一块浅底，比正文安静一档（12px 次级色）。standalone 时与次级行
+       同样是 17px 缩进；卡内那几行已经缩过 17px，用 .inset 去掉重复的那一段。 -->
+  <Style Selector="Border.compaction-summary">
+    <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+    <Setter Property="CornerRadius" Value="{StaticResource RadiusMd}" />
+    <Setter Property="Padding" Value="8,10" />
+    <Setter Property="Margin" Value="17,0,8,8" />
+  </Style>
+
+  <Style Selector="Border.compaction-summary.inset">
+    <Setter Property="Margin" Value="0,0,8,8" />
+  </Style>
+
+  <Style Selector="TextBlock.compaction-summary-text">
+    <Setter Property="FontSize" Value="{DynamicResource FontSizeSm}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
 </Styles>

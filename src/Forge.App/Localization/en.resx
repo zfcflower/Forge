@@ -1130,6 +1130,24 @@
   <data name="compaction.row.usage" feature="compaction" xml:space="preserve">
     <value>{0} in · {1} out</value>
   </data>
+  <data name="compaction.row.superseded" feature="compaction" xml:space="preserve">
+    <value>Compaction · superseded by a later compaction</value>
+  </data>
+  <data name="compaction.row.failed" feature="compaction" xml:space="preserve">
+    <value>Compaction failed · not compacted</value>
+  </data>
+  <data name="compaction.row.interrupted" feature="compaction" xml:space="preserve">
+    <value>Compaction interrupted · not compacted</value>
+  </data>
+  <data name="compaction.marker.title" feature="compaction" xml:space="preserve">
+    <value>Context compacted here</value>
+  </data>
+  <data name="compaction.keepBoundary" feature="compaction" xml:space="preserve">
+    <value>Still in context from here on</value>
+  </data>
+  <data name="compaction.summary.heading" feature="compaction" xml:space="preserve">
+    <value>Summary</value>
+  </data>
   <data name="compaction.manual.interrupted" feature="compaction" xml:space="preserve">
     <value>Compaction was interrupted</value>
   </data>

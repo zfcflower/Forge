@@ -1339,7 +1339,7 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
         var dc = control.DataContext;
         if (dc is TurnMetaViewModel or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
             or TurnNoticeViewModel or NoticeViewModel or SyntheticNoticeViewModel or TurnSyntheticNoticeViewModel
-            or CompactionItemViewModel or TurnCompactionViewModel)
+            or CompactionItemViewModel or TurnCompactionViewModel or KeepBoundaryItemViewModel or TurnKeepBoundaryViewModel)
         {
             return;
         }
@@ -1473,6 +1473,10 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
             case TurnCompactionViewModel block:
                 return EstimateCompactionHeight(block.Content, contentWidth);
 
+            case KeepBoundaryItemViewModel:
+            case TurnKeepBoundaryViewModel:
+                return 32;
+
             default:
                 hasGenericItems = true;
                 return genericStats.TryGetValue(item.GetType(), out var stats) && stats.Count > 0
@@ -1485,14 +1489,24 @@ internal sealed class TranscriptPanel : Panel, ILogicalScrollable
         item is UserMessageViewModel or TurnMetaViewModel or TurnBarViewModel or TurnTextViewModel
             or TurnDividerViewModel or TurnFootnoteViewModel or TurnWorkingViewModel
             or TurnNoticeViewModel or NoticeViewModel or SyntheticNoticeViewModel or TurnSyntheticNoticeViewModel
-            or CompactionItemViewModel or TurnCompactionViewModel;
+            or CompactionItemViewModel or TurnCompactionViewModel or KeepBoundaryItemViewModel or TurnKeepBoundaryViewModel;
 
+    /// <summary>
+    /// The row's height for the list's layout estimate. The divider is the wavy rule with its pad in the middle and the
+    /// summary panel only once it opens; the superseded row is one 24 px line (plus that panel); the notice box prints the
+    /// summary inline, so it grows with whatever it holds.
+    /// </summary>
     private static double EstimateCompactionHeight(CompactionViewModel content, double contentWidth)
     {
-        var body = content.HasSummary
+        var body = content.ShowSummaryPanel || content.ShowInlineSummary
             ? Math.Min(4000, EstimateTextHeight(content.Summary, Math.Max(160, contentWidth - 44), 18))
             : 0;
-        return Math.Max(34, body + 36);
+        return content.Kind switch
+        {
+            CompactionRowKind.Divider => content.ShowSummaryPanel ? body + 42 + 31 : 31,
+            CompactionRowKind.Superseded => content.ShowSummaryPanel ? body + 28 + 30 : 30,
+            _ => Math.Max(34, body + 36),
+        };
     }
 
     private static double EstimateTextHeight(string text, double width, double lineHeight)
