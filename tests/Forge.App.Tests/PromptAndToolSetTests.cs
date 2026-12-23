@@ -114,6 +114,7 @@ public sealed class PromptAndToolSetTests
         var kind = Assert.Single(BuiltInAgents.All, kind => kind.Name == name);
 
         Assert.Contains("find_references", kind.Prompt, StringComparison.Ordinal);
+        Assert.Contains("when your tool list holds them", kind.Prompt, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -131,6 +132,7 @@ public sealed class PromptAndToolSetTests
         Assert.Contains("find_references", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("`symbol_info`", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("find_definition", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("when your tool list holds them", worker.Prompt, StringComparison.Ordinal);
     }
 
     [Fact]
