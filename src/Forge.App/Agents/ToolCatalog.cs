@@ -104,7 +104,7 @@ internal static class ToolCatalog
 
         // The code-intelligence tools answer only for a workspace whose language has a server, which is a property of the
         // session's directory: each entry is listed anyway, because the switch it carries is global - a user who switched
-        // `hover` off does not want it back in the next workspace that happens to have a server.
+        // `symbol_info` off does not want it back in the next workspace that happens to have a server.
         if (services.CodeTools is not null)
         {
             foreach (var name in CodeIntelligenceTools.Names)

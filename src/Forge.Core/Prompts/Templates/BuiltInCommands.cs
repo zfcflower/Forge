@@ -30,7 +30,7 @@ public static class BuiltInCommands
         """
         Explain directly (read-only, no workflow required) how this works in this repository: $ARGUMENTS
 
-        Inspect the relevant code first (`file_outline`/`find_symbol`/`read`). Cover entry points, data flow, and key invariants, citing `path:line`. Do not edit files.
+        Inspect the relevant code first (`file_symbols`/`find_symbol`/`read`). Cover entry points, data flow, and key invariants, citing `path:line`. Do not edit files.
         """,
         [],
         ArgumentHint: "<file, symbol or feature>");

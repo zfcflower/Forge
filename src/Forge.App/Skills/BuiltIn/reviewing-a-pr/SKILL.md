@@ -1,7 +1,7 @@
 ---
 name: reviewing-a-pr
 workflow: true
-allowed-tools: git_diff git_log git_status shell read write patch grep find ls file_outline find_symbol hover goto_definition find_references spec_get spec_graph todo_list run_code
+allowed-tools: git_diff git_log git_status shell read write patch grep find ls file_symbols find_symbol symbol_info find_definition find_references spec_get spec_graph todo_list run_code
 description: >-
   Use to review someone else's PR against its claimed intent and produce a review brief. Not for tending your own PR or
   reviewing your own uncommitted work.
@@ -49,7 +49,7 @@ Read the diff whole at least once, however large: a review that samples the diff
 ## 3. Map
 
 Build the map of what the change reaches: for every changed member, its callers and callees (`find_references`,
-`file_outline`, `find_symbol`); for every changed contract, the places that consume it; for every changed file, the spec
+`file_symbols`, `find_symbol`); for every changed contract, the places that consume it; for every changed file, the spec
 that governs it.
 
 This is where `spec_get` earns its place: a change that breaks a rule the project already wrote down is the cheapest

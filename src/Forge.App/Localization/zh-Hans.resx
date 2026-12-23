@@ -1081,7 +1081,7 @@
     <value>脚本工具(run_code)</value>
   </data>
   <data name="codeMode.settings.hint" feature="codeMode" xml:space="preserve">
-    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user_question、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search、file_outline、find_symbol、hover、goto_definition、find_references——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
+    <value>脚本可以调用其 Agent 持有的所有工具，但不含 harness 工具（run_code 本身、session_read、session_search、ask_user_question、todo_list、todo_add、todo_update、todo_promote、todo_remove、todo_write、todo_plan_summary、skill、spawn_agent、subagent、message_session、cancel）、mcp_tool_search、git_diff、git_commit 和扩展编写工具。run_code 可用时，持有它的 Agent 直接获得运行时直连工具（read、write、edit、patch、ls、find、grep、shell、web_fetch、web_search、file_symbols、find_symbol、symbol_info、find_definition、find_references——GPT-5+ 模型用 patch 编辑，其余模型用 edit/write）、会话/harness 工具和其持有的 Forge 契约工具（extension、git_diff、git_commit、mcp_tool_search）；其余工具（copy、move、delete、repo_map、spec、git 的 branch/sync/fetch/status/log、models、MCP 和插件）进入 run_code 的脚本目录。每次调用与直接调用经过相同的审批。</value>
   </data>
   <data name="codeMode.settings.concurrency" feature="codeMode" xml:space="preserve">
     <value>并发调用上限</value>

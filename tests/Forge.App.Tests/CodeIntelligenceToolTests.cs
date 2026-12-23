@@ -108,8 +108,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -134,13 +134,13 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":2,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":2,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("goto_definition: 'Compute' is not on line 2 of 'caller.cs': {", result.Content);
+        Assert.Equal("find_definition: 'Compute' is not on line 2 of 'caller.cs': {", result.Content);
         // Nothing was asked: a position on a line that does not hold the identifier would be a different question.
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
     }
@@ -153,13 +153,13 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":99,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":99,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("goto_definition: line 99 is past the end of 'caller.cs' (4 lines).", result.Content);
+        Assert.Equal("find_definition: line 99 is past the end of 'caller.cs' (4 lines).", result.Content);
     }
 
     [Fact]
@@ -188,8 +188,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "file_outline").InvokeAsync(
-            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+        var result = await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -290,14 +290,14 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         Assert.Equal(
-            "goto_definition: the csharp language server does not implement textDocument/definition, "
+            "find_definition: the csharp language server does not implement textDocument/definition, "
             + "so it cannot say where 'Compute' is defined.",
             result.Content);
         Assert.DoesNotContain("no definition found", result.Content, StringComparison.Ordinal);
@@ -314,14 +314,14 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "file_outline").InvokeAsync(
-            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+        var result = await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         Assert.Equal(
-            "file_outline: the csharp language server does not implement textDocument/documentSymbol, "
+            "file_symbols: the csharp language server does not implement textDocument/documentSymbol, "
             + "so it cannot outline 'shape.cs'.",
             result.Content);
         Assert.DoesNotContain("no symbols", result.Content, StringComparison.Ordinal);
@@ -329,25 +329,25 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Hover_reports_a_server_without_hover_provider_instead_of_no_hover_information()
+    public async Task Symbol_info_reports_a_server_without_hover_provider_instead_of_no_symbol_information()
     {
-        // the fourth document tool. "no hover information" from a server that never declared
+        // the fourth document tool. "no symbol information" from a server that never declared
         // hoverProvider reads as "this symbol has no signature", which is the same false statement about the code.
         Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
         using var server = new FakeLspServer { WithoutCapabilities = ["hoverProvider"] };
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "hover").InvokeAsync(
-            new ToolCall("call", "hover", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "symbol_info").InvokeAsync(
+            new ToolCall("call", "symbol_info", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         Assert.Equal(
-            "hover: the csharp language server does not implement textDocument/hover, so it cannot say what 'Compute' is.",
+            "symbol_info: the csharp language server does not implement textDocument/hover, so it cannot say what 'Compute' is.",
             result.Content);
-        Assert.DoesNotContain("no hover information", result.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("no symbol information", result.Content, StringComparison.Ordinal);
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/hover");
     }
 
@@ -656,7 +656,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         Assert.True(noProject.IsError);
         Assert.Contains("has no loaded project for 'Foo'", noProject.Content, StringComparison.Ordinal);
-        Assert.Contains("file_outline", noProject.Content, StringComparison.Ordinal);
+        Assert.Contains("file_symbols", noProject.Content, StringComparison.Ordinal);
         Assert.DoesNotContain("IpcIOSession", noProject.Content, StringComparison.Ordinal);
         Assert.DoesNotContain("tsserver.js", noProject.Content, StringComparison.Ordinal);
 
@@ -821,7 +821,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task No_tool_description_promises_find_symbol_a_workspace_wide_search()
     {
-        // find_symbol asks one language server, so file_outline's and goto_definition's pointers at it
+        // find_symbol asks one language server, so file_symbols's and find_definition's pointers at it
         // ("for a name across the workspace", "searches by name across the workspace") sent the model to a tool that answers
         // for another language with an empty list it would read as "no such symbol".
         using var server = new FakeLspServer();
@@ -887,7 +887,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Hover_prints_the_servers_markup_trimmed_of_blank_lines()
+    public async Task Symbol_info_prints_the_servers_markup_trimmed_of_blank_lines()
     {
         // forge-app-agents: hover is the one-line answer to "what does this take" that used to cost a whole file read.
         Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
@@ -898,8 +898,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "hover").InvokeAsync(
-            new ToolCall("call", "hover", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "symbol_info").InvokeAsync(
+            new ToolCall("call", "symbol_info", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -923,7 +923,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Hover_reports_an_empty_answer_as_what_it_is()
+    public async Task Symbol_info_reports_an_empty_answer_as_what_it_is()
     {
         // A null hover is not an empty string: the server resolved the place but has nothing to say, and the model must not
         // read that as "this symbol is blank".
@@ -932,15 +932,15 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "hover").InvokeAsync(
-            new ToolCall("call", "hover", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "symbol_info").InvokeAsync(
+            new ToolCall("call", "symbol_info", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
-            "no hover information for 'Compute' at caller.cs:3:16. The server answers only for a symbol it has resolved; "
-            + "`goto_definition` may still find the declaration.",
+            "no symbol information for 'Compute' at caller.cs:3:16. The server answers only for a symbol it has resolved; "
+            + "`find_definition` may still find the declaration.",
             result.Content);
     }
 
@@ -958,14 +958,14 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         await using var _ = pool;
 
         // Without a column: the first Value, which is the field assignment target.
-        await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Value"}"""),
+        await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Value"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         // With one: the second Value, whose 1-based column on that line is 29.
-        await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Value","column":29}"""),
+        await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Value","column":29}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -985,13 +985,13 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "goto_definition").InvokeAsync(
-            new ToolCall("call", "goto_definition", """{"path":"caller.cs","line":3,"symbol":"Compute","column":5}"""),
+        var result = await Tool(tools, "find_definition").InvokeAsync(
+            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Compute","column":5}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("goto_definition: 'Compute' does not occur at column 5 on line 3 of 'caller.cs'.", result.Content);
+        Assert.Equal("find_definition: 'Compute' does not occur at column 5 on line 3 of 'caller.cs'.", result.Content);
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
     }
 
@@ -1015,8 +1015,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         // The file changes on disk, and the session's copy is what a stale answer would be computed from.
         await File.WriteAllTextAsync(path, "class After { }\n", TestContext.Current.CancellationToken);
 
-        await Tool(tools, "file_outline").InvokeAsync(
-            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+        await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -1045,8 +1045,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         held.Replace(0, held.Snapshot.Length, "class Edited { }\n");
         Assert.True(held.IsDirty);
 
-        await Tool(tools, "file_outline").InvokeAsync(
-            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+        await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -1064,8 +1064,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        await Tool(tools, "file_outline").InvokeAsync(
-            new ToolCall("call", "file_outline", """{"path":"shape.cs"}"""),
+        await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -1147,13 +1147,13 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             () => ToolOptions.Default);
 
         Assert.Equal(
-            ["file_outline", "find_symbol", "hover", "goto_definition", "find_references"],
+            ["file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references"],
             tools.Select(tool => tool.Definition.Name));
         Assert.All(tools, tool => Assert.Equal(ToolSideEffect.ReadOnly, tool.SideEffect));
 
         // The three position tools share one schema and it demands all three parts; the other two do not take a position at
         // all, so filling the wrong one is not expressible.
-        foreach (var name in new[] { "hover", "goto_definition", "find_references" })
+        foreach (var name in new[] { "symbol_info", "find_definition", "find_references" })
         {
             var schema = Tool(tools, name).Definition.InputSchemaJson;
             Assert.Contains("\"required\":[\"path\",\"line\",\"symbol\"]", schema, StringComparison.Ordinal);
@@ -1161,10 +1161,10 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             // The column is offered to all three and required by none: it is only needed when one line holds the name twice.
             Assert.Contains("\"column\"", schema, StringComparison.Ordinal);
             Assert.DoesNotContain("as `read`", schema, StringComparison.Ordinal);
-            Assert.DoesNotContain("\"column\"", Tool(tools, "file_outline").Definition.InputSchemaJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"column\"", Tool(tools, "file_symbols").Definition.InputSchemaJson, StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain("\"line\"", Tool(tools, "file_outline").Definition.InputSchemaJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"line\"", Tool(tools, "file_symbols").Definition.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"line\"", Tool(tools, "find_symbol").Definition.InputSchemaJson, StringComparison.Ordinal);
     }
 

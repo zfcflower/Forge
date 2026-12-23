@@ -119,18 +119,18 @@ public sealed class PromptAndToolSetTests
     [Fact]
     public void The_editing_kind_routes_a_type_or_a_definition_to_its_own_tool()
     {
-        // Worker is the only kind that edits, so hover and goto_definition save it the most: "what does this parameter take"
+        // Worker is the only kind that edits, so hover and find_definition save it the most: "what does this parameter take"
         // and "where is this declared" were whole-file reads before those tools existed. It held all five from the start
         // while its prompt named none, which left the model to discover them from the schema alone - the same unreachable-
-        // in-practice shape the caller-scan routing had. file_outline and find_references are pinned too: one bullet, one
+        // in-practice shape the caller-scan routing had. file_symbols and find_references are pinned too: one bullet, one
         // route each, so a reword cannot drop a tool back out.
         var worker = Assert.Single(BuiltInAgents.All, kind => kind.Name == "Worker");
 
-        Assert.Contains("file_outline", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("file_symbols", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("find_symbol", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("find_references", worker.Prompt, StringComparison.Ordinal);
-        Assert.Contains("`hover`", worker.Prompt, StringComparison.Ordinal);
-        Assert.Contains("goto_definition", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("`symbol_info`", worker.Prompt, StringComparison.Ordinal);
+        Assert.Contains("find_definition", worker.Prompt, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -254,7 +254,7 @@ public sealed class PromptAndToolSetTests
 
         // The shared layer stays generic: a workspace without a language server offers none of these tools.
         Assert.DoesNotContain(SemanticGuidance.Prompt, BuiltInPrompts.System, StringComparison.Ordinal);
-        Assert.DoesNotContain("file_outline", BuiltInPrompts.System, StringComparison.Ordinal);
+        Assert.DoesNotContain("file_symbols", BuiltInPrompts.System, StringComparison.Ordinal);
 
         using var withTools = new AgentHost(new AgentHostOptions
         {
@@ -262,7 +262,7 @@ public sealed class PromptAndToolSetTests
             Tools = [],
             Layers = new PromptLayers(BuiltInPrompts.System, null, null),
         });
-        withTools.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_outline")], []));
+        withTools.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_symbols")], []));
         var guided = withTools.CreateRoot("session-semantic-guided", workspace);
         Assert.Contains(SemanticGuidance.Prompt, guided.Prompt.StablePrefix, StringComparison.Ordinal);
 

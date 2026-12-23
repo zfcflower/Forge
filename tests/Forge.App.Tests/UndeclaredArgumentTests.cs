@@ -48,12 +48,12 @@ public sealed class UndeclaredArgumentTests : IDisposable
     {
         await using var pool = new LanguageSessionPool(LanguageRegistry.Default);
         var outline = CodeIntelligenceTools.Create(pool, static () => ToolOptions.Default)
-            .Single(static tool => tool.Definition.Name == CodeToolNames.FileOutline);
+            .Single(static tool => tool.Definition.Name == CodeToolNames.FileSymbols);
 
         var refused = await CallAsync(outline, """{"path":"a.cs","bogus":1}""");
 
         Assert.True(refused.IsError, refused.Content);
-        Assert.Equal($"{CodeToolNames.FileOutline}: Unknown property 'bogus'; allowed properties: path.", refused.Content);
+        Assert.Equal($"{CodeToolNames.FileSymbols}: Unknown property 'bogus'; allowed properties: path.", refused.Content);
     }
 
     [Fact]

@@ -16,7 +16,7 @@ description: >-
 
 | Need | Use |
 |---|---|
-| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `git_diff`, `git_commit`, `file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
+| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `git_diff`, `git_commit`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
 | Any **Script-only** tool (below) | `run_code` |
 | Dependent chain (search → read hits → edit → build) or cross-file aggregation | One `run_code` script returning only the compact result |
 | Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via direct `shell` (`dotnet run --file <path>`) |
@@ -25,7 +25,7 @@ description: >-
 
 A tool is callable inside `run_code` **only if your agent holds it AND it is on the script surface**. `Tools.Names` is the authoritative runtime list for the current session.
 
-- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `verify_specs`, and code-intelligence (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`).
+- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `verify_specs`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
 - **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `repo_map`, `spec_*` (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, MCP tools, and plugin tools.
 - **Direct-only — NEVER callable inside `run_code`**: harness tools (`run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`), `git_diff`, `git_commit`, `mcp_tool_search`, and `extension`.
 
@@ -63,7 +63,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `copy` | `CopyRequest` | `StringOrArray from, string to, bool overwrite = false` |
 | `delete` | `DeleteRequest` | `StringOrArray path, bool recursive = false, bool includeIgnored = false` |
 | `edit` | `EditRequest` | `string path, string oldString, string newString, bool replaceAll = false` |
-| `file_outline` | `FileOutlineRequest` | `string path` |
+| `file_symbols` | `FileSymbolsRequest` | `string path` |
 | `find` | `FindRequest` | `string? glob = null, string? path = null, int? depth = null, int? totalBytes = null, bool includeIgnored = false` |
 | `find_references` | `FindReferencesRequest` | `string path, int line, string symbol, int? column = null` |
 | `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
@@ -72,9 +72,9 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
 | `git_status` | `GitStatusRequest` | none |
 | `git_sync` | `GitSyncRequest` | `string operation, string? onto = null, string? remote = null, bool? setUpstream = null, bool forceWithLease = false` |
-| `goto_definition` | `GotoDefinitionRequest` | `string path, int line, string symbol, int? column = null` |
+| `find_definition` | `FindDefinitionRequest` | `string path, int line, string symbol, int? column = null` |
 | `grep` | `GrepRequest` | `string pattern, string? path = null, string? glob = null, bool regex = false, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false` |
-| `hover` | `HoverRequest` | `string path, int line, string symbol, int? column = null` |
+| `symbol_info` | `SymbolInfoRequest` | `string path, int line, string symbol, int? column = null` |
 | `ls` | `LsRequest` | `string? path = null, int? totalBytes = null, bool includeIgnored = false` |
 | `models` | `ModelsRequest` | `string? provider = null, string? model = null` |
 | `move` | `MoveRequest` | `StringOrArray from, string to, bool overwrite = false` |

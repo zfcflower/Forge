@@ -260,13 +260,13 @@ public static class ToolGroups
 /// </summary>
 public static class CodeToolNames
 {
-    public const string FileOutline = "file_outline";
+    public const string FileSymbols = "file_symbols";
     public const string FindSymbol = "find_symbol";
-    public const string Hover = "hover";
-    public const string GotoDefinition = "goto_definition";
+    public const string SymbolInfo = "symbol_info";
+    public const string FindDefinition = "find_definition";
     public const string FindReferences = "find_references";
 
-    public static IReadOnlyList<string> All { get; } = [FileOutline, FindSymbol, Hover, GotoDefinition, FindReferences];
+    public static IReadOnlyList<string> All { get; } = [FileSymbols, FindSymbol, SymbolInfo, FindDefinition, FindReferences];
 }
 
 public interface ITool

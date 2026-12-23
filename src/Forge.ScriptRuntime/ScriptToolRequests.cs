@@ -266,10 +266,10 @@ internal static class BuiltInToolSlots
     internal const int GitStatus = 13;
     internal const int GitLog = 14;
     internal const int GitFetch = 15;
-    internal const int FileOutline = 16;
+    internal const int FileSymbols = 16;
     internal const int FindSymbol = 17;
-    internal const int Hover = 18;
-    internal const int GotoDefinition = 19;
+    internal const int SymbolInfo = 18;
+    internal const int FindDefinition = 19;
     internal const int FindReferences = 20;
     internal const int SpecGet = 21;
     internal const int SpecGraph = 22;
@@ -302,10 +302,10 @@ internal static class BuiltInToolSlots
         "git_status" => GitStatus,
         "git_log" => GitLog,
         "git_fetch" => GitFetch,
-        "file_outline" => FileOutline,
+        "file_symbols" => FileSymbols,
         "find_symbol" => FindSymbol,
-        "hover" => Hover,
-        "goto_definition" => GotoDefinition,
+        "symbol_info" => SymbolInfo,
+        "find_definition" => FindDefinition,
         "find_references" => FindReferences,
         "spec_get" => SpecGet,
         "spec_graph" => SpecGraph,
@@ -879,10 +879,10 @@ public readonly record struct GitFetchRequest(string? remote = null) : IScriptTo
     }
 }
 
-public readonly record struct FileOutlineRequest(string path) : IScriptToolRequest
+public readonly record struct FileSymbolsRequest(string path) : IScriptToolRequest
 {
-    public static string ToolName => "file_outline";
-    public static int BuiltInSlot => BuiltInToolSlots.FileOutline;
+    public static string ToolName => "file_symbols";
+    public static int BuiltInSlot => BuiltInToolSlots.FileSymbols;
     public string? Subject => path;
 
     public string? Validate() => string.IsNullOrWhiteSpace(path) ? "'path' must not be empty." : null;
@@ -908,11 +908,11 @@ public readonly record struct FindSymbolRequest(string query, string? language =
     }
 }
 
-public readonly record struct HoverRequest(string path, int line, string symbol, int? column = null)
+public readonly record struct SymbolInfoRequest(string path, int line, string symbol, int? column = null)
     : IScriptToolRequest
 {
-    public static string ToolName => "hover";
-    public static int BuiltInSlot => BuiltInToolSlots.Hover;
+    public static string ToolName => "symbol_info";
+    public static int BuiltInSlot => BuiltInToolSlots.SymbolInfo;
     public string? Subject => path;
 
     public string? Validate() => RequestValidation.Position(path, line, symbol, column);
@@ -920,11 +920,11 @@ public readonly record struct HoverRequest(string path, int line, string symbol,
     public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, path, line, symbol, column);
 }
 
-public readonly record struct GotoDefinitionRequest(string path, int line, string symbol, int? column = null)
+public readonly record struct FindDefinitionRequest(string path, int line, string symbol, int? column = null)
     : IScriptToolRequest
 {
-    public static string ToolName => "goto_definition";
-    public static int BuiltInSlot => BuiltInToolSlots.GotoDefinition;
+    public static string ToolName => "find_definition";
+    public static int BuiltInSlot => BuiltInToolSlots.FindDefinition;
     public string? Subject => path;
 
     public string? Validate() => RequestValidation.Position(path, line, symbol, column);

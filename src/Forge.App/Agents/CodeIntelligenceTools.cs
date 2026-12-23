@@ -12,12 +12,12 @@ using ZLogger;
 namespace Forge.App.Agents;
 
 /// <summary>
-/// The five tools that put the editor's language servers in front of the model: <c>file_outline</c>, <c>find_symbol</c>,
-/// <c>hover</c>, <c>goto_definition</c> and <c>find_references</c>.
+/// The five tools that put the editor's language servers in front of the model: <c>file_symbols</c>, <c>find_symbol</c>,
+/// <c>symbol_info</c>, <c>find_definition</c> and <c>find_references</c>.
 /// <para>They are the model's half of a capability the product already had for people: <c>Forge.Editor</c> speaks the protocol
 /// and keeps one server per (workspace, language), but until these tools existed nothing on the model side could ask it
 /// anything, so a turn answered "what calls this" with <c>grep</c> (same-name false positives) and "what type is this" by
-/// reading a whole file. One verb per tool and the input shape carries the routing (<see cref="FileOutlineTool"/> takes a
+/// reading a whole file. One verb per tool and the input shape carries the routing (<see cref="FileSymbolsTool"/> takes a
 /// file, <see cref="FindSymbolTool"/> a name, the three position tools a place), which is the same rule the file tools
 /// follow.</para>
 /// <para>Every tool is read-only (no card) and every one of them opens the document it asks about: a server only answers for
@@ -36,10 +36,10 @@ internal static class CodeIntelligenceTools
         ArgumentNullException.ThrowIfNull(options);
         return
         [
-            new FileOutlineTool(pool, options),
+            new FileSymbolsTool(pool, options),
             new FindSymbolTool(pool, options),
-            new HoverTool(pool, options),
-            new GotoDefinitionTool(pool, options),
+            new SymbolInfoTool(pool, options),
+            new FindDefinitionTool(pool, options),
             new FindReferencesTool(pool, options),
         ];
     }
@@ -514,15 +514,15 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 }
 
 /// <summary>
-/// <c>file_outline</c>: one file's symbols as an indented outline with line numbers — the answer to "what is in this file"
+/// <c>file_symbols</c>: one file's symbols as an indented outline with line numbers — the answer to "what is in this file"
 /// that costs a fraction of reading it whole. The nesting is the server's own (a member under its type), which is the
 /// structure a lexical scan cannot recover.
 /// </summary>
-internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions> options)
     : CodeTool(
         pool,
         options,
-        "file_outline",
+        "file_symbols",
         "List symbols declared in a file (name, kind, line, nested) from its language server without reading it whole. "
         + "Use before reading long files (`grep` for text, `find_symbol` for declarations by name).",
         """{"type":"object","properties":{"path":{"type":"string","description":"File to outline."}},"required":["path"],"additionalProperties":false}""")
@@ -553,7 +553,7 @@ internal sealed class FileOutlineTool(LanguageSessionPool pool, Func<ToolOptions
 
         if (failure is not null)
         {
-            return new ToolResult($"file_outline: {failure}", IsError: true);
+            return new ToolResult($"file_symbols: {failure}", IsError: true);
         }
 
         if (symbols is null)
@@ -700,7 +700,7 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
             {
                 return new ToolResult(
                     $"the {language.Id} language server has no loaded project for '{query}' "
-                    + $"(e.g. no tsconfig/jsconfig); use `grep` to search declarations across the workspace or `file_outline` on a known file.{Asked(others)}",
+                    + $"(e.g. no tsconfig/jsconfig); use `grep` to search declarations across the workspace or `file_symbols` on a known file.{Asked(others)}",
                     IsError: true);
             }
 
@@ -985,14 +985,14 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
 }
 
 /// <summary>
-/// <c>goto_definition</c>: the one place the symbol under a position is declared — the "where does this come from" the model
+/// <c>find_definition</c>: the one place the symbol under a position is declared — the "where does this come from" the model
 /// otherwise guesses from a same-named declaration somewhere in the tree.
 /// </summary>
-internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class FindDefinitionTool(LanguageSessionPool pool, Func<ToolOptions> options)
     : CodeTool(
         pool,
         options,
-        "goto_definition",
+        "find_definition",
         "Go to where the symbol at a file position is declared (`path:line:col`). Opposite of `find_references`; use `find_symbol` to search by name.",
         PositionSchema)
 {
@@ -1032,7 +1032,7 @@ internal sealed class GotoDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
 
         if (failure is not null)
         {
-            return new ToolResult($"goto_definition: {failure}", IsError: true);
+            return new ToolResult($"find_definition: {failure}", IsError: true);
         }
 
         if (locations is null)
@@ -1065,7 +1065,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         options,
         "find_references",
         "List all semantic uses of the symbol at a file position plus its declaration (`includeDeclaration: true`), as sorted `path:line:col`. "
-        + "Use before changing signatures/contracts; opposite of `goto_definition`.",
+        + "Use before changing signatures/contracts; opposite of `find_definition`.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
@@ -1147,17 +1147,17 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
 }
 
 /// <summary>
-/// <c>hover</c>: what the symbol at a place is — its type, its signature, its documentation — in the words the language
+/// <c>symbol_info</c>: what the symbol at a place is — its type, its signature, its documentation — in the words the language
 /// server already has for the editor's tooltip. This is the answer to "what does this parameter take" that used to cost a
 /// whole file read for one line.
 /// </summary>
-internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class SymbolInfoTool(LanguageSessionPool pool, Func<ToolOptions> options)
     : CodeTool(
         pool,
         options,
-        "hover",
+        "symbol_info",
         "Show the language server's type, signature, and docs for the symbol at a file position (like editor tooltip) without reading the declaration. "
-        + "Use `goto_definition` for location, `find_symbol` by name.",
+        + "Use `find_definition` for location, `find_symbol` by name.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
@@ -1196,7 +1196,7 @@ internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> opti
 
         if (failure is not null)
         {
-            return new ToolResult($"hover: {failure}", IsError: true);
+            return new ToolResult($"symbol_info: {failure}", IsError: true);
         }
 
         if (hover is null && reason is not null)
@@ -1222,7 +1222,7 @@ internal sealed class HoverTool(LanguageSessionPool pool, Func<ToolOptions> opti
             context,
             lines,
             lines.Count,
-            $"no hover information for '{symbol}' at {requested}:{line}:{located.Column}. "
-            + "The server answers only for a symbol it has resolved; `goto_definition` may still find the declaration.");
+            $"no symbol information for '{symbol}' at {requested}:{line}:{located.Column}. "
+            + "The server answers only for a symbol it has resolved; `find_definition` may still find the declaration.");
     }
 }

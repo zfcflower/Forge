@@ -54,10 +54,10 @@ internal static class ToolFamilies
         ["delete"] = StepFamily.Files,
         ["shell"] = StepFamily.Files,
         ["repo_map"] = StepFamily.Files,
-        [CodeToolNames.FileOutline] = StepFamily.Files,
+        [CodeToolNames.FileSymbols] = StepFamily.Files,
         [CodeToolNames.FindSymbol] = StepFamily.Files,
-        [CodeToolNames.Hover] = StepFamily.Files,
-        [CodeToolNames.GotoDefinition] = StepFamily.Files,
+        [CodeToolNames.SymbolInfo] = StepFamily.Files,
+        [CodeToolNames.FindDefinition] = StepFamily.Files,
         [CodeToolNames.FindReferences] = StepFamily.Files,
 
         // A session's own past, and the specs that answer for it.

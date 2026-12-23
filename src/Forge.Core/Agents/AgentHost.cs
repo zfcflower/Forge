@@ -1144,7 +1144,7 @@ public sealed class AgentHost : IDisposable
     /// <summary>
     /// Appends the root-only guidance blocks to the role of a root: <see cref="BuiltInPrompts.Delegation"/> while
     /// <c>spawn_agent</c> is in its selected tools, and <see cref="SemanticGuidance.Prompt"/> while it holds
-    /// <c>file_outline</c> (a workspace with a language server). Model-spawned sub-agents never receive them: they cannot
+    /// <c>file_symbols</c> (a workspace with a language server). Model-spawned sub-agents never receive them: they cannot
     /// delegate, and the built-in kinds already route semantic questions in their own prompt.
     /// </summary>
     private string? RoleWithGuidance(AgentDefinition kind, int depth)
@@ -1162,7 +1162,7 @@ public sealed class AgentHost : IDisposable
             blocks.Add(BuiltInPrompts.Delegation);
         }
 
-        if (selected.TryGet(CodeToolNames.FileOutline, out _))
+        if (selected.TryGet(CodeToolNames.FileSymbols, out _))
         {
             blocks.Add(SemanticGuidance.Prompt);
         }
