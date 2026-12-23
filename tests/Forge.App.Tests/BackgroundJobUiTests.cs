@@ -297,7 +297,7 @@ public sealed class BackgroundJobUiTests : IDisposable
                 "call-bg-12",
                 DateTimeOffset.UtcNow));
             Dispatcher.UIThread.RunJobs();
-            session.BackgroundJobsPanel.SelectedJob = session.BackgroundJobs[0];
+            session.BackgroundJobsPanel.SelectedJob = session.BackgroundJobs.Single(job => job.Id == "shell-11");
 
             var panelView = new BackgroundJobsView { DataContext = session.BackgroundJobsPanel };
             panelWindow = new Window { Width = 900, Height = 600, Content = panelView };
@@ -349,6 +349,43 @@ public sealed class BackgroundJobUiTests : IDisposable
         finally
         {
             panelWindow?.Close();
+            session.Dispose();
+        }
+    });
+
+    /// <summary>
+    /// The list's ordering rule: running jobs first and the finished ones after them, each group keeping its start
+    /// order. A job that settles drops behind the ones still running; when the last one settles the original start
+    /// order returns, because the partition is stable.
+    /// </summary>
+    [Fact]
+    public Task The_job_list_keeps_running_jobs_above_the_finished_ones() => SharedUi.RunAsync(async () =>
+    {
+        var session = await SessionAsync();
+        try
+        {
+            var started = DateTimeOffset.UtcNow.AddSeconds(-5);
+            session.OnAgentEvent(new AgentBackgroundJobStarted(
+                "root", "shell-21", BackgroundJobKinds.Shell, "echo first", session.SessionId, session.SessionId, "call-bg-21", started));
+            session.OnAgentEvent(new AgentBackgroundJobFinished(
+                "root", "shell-21", BackgroundJobKinds.Shell, false, "echo first", session.SessionId, session.SessionId, "call-bg-21",
+                BackgroundJobState.Completed, TimeSpan.FromSeconds(1), "first output"));
+            session.OnAgentEvent(new AgentBackgroundJobStarted(
+                "root", "codemode-21", BackgroundJobKinds.CodeMode, "Code Mode script", session.SessionId, session.SessionId, "call-bg-22",
+                DateTimeOffset.UtcNow));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(["codemode-21", "shell-21"], session.BackgroundJobs.Select(static job => job.Id));
+
+            session.OnAgentEvent(new AgentBackgroundJobFinished(
+                "root", "codemode-21", BackgroundJobKinds.CodeMode, false, "Code Mode script", session.SessionId, session.SessionId, "call-bg-22",
+                BackgroundJobState.Completed, TimeSpan.FromSeconds(1), "script output"));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(["shell-21", "codemode-21"], session.BackgroundJobs.Select(static job => job.Id));
+        }
+        finally
+        {
             session.Dispose();
         }
     });

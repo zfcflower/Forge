@@ -974,6 +974,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (changed)
         {
+            OrderBackgroundJobs();
             backgroundJobsPanel.NotifyJobStateChanged();
             RaiseBackgroundJobsChanged();
         }
@@ -4944,7 +4945,31 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             body);
         backgroundJobsById[id] = job;
         backgroundJobs.Add(job);
+        OrderBackgroundJobs();
         return job;
+    }
+
+    /// <summary>
+    /// The job list's one ordering rule: running jobs first, the finished ones after them, each group in start order.
+    /// Stable, and applied with the fewest moves so the list updates in place and keeps the selected row.
+    /// </summary>
+    private void OrderBackgroundJobs()
+    {
+        var target = 0;
+        for (var index = 0; index < backgroundJobs.Count; index++)
+        {
+            if (!backgroundJobs[index].IsRunning)
+            {
+                continue;
+            }
+
+            if (index != target)
+            {
+                backgroundJobs.Move(index, target);
+            }
+
+            target++;
+        }
     }
 
     private void SeedBackgroundJobsFromRuntime()
@@ -5043,6 +5068,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             tail: null,
             body: finished.Body);
         job.ApplyFinished(state, finished.Elapsed, finished.Body);
+        OrderBackgroundJobs();
         backgroundJobsPanel.NotifyJobStateChanged();
         if (!string.IsNullOrEmpty(finished.CallId))
         {
