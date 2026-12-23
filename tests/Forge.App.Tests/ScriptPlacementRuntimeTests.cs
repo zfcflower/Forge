@@ -88,12 +88,12 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     [Fact]
     public void Opencode_direct_policy_model_hiding_and_permission_actions_are_one_rule()
     {
-        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent" })
+        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_list", "todo_add", "todo_update", "todo_promote", "todo_remove", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_outline", "find_symbol", "hover", "goto_definition", "find_references" })
         {
             Assert.False(ToolExposure.IsScriptable(name), $"'{name}' is direct-only");
         }
 
-        foreach (var name in new[] { "copy", "move", "delete", "repo_map", "spec_get", "spec_edit", "git_status", "git_log", "git_fetch", "git_branch", "git_sync", "models", "file_outline", "review_comments", "mcp__x" })
+        foreach (var name in new[] { "copy", "move", "delete", "repo_map", "spec_get", "spec_edit", "git_status", "git_log", "git_fetch", "git_branch", "git_sync", "models", "review_comments", "mcp__x" })
         {
             Assert.True(ToolExposure.IsScriptable(name), $"'{name}' defaults into the script catalog");
         }
@@ -120,7 +120,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     }
 
     [Fact]
-    public async Task Repo_map_code_intelligence_and_spec_tools_are_script_catalog_tools_callable_from_run_code()
+    public async Task Repo_map_and_spec_tools_are_script_catalog_tools_while_code_intelligence_tools_are_direct_and_script_callable()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = TempDirectories.Sessions(directory);
@@ -152,10 +152,15 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
             var offered = Names(registry);
             Assert.Contains("run_code", offered);
             Assert.DoesNotContain("repo_map", offered);
-            Assert.DoesNotContain(CodeToolNames.FindReferences, offered);
+            foreach (var name in CodeToolNames.All)
+            {
+                Assert.Contains(name, offered);
+                Assert.DoesNotContain(registry.Scripted, tool => tool.Definition.Name == name);
+            }
+
             Assert.DoesNotContain("spec_get", offered);
             Assert.DoesNotContain("spec_graph", offered);
-            string[] scriptNames = ["repo_map", .. CodeToolNames.All, "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate"];
+            string[] scriptNames = ["repo_map", "spec_get", "spec_graph", "spec_search", "spec_edit", "spec_validate"];
             foreach (var name in scriptNames)
             {
                 Assert.Contains(registry.Scripted, tool => tool.Definition.Name == name);

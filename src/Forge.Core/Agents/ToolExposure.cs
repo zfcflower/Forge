@@ -24,8 +24,11 @@ public static class ToolExposure
             "extension", "git_diff", "git_commit", "mcp_tool_search",
             // The verification tool is direct-only and mode-independent.
             VerificationToolNames.VerifySpecs,
-            // The direct tools of a Code Mode request, matching OpenCode's built-ins.
+            // The direct tools of a Code Mode request, matching OpenCode's built-ins, plus the five language-server
+            // (code-intelligence) tools: one call answers one semantic question, and a script-only placement kept them
+            // out of the tool list where the model chooses its tools at all (measured: zero uses in 35 sessions).
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
+            .. CodeToolNames.All,
         ]);
 
     /// <summary>Whether <paramref name="toolName"/> defaults into the script catalog once <c>run_code</c> is held.</summary>

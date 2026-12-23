@@ -3,7 +3,7 @@ name: codemode
 description: >-
   Use `run_code` when one C# script replaces multi-step tool chains (loops, filtering, aggregation,
   parallel fan-out, edit-then-build) or calls script-only tools (`copy`, `move`, `delete`, `repo_map`,
-  code-intelligence, `spec_*`, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`,
+  `spec_*`, `git_status`/`git_log`/`git_fetch`/`git_branch`/`git_sync`, `models`,
   `review_comments`, `review_comment_resolve`, MCP, plugins). Keep single isolated calls to direct tools direct; use
   `csharp-file-apps` for standalone programs. Requires `run_code`.
 ---
@@ -16,7 +16,7 @@ description: >-
 
 | Need | Use |
 |---|---|
-| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `git_diff`, `git_commit`) | Direct tool (a one-call script only adds compile overhead) |
+| Single isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `web_fetch`, `web_search`, `git_diff`, `git_commit`, `file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`) | Direct tool (a one-call script only adds compile overhead) |
 | Any **Script-only** tool (below) | `run_code` |
 | Dependent chain (search → read hits → edit → build) or cross-file aggregation | One `run_code` script returning only the compact result |
 | Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via direct `shell` (`dotnet run --file <path>`) |
@@ -25,8 +25,8 @@ description: >-
 
 A tool is callable inside `run_code` **only if your agent holds it AND it is on the script surface**. `Tools.Names` is the authoritative runtime list for the current session.
 
-- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `verify_specs`.
-- **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `repo_map`, code-intelligence (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`), `spec_*` (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, MCP tools, and plugin tools.
+- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `web_fetch`, `web_search`, `verify_specs`, and code-intelligence (`file_outline`, `find_symbol`, `hover`, `goto_definition`, `find_references`).
+- **Script-only** (no direct form while `run_code` is active): `copy`, `move`, `delete`, `repo_map`, `spec_*` (`spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`), `git_status`, `git_log`, `git_fetch`, `git_branch`, `git_sync`, `models`, `review_comments`, `review_comment_resolve`, MCP tools, and plugin tools.
 - **Direct-only — NEVER callable inside `run_code`**: harness tools (`run_code`, `session_read`, `session_search`, `ask_user_question`, `todo_list`, `todo_add`, `todo_update`, `todo_promote`, `todo_remove`, `todo_write`, `todo_plan_summary`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`), `git_diff`, `git_commit`, `mcp_tool_search`, and `extension`.
 
 ## Script API
@@ -50,7 +50,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
 - **Exception scope**: `.ValueOrThrow()` and `Tools.Describe()` throw `ToolCallException`, aborting the entire script (prior `Log` output still returns). For fault-tolerant batches, await `Tools.WhenAll(...)` and check each `r.IsSuccess`.
 - **No filesystem APIs**: only pure `System.IO.Path` string helpers are available (`File`, `Directory`, `Path.GetFullPath` fail at compile time).
 - **`read` and `write` semantics**: `read` returns raw file text (no line numbers); truncated output ends with `[--- next: read {"path":"…","offset":N} ---]`. Overwriting an existing file with `write` requires a prior `read`; prefer `edit` (or `patch`).
-- **`shell` serialization**: non-trivial `shell` calls serialize per workspace even inside `Tools.WhenAll`.
+- **`shell` serialization**: non-trivial `shell` calls serialize per workspace even inside `Tools.WhenAll`, and a backgrounded one holds that place until it finishes — start no second build or test in the same workspace meanwhile.
 - **`Log` and large outputs**: `Log(result)` logs clean text (or `Error: ...`), but logging a collection truncates at a fixed item cap (`first N items · more not read`) — log counts or `.Take(n)`, or return the value directly (return values are not item-capped). Void scripts return their logged blocks. Oversized outputs spill to a retained file whose path appears in the truncation note — read from that file instead of splitting into tiny scripts.
 - **String escaping**: scripts receive already-decoded text; use C# raw string literals `"""…"""` for patterns mixing `"` and `\`.
 
