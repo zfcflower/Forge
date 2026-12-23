@@ -637,7 +637,7 @@ public sealed class TranscriptRoundsTests
         skipped.Complete(new ToolResult([new TextBlock("User declined to answer questions")]));
 
         Assert.Empty(skipped.QuestionPairs);
-        Assert.Equal("已跳过问题", skipped.QuestionRecordText);
+        Assert.Equal("已拒绝问题", skipped.QuestionRecordText);
     }
 
     [Fact]
