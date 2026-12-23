@@ -95,7 +95,8 @@ public enum UserQuestionOutcome
 {
     /// <summary>
     /// The user responded with the answers in <see cref="UserQuestionResponse.Answers"/>. A response with
-    /// <see cref="UserQuestionResponse.Declined"/> semantics (Skip, or nothing answered) reads as declined.
+    /// <see cref="UserQuestionResponse.Declined"/> semantics (declined from a remote client, or nothing answered) reads as
+    /// declined.
     /// </summary>
     Answered,
 
@@ -119,7 +120,8 @@ public sealed record UserQuestionResponse(UserQuestionOutcome Outcome, IReadOnly
 
 /// <summary>
 /// Interactive side of the <c>ask_user_question</c> tool, implemented by the UI layer. The call completes when the user
-/// answers or skips the card, replies in chat (deferred), or the run stops (abandoned); cancelling <paramref name="ct"/>
+/// answers the card, replies in chat (deferred), a remote client declines it (declined), or the run stops (abandoned);
+/// cancelling <paramref name="ct"/>
 /// withdraws the card and yields <see cref="UserQuestionOutcome.Abandoned"/> (it does not throw for a cancelled turn, so the
 /// tool can report the outcome).
 /// </summary>

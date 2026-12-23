@@ -69,10 +69,10 @@ public sealed class AskUserTool : ITool
         $"""
         Ask the user multiple-choice questions for user-owned decisions (scope, requirements, preferences, irreversible actions) instead of guessing; verify code/spec facts yourself first.
 
-        - The call pauses the run until the user answers or skips in the card, or replies in chat — the card is then superseded and that turn ends with their message.
+        - The call pauses the run until the user answers in the card, replies in chat (the card is then superseded and that turn ends with their message), or the run is stopped.
         - Sole tool call of the turn: `ask_user_question` cannot share a response, so run lookups and write any `previewFile` (e.g. under `{mockupsDirectory}`) in a prior turn.
         - One call = one round: batch every independent question; put the recommended option first, labelled `(Recommended)`, with `recommendedReason`.
-        - 2-4 options, or 1 `"Looks right"` to confirm an inference; never author Other/Discuss/Skip — the card adds them and those labels fail validation.
+        - 2-4 options, or 1 `"Looks right"` to confirm an inference; never author Other, Discuss or Next choices — the card adds those rows and the labels fail validation.
         - A question the user marks for discussion comes back unanswered: never guess — explain it in plain words and re-ask it in a later round.
         - `preview` or `previewFile`, never both; `previewBefore` pairs with `previewFile`; option previews are single-select only.
         - Interview flow, framing, and reply handling: skill `asking-user-questions`.

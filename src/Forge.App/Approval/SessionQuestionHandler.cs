@@ -107,6 +107,8 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         outcome.Decision switch
         {
             ApprovalCardDecision.Allow when card.Response is { } answered => answered,
+            // The remote reply path declines a question with Deny; in the card itself no control produces it any more.
+            ApprovalCardDecision.Deny => UserQuestionResponse.Declined,
             ApprovalCardDecision.Superseded => UserQuestionResponse.Deferred,
             _ => UserQuestionResponse.Abandoned,
         };
