@@ -53,8 +53,8 @@
       "forge.io": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.4.0, )",
-          "Forge.Logging": "[0.4.0, )",
+          "Forge.Abstractions": "[0.5.0, )",
+          "Forge.Logging": "[0.5.0, )",
           "System.IO.Hashing": "[11.0.1, )"
         }
       },

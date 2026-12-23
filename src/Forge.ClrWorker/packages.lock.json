@@ -76,7 +76,7 @@
       "forge.plugin.sdk": {
         "type": "Project",
         "dependencies": {
-          "Forge.Script.Contracts": "[0.4.0, )"
+          "Forge.Script.Contracts": "[0.5.0, )"
         }
       },
       "forge.script.contracts": {
@@ -86,17 +86,17 @@
         "type": "Project",
         "dependencies": {
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "Forge.Script.Contracts": "[0.4.0, )",
-          "Forge.ScriptRuntime": "[0.4.0, )",
+          "Forge.Script.Contracts": "[0.5.0, )",
+          "Forge.ScriptRuntime": "[0.5.0, )",
           "Microsoft.CodeAnalysis.CSharp": "[5.13.0, )"
         }
       },
       "forge.scriptruntime": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.4.0, )",
+          "Forge.Abstractions": "[0.5.0, )",
           "Forge.Plugin.Sdk": "[3.0.0, )",
-          "Forge.Script.Contracts": "[0.4.0, )"
+          "Forge.Script.Contracts": "[0.5.0, )"
         }
       },
       "forge.worker.contracts": {
