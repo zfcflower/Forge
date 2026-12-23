@@ -79,8 +79,9 @@ public static class ToolExposure
     /// <summary>
     /// OpenCode's Code Mode catalog: a compact, budgeted list of the tools this request holds only inside <c>run_code</c>,
     /// appended to the <c>run_code</c> definition. Sorted by name and cut at a 6,000-character budget; tools past the
-    /// budget stay reachable through the script's <c>Tools.Names</c>/<c>Tools.Describe</c>. Each line states the tool's
-    /// parameter shape (<see cref="ParameterShape"/>) so the request constructor does not have to be guessed or fetched.
+    /// budget are still named in the closing line and stay reachable through the script's
+    /// <c>Tools.Names</c>/<c>Tools.Describe</c>. Each line states the tool's parameter shape (<see cref="ParameterShape"/>)
+    /// so the request constructor does not have to be guessed or fetched.
     /// </summary>
     public static string BuildScriptCatalog(IReadOnlyList<ITool> scripted)
     {
@@ -99,7 +100,7 @@ public static class ToolExposure
         Array.Sort(ordered, static (left, right) =>
             string.CompareOrdinal(left.Definition.Name, right.Definition.Name));
         var builder = new System.Text.StringBuilder(512)
-            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; the parenthesised names are the arguments in schema order, required first, `?` optional; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
+            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; after a tool name, the parenthesised names are its schema properties, required first with `?` on the optional ones - a built-in request constructor takes them in that order, an MCP/plugin call passes them by name; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
         var used = 0;
         var listed = 0;
         foreach (var tool in ordered)
@@ -120,10 +121,42 @@ public static class ToolExposure
 
         if (listed < ordered.Length)
         {
-            builder.Append("- More tools are callable: read `Tools.Names` inside the script.\n");
+            builder.Append(OmittedNames(ordered, listed));
         }
 
         return builder.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The closing line of a cut catalog: every tool whose line did not fit, named, so a workspace with many MCP tools never
+    /// drops the alphabetically later built-ins from the catalog entirely (they used to stay reachable only through
+    /// <c>Tools.Names</c>). The name list is bounded on its own, so a cut catalog stays near the budget it was cut at.
+    /// </summary>
+    private static string OmittedNames(ITool[] ordered, int listed)
+    {
+        const int NamesBudgetChars = 600;
+        var builder = new System.Text.StringBuilder(128).Append("- Also callable (`Tools.Describe(name)` has the schema): ");
+        var used = builder.Length;
+        for (var index = listed; index < ordered.Length; index++)
+        {
+            var name = ordered[index].Definition.Name;
+            var cost = name.Length + (index == listed ? 0 : 2);
+            if (used + cost > NamesBudgetChars)
+            {
+                builder.Append(index == listed ? "…" : ", …");
+                break;
+            }
+
+            if (index != listed)
+            {
+                builder.Append(", ");
+            }
+
+            builder.Append(name);
+            used += cost;
+        }
+
+        return builder.Append('\n').ToString();
     }
 
     /// <summary>

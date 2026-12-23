@@ -11,9 +11,9 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ToolExposureTests
 {
-    private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly, string schema = "{}") : ITool
+    private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly, string schema = "{}", string? description = null) : ITool
     {
-        public ToolDefinition Definition { get; } = new(name, name, schema);
+        public ToolDefinition Definition { get; } = new(name, description ?? name, schema);
 
         public ToolSideEffect SideEffect => effect;
 
@@ -217,6 +217,28 @@ public sealed class ToolExposureTests
 
         var runCode = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code");
         Assert.Contains("- spec_get(id, path, section?): spec_get", runCode.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cut_script_catalog_still_names_the_tools_it_could_not_describe()
+    {
+        var tools = new List<ITool> { new ProbeTool("run_code"), new ProbeTool("spec_get") };
+        var names = new List<string> { "run_code", "spec_get" };
+        for (var index = 0; index < 60; index++)
+        {
+            // Alphabetically before spec_get, each with a full-length description: these fill the catalog budget first.
+            var name = $"a__tool{index:00}";
+            tools.Add(new ProbeTool(name, description: new string('x', 140)));
+            names.Add(name);
+        }
+
+        var registry = new ToolRegistry(tools);
+        var selected = registry.Select(ToolPermissions.FromAllowList(names), new ModelSettings("deepseek-v4.1-flash"), canSpawn: true);
+
+        var description = Assert.Single(selected.Definitions, static tool => tool.Name == "run_code").Description;
+        Assert.DoesNotContain("- spec_get", description, StringComparison.Ordinal);
+        Assert.Contains("- Also callable (`Tools.Describe(name)` has the schema): ", description, StringComparison.Ordinal);
+        Assert.Contains("spec_get", description.Split('\n')[^1], StringComparison.Ordinal);
     }
 
 }
