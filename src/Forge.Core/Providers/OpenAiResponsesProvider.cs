@@ -425,7 +425,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
 
             if (!finished)
             {
-                throw Truncated();
+                throw Truncated(reader);
             }
 
             if (string.IsNullOrEmpty(responseId))
@@ -1047,7 +1047,7 @@ public sealed class OpenAiResponsesProvider : HttpChatProvider, INativeCompactio
 
         if (!finished)
         {
-            throw Truncated();
+            throw Truncated(reader);
         }
 
         var blocks = new List<ContentBlock>(calls.Count + 2);

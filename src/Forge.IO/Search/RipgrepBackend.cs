@@ -183,7 +183,7 @@ public static class RipgrepBackend
         var binaryOffsets = new Dictionary<string, long>(WorkspacePath.Comparer);
         var current = new List<(GrepLine Line, long Offset)>();
         string? currentPath = null;
-        int remaining = request.Limit, accepted = 0, reported = 0, flushed = 0, binary = 0;
+        int remaining = request.Limit, accepted = 0, reported = 0, flushed = 0;
         bool truncated = false, sawMatch = false;
 
         foreach (var line in Lines(process.Stdout))
@@ -230,12 +230,7 @@ public static class RipgrepBackend
                         && offset.ValueKind == JsonValueKind.Number
                         && offset.TryGetInt64(out var binaryOffset))
                     {
-                        var endRelative = NormalizePath(endPath);
-                        binaryOffsets[endRelative] = binaryOffset;
-                        if (binaryOffsets.Count > binary)
-                        {
-                            binary = binaryOffsets.Count;
-                        }
+                        binaryOffsets[NormalizePath(endPath)] = binaryOffset;
                     }
 
                     continue;
@@ -304,7 +299,6 @@ public static class RipgrepBackend
             MatchCount = accepted,
             Truncated = truncated,
             FilesScanned = reported > 0 ? reported : flushed,
-            FilesSkippedBinary = binary,
         };
 
         void Flush()

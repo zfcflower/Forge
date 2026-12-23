@@ -2,6 +2,7 @@
 using System.Runtime.ExceptionServices;
 using Forge.Abstractions;
 using Forge.Core.Agents;
+using Forge.Logging;
 
 namespace Forge.Core.Providers;
 
@@ -154,7 +155,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                     var need = retryAfter > TimeSpan.Zero ? retryAfter : TimeSpan.FromMilliseconds(1);
                     if (need > _maxRetryAfter || waited + need > _maxRetryAfter)
                     {
-                        throw BudgetExhausted(need);
+                        throw GiveUp(BudgetExhausted(need));
                     }
 
                     if (!reported && need >= MinReportedBudgetWait)
@@ -184,12 +185,12 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 var attempts = request.CallerHandlesRetries ? 1 : Attempts(failure);
                 if (attempt >= attempts || !IsRetryable(failure, ct) || IsQuota(failure))
                 {
-                    throw;
+                    throw Rethrow(GiveUp(failure));
                 }
 
                 if (!TryDelay(attempt, failure, slept, out var delay))
                 {
-                    throw;
+                    throw Rethrow(GiveUp(failure));
                 }
 
                 onEvent?.Invoke(new RetryWait(delay, attempt + 1, attempts, ReasonOf(failure)));
@@ -273,7 +274,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                         // What is still missing, not what has already been slept: the delay a caller reads is "how long
                         // until a request can go", and adding the time this loop already spent would push the reset past
                         // the moment the budget returns.
-                        throw BudgetExhausted(need);
+                        throw GiveUp(BudgetExhausted(need));
                     }
 
                     // At most one report per attempt, and only for a wait that clears the noise threshold: most waits
@@ -355,7 +356,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 || IsQuota(failure)
                 || failure is ProviderException { HeaderTimeout: true })
             {
-                throw Rethrow(failure ?? new ProviderException($"{_inner.Id}: stream ended unexpectedly.", retryable: true));
+                throw Rethrow(GiveUp(failure ?? new ProviderException($"{_inner.Id}: stream ended unexpectedly.", retryable: true)));
             }
 
             if (!TryDelay(attempt, failure, slept, out var delay))
@@ -363,7 +364,7 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
                 // The provider asks for longer than this request may sleep (or the ladder itself would run past the budget):
                 // the failure keeps its own Retry-After, so whoever reads it — the footnote, the quota classification, the
                 // automation that resumes the session — sees the server's number rather than a wait that never happened.
-                throw Rethrow(failure);
+                throw Rethrow(GiveUp(failure));
             }
 
             yield return new RetryWait(delay, attempt + 1, attempts, ReasonOf(failure));
@@ -530,6 +531,21 @@ public sealed class RetryingChatProvider : IChatProvider, INativeCompactionProvi
     /// <summary>The default wait: on the injected clock, so a caller that moved the clock is not left sleeping in real time.</summary>
     private ValueTask DefaultDelayAsync(TimeSpan delay, CancellationToken ct) =>
         new(Task.Delay(delay, _time, ct));
+
+    /// <summary>
+    /// The one line a request that finally failed leaves behind. Retries announce themselves through <see cref="RetryWait"/>,
+    /// so this is the only provider-side record of why a turn stopped; the session column comes from <see cref="ForgeLog.Scope"/>.
+    /// A cancellation is the caller's own stop rather than a provider failure, so it is not logged.
+    /// </summary>
+    private static Exception GiveUp(Exception failure)
+    {
+        if (failure is not OperationCanceledException)
+        {
+            ForgeLog.Warn("provider", failure.Message);
+        }
+
+        return failure;
+    }
 
     private static Exception Rethrow(Exception exception)
     {

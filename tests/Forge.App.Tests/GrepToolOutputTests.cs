@@ -177,24 +177,19 @@ public sealed class GrepToolOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task Skipped_files_are_counted_beside_the_scan_count()
+    public async Task A_binary_or_oversized_file_is_skipped_without_a_notice()
     {
-        Make("a.txt", "xxxxxx");
-        Make("big.txt", new string('y', 20));
-        File.WriteAllBytes(Path.Combine(workspace, "bin.dat"), [0x61, 0x62, 0x00, 0x63]);
+        // Both skipped files carry the needle, so a broken skip shows up as an extra hit line; the notice itself used to
+        // follow the hits and is what the empty tail pins.
+        Make("a.txt", "needle\n");
+        Make("big.txt", "needle" + new string('y', 20));
+        File.WriteAllBytes(Path.Combine(workspace, "bin.dat"), [0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x63]);
 
         var result = await RunAsync(
             new ToolOptions { RipgrepPath = null, GrepMaxFileBytes = 8 },
             ("pattern", "needle"));
 
-        Assert.Equal(
-            [
-                "no matches",
-                "scanned 2 file(s)",
-                "[--- 1 file(s) skipped: larger than 8 bytes ---]",
-                "[--- 1 file(s) skipped: binary ---]",
-            ],
-            Lines(result));
+        Assert.Equal(["a.txt:1:needle"], Lines(result));
     }
 
     [Fact]

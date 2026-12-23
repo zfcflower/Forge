@@ -526,6 +526,56 @@ public sealed partial class AgentLoop
             ? CompactionTokens.EstimateTools(tools.Current().Definitions) - recorded
             : 0;
 
+    /// <summary>
+    /// Restores the live prompt/tool size snapshots onto entries reloaded for a model switch: the store persists usage but
+    /// not these derived counts, and dropping them would make the next Due/tool delta read as no change.
+    /// </summary>
+    private static IReadOnlyList<CompactionEntry> CarryMeasuredSnapshots(
+        IReadOnlyList<CompactionEntry> reloaded,
+        SessionCompactionState? previous)
+    {
+        if (previous is null)
+        {
+            return reloaded;
+        }
+
+        Dictionary<long, CompactionEntry>? known = null;
+        foreach (var entry in previous.Snapshot())
+        {
+            if (entry.PrefixTokens is null && entry.ToolTokens is null)
+            {
+                continue;
+            }
+
+            known ??= [];
+            known[entry.Seq] = entry;
+        }
+
+        if (known is null)
+        {
+            return reloaded;
+        }
+
+        List<CompactionEntry>? next = null;
+        for (var index = 0; index < reloaded.Count; index++)
+        {
+            var entry = reloaded[index];
+            if (!known.TryGetValue(entry.Seq, out var source))
+            {
+                continue;
+            }
+
+            next ??= [.. reloaded];
+            next[index] = entry with
+            {
+                PrefixTokens = entry.PrefixTokens ?? source.PrefixTokens,
+                ToolTokens = entry.ToolTokens ?? source.ToolTokens,
+            };
+        }
+
+        return next ?? reloaded;
+    }
+
     private static int EstimateEntry(CompactionEntry entry, ModelSettings model, string? credentialId, ref bool needsShaping)
     {
         var (head, tail) = SessionProjection.Project(entry, model, credentialId);
@@ -760,7 +810,6 @@ public sealed partial class AgentLoop
     private async Task FinalizeTurnCompactionAsync(
         AgentInstance instance,
         ToolSelection tools,
-        IAgentEventSink sink,
         long requestStartedMs,
         string? cacheTtl,
         CancellationToken ct)

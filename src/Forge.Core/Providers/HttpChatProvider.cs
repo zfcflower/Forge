@@ -332,8 +332,13 @@ public abstract class HttpChatProvider : IChatProvider
         return value;
     }
 
-    protected ProviderException Truncated() =>
-        new($"{Id}: response stream ended before the turn completed.", retryable: true);
+    /// <summary>
+    /// The stream body ended - a clean end of response, not a transport fault - without the event that completes its protocol
+    /// (a finish reason, a stop event, <c>[DONE]</c>). The context says how much had arrived and when, because only that
+    /// separates an endpoint that hung up mid-answer from one that closed before saying anything.
+    /// </summary>
+    protected ProviderException Truncated(SseReader reader) =>
+        new(FormatStreamError("response stream ended before the turn completed", reader), retryable: true);
 
     protected ProviderException Malformed(string payload, Exception? inner = null) =>
         new($"{Id}: malformed stream payload: {payload}", retryable: false, inner: inner);

@@ -489,10 +489,13 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                             {
                                 // A provider-native compaction window belongs to the model that produced it: load the
                                 // replacement model's history boundary before touching this instance, so a reload failure
-                                // leaves the provider error standing instead of mutating the live state.
-                                reloaded = await SessionHistory
-                                    .LoadEntriesAsync(store, instance.SessionId, fallback, ct, CredentialIdFor(fallback))
-                                    .ConfigureAwait(false);
+                                // leaves the provider error standing instead of mutating the live state. The loaded rows
+                                // are missing the live prompt/tool size snapshots, so carry matching sequences over.
+                                reloaded = CarryMeasuredSnapshots(
+                                    await SessionHistory
+                                        .LoadEntriesAsync(store, instance.SessionId, fallback, ct, CredentialIdFor(fallback))
+                                        .ConfigureAwait(false),
+                                    instance.CompactionState);
                             }
 
                             replacement = ResolveProvider(instance, fallback);
@@ -515,6 +518,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     }
 
                     instance.SwitchModel(fallback);
+                    tools = CreateToolSelection(instance);
                     if (reloaded is not null)
                     {
                         instance.ReplaceHistory(
@@ -615,7 +619,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
                 if (!providerOwned)
                 {
-                    await FinalizeTurnCompactionAsync(instance, tools, sink, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
+                    await FinalizeTurnCompactionAsync(instance, tools, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
                 }
 
                 var finalText = instance.FinalizeFollowUpText(answerText);
@@ -715,7 +719,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             {
                 if (!providerOwned)
                 {
-                    await FinalizeTurnCompactionAsync(instance, tools, sink, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
+                    await FinalizeTurnCompactionAsync(instance, tools, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
                 }
 
                 var finalText = instance.FinalizeFollowUpText(answerText);
@@ -1226,7 +1230,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         instance.CommitText(text);
         var lastSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Assistant, [new TextBlock(text)]), null, ct).ConfigureAwait(false);
         sink.Emit(new AgentTextDelta(instance.Id, text));
-        await FinalizeTurnCompactionAsync(instance, tools, sink, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
+        await FinalizeTurnCompactionAsync(instance, tools, requestStartedMs, cacheTtl, ct).ConfigureAwait(false);
         sink.Emit(new AgentTurnCompleted(instance.Id, instance.Usage, stop, instance.StreamElapsed, turnStartedAt, DateTimeOffset.UtcNow, lastSeq));
         return new AgentRunResult(text, instance.Usage, stop);
     }

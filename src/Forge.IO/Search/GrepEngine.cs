@@ -58,7 +58,7 @@ public sealed record GrepRequest
     /// </summary>
     public int Limit { get; init; } = ToolOptions.DefaultGrepMaxResults;
 
-    /// <summary>A file larger than this is not read; it is counted and reported instead.</summary>
+    /// <summary>A file larger than this is not read and produces no lines.</summary>
     public int MaxFileBytes { get; init; } = ToolOptions.DefaultGrepMaxFileBytes;
 
     /// <summary>Files read at once; clamped to <c>[1, 8]</c>.</summary>
@@ -84,10 +84,6 @@ public sealed record GrepResult
     public int? TotalMatches { get; init; }
 
     public int FilesScanned { get; init; }
-
-    public int FilesSkippedTooLarge { get; init; }
-
-    public int FilesSkippedBinary { get; init; }
 
     /// <summary>Files whose regular expression did not finish within the two second match timeout; their lines are dropped.</summary>
     public IReadOnlyList<string> RegexTimeoutFiles { get; init; } = [];
@@ -146,8 +142,6 @@ public static class GrepEngine
         private readonly Lock gate = new();
         private int matches;
         private int scanned;
-        private int tooLarge;
-        private int binary;
 
         public Search(GrepRequest request, int concurrency, CancellationToken external)
         {
@@ -273,7 +267,7 @@ public static class GrepEngine
             const int WorkerBufferCap = 64 * 1024;
             var probeSize = request.MaxFileBytes >= WorkerBufferCap ? WorkerBufferCap : request.MaxFileBytes + 1;
             var workerBuffer = ArrayPool<byte>.Shared.Rent(probeSize);
-            int localScanned = 0, localTooLarge = 0, localBinary = 0;
+            int localScanned = 0;
             try
             {
                 while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
@@ -281,7 +275,7 @@ public static class GrepEngine
                     while (reader.TryRead(out var entry))
                     {
                         token.ThrowIfCancellationRequested();
-                        Scan(entry, workerBuffer, probeSize, ref localScanned, ref localTooLarge, ref localBinary);
+                        Scan(entry, workerBuffer, probeSize, ref localScanned);
                     }
                 }
             }
@@ -296,25 +290,10 @@ public static class GrepEngine
                     Interlocked.Add(ref scanned, localScanned);
                 }
 
-                if (localTooLarge != 0)
-                {
-                    Interlocked.Add(ref tooLarge, localTooLarge);
-                }
-
-                if (localBinary != 0)
-                {
-                    Interlocked.Add(ref binary, localBinary);
-                }
             }
         }
 
-        private void Scan(
-            WalkEntry entry,
-            byte[] workerBuffer,
-            int probeSize,
-            ref int localScanned,
-            ref int localTooLarge,
-            ref int localBinary)
+        private void Scan(WalkEntry entry, byte[] workerBuffer, int probeSize, ref int localScanned)
         {
             byte[]? largeBuffer = null;
             try
@@ -344,7 +323,6 @@ public static class GrepEngine
                 }
                 else if (probeSize > request.MaxFileBytes)
                 {
-                    localTooLarge++;
                     return;
                 }
                 else
@@ -352,7 +330,6 @@ public static class GrepEngine
                     var length = RandomAccess.GetLength(handle);
                     if (length > request.MaxFileBytes)
                     {
-                        localTooLarge++;
                         return;
                     }
 
@@ -384,7 +361,6 @@ public static class GrepEngine
                 var probe = bytes[..Math.Min(read, BinarySniffBytes)];
                 if (probe.IndexOf((byte)0) >= 0)
                 {
-                    localBinary++;
                     return;
                 }
 
@@ -394,7 +370,6 @@ public static class GrepEngine
                 var beyond = probe.Length < bytes.Length ? bytes[probe.Length..].IndexOf((byte)0) : -1;
                 if (beyond >= 0)
                 {
-                    localBinary++;
                     bytes = bytes[..(probe.Length + beyond)];
                 }
 
@@ -577,8 +552,6 @@ public static class GrepEngine
             Truncated = matches > request.Limit,
             TotalMatches = matches,
             FilesScanned = scanned,
-            FilesSkippedTooLarge = tooLarge,
-            FilesSkippedBinary = binary,
             RegexTimeoutFiles = timeouts,
         };
     }

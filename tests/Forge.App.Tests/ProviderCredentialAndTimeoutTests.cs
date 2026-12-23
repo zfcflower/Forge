@@ -248,6 +248,58 @@ public sealed class ProviderCredentialAndTimeoutTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task HttpChatProvider_stream_ending_without_a_terminal_event_reports_elapsed_silence_and_bytes()
+    {
+        // What the opencode-go incident left behind: a 200 stream that had already produced its first chunk and then ended
+        // cleanly (read returns 0) with neither a finish_reason nor [DONE]. The error has to say how much arrived and how
+        // long it had been quiet, or the transcript cannot tell a hung-up endpoint from one that closed before saying anything.
+        const string partialChunk = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+        var chunkBytes = Encoding.UTF8.GetBytes(partialChunk);
+        var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));
+        var readIndex = 0;
+        var bodyStream = new ScriptedReadStream((buffer, ct) =>
+        {
+            if (readIndex++ == 0)
+            {
+                clock.Advance(TimeSpan.FromSeconds(12.5));
+                chunkBytes.CopyTo(buffer);
+                return ValueTask.FromResult(chunkBytes.Length);
+            }
+
+            clock.Advance(TimeSpan.FromSeconds(4.2));
+            return ValueTask.FromResult(0);
+        });
+
+        var handler = new CapturingHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(bodyStream),
+        }));
+        using var http = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(
+            new ProviderConfig("test-p", "openai-compatible", "https://api.example/v1", "test-key"),
+            http,
+            idleTimeout: TimeSpan.FromSeconds(30),
+            time: clock);
+
+        var request = new ChatRequest("system", [], [ChatMessage.User("hi")], new ModelSettings("model-1"));
+        var events = new List<ChatStreamEvent>();
+        var failure = await Assert.ThrowsAsync<ProviderException>(async () =>
+        {
+            await foreach (var evt in provider.StreamAsync(request, TestContext.Current.CancellationToken))
+            {
+                events.Add(evt);
+            }
+        });
+
+        Assert.True(failure.Retryable);
+        // The partial answer had already been handed to the caller before the stream ended.
+        Assert.Equal("hi", Assert.IsType<TextDelta>(Assert.Single(events)).Text);
+        Assert.Equal(
+            $"test-p: response stream ended before the turn completed (after 16.7s, 4.2s since last chunk, {chunkBytes.Length} bytes).",
+            failure.Message);
+    }
+
     #endregion
 
     #region 7. CopilotAuthentication timeout & bounded error body

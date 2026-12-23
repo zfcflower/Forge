@@ -105,7 +105,8 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         Func<AgentDefinition, ModelSettings?>? fallback,
         out List<AgentDefinition> asked,
         ISessionStore? store = null,
-        CompactionPolicy? compaction = null)
+        CompactionPolicy? compaction = null,
+        ToolPermissions? permissions = null)
     {
         var questions = new List<AgentDefinition>();
         asked = questions;
@@ -113,7 +114,7 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
         {
             Providers = providers,
             Tools = [],
-            Agents = [new AgentDefinition("Worker", "d", "p", Retired, ToolPermissions.FromAllowList(["read"]))],
+            Agents = [new AgentDefinition("Worker", "d", "p", Retired, permissions ?? ToolPermissions.FromAllowList(["read"]))],
             Layers = new PromptLayers("sys", null, null),
             Store = store,
             ModelFallback = fallback is null
@@ -130,10 +131,25 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
     private static Exception ModelGone() =>
         new ProviderException("scripted-fallback returned 410 Gone: model_not_found", retryable: false, statusCode: 410);
 
+    /// <summary>A read-only external tool with a settable description; the big description changes the tool token estimate.</summary>
+    private sealed class NamedTool(string name, string description = "tool") : ITool
+    {
+        public ToolDefinition Definition { get; } = new(name, description, "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
+            ValueTask.FromResult(new ToolResult("ok"));
+    }
+
     /// <summary>Refuses the retired model, then answers summaries and normal prompts on the fallback model.</summary>
     private sealed class FallbackCompactingProvider : IChatProvider
     {
         private readonly List<ChatRequest> requests = [];
+
+        public bool RefuseRetired { get; set; } = true;
+
+        public TokenUsage RetiredUsage { get; set; } = TokenUsage.Empty;
 
         public IReadOnlyList<ChatRequest> Snapshot()
         {
@@ -157,13 +173,59 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
 
             if (request.Model.Model == Retired.Model)
             {
-                throw ModelGone();
+                if (RefuseRetired)
+                {
+                    throw ModelGone();
+                }
+
+                yield return new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("seed answer")]),
+                    RetiredUsage,
+                    StopReason.EndTurn);
+                yield break;
             }
 
             var summary = IsCompactionRequest(request);
             yield return new MessageCompleted(
                 new ChatMessage(MessageRole.Assistant, [new TextBlock(summary ? "## Objective\n- fallback summary" : "done")]),
                 summary ? new TokenUsage(20, 2) : new TokenUsage(10, 5),
+                StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>Answers on the replacement model; refuses GPT models so the child falls back to a non-GPT model.</summary>
+    private sealed class FallbackToolProvider : IChatProvider
+    {
+        private readonly List<ChatRequest> requests = [];
+
+        public IReadOnlyList<ChatRequest> Snapshot()
+        {
+            lock (requests)
+            {
+                return [.. requests];
+            }
+        }
+
+        public string Id => "scripted-fallback-tools";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            lock (requests)
+            {
+                requests.Add(request);
+            }
+
+            if (request.Model.Model.StartsWith("gpt-", StringComparison.Ordinal))
+            {
+                throw ModelGone();
+            }
+
+            yield return new MessageCompleted(
+                new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                TokenUsage.Empty,
                 StopReason.EndTurn);
         }
     }
@@ -208,6 +270,86 @@ public sealed class AgentLoopModelFallbackTests : IDisposable
                 .Any(block => block.Text.Contains("<conversation-checkpoint>", StringComparison.Ordinal)));
         var ended = Assert.Single(sink.Events.OfType<AgentCompactionEnded>());
         Assert.Equal(CompactionReason.Auto, ended.Reason);
+    }
+
+    // forge-core-loop「轮内模型回退」：回退后按新模型重新选择工具面（GPT-5 的 patch 换成 edit/write）
+    [Fact]
+    public async Task A_fallback_reselects_tools_for_the_replacement_models_exposure()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var retired = new ModelSettings("gpt-5.4", ThinkingEffort.Low, ProviderId: "p");
+        var replacement = new ModelSettings("live-model", ThinkingEffort.Low, ProviderId: "p");
+        var provider = new FallbackToolProvider();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => provider,
+            Tools = [new NamedTool("edit"), new NamedTool("write"), new NamedTool("patch")],
+            Agents = [new AgentDefinition("Worker", "d", "p", retired, ToolPermissions.AllowAll)],
+            Layers = new PromptLayers("sys", null, null),
+            ModelFallback = _ => replacement,
+            Options = new AgentOptions { DefaultModel = retired, Compaction = new CompactionPolicy() },
+        });
+        var root = host.CreateRoot("session-fallback-tools", workspace);
+        var sink = new Sink();
+
+        var outcome = await host.SpawnChildAsync(root, "Worker", "do the task", sink, ct);
+
+        Assert.False(outcome.IsError, outcome.Text);
+        var requests = provider.Snapshot();
+        Assert.Equal(2, requests.Count);
+        Assert.Contains(requests[0].Tools, tool => tool.Name == "patch");
+        Assert.DoesNotContain(requests[0].Tools, tool => tool.Name is "edit" or "write");
+        Assert.Contains(requests[1].Tools, tool => tool.Name == "edit");
+        Assert.Contains(requests[1].Tools, tool => tool.Name == "write");
+        Assert.DoesNotContain(requests[1].Tools, tool => tool.Name == "patch");
+    }
+
+    // forge-core-loop「轮内模型回退」：回退重载历史时保留锚点的 prompt/tool 快照，工具增量才能计入新窗口的 ceiling
+    [Fact]
+    public async Task A_fallback_carries_the_anchors_tool_snapshot_across_the_history_reload()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteSessionStore(workspace);
+        var provider = new FallbackCompactingProvider
+        {
+            RefuseRetired = false,
+            RetiredUsage = new TokenUsage(80_000, 0),
+        };
+        var compaction = new CompactionPolicy
+        {
+            Auto = true,
+            Background = false,
+            KeepTokens = 15_000,
+            ContextWindow = static model => model.Model == Fallback.Model ? 100_000 : 1_000_000,
+        };
+        using var host = Host(
+            _ => provider,
+            _ => Fallback,
+            out _,
+            store,
+            compaction,
+            ToolPermissions.FromAllowList(["read", "big"]));
+        var root = host.CreateRoot("session-fallback-anchor", workspace);
+        var sink = new Sink();
+
+        var first = await host.SpawnChildAsync(root, "Worker", "seed task", sink, ct);
+        Assert.False(first.IsError, first.Text);
+        var started = Assert.Single(sink.Events.OfType<AgentSubAgentStarted>());
+        Assert.True(host.SubAgents.TryGetInstance(started.ChildId, out var child));
+        host.ReplaceExternalTools([new NamedTool("big", new string('t', 40_000))]);
+        provider.RefuseRetired = true;
+        var before = provider.Snapshot().Count;
+
+        var second = await RunAsync(host, child, "after question");
+
+        Assert.Contains(second, value => value is AgentTurnCompleted);
+        var secondRun = provider.Snapshot().Skip(before).ToArray();
+        Assert.Equal(3, secondRun.Length);
+        Assert.Equal(Retired.Model, secondRun[0].Model.Model);
+        Assert.Equal(Fallback.Model, secondRun[1].Model.Model);
+        Assert.True(IsCompactionRequest(secondRun[1]));
+        Assert.Equal(Fallback.Model, secondRun[2].Model.Model);
+        Assert.False(IsCompactionRequest(secondRun[2]));
     }
 
     private static async Task<List<AgentEvent>> RunAsync(AgentHost host, AgentInstance root, string text = "go")

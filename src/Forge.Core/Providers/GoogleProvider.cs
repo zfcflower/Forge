@@ -694,7 +694,7 @@ public sealed class GoogleProvider : HttpChatProvider
 
         if (!completed)
         {
-            throw Truncated();
+            throw Truncated(reader);
         }
 
         var blocks = new List<ContentBlock>(calls.Count + 2);

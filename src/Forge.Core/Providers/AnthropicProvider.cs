@@ -976,7 +976,7 @@ public sealed class AnthropicProvider : HttpChatProvider
 
         if (!completed)
         {
-            throw Truncated();
+            throw Truncated(reader);
         }
 
         var content = new List<ContentBlock>(blocks.Count);

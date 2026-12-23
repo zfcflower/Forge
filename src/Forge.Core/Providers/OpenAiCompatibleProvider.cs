@@ -1027,7 +1027,7 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
 
         if (!completed)
         {
-            throw Truncated();
+            throw Truncated(reader);
         }
 
         var blocks = new List<ContentBlock>(calls.Count + 2);

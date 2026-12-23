@@ -190,7 +190,59 @@ public sealed class OpenCodeCompactionTests : IDisposable
         Assert.Contains(
             main.Messages,
             message => MessageText(message).Contains("<conversation-checkpoint>", StringComparison.Ordinal));
-        Assert.DoesNotContain(MessageTexts(main.Messages), new string('b', 64), StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('b', 64), MessageTexts(main.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_message_appended_while_an_overflow_summary_runs_is_compacted_before_resending()
+    {
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var row = await store.CreateSessionAsync(directory, "overflow recheck", ct);
+        await store.AppendAsync(row.Id, ChatMessage.User("seed request"), null, ct);
+        AgentInstance? root = null;
+        var summaries = 0;
+        var failedFirstRequest = 0;
+        var arrived = ChatMessage.User(new string('b', 400_000));
+        var provider = new ScriptedProvider(async request =>
+        {
+            if (IsCompactionRequest(request))
+            {
+                var summary = Interlocked.Increment(ref summaries);
+                if (summary == 1)
+                {
+                    var seq = await store.AppendAsync(row.Id, arrived, null, CancellationToken.None).ConfigureAwait(false);
+                    root!.Add(arrived, seq);
+                }
+
+                return new ScriptedResponse("## Objective\n- overflow summary " + summary, new TokenUsage(20, 2));
+            }
+
+            if (Interlocked.Exchange(ref failedFirstRequest, 1) == 0)
+            {
+                return new ScriptedResponse(
+                    string.Empty,
+                    Error: new ProviderException("context_length_exceeded", retryable: false, statusCode: 400));
+            }
+
+            return new ScriptedResponse("recovered", new TokenUsage(10, 2));
+        });
+        using var host = CreateHost(store, provider, Policy(window: 100_000));
+        root = await host.ResumeRootAsync(row.Id, directory, ct);
+        var events = await Drain(host.RunAsync(root, "new question", ct));
+
+        var requests = provider.Requests;
+        Assert.Equal(4, requests.Count);
+        Assert.Equal(2, requests.Count(IsCompactionRequest));
+        Assert.False(IsCompactionRequest(requests[0]));
+        Assert.False(IsCompactionRequest(requests[^1]));
+        Assert.Contains(
+            requests[^1].Messages,
+            message => MessageText(message).Contains("<conversation-checkpoint>", StringComparison.Ordinal));
+        Assert.DoesNotContain(new string('b', 64), MessageTexts(requests[^1].Messages), StringComparison.Ordinal);
+        Assert.Contains(events, value => value is AgentCompactionEnded { Reason: CompactionReason.Auto });
+        Assert.Equal("recovered", MessageText(root.History[^1]));
     }
 
     [Fact]
