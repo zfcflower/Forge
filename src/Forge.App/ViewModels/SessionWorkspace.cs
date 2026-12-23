@@ -105,6 +105,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private readonly ObservableCollection<BackgroundJobViewModel> backgroundJobs = [];
     private readonly Dictionary<string, BackgroundJobViewModel> backgroundJobsById = new(StringComparer.Ordinal);
     private readonly Dictionary<(string AgentId, string CallId), BackgroundJobViewModel> backgroundJobLinks = new();
+    private long backgroundJobSequence;
     private readonly BackgroundJobsPanelViewModel backgroundJobsPanel;
     private readonly FrameCoalescer<AgentEvent> coalescer;
 
@@ -4942,7 +4943,8 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             elapsed,
             state,
             tail,
-            body);
+            body,
+            ++backgroundJobSequence);
         backgroundJobsById[id] = job;
         backgroundJobs.Add(job);
         OrderBackgroundJobs();
@@ -4950,27 +4952,34 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// The job list's one ordering rule: running jobs first, the finished ones after them, each group in start order.
-    /// Stable, and applied with the fewest moves so the list updates in place and keeps the selected row.
+    /// The job list's one ordering rule: running jobs first, the finished ones after them, each group in start order
+    /// (<see cref="BackgroundJobViewModel.Sequence"/>, never the list position a previous move left behind). Applied with
+    /// moves so the list updates in place and keeps the selected row.
     /// </summary>
     private void OrderBackgroundJobs()
     {
-        var target = 0;
-        for (var index = 0; index < backgroundJobs.Count; index++)
+        for (var target = 0; target < backgroundJobs.Count; target++)
         {
-            if (!backgroundJobs[index].IsRunning)
+            var earliest = target;
+            for (var index = target + 1; index < backgroundJobs.Count; index++)
             {
-                continue;
+                if (ComesFirst(backgroundJobs[index], backgroundJobs[earliest]))
+                {
+                    earliest = index;
+                }
             }
 
-            if (index != target)
+            if (earliest != target)
             {
-                backgroundJobs.Move(index, target);
+                backgroundJobs.Move(earliest, target);
             }
-
-            target++;
         }
     }
+
+    private static bool ComesFirst(BackgroundJobViewModel left, BackgroundJobViewModel right) =>
+        left.IsRunning != right.IsRunning
+            ? left.IsRunning
+            : left.Sequence < right.Sequence;
 
     private void SeedBackgroundJobsFromRuntime()
     {

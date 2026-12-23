@@ -354,9 +354,10 @@ public sealed class BackgroundJobUiTests : IDisposable
     });
 
     /// <summary>
-    /// The list's ordering rule: running jobs first and the finished ones after them, each group keeping its start
-    /// order. A job that settles drops behind the ones still running; when the last one settles the original start
-    /// order returns, because the partition is stable.
+    /// The list's ordering rule: running jobs first, the finished ones after them, each group in start order — derived
+    /// from each job's start sequence, never from where an earlier move left it. Settling a job drops it behind the ones
+    /// still running; once the last one settles, the start order is back (the case that separates a real start-order
+    /// sort from a partition over the already-reordered list).
     /// </summary>
     [Fact]
     public Task The_job_list_keeps_running_jobs_above_the_finished_ones() => SharedUi.RunAsync(async () =>
@@ -365,24 +366,28 @@ public sealed class BackgroundJobUiTests : IDisposable
         try
         {
             var started = DateTimeOffset.UtcNow.AddSeconds(-5);
-            session.OnAgentEvent(new AgentBackgroundJobStarted(
-                "root", "shell-21", BackgroundJobKinds.Shell, "echo first", session.SessionId, session.SessionId, "call-bg-21", started));
-            session.OnAgentEvent(new AgentBackgroundJobFinished(
-                "root", "shell-21", BackgroundJobKinds.Shell, false, "echo first", session.SessionId, session.SessionId, "call-bg-21",
-                BackgroundJobState.Completed, TimeSpan.FromSeconds(1), "first output"));
-            session.OnAgentEvent(new AgentBackgroundJobStarted(
-                "root", "codemode-21", BackgroundJobKinds.CodeMode, "Code Mode script", session.SessionId, session.SessionId, "call-bg-22",
-                DateTimeOffset.UtcNow));
+            void Start(string id, string callId) => session.OnAgentEvent(new AgentBackgroundJobStarted(
+                "root", id, BackgroundJobKinds.Shell, "job " + id, session.SessionId, session.SessionId, callId, started));
+            void Finish(string id, string callId) => session.OnAgentEvent(new AgentBackgroundJobFinished(
+                "root", id, BackgroundJobKinds.Shell, false, "job " + id, session.SessionId, session.SessionId, callId,
+                BackgroundJobState.Completed, TimeSpan.FromSeconds(1), "output"));
+
+            Start("shell-31", "call-bg-31");
+            Start("shell-32", "call-bg-32");
+            Start("shell-33", "call-bg-33");
             Dispatcher.UIThread.RunJobs();
+            Assert.Equal(["shell-31", "shell-32", "shell-33"], session.BackgroundJobs.Select(static job => job.Id));
 
-            Assert.Equal(["codemode-21", "shell-21"], session.BackgroundJobs.Select(static job => job.Id));
-
-            session.OnAgentEvent(new AgentBackgroundJobFinished(
-                "root", "codemode-21", BackgroundJobKinds.CodeMode, false, "Code Mode script", session.SessionId, session.SessionId, "call-bg-22",
-                BackgroundJobState.Completed, TimeSpan.FromSeconds(1), "script output"));
+            // The middle job settles first: it drops behind the two still running.
+            Finish("shell-32", "call-bg-32");
             Dispatcher.UIThread.RunJobs();
+            Assert.Equal(["shell-31", "shell-33", "shell-32"], session.BackgroundJobs.Select(static job => job.Id));
 
-            Assert.Equal(["shell-21", "codemode-21"], session.BackgroundJobs.Select(static job => job.Id));
+            // The rest settle out of order: the finished group returns to the start order, not to the move order.
+            Finish("shell-31", "call-bg-31");
+            Finish("shell-33", "call-bg-33");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(["shell-31", "shell-32", "shell-33"], session.BackgroundJobs.Select(static job => job.Id));
         }
         finally
         {

@@ -32,10 +32,12 @@ internal sealed class BackgroundJobViewModel : NotifyingObject
         TimeSpan elapsed,
         BackgroundJobState state,
         string? tail,
-        string? body)
+        string? body,
+        long sequence)
     {
         this.owner = owner;
         Id = id;
+        Sequence = sequence;
         Kind = kind;
         lastDescription = description;
         SessionId = sessionId;
@@ -51,6 +53,9 @@ internal sealed class BackgroundJobViewModel : NotifyingObject
     }
 
     public string Id { get; }
+
+    /// <summary>The job's start sequence in its session view: the ordering key inside a state group, so a move the list made never becomes a job's position.</summary>
+    public long Sequence { get; }
 
     public string Kind { get; }
 
