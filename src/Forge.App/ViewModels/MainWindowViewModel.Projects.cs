@@ -26,6 +26,11 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
+        if (!await EnsureRequiredEnvironmentAsync(ct).ConfigureAwait(true))
+        {
+            return;
+        }
+
         // A capsule rather than a list: the three modes are one either/or choice, so they are drawn as the appearance page's
         // segmented control - pick a segment, then continue. The project panel's title bar keeps its single add-project icon.
         var choice = await dialogs.PickSegmentAsync(

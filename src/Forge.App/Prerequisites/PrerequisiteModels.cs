@@ -65,6 +65,13 @@ internal sealed record EnvironmentReport(
         item.Level == PrerequisiteLevel.Blocking && IsMissing(item.State));
 
     /// <summary>
+    /// The blocking (required) items that are missing right now, in report order. A setup prompt lists only these; recommended
+    /// and optional items stay on the settings page.
+    /// </summary>
+    public IReadOnlyList<PrerequisiteItem> MissingRequired =>
+        [.. Items.Where(static item => item.Level == PrerequisiteLevel.Blocking && IsMissing(item.State))];
+
+    /// <summary>
     /// How many rows the user has something to act on: neither ready nor optional nor merely unchecked. "Unknown" is
     /// deliberately not a problem — the font check runs after this report is built, and a check that has not run must not
     /// keep the "n missing" chip on screen forever. "Not on PATH" is not one either: the app already adopted that directory,

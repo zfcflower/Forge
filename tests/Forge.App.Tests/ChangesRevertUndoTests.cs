@@ -141,6 +141,7 @@ public sealed class ChangesRevertUndoTests : IDisposable
             LocText body,
             string? key = null,
             NotificationAction? action = null,
+            bool sound = false,
             CancellationToken ct = default)
         {
             Items.Add(new Shown(title.Resolve(), level, body.Resolve(), key, action));

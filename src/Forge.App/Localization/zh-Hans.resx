@@ -4623,50 +4623,23 @@
   <data name="notifications.body.pluginWorkerDisabled" feature="notifications" xml:space="preserve">
     <value>「{0}」连续失败 {1} 次，已停止，直到刷新插件。</value>
   </data>
-  <data name="onboarding.stepCaption" feature="onboarding" xml:space="preserve">
-    <value>第 {0} 步，共 {1} 步</value>
+  <data name="setup.prompt.dismiss" feature="setup" xml:space="preserve">
+    <value>稍后</value>
   </data>
-  <data name="onboarding.next" feature="onboarding" xml:space="preserve">
-    <value>下一步</value>
+  <data name="setup.prompt.continue" feature="setup" xml:space="preserve">
+    <value>进入工作台</value>
   </data>
-  <data name="onboarding.done" feature="onboarding" xml:space="preserve">
-    <value>完成</value>
-  </data>
-  <data name="onboarding.back" feature="onboarding" xml:space="preserve">
-    <value>上一步</value>
-  </data>
-  <data name="onboarding.skip" feature="onboarding" xml:space="preserve">
-    <value>跳过</value>
-  </data>
-  <data name="onboarding.language.title" feature="onboarding" xml:space="preserve">
-    <value>语言</value>
-  </data>
-  <data name="onboarding.language.intro" feature="onboarding" xml:space="preserve">
-    <value>选择界面语言；立即生效，之后也可以在设置里改。</value>
-  </data>
-  <data name="onboarding.provider.title" feature="onboarding" xml:space="preserve">
+  <data name="provider.prompt.title" feature="provider" xml:space="preserve">
     <value>连接提供商</value>
   </data>
-  <data name="onboarding.provider.intro" feature="onboarding" xml:space="preserve">
-    <value>对话要靠大模型提供商运行。现在连接一个，或先跳过、之后在设置里添加。</value>
+  <data name="provider.prompt.intro" feature="provider" xml:space="preserve">
+    <value>对话需要大模型提供商。未配置前，每次启动都会出现这个提示。</value>
   </data>
-  <data name="onboarding.provider.open" feature="onboarding" xml:space="preserve">
+  <data name="provider.prompt.detail" feature="provider" xml:space="preserve">
+    <value>打开设置窗口，在「模型提供商」中登录已有套餐、填写 API Key 或添加自定义提供商。</value>
+  </data>
+  <data name="provider.prompt.open" feature="provider" xml:space="preserve">
     <value>打开提供商设置</value>
-  </data>
-  <data name="onboarding.notifications.title" feature="onboarding" xml:space="preserve">
-    <value>通知权限</value>
-  </data>
-  <data name="onboarding.notifications.intro" feature="onboarding" xml:space="preserve">
-    <value>窗口不在前台时，桌面通知会提醒你审批与回合结果。现在确认权限，或之后再设置。</value>
-  </data>
-  <data name="onboarding.notifications.open" feature="onboarding" xml:space="preserve">
-    <value>打开系统通知设置</value>
-  </data>
-  <data name="onboarding.notifications.hint" feature="onboarding" xml:space="preserve">
-    <value>这个平台无法从应用内打开系统设置，请自己打开系统的通知设置。</value>
-  </data>
-  <data name="onboarding.notifications.noGuide" feature="onboarding" xml:space="preserve">
-    <value>这个构建没有提供通知权限信息。</value>
   </data>
   <data name="project.pairRemote.title" feature="pairing" xml:space="preserve">
     <value>配对远程仓库</value>
@@ -8620,11 +8593,23 @@
   <data name="environment.status.tooltip" feature="environment" xml:space="preserve">
     <value>环境自检发现问题，点击查看设置 › 运行时环境</value>
   </data>
-  <data name="onboarding.environment.title" feature="onboarding" xml:space="preserve">
-    <value>环境自检</value>
+  <data name="environment.prompt.title" feature="environment" xml:space="preserve">
+    <value>需要 Git 才能继续</value>
   </data>
-  <data name="onboarding.environment.intro" feature="onboarding" xml:space="preserve">
-    <value>这些是终端、插件与项目功能依赖的东西。缺了不影响进入界面,但对应的功能会不可用;这里写清缺什么、会失去什么,以及去哪里装。</value>
+  <data name="environment.prompt.intro" feature="environment" xml:space="preserve">
+    <value>你正在使用依赖 Git 的功能。Git 2.25+ 是添加 Git 仓库、创建仓库会话、查看改动与提交的必需条件；常规对话不受影响。</value>
+  </data>
+  <data name="environment.prompt.missing" feature="environment" xml:space="preserve">
+    <value>缺少必需项：{0}</value>
+  </data>
+  <data name="environment.prompt.ready" feature="environment" xml:space="preserve">
+    <value>必需项已就绪。</value>
+  </data>
+  <data name="environment.prompt.detail" feature="environment" xml:space="preserve">
+    <value>打开 设置 › 运行时环境 可自动安装（当前平台提供安装包时），或打开下载页自行安装；Git 就绪后本提示会更新状态。</value>
+  </data>
+  <data name="environment.prompt.open" feature="environment" xml:space="preserve">
+    <value>打开运行时环境</value>
   </data>
   <data name="environment.install.start" feature="environment" xml:space="preserve">
     <value>自动安装</value>

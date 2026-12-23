@@ -4614,50 +4614,23 @@ Try again once it is idle.</value>
   <data name="notifications.body.pluginWorkerDisabled" feature="notifications" xml:space="preserve">
     <value>“{0}” failed {1} times in a row and stays stopped until the plugins are refreshed.</value>
   </data>
-  <data name="onboarding.stepCaption" feature="onboarding" xml:space="preserve">
-    <value>Step {0} of {1}</value>
+  <data name="setup.prompt.dismiss" feature="setup" xml:space="preserve">
+    <value>Later</value>
   </data>
-  <data name="onboarding.next" feature="onboarding" xml:space="preserve">
-    <value>Next</value>
+  <data name="setup.prompt.continue" feature="setup" xml:space="preserve">
+    <value>Go to workbench</value>
   </data>
-  <data name="onboarding.done" feature="onboarding" xml:space="preserve">
-    <value>Done</value>
-  </data>
-  <data name="onboarding.back" feature="onboarding" xml:space="preserve">
-    <value>Back</value>
-  </data>
-  <data name="onboarding.skip" feature="onboarding" xml:space="preserve">
-    <value>Skip</value>
-  </data>
-  <data name="onboarding.language.title" feature="onboarding" xml:space="preserve">
-    <value>Language</value>
-  </data>
-  <data name="onboarding.language.intro" feature="onboarding" xml:space="preserve">
-    <value>Choose the interface language; it applies immediately and can be changed later in Settings.</value>
-  </data>
-  <data name="onboarding.provider.title" feature="onboarding" xml:space="preserve">
+  <data name="provider.prompt.title" feature="provider" xml:space="preserve">
     <value>Connect a provider</value>
   </data>
-  <data name="onboarding.provider.intro" feature="onboarding" xml:space="preserve">
-    <value>Chats run on a model provider. Connect one now, or skip and add one later in Settings.</value>
+  <data name="provider.prompt.intro" feature="provider" xml:space="preserve">
+    <value>Chat requires a model provider. Until one is configured, this prompt appears on every start.</value>
   </data>
-  <data name="onboarding.provider.open" feature="onboarding" xml:space="preserve">
+  <data name="provider.prompt.detail" feature="provider" xml:space="preserve">
+    <value>Open the settings window and connect one under Model providers: sign in with an existing plan, enter an API key, or add a custom provider.</value>
+  </data>
+  <data name="provider.prompt.open" feature="provider" xml:space="preserve">
     <value>Open provider settings</value>
-  </data>
-  <data name="onboarding.notifications.title" feature="onboarding" xml:space="preserve">
-    <value>Notification permission</value>
-  </data>
-  <data name="onboarding.notifications.intro" feature="onboarding" xml:space="preserve">
-    <value>While the window is in the background, desktop notifications surface approvals and finished turns. Confirm the permission now or leave it for later.</value>
-  </data>
-  <data name="onboarding.notifications.open" feature="onboarding" xml:space="preserve">
-    <value>Open the system notification settings</value>
-  </data>
-  <data name="onboarding.notifications.hint" feature="onboarding" xml:space="preserve">
-    <value>This platform cannot open its system settings from the app; open the notification settings yourself.</value>
-  </data>
-  <data name="onboarding.notifications.noGuide" feature="onboarding" xml:space="preserve">
-    <value>This build provides no notification permission information.</value>
   </data>
   <data name="project.pairRemote.title" feature="pairing" xml:space="preserve">
     <value>Pair a remote repository</value>
@@ -8654,11 +8627,23 @@ This folder is not a git repository. Run git init here?</value>
   <data name="environment.status.tooltip" feature="environment" xml:space="preserve">
     <value>The environment check found problems. Open Settings › Runtime environment.</value>
   </data>
-  <data name="onboarding.environment.title" feature="onboarding" xml:space="preserve">
-    <value>Environment</value>
+  <data name="environment.prompt.title" feature="environment" xml:space="preserve">
+    <value>Git is required to continue</value>
   </data>
-  <data name="onboarding.environment.intro" feature="onboarding" xml:space="preserve">
-    <value>These are what the terminal, plugins and project features run on. Missing ones do not block the interface, but the features they carry stay unavailable; this shows what is missing, what it costs, and where to get it.</value>
+  <data name="environment.prompt.intro" feature="environment" xml:space="preserve">
+    <value>You are using a feature that depends on Git. Git 2.25+ is required to add Git repositories, create repository sessions, review changes and commit; plain conversations are unaffected.</value>
+  </data>
+  <data name="environment.prompt.missing" feature="environment" xml:space="preserve">
+    <value>Missing required item: {0}</value>
+  </data>
+  <data name="environment.prompt.ready" feature="environment" xml:space="preserve">
+    <value>Required items are ready.</value>
+  </data>
+  <data name="environment.prompt.detail" feature="environment" xml:space="preserve">
+    <value>Open Settings › Runtime environment to install it automatically (when this platform provides a package) or open the download page; this prompt updates when Git is ready.</value>
+  </data>
+  <data name="environment.prompt.open" feature="environment" xml:space="preserve">
+    <value>Open runtime environment</value>
   </data>
   <data name="environment.install.start" feature="environment" xml:space="preserve">
     <value>Install automatically</value>

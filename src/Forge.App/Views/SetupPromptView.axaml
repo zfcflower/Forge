@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:wc="using:Forge.App.Workbench.Controls"
+             xmlns:vm="using:Forge.App.ViewModels"
+             xmlns:loc="using:Forge.App.Localization"
+             x:Class="Forge.App.Views.SetupPromptView"
+             x:DataType="vm:SetupPromptViewModel">
+  <UserControl.Styles>
+    <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+  </UserControl.Styles>
+
+  <!-- The setup prompt card: one overlay for the startup provider reminder and the on-demand required-environment notice.
+       Like the old wizard it blocks the workbench behind it with a transparent hit layer and stays centred and bounded. -->
+  <Panel>
+    <Border Background="Transparent" />
+
+    <wc:WindowShell Frame="Overlay"
+                    CanClose="False"
+                    HeaderTitle="{Binding Title}"
+                    BodyScrolls="True"
+                    Width="540"
+                    MaxHeight="560"
+                    Margin="16"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+      <wc:WindowShell.Body>
+        <StackPanel Spacing="8">
+          <TextBlock Classes="caption"
+                     Text="{Binding Intro}"
+                     TextWrapping="Wrap"
+                     AutomationProperties.AutomationId="setup-prompt-intro" />
+
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
+            <Ellipse Classes="status-dot"
+                     Classes.running="{Binding IsReady}"
+                     Classes.starting="{Binding !IsReady}" />
+            <TextBlock Text="{Binding StatusText}"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="setup-prompt-status" />
+          </StackPanel>
+
+          <TextBlock Classes="caption"
+                     Text="{Binding Detail}"
+                     TextWrapping="Wrap"
+                     Margin="0,4,0,0"
+                     AutomationProperties.AutomationId="setup-prompt-detail" />
+        </StackPanel>
+      </wc:WindowShell.Body>
+
+      <wc:WindowShell.Footer>
+        <StackPanel Classes="footer-actions">
+          <Button Classes="ghost"
+                  IsVisible="{Binding ShowDismiss}"
+                  Command="{Binding DismissCommand}"
+                  Content="{Binding [setup.prompt.dismiss], Source={x:Static loc:Loc.Instance}}"
+                  AutomationProperties.AutomationId="setup-prompt-dismiss" />
+          <Button Classes="primary"
+                  IsDefault="True"
+                  Command="{Binding PrimaryCommand}"
+                  Content="{Binding PrimaryText}"
+                  AutomationProperties.AutomationId="setup-prompt-primary" />
+        </StackPanel>
+      </wc:WindowShell.Footer>
+    </wc:WindowShell>
+  </Panel>
+</UserControl>

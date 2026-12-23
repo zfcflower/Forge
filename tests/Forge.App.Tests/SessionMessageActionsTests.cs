@@ -1107,6 +1107,7 @@ public sealed class SessionMessageActionsTests : IDisposable
             LocText body,
             string? key = null,
             NotificationAction? action = null,
+            bool sound = false,
             CancellationToken ct = default)
         {
             var shown = new Shown(level, title, body, key, action);

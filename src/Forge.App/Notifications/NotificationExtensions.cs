@@ -24,14 +24,15 @@ internal static class NotificationExtensions
         LocText title,
         LocText body,
         string? key = null,
-        NotificationAction? action = null)
+        NotificationAction? action = null,
+        bool sound = false)
     {
         if (notifications is null)
         {
             return;
         }
 
-        _ = SendAsync(notifications, level, title, body, key, action);
+        _ = SendAsync(notifications, level, title, body, key, action, sound);
     }
 
     private static async Task SendAsync(
@@ -40,11 +41,12 @@ internal static class NotificationExtensions
         LocText title,
         LocText body,
         string? key,
-        NotificationAction? action)
+        NotificationAction? action,
+        bool sound)
     {
         try
         {
-            await notifications.NotifyAsync(level, title, body, key, action).ConfigureAwait(false);
+            await notifications.NotifyAsync(level, title, body, key, action, sound: sound).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

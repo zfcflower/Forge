@@ -1335,6 +1335,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         view.TitleChanged -= OnSessionTitleChanged;
         view.WorkspaceDirectoryChanged -= OnSessionWorkspaceDirectoryChanged;
         view.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+        view.ProviderConfigurationRequested -= OnProviderPromptRequested;
         UnhookAutomations(view);
         turnDone.Detach(view);
         turnDone.Clear(view.SessionId);
@@ -1406,6 +1407,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         session.SubAgentRegionRevealRequested += OnSubAgentRegionReveal;
         session.AgentTreeChanged += OnAgentTreeChanged;
         session.BackgroundJobsChanged += OnSessionBackgroundJobsChanged;
+        session.ProviderConfigurationRequested += OnProviderPromptRequested;
         session.OpenForkedSession = OpenForkedSessionAsync;
         sessions[info.Id] = session;
         SyncPendingQuestion(session);
@@ -2426,7 +2428,8 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             NotificationLevel.Success,
             NotificationsStrings.NotificationsTitleTurnDoneText(),
             NotificationsStrings.NotificationsBodyTurnDoneText(title),
-            "turn-done:" + sessionId);
+            "turn-done:" + sessionId,
+            sound: true);
     }
 
     /// <summary>A tab closed while its turn ran keeps running; once the turn ends nothing references it any more.</summary>
@@ -2442,6 +2445,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         UnhookRemoteSessionEvents(session);
         UnhookAutomations(session);
         session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+        session.ProviderConfigurationRequested -= OnProviderPromptRequested;
         turnDone.Detach(session);
         session.Dispose();
         var sessionId = session.SessionId;
@@ -2484,6 +2488,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             UnhookRemoteSessionEvents(session);
             UnhookAutomations(session);
             session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+            session.ProviderConfigurationRequested -= OnProviderPromptRequested;
             turnDone.Detach(session);
             session.Dispose();
         }
@@ -3492,6 +3497,11 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
     /// <summary>Opens the fixed changes tab of the preview group and optionally jumps to one file's diff.</summary>
     private async Task ShowChangesCoreAsync(string? path)
     {
+        if (!await EnsureRequiredEnvironmentAsync(CancellationToken.None).ConfigureAwait(true))
+        {
+            return;
+        }
+
         ShowChangesTab(activate: true);
         if (path is null)
         {
@@ -3546,8 +3556,15 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         dialogs is null ? null : await dialogs.PromptTextAsync(title, initial).ConfigureAwait(true);
 
     /// <summary>Opens the new-branch dialog; a shell without dialogs (a headless host) creates nothing.</summary>
-    private async Task<NewBranchChoice?> PickNewBranchAsync(NewBranchRequest request, CancellationToken ct) =>
-        dialogs is null ? null : await dialogs.PickNewBranchAsync(request, ct).ConfigureAwait(true);
+    private async Task<NewBranchChoice?> PickNewBranchAsync(NewBranchRequest request, CancellationToken ct)
+    {
+        if (dialogs is null || !await EnsureRequiredEnvironmentAsync(ct).ConfigureAwait(true))
+        {
+            return null;
+        }
+
+        return await dialogs.PickNewBranchAsync(request, ct).ConfigureAwait(true);
+    }
 
     /// <summary>
     /// Opens the settings page on one section: the click target of the app's "open settings" links. The window is created on
@@ -3781,7 +3798,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         }
 
         closing = true;
-        CloseOnboarding();
+        CloseSetupPrompt();
         if (settingsWindow is { } window)
         {
             window.Closed -= OnSettingsWindowClosed;
@@ -3818,6 +3835,7 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         {
             UnhookAutomations(session);
             session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
+            session.ProviderConfigurationRequested -= OnProviderPromptRequested;
             turnDone.Detach(session);
             session.Dispose();
         }

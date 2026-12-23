@@ -364,8 +364,8 @@ internal sealed class AppComposition : IAsyncDisposable
     public UpdateService Updates { get; private set; } = null!;
 
     /// <summary>
-    /// The notification-permission guide: the runtime-settings module sets it, the first-run wizard only calls it. Null until
-    /// registered, and on a platform with nothing to guide.
+    /// The notification-permission guide: the runtime-settings module sets it, the notifications settings section reads it.
+    /// Null until registered, and on a platform with nothing to guide.
     /// </summary>
     public INotificationPermissionGuide? NotificationPermissionGuide { get; set; }
 
@@ -397,14 +397,14 @@ internal sealed class AppComposition : IAsyncDisposable
     internal PurgeCleanup PurgeCleanup { get; set; } = null!;
 
     /// <summary>
-    /// The startup environment report: runtime, git adoption, the extension-side components. Read by the settings section
-    /// and the first-run step; refreshed there, never on a timer.
+    /// The startup environment report: runtime, git adoption, the extension-side components. Read by the settings section and
+    /// the required-environment prompt; refreshed there, never on a timer.
     /// </summary>
     public PrerequisiteService Prerequisites { get; }
 
     /// <summary>
-    /// The environment section's view model — the one instance both the settings page and the first-run wizard show, so the
-    /// two never disagree. Null until <see cref="PrerequisitesComposition"/> registers it.
+    /// The environment section's view model that the settings page shows. Null until
+    /// <see cref="PrerequisitesComposition"/> registers it.
     /// </summary>
     public EnvironmentSettingsSectionViewModel? EnvironmentSection { get; internal set; }
 
@@ -490,7 +490,8 @@ internal sealed class AppComposition : IAsyncDisposable
         var systemNotifier = new SystemNotifier();
         var notifications = new NotificationCenter(
             () => preferences.Current.Notifications,
-            systemNotifier);
+            systemNotifier,
+            soundPlayer: new NotificationSound());
         // The section itself is registered by the wave that owns the permission guide: the page shows the switch and the
         // permission block, and the block needs the guide the shell builds there.
 

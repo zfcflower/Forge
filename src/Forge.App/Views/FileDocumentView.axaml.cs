@@ -80,6 +80,7 @@ public partial class FileDocumentView : UserControl
         base.OnAttachedToVisualTree(e);
         attached = true;
         attachedThread = Environment.CurrentManagedThreadId;
+        AttachDiagnosticClickDismissal();
         Editor.ActualThemeVariantChanged += OnThemeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
         KeymapApplier.Changed += OnKeymapChanged;
@@ -97,6 +98,7 @@ public partial class FileDocumentView : UserControl
     {
         attached = false;
         removalPending = false;
+        DetachDiagnosticClickDismissal();
         Editor.ActualThemeVariantChanged -= OnThemeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
         KeymapApplier.Changed -= OnKeymapChanged;

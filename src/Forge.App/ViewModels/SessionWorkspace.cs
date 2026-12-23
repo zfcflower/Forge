@@ -64,6 +64,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private SessionRuntime? runtime;
     private readonly TurnCheckpointService? checkpoints;
     private readonly ISessionStore? store;
+    private readonly ProviderServices providers;
     private readonly Action<SubAgentViewModel>? subAgentOpened;
     private readonly Action? openSession;
     private readonly string providerModel;
@@ -465,6 +466,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         this.subAgentOpened = subAgentOpened;
         this.openSession = openSession;
         appPreferences = preferences;
+        this.providers = providers;
         providerModel = providers.Catalog.Default?.DefaultModel ?? string.Empty;
         var instrumentSourcesResolved = instrumentSources ?? EmptySessionInstrumentSources.Instance;
         metricsRecorder = instrumentSourcesResolved.TurnMetricsRecorder;
@@ -937,6 +939,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         // session registers its row's id, which is what both of these cover.
         runtime.ClearSessionSink();
     }
+
+    /// <summary>Raised when a prompt or a turn is attempted while no provider is configured: the shell opens the provider prompt.</summary>
+    internal event Action? ProviderConfigurationRequested;
 
     /// <summary>Raised once when a live session turns read-only (taken over): the owner releases its runtime.</summary>
     public event Action<SessionWorkspaceViewModel>? BecameReadOnly;
@@ -3074,6 +3079,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         if (localCommandRunning)
         {
+            return;
+        }
+
+        // Sending without a provider cannot run a turn: the shell shows the provider prompt and the draft stays put.
+        if (!providers.IsConfigured)
+        {
+            ProviderConfigurationRequested?.Invoke();
             return;
         }
 

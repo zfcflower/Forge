@@ -1220,6 +1220,142 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             await vm.ReleaseDocumentAsync();
         }
     });
+    [Fact]
+    public Task Diagnostic_click_opens_the_quick_fix_menu_at_its_start_and_keeps_the_hand_cue() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "diagnostic-click.cs");
+        await File.WriteAllTextAsync(file, "class C\n{\n    int value = 1;\n}\n", ct);
+
+        using var server = new FlexibleLspServer
+        {
+            DiagnosticHandler = static _ => """{"kind":"full","items":[{"range":{"start":{"line":2,"character":4},"end":{"line":2,"character":7}},"severity":1,"message":"bad declaration"}]}""",
+            CodeActionResult = """[{"title":"Fix it","kind":"quickfix","data":{}}]""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await UntilAsync(vm, static model => model.EditorErrorCount == 1, ct);
+            SharedUi.Settle(window, 6);
+
+            var document = view.Editor.Document;
+            var diagnosticStart = document.GetLineByNumber(3).Offset + 4;
+            var textView = view.Editor.TextArea.TextView;
+            var position = textView.GetVisualPosition(
+                new AvaloniaEdit.TextViewPosition(document.GetLocation(diagnosticStart)),
+                AvaloniaEdit.Rendering.VisualYPosition.TextMiddle);
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            var point = new Avalonia.Point(
+                origin.X + position.X - textView.ScrollOffset.X + 3,
+                origin.Y + position.Y - textView.ScrollOffset.Y);
+
+            window.MouseMove(new Avalonia.Point(4, 4), Avalonia.Input.RawInputModifiers.None);
+            window.MouseMove(point, Avalonia.Input.RawInputModifiers.None);
+            SharedUi.Settle(window);
+            Assert.True(view.IsDiagnosticPointerOver);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.CodeActionMenuOpened += (_, _) => opened.TrySetResult();
+            window.MouseDown(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            window.MouseUp(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window);
+
+            Assert.Equal(diagnosticStart, view.Editor.TextArea.Caret.Offset);
+            Assert.NotNull(view.CodeActionMenu);
+
+            // The editor's own release ran before the deferred quick fix: no drag is left behind and moving selects nothing.
+            view.CodeActionMenu!.Hide();
+            SharedUi.Settle(window);
+            window.MouseMove(new Avalonia.Point(point.X + 2, point.Y), Avalonia.Input.RawInputModifiers.None);
+            SharedUi.Settle(window);
+            Assert.Equal(string.Empty, view.Editor.SelectedText);
+            Assert.True(view.IsDiagnosticPointerOver);
+
+            // A double-click on the diagnostic selects the word and never opens (or keeps waiting for) the quick-fix list.
+            var menusOpened = 1;
+            view.CodeActionMenuOpened += (_, _) => menusOpened++;
+            window.MouseDown(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            window.MouseUp(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            window.MouseDown(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            window.MouseUp(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            SharedUi.Settle(window, 6);
+            Assert.Equal("int", view.Editor.SelectedText);
+            Assert.Null(view.CodeActionMenu);
+            Assert.False(view.HasPendingDiagnosticClick);
+            Assert.Equal(1, menusOpened);
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Inlay_hints_gesture_toggles_the_setting() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-toggle.cs");
+        await File.WriteAllTextAsync(file, "class C\n{\n    int Add(int left, int right) => left + right;\n}\n", ct);
+
+        using var server = new FlexibleLspServer();
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var original = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = false;
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            view.Editor.TextArea.Focus();
+            SharedUi.Settle(window, 3);
+
+            var modifiers = Avalonia.Input.RawInputModifiers.Control | Avalonia.Input.RawInputModifiers.Alt;
+            window.KeyPress(Avalonia.Input.Key.I, modifiers, Avalonia.Input.PhysicalKey.I, null);
+            SharedUi.Settle(window, 3);
+            Assert.True(EditorSettings.Current.ShowInlayHints);
+
+            window.KeyPress(Avalonia.Input.Key.I, modifiers, Avalonia.Input.PhysicalKey.I, null);
+            SharedUi.Settle(window, 3);
+            Assert.False(EditorSettings.Current.ShowInlayHints);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = original;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
     /// <summary>The one colour a brush draws; the resources are all solid brushes and a style setter must name the same one.</summary>
     private static Avalonia.Media.Color Ink(object? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
 
@@ -1309,6 +1445,8 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
         public string CompletionResult { get; init; } = """{"isIncomplete":false,"items":[]}""";
 
+        public string CodeActionResult { get; init; } = "[]";
+
         public string HoverResult { get; init; } = "null";
 
         public string SignatureResult { get; init; } = "null";
@@ -1385,7 +1523,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             "textDocument/hover" => HoverResult,
             "textDocument/references" => ReferencesHandler?.Invoke() ?? "[]",
             "textDocument/signatureHelp" => SignatureResult,
-            "textDocument/codeAction" => "[]",
+            "textDocument/codeAction" => CodeActionResult,
             "textDocument/diagnostic" => DiagnosticHandler?.Invoke(parameters) ?? """{"kind":"full","items":[]}""",
             "textDocument/inlayHint" => "[]",
             "textDocument/semanticTokens/full" => """{"data":[]}""",

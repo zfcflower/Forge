@@ -51,6 +51,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
     private readonly Func<bool> enabled;
     private readonly ISystemNotifier notifier;
+    private readonly INotificationSound? soundPlayer;
     private readonly Action<Action> post;
     private readonly TimeProvider time;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -64,17 +65,20 @@ internal sealed class NotificationCenter : INotifications, IDisposable
     /// process without a UI thread.
     /// </param>
     /// <param name="time">Clock of every timer; a caller passes its own instead of waiting four seconds.</param>
+    /// <param name="soundPlayer">Plays the alert for notifications that ask for sound; null keeps every notification silent.</param>
     public NotificationCenter(
         Func<bool> enabled,
         ISystemNotifier notifier,
         Action<Action>? post = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        INotificationSound? soundPlayer = null)
     {
         ArgumentNullException.ThrowIfNull(enabled);
         ArgumentNullException.ThrowIfNull(notifier);
 
         this.enabled = enabled;
         this.notifier = notifier;
+        this.soundPlayer = soundPlayer;
         this.post = post ?? UiThreadDispatcher.Instance.Post;
         this.time = time ?? TimeProvider.System;
         itemsView = new ReadOnlyObservableCollection<NotificationItemViewModel>(items);
@@ -128,6 +132,7 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         LocText body,
         string? key = null,
         NotificationAction? action = null,
+        bool sound = false,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -138,6 +143,12 @@ internal sealed class NotificationCenter : INotifications, IDisposable
 
         if (background)
         {
+            // A desktop notification has no toast entry to de-duplicate against: the sound goes out with every call.
+            if (sound)
+            {
+                soundPlayer?.Play();
+            }
+
             return NotifyDesktopAsync(title, body, ct);
         }
 
@@ -145,9 +156,11 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         // The post may run after the graph was torn down; a toast must not be created for a window that is gone.
         post(() =>
         {
-            if (!IsDisposed)
+            // A repeat only counts onto the toast already on screen; the sound belongs to the new notification, not each
+            // folded repeat of it.
+            if (!IsDisposed && Show(level, title, body, identity, action) && sound)
             {
-                Show(level, title, body, identity, action);
+                soundPlayer?.Play();
             }
         });
         return Task.CompletedTask;
@@ -175,13 +188,16 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         }
     }
 
-    /// <summary>UI thread: shows the toast, or counts and refreshes the one already carrying this identity.</summary>
-    private void Show(NotificationLevel level, LocText title, LocText body, string identity, NotificationAction? action)
+    /// <summary>
+    /// UI thread: shows the toast, or counts and refreshes the one already carrying this identity. True when a new toast
+    /// was created (a repeat folds into the visible one and is not a new notification).
+    /// </summary>
+    private bool Show(NotificationLevel level, LocText title, LocText body, string identity, NotificationAction? action)
     {
         if (entries.TryGetValue(identity, out var existing))
         {
             Repeat(existing);
-            return;
+            return false;
         }
 
         var entry = new Entry(new NotificationItemViewModel(level, title, body, identity, action, Dismiss));
@@ -199,6 +215,8 @@ internal sealed class NotificationCenter : INotifications, IDisposable
         {
             BeginLeave(entries[oldest.Key], ExitDelay);
         }
+
+        return true;
     }
 
     /// <summary>UI thread: one more occurrence of a notification that is already visible.</summary>

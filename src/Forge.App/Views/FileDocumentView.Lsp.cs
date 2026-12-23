@@ -29,8 +29,13 @@ public partial class FileDocumentView
     private CancellationTokenSource? completionCts;
     private CancellationTokenSource? hoverCts;
     private static readonly Cursor DiagnosticHandCursor = new(StandardCursorType.Hand);
-    private Cursor? textCursor;
     private bool diagnosticPointer;
+    private int diagnosticPressOffset = -1;
+    private Point diagnosticPressPoint;
+    private int diagnosticPressCount;
+    private DispatcherTimer? diagnosticClickTimer;
+    private int diagnosticClickOffset = -1;
+    private TopLevel? diagnosticClickDismissalRoot;
     private CancellationTokenSource? definitionCts;
     private CancellationTokenSource? referencesCts;
     private ReferenceListView? referenceList;
@@ -90,6 +95,8 @@ public partial class FileDocumentView
     {
         Editor.AddHandler(InputElement.KeyDownEvent, OnEditorLspKeyDown, RoutingStrategies.Tunnel);
         Editor.AddHandler(InputElement.PointerPressedEvent, OnEditorLspPointerPressed, RoutingStrategies.Tunnel);
+        // Bubble and handled-events-too: AvaloniaEdit's own release handler must reset its drag mode before this runs.
+        Editor.AddHandler(InputElement.PointerReleasedEvent, OnEditorLspPointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     private void AttachEditorLsp(FileDocumentViewModel viewModel)
@@ -104,7 +111,6 @@ public partial class FileDocumentView
         lspDocument = document;
         lspGeneration++;
         var textView = Editor.TextArea.TextView;
-        textCursor = textView.Cursor;
         diagnosticRenderer = new EditorLspDiagnosticRenderer(document);
         textView.BackgroundRenderers.Add(diagnosticRenderer);
         var currentVersion = viewModel.EditorDocument?.Version;
@@ -168,8 +174,7 @@ public partial class FileDocumentView
         SetDiagnosticPointer(false);
         hoverPointerOffset = -1;
         CancelHoverIdle();
-        Editor.TextArea.TextView.Cursor = textCursor;
-        textCursor = null;
+        CancelDiagnosticClick();
         var textView = Editor.TextArea.TextView;
         textView.ScrollOffsetChanged -= OnEditorScrollForInlayHints;
         Editor.TextArea.TextEntered -= OnEditorLspTextEntered;
@@ -334,6 +339,7 @@ public partial class FileDocumentView
 
     private void OnEditorLspKeyDown(object? sender, KeyEventArgs e)
     {
+        CancelDiagnosticClick();
         if (lspModel is null)
         {
             return;
@@ -521,20 +527,23 @@ public partial class FileDocumentView
         // a press that reaches the editor is somewhere the reader wanted to be instead of reading them.
         CloseHover();
         CloseReferenceList();
+        CancelDiagnosticClick();
         if (lspModel is null)
         {
             return;
         }
 
-        // A plain click on a diagnostic puts the caret on its start and opens the quick-fix list, the same work the bulb
-        // and Ctrl+. do from the caret line.
-        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt)) == KeyModifiers.None &&
-            e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed && TryGetDiagnosticRange(e, out var diagnosticStart, out _))
+        // A still click on a diagnostic opens the quick-fix list from its start, the same work the bulb and Ctrl+. do
+        // from the caret line. The press stays unhandled so drag-selection and double-click still reach the editor; the
+        // release decides whether it was a click.
+        diagnosticPressOffset = -1;
+        if (e.ClickCount == 1 &&
+            (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt)) == KeyModifiers.None &&
+            e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed && TryGetDiagnosticRange(e, out var diagnosticStart))
         {
-            e.Handled = true;
-            Editor.TextArea.Caret.Offset = diagnosticStart;
-            _ = ShowCodeActionsAsync();
-            return;
+            diagnosticPressOffset = diagnosticStart;
+            diagnosticPressPoint = e.GetPosition(Editor);
+            diagnosticPressCount = e.ClickCount;
         }
 
         // The margin container above the margins does not pass a hit through to them (its item container has no background),
@@ -556,6 +565,83 @@ public partial class FileDocumentView
 
         e.Handled = true;
         _ = GoToDefinitionAsync(offset);
+    }
+
+    /// <summary>
+    /// The click half of a diagnostic press: a single still left release arms the quick fix after the double-click window,
+    /// so a double-click on a diagnosed word still selects it and a drag selection stays the editor's. The handler runs on the
+    /// bubble route with handled events too, so AvaloniaEdit's own release handler has already reset its drag mode.
+    /// </summary>
+    private void OnEditorLspPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var start = diagnosticPressOffset;
+        diagnosticPressOffset = -1;
+        if (start < 0 || diagnosticPressCount != 1 || e.InitialPressMouseButton != MouseButton.Left || lspModel is null)
+        {
+            return;
+        }
+
+        var delta = e.GetPosition(Editor) - diagnosticPressPoint;
+        if (Math.Abs(delta.X) > 3 || Math.Abs(delta.Y) > 3)
+        {
+            return;
+        }
+
+        diagnosticClickOffset = start;
+        if (diagnosticClickTimer is null)
+        {
+            diagnosticClickTimer = new DispatcherTimer();
+            diagnosticClickTimer.Tick += OnDiagnosticClickTick;
+        }
+
+        diagnosticClickTimer.Interval = DoubleClickDelay();
+        diagnosticClickTimer.Stop();
+        diagnosticClickTimer.Start();
+    }
+
+    private void OnDiagnosticClickTick(object? sender, EventArgs e)
+    {
+        diagnosticClickTimer?.Stop();
+        var start = diagnosticClickOffset;
+        diagnosticClickOffset = -1;
+        if (start < 0 || lspModel is null || Editor.Document is not { } document || start > document.TextLength ||
+            diagnosticRenderer is not { } renderer || renderer.FindAt(Math.Min(start, document.TextLength)) is not { Count: > 0 })
+        {
+            return;
+        }
+
+        Editor.TextArea.Caret.Offset = start;
+        _ = ShowCodeActionsAsync();
+    }
+
+    private void CancelDiagnosticClick()
+    {
+        diagnosticClickTimer?.Stop();
+        diagnosticClickOffset = -1;
+    }
+
+    /// <summary>Any press anywhere in the window drops a pending diagnostic click, so typing or a click elsewhere wins.</summary>
+    private void AttachDiagnosticClickDismissal()
+    {
+        DetachDiagnosticClickDismissal();
+        diagnosticClickDismissalRoot = TopLevel.GetTopLevel(this);
+        diagnosticClickDismissalRoot?.AddHandler(InputElement.PointerPressedEvent, OnAnyPointerPressedForDiagnosticClick, RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    private void DetachDiagnosticClickDismissal()
+    {
+        var root = diagnosticClickDismissalRoot;
+        diagnosticClickDismissalRoot = null;
+        root?.RemoveHandler(InputElement.PointerPressedEvent, OnAnyPointerPressedForDiagnosticClick);
+    }
+
+    private void OnAnyPointerPressedForDiagnosticClick(object? sender, PointerPressedEventArgs e) => CancelDiagnosticClick();
+
+    /// <summary>The platform's double-click interval, so a slow second click still counts as one; 400 ms when it reports none.</summary>
+    private static TimeSpan DoubleClickDelay()
+    {
+        var delay = Application.Current?.PlatformSettings?.GetDoubleTapTime(PointerType.Mouse);
+        return delay is { } time && time > TimeSpan.Zero ? time : TimeSpan.FromMilliseconds(400);
     }
 
     private static bool IsInsideMargin(Control margin, PointerEventArgs e) =>
@@ -779,7 +865,7 @@ public partial class FileDocumentView
     /// </summary>
     private void OnEditorPointerMovedForHover(object? sender, PointerEventArgs e)
     {
-        var overDiagnostic = TryGetDiagnosticRange(e, out _, out _);
+        var overDiagnostic = TryGetDiagnosticRange(e, out _);
         SetDiagnosticPointer(overDiagnostic);
         if (!TryGetOffsetAt(e, out var offset))
         {
@@ -897,43 +983,90 @@ public partial class FileDocumentView
         ScheduleHoverClose(HoverCloseDelayMilliseconds);
     }
 
-    /// <summary>The diagnostic range under the pointer: a squiggle, or the end-of-line mark of a marked line.</summary>
-    private bool TryGetDiagnosticRange(PointerEventArgs e, out int start, out int offset)
+    /// <summary>The diagnostic under the pointer: a squiggle, or the end-of-line mark of a marked line.</summary>
+    private bool TryGetDiagnosticRange(PointerEventArgs e, out int start)
     {
         start = 0;
-        offset = 0;
-        if (diagnosticRenderer is not { } renderer || !TryGetOffsetAt(e, out offset) || Editor.Document is not { } document)
+        if (diagnosticRenderer is not { } renderer || Editor.Document is not { } document)
         {
             return false;
         }
 
-        var covering = renderer.FindAt(offset);
-        if (covering.Count > 0)
+        if (TryGetOffsetAt(e, out var offset) && renderer.FindAt(offset) is { Count: > 0 } covering)
         {
             start = covering[0].Start;
             return true;
         }
 
-        var line = document.GetLineByOffset(Math.Min(offset, document.TextLength));
-        if (offset < line.EndOffset || bridge?.Diagnostics.LineHasDiagnostics(line.EndOffset) != true)
+        return TryGetEndOfLineBadge(e, document, renderer, out start);
+    }
+
+    /// <summary>
+    /// The '●' mark sits after the last character, where no document offset exists: its hit box is the line end's visual
+    /// position widened by one glyph.
+    /// </summary>
+    private bool TryGetEndOfLineBadge(PointerEventArgs e, EditorDocument document, EditorLspDiagnosticRenderer renderer, out int start)
+    {
+        start = 0;
+        var textView = Editor.TextArea.TextView;
+        if (!textView.VisualLinesValid || textView.VisualLines.Count == 0)
+        {
+            return false;
+        }
+
+        var local = e.GetPosition(textView);
+        if (!new Rect(textView.Bounds.Size).Contains(local))
+        {
+            return false;
+        }
+
+        var point = local + textView.ScrollOffset;
+        if (textView.GetPositionFloor(point) is not { } position || position.Line < 1 || position.Line > document.LineCount)
+        {
+            return false;
+        }
+
+        var line = document.GetLineByNumber(position.Line);
+        if (bridge?.Diagnostics.LineHasDiagnostics(line.EndOffset) != true)
+        {
+            return false;
+        }
+
+        var lineEnd = new AvaloniaEdit.TextViewPosition(document.GetLocation(line.EndOffset));
+        var top = textView.GetVisualPosition(lineEnd, VisualYPosition.LineTop);
+        var bottom = textView.GetVisualPosition(lineEnd, VisualYPosition.LineBottom);
+        var glyph = Math.Max(8, Editor.FontSize * 0.8);
+        if (point.Y < top.Y - 1 || point.Y > bottom.Y + 1 || point.X < top.X - 2 || point.X > top.X + glyph + 4)
         {
             return false;
         }
 
         var onLine = renderer.FindOnLine(line.LineNumber);
-        start = onLine.Count > 0 ? onLine[0].Start : offset;
+        if (onLine.Count == 0)
+        {
+            return false;
+        }
+
+        start = onLine[0].Start;
         return true;
     }
 
     private void SetDiagnosticPointer(bool value)
     {
-        if (diagnosticPointer == value)
-        {
-            return;
-        }
-
         diagnosticPointer = value;
-        Editor.TextArea.TextView.Cursor = value ? DiagnosticHandCursor : textCursor;
+        var textView = Editor.TextArea.TextView;
+        if (value)
+        {
+            // The editor resets its view cursor on some pointer moves; re-assign so the hand survives element changes.
+            if (!ReferenceEquals(textView.Cursor, DiagnosticHandCursor))
+            {
+                textView.Cursor = DiagnosticHandCursor;
+            }
+        }
+        else if (ReferenceEquals(textView.Cursor, DiagnosticHandCursor))
+        {
+            textView.ClearValue(InputElement.CursorProperty);
+        }
     }
 
     private async Task ShowHoverAsync(FileDocumentViewModel viewModel, EditorDocument document, int offset)
@@ -1402,6 +1535,15 @@ public partial class FileDocumentView
     /// <summary>Raised once the completion list is shown, so a test can wait for it.</summary>
     internal event EventHandler? CompletionOpened;
 
+    /// <summary>Raised once the quick-fix menu is on screen, so a test can wait for the answer.</summary>
+    internal event EventHandler? CodeActionMenuOpened;
+
+    /// <summary>Whether the pointer currently rests on a diagnostic (the hand cursor); a test hook like <see cref="HoverCardRange"/>.</summary>
+    internal bool IsDiagnosticPointerOver => diagnosticPointer;
+
+    /// <summary>Whether a single diagnostic click is waiting out the double-click interval.</summary>
+    internal bool HasPendingDiagnosticClick => diagnosticClickTimer?.IsEnabled == true;
+
     /// <summary>Raised once the references overlay is on screen, so a test can wait for the answer instead of sampling.</summary>
     internal event EventHandler? ReferenceListOpened;
 
@@ -1448,6 +1590,7 @@ public partial class FileDocumentView
 
     private void OnEditorScrollForInlayHints(object? sender, EventArgs e)
     {
+        CancelDiagnosticClick();
         // The overlays are pinned to lines in the text's own coordinates: scrolling takes those lines away from them.
         if (IsHoverCardOpen)
         {
@@ -1482,7 +1625,6 @@ public partial class FileDocumentView
         codeActionMargin?.SetCaretLine(Editor.TextArea.Caret.Line);
         ScheduleCodeActionRefresh();
         OnCaretMovedForExtras();
-        OnCaretMovedForSignature();
     }
 
     private void OnEditorSelectionChanged(object? sender, EventArgs e) => ScheduleCodeActionRefresh();
@@ -1661,6 +1803,7 @@ public partial class FileDocumentView
         };
         codeActionFlyout = flyout;
         flyout.ShowAt(Editor, true);
+        CodeActionMenuOpened?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>The menu row: the action's title, with its kind underneath so a quick fix reads differently from a refactor.</summary>

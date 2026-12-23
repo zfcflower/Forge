@@ -410,7 +410,7 @@ public sealed class SubAgentRosterTests : IDisposable
     {
         public List<(NotificationLevel Level, string Title, string Body, string? Key)> Shown { get; } = [];
 
-        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, NotificationAction? action = null, CancellationToken ct = default)
+        public Task NotifyAsync(NotificationLevel level, LocText title, LocText body, string? key = null, NotificationAction? action = null, bool sound = false, CancellationToken ct = default)
         {
             Shown.Add((level, title.Resolve(), body.Resolve(), key));
             return Task.CompletedTask;

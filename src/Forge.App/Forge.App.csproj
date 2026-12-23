@@ -23,6 +23,11 @@
     <!-- The desktop notifications read the PNG by path while Forge runs (Windows AppUserModelId IconUri, Linux
          notify-send icon; see Notifications/NotificationIdentity.cs), so it must sit beside the executable. -->
     <None Update="Assets\forge.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The notification sound is played by path (WinMM PlaySound, afplay, paplay; see Notifications/NotificationSound.cs),
+         and is OpenCode's "done" tone (bip-bop-01.mp3) decoded to PCM at its 0.4 default volume (see THIRD_PARTY_NOTICES.md). -->
+    <None Update="Assets\notification-done.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The notice the sound's MIT license requires to travel with the binary that plays it (and the icon attribution above). -->
+    <None Update="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The string tables: standard .resx fed to the localization generator as analysis inputs. They are translation
        sources, not resource payloads - nothing of them may be embedded, or the app would ship .resources it never reads. -->

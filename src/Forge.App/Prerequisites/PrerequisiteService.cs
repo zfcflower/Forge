@@ -10,7 +10,7 @@ namespace Forge.App.Prerequisites;
 /// <para>It also owns L1 — downloading a prerequisite into the data root — because the report, the adoption and the
 /// install are one story: after an install the report is re-probed and the new tree is what the app resolves from.</para>
 /// </summary>
-internal sealed class PrerequisiteService : IDisposable
+internal sealed class PrerequisiteService : IDisposable, IEnvironmentStatus
 {
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
