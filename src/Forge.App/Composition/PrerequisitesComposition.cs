@@ -8,8 +8,7 @@ namespace Forge.App.Composition;
 
 /// <summary>
 /// The <c>environment</c> settings section: the rows the startup probe produces, with the actions that are useful for each
-/// of them. The section view model is the single instance the first-run wizard shows too, so the two surfaces never disagree
-/// about what is missing.
+/// of them. The section lists required, recommended and optional items; the setup prompt lists only required missing ones.
 /// </summary>
 internal static class PrerequisitesComposition
 {

@@ -238,12 +238,11 @@ public partial class MainWindow : Window
             // applier took at composition time is still the default; catch up once the load has landed.
             KeymapApplier.Reload();
 
-            // The first-run wizard is the real application's business (App sets the flag) and comes after the restore, so
-            // its "is this install already in use" answer counts the projects the restore just loaded. A host that built
-            // this window itself (a recorder) leaves the flag off and keeps the workbench unobstructed.
-            if (model.ShowFirstRunWizardOnStartup)
+            // The startup provider prompt is the real application's business (App sets the flag) and comes after the restore;
+            // a host that built this window itself leaves the flag off and keeps the workbench unobstructed.
+            if (model.ShowProviderPromptOnStartup)
             {
-                await model.ShowFirstRunWizardIfNeededAsync(CancellationToken.None).ConfigureAwait(true);
+                model.ShowProviderPromptIfNeeded();
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

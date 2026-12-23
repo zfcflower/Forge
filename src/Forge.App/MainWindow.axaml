@@ -213,7 +213,7 @@
     <!-- Window overlays: each draws the template of its view model (App.axaml) and is empty while the property is null. -->
     <ContentControl Content="{Binding Plan}" />
     <ContentControl Content="{Binding Inspector}" />
-    <ContentControl Content="{Binding Onboarding}" />
+    <ContentControl Content="{Binding SetupPrompt}" />
 
     <ap:ApprovalQueueOverlay />
 

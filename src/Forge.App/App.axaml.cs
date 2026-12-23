@@ -57,7 +57,7 @@ public partial class App : Application
             }
 
             composition = AppComposition.Create();
-            viewModel = new MainWindowViewModel(composition) { ShowFirstRunWizardOnStartup = true };
+            viewModel = new MainWindowViewModel(composition) { ShowProviderPromptOnStartup = true };
             var window = new MainWindow { DataContext = viewModel };
             viewModel.SettingsOwner = () => window;
             StartLocalApi();

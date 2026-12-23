@@ -58,7 +58,7 @@ internal sealed class EnvironmentSettingsSectionViewModel : NotifyingObject, IDi
     /// </summary>
     public ObservableCollection<SettingLine> Paths { get; } = [];
 
-    /// <summary>False in the first-run wizard, which shows this page's dependency rows only.</summary>
+    /// <summary>False until the settings page has filled the path rows.</summary>
     public bool HasPaths => Paths.Count > 0;
 
     /// <summary>Replaces the path rows; the settings page calls this right before it shows the section.</summary>

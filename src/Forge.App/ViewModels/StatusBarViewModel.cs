@@ -253,7 +253,7 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
 
     private void ApplyPrerequisites(EnvironmentReport report)
     {
-        // One definition of "missing" for the chip, the settings section and the wizard's skip rule.
+        // One definition of "missing" for the chip and the settings section.
         var missing = report.ProblemCount;
         if (environmentMissing == missing)
         {

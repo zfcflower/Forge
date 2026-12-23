@@ -69,7 +69,7 @@
       <views:HomeView />
     </DataTemplate>
 
-    <!-- Window overlays (MainWindowViewModel.Palette/Plan/Inspector/Onboarding): one template per overlay. -->
+    <!-- Window overlays (MainWindowViewModel.Palette/Plan/Inspector/SetupPrompt): one template per overlay. -->
     <DataTemplate DataType="vm:PaletteViewModel" x:DataType="vm:PaletteViewModel">
       <views:PaletteView />
     </DataTemplate>
@@ -79,8 +79,8 @@
     <DataTemplate DataType="vm:ResourceInspectorViewModel" x:DataType="vm:ResourceInspectorViewModel">
       <views:ResourceInspectorView />
     </DataTemplate>
-    <DataTemplate DataType="vm:OnboardingViewModel" x:DataType="vm:OnboardingViewModel">
-      <views:OnboardingView />
+    <DataTemplate DataType="vm:SetupPromptViewModel" x:DataType="vm:SetupPromptViewModel">
+      <views:SetupPromptView />
     </DataTemplate>
 
     <!-- Terminal: the tab body of a terminal and the terminal settings section. -->
