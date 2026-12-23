@@ -1108,7 +1108,7 @@ public sealed class AgentHost : IDisposable
             sessionId,
             directory,
             0,
-            ComposePrompt(RoleWithDelegation(kind, 0), kind, 0))
+            ComposePrompt(RoleWithGuidance(kind, 0), kind, 0))
         {
             OwningSession = sessionId,
         };
@@ -1142,20 +1142,38 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>
-    /// Appends <see cref="BuiltInPrompts.Delegation"/> to the role of a root when <c>spawn_agent</c> is in its selected
-    /// tools. Model-spawned sub-agents never receive it: they cannot delegate and do not own commits.
+    /// Appends the root-only guidance blocks to the role of a root: <see cref="BuiltInPrompts.Delegation"/> while
+    /// <c>spawn_agent</c> is in its selected tools, and <see cref="BuiltInPrompts.SemanticTools"/> while it holds
+    /// <c>file_outline</c> (a workspace with a language server). Model-spawned sub-agents never receive them: they cannot
+    /// delegate, and the built-in kinds already route semantic questions in their own prompt.
     /// </summary>
-    private string? RoleWithDelegation(AgentDefinition kind, int depth)
+    private string? RoleWithGuidance(AgentDefinition kind, int depth)
     {
         var role = kind.Prompt;
-        if (depth != 0 || !SelectTools(kind, depth).TryGet(SpawnAgentTool.Name, out _))
+        if (depth != 0)
         {
             return role;
         }
 
-        return string.IsNullOrWhiteSpace(role)
-            ? BuiltInPrompts.Delegation
-            : role + "\n\n" + BuiltInPrompts.Delegation;
+        var selected = SelectTools(kind, depth);
+        var blocks = new List<string>(2);
+        if (selected.TryGet(SpawnAgentTool.Name, out _))
+        {
+            blocks.Add(BuiltInPrompts.Delegation);
+        }
+
+        if (selected.TryGet(CodeToolNames.FileOutline, out _))
+        {
+            blocks.Add(BuiltInPrompts.SemanticTools);
+        }
+
+        if (blocks.Count == 0)
+        {
+            return role;
+        }
+
+        var guidance = string.Join("\n\n", blocks);
+        return string.IsNullOrWhiteSpace(role) ? guidance : role + "\n\n" + guidance;
     }
 
     private bool CanMutateWorkspace(AgentDefinition? definition, int depth)

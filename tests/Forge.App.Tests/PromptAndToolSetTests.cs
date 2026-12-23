@@ -37,9 +37,9 @@ public sealed class PromptAndToolSetTests
         }
     }
 
-    private sealed class NoopTool : ITool
+    private sealed class NoopTool(string name = "grep") : ITool
     {
-        public ToolDefinition Definition { get; } = new("grep", "probe", "{}");
+        public ToolDefinition Definition { get; } = new(name, "probe", "{}");
 
         public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
 
@@ -245,6 +245,35 @@ public sealed class PromptAndToolSetTests
         var disabledRoot = disabledHost.CreateRoot("session-r12-disabled", workspace);
         Assert.DoesNotContain(BuiltInPrompts.Delegation, disabledRoot.Prompt.StablePrefix, StringComparison.Ordinal);
         _ = ct;
+    }
+
+    [Fact]
+    public void Semantic_tool_guidance_reaches_only_a_root_that_holds_the_code_intelligence_tools()
+    {
+        var workspace = Directory.GetCurrentDirectory();
+
+        // The shared layer stays generic: a workspace without a language server offers none of these tools.
+        Assert.DoesNotContain(BuiltInPrompts.SemanticTools, BuiltInPrompts.System, StringComparison.Ordinal);
+        Assert.DoesNotContain("file_outline", BuiltInPrompts.System, StringComparison.Ordinal);
+
+        using var withTools = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => throw new InvalidOperationException("this test never runs a turn"),
+            Tools = [],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+        });
+        withTools.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_outline")], []));
+        var guided = withTools.CreateRoot("session-semantic-guided", workspace);
+        Assert.Contains(BuiltInPrompts.SemanticTools, guided.Prompt.StablePrefix, StringComparison.Ordinal);
+
+        using var bare = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => throw new InvalidOperationException("this test never runs a turn"),
+            Tools = [],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+        });
+        var unguided = bare.CreateRoot("session-semantic-bare", workspace);
+        Assert.DoesNotContain(BuiltInPrompts.SemanticTools, unguided.Prompt.StablePrefix, StringComparison.Ordinal);
     }
 
     [Fact]
