@@ -252,7 +252,8 @@ internal static class ComposerSuggestions
     /// substring, then the query's characters in order anywhere in the path (fuzzy). Shorter paths win ties.
     /// <para>A query containing <c>/</c> names a directory scope: the segments before its last <c>/</c> must match a run
     /// of whole directory segments anywhere in the path, and the text after it ranks only what remains below that
-    /// run. Files outside every such run do not match at all, so <c>src/</c> lists <c>src</c> and nothing else.</para>
+    /// run. Files outside every such run do not match at all, so <c>src/</c> lists only entries below a <c>src</c>
+    /// directory, and nothing else.</para>
     /// </summary>
     public static IReadOnlyList<string> FilterFiles(IEnumerable<string> files, string query, int limit = MaxFileResults)
     {
@@ -332,8 +333,8 @@ internal static class ComposerSuggestions
 
     /// <summary>
     /// Files and directories matching the file part of a <c>@</c> query, ranked like <see cref="FilterFiles"/> and capped
-    /// at <paramref name="limit"/>. A directory name only satisfies the scope itself for entries below it, so a scoped
-    /// query lists the files and subdirectories inside the named directory, not the directory row.
+    /// at <paramref name="limit"/>. A candidate only satisfies a scope segment it carries as a directory (followed by
+    /// <c>/</c>), so a scoped query lists the entries below the named directory, not the directory row itself.
     /// </summary>
     public static IReadOnlyList<(string Path, bool IsDirectory)> FilterMentionPaths(
         IReadOnlyList<string> files,

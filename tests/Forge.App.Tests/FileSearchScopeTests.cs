@@ -74,6 +74,25 @@ public sealed class FileSearchScopeTests
     }
 
     [Fact]
+    public void A_remainder_that_matches_nothing_but_its_characters_in_order_still_lists()
+    {
+        string[] files = ["src/Component.cs", "src/Other.cs"];
+
+        Assert.Equal(["src/Component.cs"], PaletteFiles(files, "src/cmp"));
+        Assert.Equal(["src/Component.cs"], PaletteFiles(files, "cmp"));
+    }
+
+    [Fact]
+    public void Repeated_and_bare_slashes_name_the_same_scope()
+    {
+        string[] files = ["src/Palette.cs", "src/Other.cs", "foo.cs", "a/bar.cs"];
+
+        Assert.Equal(["src/Palette.cs"], PaletteFiles(files, "src//pal"));
+        Assert.Equal(["src/Other.cs", "src/Palette.cs"], PaletteFiles(files, "src//"));
+        Assert.Equal(["foo.cs", "a/bar.cs", "src/Other.cs", "src/Palette.cs"], PaletteFiles(files, "/"));
+    }
+
+    [Fact]
     public void A_leading_slash_scopes_nothing_and_a_backslash_is_a_separator_too()
     {
         string[] files = ["foo.cs", "a/foo.cs", "a/bar.cs"];
