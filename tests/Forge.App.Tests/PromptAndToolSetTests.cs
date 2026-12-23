@@ -277,6 +277,30 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
+    public void Tool_gated_prompt_guidance_follows_the_tool_surface_after_the_root_exists()
+    {
+        var workspace = Directory.GetCurrentDirectory();
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => throw new InvalidOperationException("this test never runs a turn"),
+            Tools = [],
+            Layers = new PromptLayers(BuiltInPrompts.System, null, null),
+        });
+        var root = host.CreateRoot("session-guidance-refresh", workspace);
+
+        // Created before any language server tool exists: no semantic guidance yet, delegation yes.
+        Assert.DoesNotContain(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
+        Assert.Contains(BuiltInPrompts.Delegation, root.Prompt.StablePrefix, StringComparison.Ordinal);
+
+        host.ReplaceExternalTools(new ExternalTools([], [new NoopTool("file_symbols")], []));
+        Assert.Contains(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
+
+        host.SetDisabledTools([SpawnAgentTool.Name, "file_symbols"]);
+        Assert.DoesNotContain(SemanticGuidance.Prompt, root.Prompt.StablePrefix, StringComparison.Ordinal);
+        Assert.DoesNotContain(BuiltInPrompts.Delegation, root.Prompt.StablePrefix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_changing_stable_context_recomposes_the_prefix_only_after_it_changes()
     {
         var ct = TestContext.Current.CancellationToken;

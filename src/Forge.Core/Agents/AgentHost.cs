@@ -988,16 +988,28 @@ public sealed class AgentHost : IDisposable
     /// model request, so a tool approved mid-turn is callable in the same turn; the changed definitions break the prompt
     /// cache once. Same-named external tools never shadow a built-in tool.
     /// </summary>
-    public void ReplaceExternalTools(IEnumerable<ITool> tools) => toolSurface.ReplaceExternal(tools);
+    public void ReplaceExternalTools(IEnumerable<ITool> tools)
+    {
+        toolSurface.ReplaceExternal(tools);
+        RefreshStableContext();
+    }
 
     /// <summary>Replaces the externally supplied tools, keeping their three segments (see <see cref="ExternalTools"/>).</summary>
-    public void ReplaceExternalTools(ExternalTools tools) => toolSurface.ReplaceExternal(tools);
+    public void ReplaceExternalTools(ExternalTools tools)
+    {
+        toolSurface.ReplaceExternal(tools);
+        RefreshStableContext();
+    }
 
     /// <summary>
     /// Switches the named tools off and every other name back on; a no-op when the set is unchanged, so the prompt cache only
     /// breaks when a switch really moved. Applies to the root and every sub-agent of this host from their next model request.
     /// </summary>
-    public void SetDisabledTools(IEnumerable<string> names) => toolSurface.SetDisabled(names);
+    public void SetDisabledTools(IEnumerable<string> names)
+    {
+        toolSurface.SetDisabled(names);
+        RefreshStableContext();
+    }
 
     /// <summary>
     /// Enables or disables the step-review arguments and description of <c>spawn_agent</c> on a live host. The tool surface
@@ -1023,12 +1035,21 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>
-    /// Re-applies the host's stable prompt suffix (the current step-review guidance and MCP instructions) to the live root
-    /// instance, so an idle session sees a setting change immediately instead of waiting for its next request to recompose.
+    /// Re-applies the root's prompt to the live root instance: first the role's tool-gated guidance blocks
+    /// (<see cref="RoleWithGuidance"/>, which depend on the tools the root currently holds), then the host's stable suffix
+    /// (the current step-review guidance and MCP instructions). Each step replaces the composed prefix only when the text
+    /// changed, so a tool-surface or setting change reaches the next model request while an unchanged surface keeps the
+    /// cached bytes.
     /// </summary>
     public void RefreshStableContext()
     {
-        if (rootInstance is { } root && stableContext is not null)
+        if (rootInstance is not { } root)
+        {
+            return;
+        }
+
+        root.SetBasePrompt(ComposePrompt(RoleWithGuidance(root.Definition, root.Depth), root.Definition, root.Depth));
+        if (stableContext is not null)
         {
             root.SetStableSuffix(stableContext(root));
         }

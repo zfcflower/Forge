@@ -113,7 +113,7 @@ public sealed class AgentInstance
         this.prompt = prompt;
     }
 
-    private readonly string promptPrefix;
+    private string promptPrefix;
     private ComposedPrompt prompt;
     private string? stableSuffix;
 
@@ -174,6 +174,22 @@ public sealed class AgentInstance
         stableSuffix = suffix;
         Prompt = new ComposedPrompt(
             suffix is { Length: > 0 } ? promptPrefix + "\n\n" + suffix : promptPrefix);
+    }
+
+    /// <summary>
+    /// Replaces the composed base prefix when it actually changed: the root's tool-gated guidance blocks (see
+    /// <see cref="AgentHost.RoleWithGuidance"/>) depend on the tools it currently holds, so a tool surface change renders a
+    /// different role. Equal text leaves the published prefix untouched, so the cached bytes survive an ordinary tool loop.
+    /// </summary>
+    internal void SetBasePrompt(ComposedPrompt next)
+    {
+        if (string.Equals(promptPrefix, next.StablePrefix, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        promptPrefix = next.StablePrefix;
+        Prompt = new ComposedPrompt(stableSuffix is { Length: > 0 } ? promptPrefix + "\n\n" + stableSuffix : promptPrefix);
     }
 
     public TokenUsage Usage
