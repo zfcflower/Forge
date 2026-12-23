@@ -140,7 +140,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
     public string NextActionButtonText => nextActionKind == PlanNextActionKind.Fix
         ? PlanStrings.PlanNextShowStep
-        : PlanStrings.PlanCheckAll;
+        : PlanStrings.PlanReviewAll;
 
     private bool CanRunNextAction => nextActionKind switch
     {

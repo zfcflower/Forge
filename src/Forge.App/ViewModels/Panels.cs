@@ -3162,37 +3162,6 @@ internal sealed class ReviewEntryViewModel : ObservableObject
 }
 
 /// <summary>
-/// One step of the reviewer's suggested reading order: which file to open and the reviewer's one line saying why a reader
-/// should start there. Guidance, not a finding - clicking it opens the file in the code editor.
-/// </summary>
-internal sealed class ReviewGuideStepViewModel : ObservableObject
-{
-    private readonly Action<ReviewOpenTarget> open;
-
-    public ReviewGuideStepViewModel(int position, string path, string why, Action<ReviewOpenTarget> open)
-    {
-        ArgumentNullException.ThrowIfNull(open);
-        Position = position;
-        Path = path;
-        Why = why;
-        this.open = open;
-        OpenCommand = new RelayCommand(() => this.open(new ReviewOpenTarget(Path, 0, 0, ReviewCommentSide.Worktree, false, null)));
-    }
-
-    /// <summary>Where this step sits in the order, from 1.</summary>
-    public int Position { get; }
-
-    /// <summary>The workspace-relative file the reviewer pointed at.</summary>
-    public string Path { get; }
-
-    /// <summary>The reviewer's one line: why a reader should start here.</summary>
-    public string Why { get; }
-
-    /// <summary>Opens the file in the code editor.</summary>
-    public RelayCommand OpenCommand { get; }
-}
-
-/// <summary>
 /// One file of the review panel: its heading (path or "评审整体", the blocking count it still holds, its draft/unresolved/resolved
 /// counts and its own "done") and, when expanded, its three subsections of rows. Every comment of one file - draft, open and
 /// closed - lives here, so a file is read top to bottom in one place; a review-level comment has no file and is its own group
@@ -3354,35 +3323,6 @@ internal sealed record FileReviewSeam(Func<string, string?> FingerprintOf)
 }
 
 /// <summary>
-/// What the review panel's "review all" and step-bound actions need from the shell: the session's checklist and the entry
-/// that starts Core's serial Review All queue over every unsettled step and adopted commit - the same queue the plan panel's
-/// banner runs, so a review started from either door is the same review. Null when the panel was built without it, which is
-/// what a panel in a test has: the button is then not drawn at all.
-/// </summary>
-/// <param name="Todos">Where the session's plan is read from; the panel knows the session, not the steps.</param>
-/// <param name="StartAll">Starts the serial Review All queue of that session; the answer is Core's result.</param>
-internal sealed record StepReviewSeam(
-    ITodoStore Todos,
-    Func<string, CancellationToken, Task<ReviewStartResult>> StartAll)
-{
-    /// <summary>The step a session is working on right now, read from its own plan: the step a new overall comment is stamped
-    /// with. Null when nothing is in progress.</summary>
-    internal async Task<string?> CurrentStepIdAsync(string sessionId, CancellationToken ct)
-    {
-        var items = await Todos.ListAsync(sessionId, ct).ConfigureAwait(false);
-        foreach (var item in items)
-        {
-            if (item.Status == TodoStatus.InProgress)
-            {
-                return item.Id;
-            }
-        }
-
-        return null;
-    }
-}
-
-/// <summary>
 /// Review comments of the active tab's session, grouped by file the way a reader walks them: every file has its heading
 /// (blocking count, the three counts, its own "done") and, when expanded, its drafts, unresolved and closed rows. A comment
 /// belongs to the session that wrote it, so the sessions sharing one worktree each read only their own.
@@ -3400,7 +3340,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private readonly ReviewStore store;
     private readonly Action<ReviewOpenTarget> openTarget;
     private readonly Func<ReviewServices?> services;
-    private readonly StepReviewSeam? stepReviews;
+    private readonly ITodoStore? todos;
     private readonly FileReviewSeam? fileReview;
 
     /// <summary>The drafts the user ticked, by id; the rows of that subsection are rebuilt on every refresh.</summary>
@@ -3416,12 +3356,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private LocText? receipt;
     private bool receiptIsFailure;
 
-    /// <summary>Whether the inline editor of an overall comment is open.</summary>
-    private bool writingOverall;
-
-    /// <summary>What is typed in that editor; empty until somebody writes something.</summary>
-    private string overallText = string.Empty;
-
     /// <summary>
     /// One write at a time from this panel's own buttons: the batch buttons are disabled while one runs, because two sends that
     /// overlap would hand the same draft to the agent twice. A row's own decision shares the flag for its brief duration, so
@@ -3434,8 +3368,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
     private int draftCount;
     private int openCount;
     private int closedCount;
-    private StoredReviewGuide? guide;
-    private bool guideExpanded;
     private int refreshGeneration;
     private bool disposed;
 
@@ -3446,7 +3378,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         ReviewStore store,
         Action<ReviewOpenTarget> openTarget,
         Func<ReviewServices?> services,
-        StepReviewSeam? stepReviews = null,
+        ITodoStore? todos = null,
         FileReviewSeam? fileReview = null)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -3455,7 +3387,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         this.store = store;
         this.openTarget = openTarget;
         this.services = services;
-        this.stepReviews = stepReviews;
+        this.todos = todos;
         this.fileReview = fileReview;
         RefreshCommand = new AsyncRelayCommand(
             ct => RefreshAsync(ct),
@@ -3477,12 +3409,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             ct => ArchiveAsync([.. selectedClosed], ct),
             () => !busy && selectedClosed.Count > 0 && context.HasSession,
             Report);
-        ReviewAllCommand = new AsyncRelayCommand(ReviewAllAsync, () => CanReviewAll, Report);
-        ToggleGuideCommand = new RelayCommand(() => IsGuideExpanded = !IsGuideExpanded);
-        OpenOverallCommentCommand = new RelayCommand(OpenOverallComment, () => CanWriteOverallComment && !writingOverall);
-        SaveOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: false, ct), () => CanWriteOverallComment && HasOverallText, Report);
-        SendOverallCommentCommand = new AsyncRelayCommand(ct => WriteOverallCommentAsync(send: true, ct), () => CanWriteOverallComment && HasOverallText, Report);
-        CancelOverallCommentCommand = new RelayCommand(CloseOverallComment, () => writingOverall);
         // One subscription for the life of the panel: the store never changes, and an event names its scope, which is
         // compared with the context attached at that moment (a tab switch re-reads on its own anyway).
         store.Changed += OnStoreChanged;
@@ -3505,99 +3431,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
     /// <summary>Files away the ticked closed comments (the store archives only a resolved or dismissed row).</summary>
     public AsyncRelayCommand ArchiveSelectedCommand { get; }
-
-    /// <summary>
-    /// Reviews this session's plan one step at a time: no turn, no queue, nothing waiting for a reviewer - each step of the
-    /// plan that has a change set (done, or being worked on) is handed to the same entry the plan panel's row uses, in plan
-    /// order, and Core's one-review-per-working-directory rule is what a press meets after the first step (the status line then
-    /// says how many started and how many are left).
-    /// </summary>
-    public AsyncRelayCommand ReviewAllCommand { get; }
-
-    /// <summary>Folds or unfolds the reviewer's guide section.</summary>
-    public RelayCommand ToggleGuideCommand { get; }
-
-    /// <summary>True when this panel was given the step-review seam at all: without it there is no button to draw.</summary>
-    public bool ShowReviewAll => stepReviews is not null;
-
-    /// <summary>
-    /// What the last finished review said about the change itself: one paragraph on what it does, and the order that makes it
-    /// readable. Empty when no review of this session left a guide, which is the ordinary state before the first one.
-    /// </summary>
-    public string GuideSummary => guide?.Guide.Summary ?? string.Empty;
-
-    /// <summary>Whether a guide carries a summary worth showing.</summary>
-    public bool HasGuideSummary => GuideSummary.Length > 0;
-
-    /// <summary>The suggested reading order, one row per step; empty when the reviewer named none.</summary>
-    public IReadOnlyList<ReviewGuideStepViewModel> GuideSteps { get; private set; } = [];
-
-    /// <summary>Whether the guide names any file to read first.</summary>
-    public bool HasGuideSteps => GuideSteps.Count > 0;
-
-    /// <summary>Whether anything at all is shown of the guide, so the section can fold away when it is not.</summary>
-    public bool HasGuide => HasGuideSummary || HasGuideSteps;
-
-    /// <summary>Whether the guide header row is drawn: it carries the guide toggle, "Review all", or both.</summary>
-    public bool ShowGuideHeader => HasGuide || ShowReviewAll;
-
-    /// <summary>Whether the expanded guide body, drawn as a card, is on screen.</summary>
-    public bool ShowGuideContent => HasGuide && guideExpanded;
-
-    /// <summary>Whether the guide section is expanded; collapsed by default, because it is guidance and not the work.</summary>
-    public bool IsGuideExpanded
-    {
-        get => guideExpanded;
-        set
-        {
-            if (Set(ref guideExpanded, value))
-            {
-                OnPropertyChanged(nameof(ShowGuideContent));
-            }
-        }
-    }
-
-    private bool CanReviewAll => !busy && stepReviews is not null && context.HasSession;
-
-    /// <summary>
-    /// "整体评论…": whether the panel may open the editor of a comment about the whole change. It needs a session (the comment
-    /// belongs to one) and no other write in flight; it needs no file, which is the whole point of the row.
-    /// </summary>
-    public bool CanWriteOverallComment => !busy && context.HasSession;
-
-    /// <summary>Whether the inline overall-comment editor is on screen.</summary>
-    public bool IsOverallCommentOpen => writingOverall;
-
-    /// <summary>What the overall-comment editor holds; a write needs something that is not only whitespace.</summary>
-    public string OverallCommentText
-    {
-        get => overallText;
-        set
-        {
-            if (!Set(ref overallText, value ?? string.Empty))
-            {
-                return;
-            }
-
-            OnPropertyChanged(nameof(HasOverallText));
-            NotifyActions();
-        }
-    }
-
-    /// <summary>Whether the editor holds text, which is what enables its two write buttons.</summary>
-    public bool HasOverallText => overallText.Trim().Length > 0;
-
-    /// <summary>Opens the inline editor below the overall-comment button; nothing is written until one of its buttons is pressed.</summary>
-    public RelayCommand OpenOverallCommentCommand { get; }
-
-    /// <summary>"保存草稿": stores the comment as a draft, where the drafts subsection picks it up like any other draft.</summary>
-    public AsyncRelayCommand SaveOverallCommentCommand { get; }
-
-    /// <summary>"发送": stores the comment and delivers it through <see cref="ReviewSender"/> in one press.</summary>
-    public AsyncRelayCommand SendOverallCommentCommand { get; }
-
-    /// <summary>"取消": closes the editor and drops what was typed; nothing was written yet, so nothing is deleted.</summary>
-    public RelayCommand CancelOverallCommentCommand { get; }
 
     public int DraftCount => draftCount;
 
@@ -3729,11 +3562,11 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                                 token)
                             .ConfigureAwait(false);
                         var stepsById = new Dictionary<string, TodoItem>(StringComparer.Ordinal);
-                        if (stepReviews is { } seam)
+                        if (todos is { } plan)
                         {
                             try
                             {
-                                foreach (var item in await seam.Todos.ListAsync(sessionId, token).ConfigureAwait(false))
+                                foreach (var item in await plan.ListAsync(sessionId, token).ConfigureAwait(false))
                                 {
                                     stepsById[item.Id] = item;
                                 }
@@ -3752,12 +3585,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
                             .GroupBy(static comment => comment.FilePath, StringComparer.Ordinal)
                             .Select(static group => new FileBlockingCount(group.Key, group.Count()))
                             .ToArray();
-                        // The reviewer's guide is guidance, not a comment: read the most recent guide (step or branch) so the
-                        // panel shows what the change does and where to start reading it.
-                        var guide = await store
-                            .GetLatestGuideAsync(workingDirectory, sessionId, token)
-                            .ConfigureAwait(false);
-                        return new ReviewRead(comments, blocking, guide);
+                        return new ReviewRead(comments, blocking);
                     },
                     ct)
                 .ConfigureAwait(true);
@@ -3807,7 +3635,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
             var sessionId = context.SessionId;
             var counts = await ReviewStaleness
-                .OpenBlockingByFileAsync(store, stepReviews?.Todos, context.WorkingDirectory, sessionId, CancellationToken.None)
+                .OpenBlockingByFileAsync(store, todos, context.WorkingDirectory, sessionId, CancellationToken.None)
                 .ConfigureAwait(true);
             var open = counts.FirstOrDefault(count => string.Equals(count.FilePath, group.Path, StringComparison.Ordinal))?.Count ?? 0;
             if (open > 0)
@@ -3898,139 +3726,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
 
             var archived = await store.ArchiveAsync(ids, ct).ConfigureAwait(true);
             SetReceipt(InspectorStrings.ReviewPanelArchivedCountText(archived));
-        });
-
-    /// <summary>Opens the inline overall-comment editor; the text is whatever was left from a cancelled edit.</summary>
-    private void OpenOverallComment()
-    {
-        writingOverall = true;
-        OnPropertyChanged(nameof(IsOverallCommentOpen));
-        NotifyActions();
-    }
-
-    /// <summary>Closes it and forgets the text: nothing was stored, so nothing is deleted.</summary>
-    private void CloseOverallComment()
-    {
-        writingOverall = false;
-        overallText = string.Empty;
-        OnPropertyChanged(nameof(IsOverallCommentOpen));
-        OnPropertyChanged(nameof(OverallCommentText));
-        OnPropertyChanged(nameof(HasOverallText));
-        NotifyActions();
-    }
-
-    /// <summary>
-    /// The one write of the overall-comment editor: a comment about the review itself - no file, no line, no anchor,
-    /// <see cref="ReviewCommentKind.Review"/> - stored as a draft, and with <paramref name="send"/> also handed to
-    /// <see cref="ReviewSender"/> in the same press. Saving leaves it in the drafts subsection, where it is sent, edited or
-    /// deleted like any other draft; the store's change event is what puts it on screen.
-    /// </summary>
-    private Task WriteOverallCommentAsync(bool send, CancellationToken ct) =>
-        RunAsync(async () =>
-        {
-            if (!context.HasSession)
-            {
-                SetReceipt(InspectorStrings.ReviewNoSessionText());
-                return;
-            }
-
-            var svc = services();
-            if (send && svc is null)
-            {
-                SetReceipt(InspectorStrings.ReviewNoSessionText());
-                return;
-            }
-
-            if (overallText.Trim() is not { Length: > 0 } body)
-            {
-                return;
-            }
-
-            string? stepId = null;
-            if (svc?.CurrentStepId is { } readStep)
-            {
-                stepId = await readStep(context.SessionId, ct).ConfigureAwait(true);
-            }
-            else if (stepReviews is { } seam)
-            {
-                stepId = await seam.CurrentStepIdAsync(context.SessionId, ct).ConfigureAwait(true);
-            }
-
-            var added = await store.AddAsync(
-                new NewReviewComment
-                {
-                    WorkspacePath = context.WorkingDirectory,
-                    SessionId = context.SessionId,
-                    // About the review and no file: the store keeps such a row with an empty path and lines 0, which is what
-                    // makes it its own group in the panel and its own message here.
-                    FilePath = string.Empty,
-                    NewLineStart = 0,
-                    Body = body,
-                    Kind = ReviewCommentKind.Review,
-                    Severity = ReviewSeverity.Note,
-                    StepId = stepId,
-                },
-                ct).ConfigureAwait(true);
-            CloseOverallComment();
-            if (!send || svc is null)
-            {
-                // "Save draft" stops here: the row is in the drafts subsection, and nothing has been given to the agent yet.
-                SetReceipt(ReviewStrings.ReviewEditorSavedText());
-                return;
-            }
-
-            var sender = new ReviewSender(store, new ReviewOwner(context.WorkingDirectory, context.SessionId), svc);
-            var result = await sender.SendAsync([added.Id], ct).ConfigureAwait(true);
-            SetReceipt(SendResultText(result));
-        });
-
-    /// <summary>
-    /// "全部评审": hands this session's plan to Core's serial Review All queue, the same action the plan panel's banner
-    /// runs. The queue includes adopted commits and settles one review at a time; nothing here waits for a reviewer or starts
-    /// a turn. Started, busy (a review already runs in this working directory), nothing left to review, or the refusal's own
-    /// words land in the status line.
-    /// </summary>
-    internal Task ReviewAllAsync(CancellationToken ct) =>
-        RunAsync(async () =>
-        {
-            if (stepReviews is not { } seam)
-            {
-                return;
-            }
-
-            if (!context.HasSession)
-            {
-                SetReceipt(InspectorStrings.ReviewNoSessionText());
-                return;
-            }
-
-            ReviewStartResult result;
-            try
-            {
-                result = await seam.StartAll(context.SessionId, ct).ConfigureAwait(true);
-            }
-            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
-            {
-                AppLogs.Review.ZLogWarning($"could not start the review of session '{context.SessionId}': {exception.Message}");
-                SetReceipt(InspectorStrings.ReviewPanelReviewAllFailedText(LocText.Literal(exception.Message)), failure: true);
-                return;
-            }
-
-            switch (result.Status)
-            {
-                case ReviewStartStatus.Started:
-                    SetReceipt(InspectorStrings.ReviewPanelReviewAllStartedText());
-                    break;
-                case ReviewStartStatus.Busy:
-                    SetReceipt(InspectorStrings.ReviewPanelReviewAllBusyText(), failure: true);
-                    break;
-                case ReviewStartStatus.NothingToReview:
-                    SetReceipt(InspectorStrings.ReviewPanelReviewAllNoneText());
-                    break;
-                default:
-                    SetReceipt(LocText.Literal(result.Reason ?? string.Empty), failure: true);
-                    break;
-            }
         });
 
     /// <summary>
@@ -4159,7 +3854,6 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             Files.Add(file);
         }
 
-        SetGuide(read.Guide);
         _ = ApplyRegionHashesAsync(files);
 
         if (receiptIsFailure)
@@ -4235,40 +3929,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         selectedClosed.Clear();
         expandedPaths.Clear();
         Files.Clear();
-        SetGuide(null);
         draftCount = 0;
         openCount = 0;
         closedCount = 0;
         RaiseCounts();
-    }
-
-    /// <summary>
-    /// Takes the guide one read returned: the summary and the reading order, or nothing when no review of this session left
-    /// one. Only a real change notifies, so a refresh that read the same guide does not rebuild the section's rows.
-    /// </summary>
-    private void SetGuide(StoredReviewGuide? read)
-    {
-        var steps = read?.Guide.ReadingOrder ?? [];
-        var summary = read?.Guide.Summary ?? string.Empty;
-        var same = string.Equals(summary, GuideSummary, StringComparison.Ordinal)
-            && steps.Count == GuideSteps.Count
-            && !steps.Where((step, index) =>
-                !string.Equals(step.Path, GuideSteps[index].Path, StringComparison.Ordinal)
-                || !string.Equals(step.Why, GuideSteps[index].Why, StringComparison.Ordinal)).Any();
-        guide = read;
-        if (same)
-        {
-            return;
-        }
-
-        GuideSteps = steps.Select((step, index) => new ReviewGuideStepViewModel(index + 1, step.Path, step.Why, openTarget)).ToArray();
-        OnPropertyChanged(nameof(GuideSummary));
-        OnPropertyChanged(nameof(HasGuideSummary));
-        OnPropertyChanged(nameof(GuideSteps));
-        OnPropertyChanged(nameof(HasGuideSteps));
-        OnPropertyChanged(nameof(HasGuide));
-        OnPropertyChanged(nameof(ShowGuideHeader));
-        OnPropertyChanged(nameof(ShowGuideContent));
     }
 
     /// <summary>The drafts currently listed, across every file group; the send-all batch works on this set.</summary>
@@ -4396,18 +4060,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSelectedDrafts));
         OnPropertyChanged(nameof(HasSelectedClosed));
         OnPropertyChanged(nameof(ShowActionBar));
-        OnPropertyChanged(nameof(CanWriteOverallComment));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(HasSummary));
         SendSelectedCommand.NotifyCanExecuteChanged();
         DeleteSelectedCommand.NotifyCanExecuteChanged();
         SendAllCommand.NotifyCanExecuteChanged();
         ArchiveSelectedCommand.NotifyCanExecuteChanged();
-        ReviewAllCommand.NotifyCanExecuteChanged();
-        OpenOverallCommentCommand.NotifyCanExecuteChanged();
-        SaveOverallCommentCommand.NotifyCanExecuteChanged();
-        SendOverallCommentCommand.NotifyCanExecuteChanged();
-        CancelOverallCommentCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>A command that failed outside the store's own channel reports itself in the status line instead of vanishing.</summary>
@@ -4468,11 +4126,10 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
     }
 
-    /// <summary>One read of the panel: the comments themselves, the open reviewer-finding count of every file and the latest guide.</summary>
+    /// <summary>One read of the panel: the comments themselves and the open reviewer-finding count of every file.</summary>
     private sealed record ReviewRead(
         IReadOnlyList<ReviewComment> Comments,
-        IReadOnlyList<FileBlockingCount> Blocking,
-        StoredReviewGuide? Guide);
+        IReadOnlyList<FileBlockingCount> Blocking);
 }
 
 // ---------------------------------------------------------------- spec tree

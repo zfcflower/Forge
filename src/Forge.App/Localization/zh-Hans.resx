@@ -3311,29 +3311,6 @@
   <data name="review.panel.finish" feature="inspector" xml:space="preserve">
     <value>完成</value>
   </data>
-  <data name="review.guide.title" feature="inspector" xml:space="preserve">
-    <value>评审指南</value>
-  </data>
-
-  <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
-    <value>全部评审</value>
-    <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
-  </data>
-  <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
-    <value>让评审器在不发起对话轮次的情况下，依次评审本会话计划中所有未通过或存在未评审提交的步骤和 adopted 提交</value>
-  </data>
-  <data name="review.panel.reviewAll.started" feature="inspector" xml:space="preserve">
-    <value>评审已开始</value>
-  </data>
-  <data name="review.panel.reviewAll.busy" feature="inspector" xml:space="preserve">
-    <value>已有评审在运行，等它完成</value>
-  </data>
-  <data name="review.panel.reviewAll.none" feature="inspector" xml:space="preserve">
-    <value>本会话计划中没有需要评审的步骤了。</value>
-  </data>
-  <data name="review.panel.reviewAll.failed" feature="inspector" xml:space="preserve">
-    <value>无法开始评审：{0}</value>
-  </data>
   <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
     <value>归档所选 {0}</value>
   </data>
@@ -3364,24 +3341,6 @@
   <data name="review.panel.baseSide" feature="inspector" xml:space="preserve">
     <value>旧侧</value>
     <comment>Prefix of a base-side comment's position: its line numbers count the base commit's lines, not the new file's.</comment>
-  </data>
-  <data name="review.panel.overallComment" feature="inspector" xml:space="preserve">
-    <value>整体评论…</value>
-    <comment>Opens the editor of a comment about the whole change rather than about a line.</comment>
-  </data>
-  <data name="review.panel.overallComment.tip" feature="inspector" xml:space="preserve">
-    <value>对整个改动写一条意见，而不是针对其中某一行</value>
-  </data>
-  <data name="review.panel.overallComment.placeholder" feature="inspector" xml:space="preserve">
-    <value>对整个改动有什么意见？</value>
-  </data>
-  <data name="review.panel.overallComment.save" feature="inspector" xml:space="preserve">
-    <value>保存草稿</value>
-    <comment>Keeps the overall comment in the drafts section, where it can still be sent or deleted.</comment>
-  </data>
-  <data name="review.panel.overallComment.cancel" feature="inspector" xml:space="preserve">
-    <value>取消</value>
-    <comment>Closes the overall comment editor and drops what was typed.</comment>
   </data>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
     <value>还没有评审评论。在文件或 diff 中选择若干行，然后点击评论图标。</value>
@@ -5163,8 +5122,8 @@
   <data name="plan.next.showStep" feature="plan" xml:space="preserve">
     <value>显示步骤</value>
   </data>
-  <data name="plan.checkAll" feature="plan" xml:space="preserve">
-    <value>全部检查</value>
+  <data name="plan.reviewAll" feature="plan" xml:space="preserve">
+    <value>全部评审</value>
   </data>
   <data name="plan.reviewAll.started" feature="plan" xml:space="preserve">
     <value>评审已开始：{0}</value>
@@ -6564,14 +6523,14 @@
   <data name="questions.card.waiting" feature="questions" xml:space="preserve">
     <value>还有 {0} 个问题等待</value>
   </data>
-  <data name="questions.card.skip" feature="questions" xml:space="preserve">
-    <value>跳过</value>
-  </data>
   <data name="questions.card.submit" feature="questions" xml:space="preserve">
     <value>提交</value>
   </data>
   <data name="questions.card.needsChoice" feature="questions" xml:space="preserve">
     <value>先选择一个选项</value>
+  </data>
+  <data name="questions.panel.previous" feature="questions" xml:space="preserve">
+    <value>← 上一步</value>
   </data>
   <data name="questions.panel.next" feature="questions" xml:space="preserve">
     <value>下一步 →</value>
@@ -6662,9 +6621,6 @@
   </data>
   <data name="questions.hint.questions" feature="questions" xml:space="preserve">
     <value>· ←→ 切换问题</value>
-  </data>
-  <data name="questions.hint.skip" feature="questions" xml:space="preserve">
-    <value>· {0} 跳过</value>
   </data>
   <data name="questions.hint.escape" feature="questions" xml:space="preserve">
     <value>· Esc 返回输入框</value>

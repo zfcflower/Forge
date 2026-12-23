@@ -315,11 +315,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             reviews,
             OpenReviewTarget,
             () => CreateReviewServices(),
-            // "全部评审": the panel reads the session's plan itself and starts each step's review through the one entry the plan
-            // panel's row uses, so a review started from either tab is the same review.
-            new StepReviewSeam(
-                composition.Todos,
-                (sessionId, ct) => StartReviewAllForSessionAsync(sessionId, ct)),
+            // The panel reads the session's checklist to mark stale findings and to refuse finishing a file that still holds
+            // queued findings; starting a review belongs to the plan panel alone.
+            composition.Todos,
             // The panel's own per-file "done" writes the mark the changes view writes, so it asks that document for the
             // fingerprint instead of deriving one the view would never match.
             new FileReviewSeam(Changes.FingerprintOf)

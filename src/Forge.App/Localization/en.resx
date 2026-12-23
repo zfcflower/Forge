@@ -3287,29 +3287,6 @@ Try again once it is idle.</value>
   <data name="review.panel.finish" feature="inspector" xml:space="preserve">
     <value>Done</value>
   </data>
-  <data name="review.guide.title" feature="inspector" xml:space="preserve">
-    <value>Review guide</value>
-  </data>
-
-  <data name="review.panel.reviewAll" feature="inspector" xml:space="preserve">
-    <value>Review all</value>
-    <comment>The panel's one action that reaches a reviewer rather than the agent.</comment>
-  </data>
-  <data name="review.panel.reviewAll.tip" feature="inspector" xml:space="preserve">
-    <value>Have a reviewer read every unapproved or unreviewed step and adopted commit of this session's plan, one at a time, without a turn</value>
-  </data>
-  <data name="review.panel.reviewAll.started" feature="inspector" xml:space="preserve">
-    <value>Review started</value>
-  </data>
-  <data name="review.panel.reviewAll.busy" feature="inspector" xml:space="preserve">
-    <value>A review is already running; wait for it to finish</value>
-  </data>
-  <data name="review.panel.reviewAll.none" feature="inspector" xml:space="preserve">
-    <value>This session's plan has nothing left to review.</value>
-  </data>
-  <data name="review.panel.reviewAll.failed" feature="inspector" xml:space="preserve">
-    <value>Could not start the review: {0}</value>
-  </data>
   <data name="review.panel.archiveSelected" feature="inspector" xml:space="preserve">
     <value>Archive {0} selected</value>
   </data>
@@ -3340,24 +3317,6 @@ Try again once it is idle.</value>
   <data name="review.panel.baseSide" feature="inspector" xml:space="preserve">
     <value>Old side</value>
     <comment>Prefix of a base-side comment's position: its line numbers count the base commit's lines, not the new file's.</comment>
-  </data>
-  <data name="review.panel.overallComment" feature="inspector" xml:space="preserve">
-    <value>Overall comment…</value>
-    <comment>Opens the editor of a comment about the whole change rather than about a line.</comment>
-  </data>
-  <data name="review.panel.overallComment.tip" feature="inspector" xml:space="preserve">
-    <value>Write one comment about the whole change instead of about one of its lines</value>
-  </data>
-  <data name="review.panel.overallComment.placeholder" feature="inspector" xml:space="preserve">
-    <value>What about the whole change?</value>
-  </data>
-  <data name="review.panel.overallComment.save" feature="inspector" xml:space="preserve">
-    <value>Save draft</value>
-    <comment>Keeps the overall comment in the drafts section, where it can still be sent or deleted.</comment>
-  </data>
-  <data name="review.panel.overallComment.cancel" feature="inspector" xml:space="preserve">
-    <value>Cancel</value>
-    <comment>Closes the overall comment editor and drops what was typed.</comment>
   </data>
   <data name="review.panel.empty" feature="inspector" xml:space="preserve">
     <value>No review comments yet. Select some lines in a file or the diff, then click the comment icon.</value>
@@ -5173,8 +5132,8 @@ Try again once it is idle.</value>
   <data name="plan.next.showStep" feature="plan" xml:space="preserve">
     <value>Show step</value>
   </data>
-  <data name="plan.checkAll" feature="plan" xml:space="preserve">
-    <value>Check All</value>
+  <data name="plan.reviewAll" feature="plan" xml:space="preserve">
+    <value>Review all</value>
   </data>
   <data name="plan.reviewAll.started" feature="plan" xml:space="preserve">
     <value>Review started: {0}</value>
@@ -6597,14 +6556,14 @@ Try again once it is idle.</value>
   <data name="questions.card.waiting" feature="questions" xml:space="preserve">
     <value>{0} more question(s) waiting</value>
   </data>
-  <data name="questions.card.skip" feature="questions" xml:space="preserve">
-    <value>Skip</value>
-  </data>
   <data name="questions.card.submit" feature="questions" xml:space="preserve">
     <value>Submit</value>
   </data>
   <data name="questions.card.needsChoice" feature="questions" xml:space="preserve">
     <value>Choose an option first</value>
+  </data>
+  <data name="questions.panel.previous" feature="questions" xml:space="preserve">
+    <value>← Previous</value>
   </data>
   <data name="questions.panel.next" feature="questions" xml:space="preserve">
     <value>Next →</value>
@@ -6695,9 +6654,6 @@ Try again once it is idle.</value>
   </data>
   <data name="questions.hint.questions" feature="questions" xml:space="preserve">
     <value>· ←→ questions</value>
-  </data>
-  <data name="questions.hint.skip" feature="questions" xml:space="preserve">
-    <value>· {0} skip</value>
   </data>
   <data name="questions.hint.escape" feature="questions" xml:space="preserve">
     <value>· Esc message box</value>
