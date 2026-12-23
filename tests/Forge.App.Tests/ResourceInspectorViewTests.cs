@@ -8,8 +8,14 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Forge.App.Agents;
+using Forge.App.Composition;
+using Forge.App.Localization;
+using Forge.App.Preferences;
+using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.App.Views;
+using Forge.App.Workbench.Controls;
+using Forge.Mcp;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -200,6 +206,256 @@ public sealed class ResourceInspectorViewTests
             .OfType<Ellipse>()
             .Single(shape => AutomationProperties.GetAutomationId(shape) == "inspector-reload-prompts-stale");
     });
+
+    /// <summary>
+    /// The MCP row has one action button - the status column itself - and it shows the stop icon while the server runs and
+    /// the connect icon while it is stopped; a click on it stops the server, a second click connects it again. The old row
+    /// carried a status dot with text plus a 150 px action strip of text buttons, so the row's own text and button sets are
+    /// asserted as a whole.
+    /// </summary>
+    [Fact]
+    public Task The_mcp_row_swaps_its_single_state_icon_button_between_stop_and_connect() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var directory = TempDirectories.Create("resource-inspector-mcp");
+        try
+        {
+            var config = System.IO.Path.Combine(directory, "mcp.json");
+            await File.WriteAllTextAsync(config, """{"mcpServers":{"docs":{"command":"docs-server"}}}""", ct);
+            await using var preferences = new PreferencesStore(System.IO.Path.Combine(directory, "settings.json"));
+            await using var mcp = McpServices.Create(
+                new McpConfigStore(config, null),
+                preferences,
+                transportFactory: _ => new FakeMcpServer("""[{"name":"search","inputSchema":{"type":"object"}}]"""));
+            await mcp.StartAsync();
+
+            var source = new FakeSource
+            {
+                Usage = new ResourceUsage([], [new McpUsageRow("docs", 1, new UsageSize(40, 10))], []),
+            };
+            using var model = new ResourceInspectorViewModel(source, mcp, openFile: _ => { });
+            model.Start();
+
+            var window = new Window { Width = 760, Height = 680, Content = new ResourceInspectorView { DataContext = model } };
+            window.Show();
+            SharedUi.Settle(window);
+
+            var toggle = Assert.Single(
+                window.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetAutomationId(button) == "inspector-mcp-toggle");
+            var row = toggle.GetVisualAncestors().OfType<Border>().First(border => border.Classes.Contains("res-row"));
+            var stopIcon = Icon(window, "IconStop");
+            var plugIcon = Icon(window, "IconPlug");
+
+            var ready = Assert.Single(mcp.States);
+            Assert.Equal(McpServerStatus.Ready, ready.Status);
+            Assert.Equal([toggle], row.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible));
+            Assert.Equal(["docs", "1", "40", "≈ 10"], RowTexts(row));
+            Assert.True(stopIcon.IsEffectivelyVisible);
+            Assert.False(plugIcon.IsEffectivelyVisible);
+            Assert.Equal(ResourceInspectorStrings.ResourcesMcpStop, AutomationProperties.GetName(toggle));
+            Assert.Equal(McpSettingsStrings.StatusOf(ready), ToolTip.GetTip(toggle));
+
+            // Clicking the stop icon stops the server; the same button turns into the connect icon with the new status.
+            var stoppedTask = ExpectState(mcp.Manager, McpServerStatus.Stopped);
+            Click(window, toggle);
+            await stoppedTask.WaitAsync(ct);
+            SharedUi.Settle(window);
+            var stopped = Assert.Single(mcp.States);
+            Assert.Equal(McpServerStatus.Stopped, stopped.Status);
+            Assert.Equal([toggle], row.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible));
+            Assert.False(stopIcon.IsEffectivelyVisible);
+            Assert.True(plugIcon.IsEffectivelyVisible);
+            Assert.Equal(ResourceInspectorStrings.ResourcesMcpConnect, AutomationProperties.GetName(toggle));
+            Assert.Equal(McpSettingsStrings.StatusOf(stopped), ToolTip.GetTip(toggle));
+
+            // Clicking the connect icon starts it again.
+            var readyTask = ExpectState(mcp.Manager, McpServerStatus.Ready);
+            Click(window, toggle);
+            await readyTask.WaitAsync(ct);
+            SharedUi.Settle(window);
+            Assert.Equal(McpServerStatus.Ready, Assert.Single(mcp.States).Status);
+            Assert.True(stopIcon.IsEffectivelyVisible);
+            Assert.False(plugIcon.IsEffectivelyVisible);
+            Assert.Equal(ResourceInspectorStrings.ResourcesMcpStop, AutomationProperties.GetName(toggle));
+
+            window.Close();
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    });
+
+    /// <summary>
+    /// A server that failed while asking for sign-in keeps the sign-in text button beside the connect icon (the connect
+    /// icon reconnects; sign-in is still its own action), and the tooltip names both the failed state and the reason.
+    /// </summary>
+    [Fact]
+    public Task A_sign_in_required_mcp_row_keeps_the_sign_in_button_and_reconnects_from_the_connect_icon() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var directory = TempDirectories.Create("resource-inspector-mcp-auth");
+        try
+        {
+            var config = System.IO.Path.Combine(directory, "mcp.json");
+            await File.WriteAllTextAsync(config, """{"mcpServers":{"docs":{"url":"https://docs.example/mcp"}}}""", ct);
+            var transport = new SignInRequiredTransport();
+            await using var preferences = new PreferencesStore(System.IO.Path.Combine(directory, "settings.json"));
+            await using var mcp = McpServices.Create(
+                new McpConfigStore(config, null),
+                preferences,
+                transportFactory: _ => transport,
+                tokenStore: new EmptyTokenStore(),
+                oauthUi: new SilentOAuthUi());
+            await mcp.StartAsync();
+
+            var source = new FakeSource
+            {
+                Usage = new ResourceUsage([], [new McpUsageRow("docs", 0, default)], []),
+            };
+            using var model = new ResourceInspectorViewModel(source, mcp, openFile: _ => { });
+            model.Start();
+
+            var window = new Window { Width = 760, Height = 680, Content = new ResourceInspectorView { DataContext = model } };
+            window.Show();
+            SharedUi.Settle(window);
+
+            var toggle = Assert.Single(
+                window.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetAutomationId(button) == "inspector-mcp-toggle");
+            var row = toggle.GetVisualAncestors().OfType<Border>().First(border => border.Classes.Contains("res-row"));
+            var stopIcon = Icon(window, "IconStop");
+            var plugIcon = Icon(window, "IconPlug");
+
+            var failed = Assert.Single(mcp.States);
+            Assert.Equal(McpServerStatus.Failed, failed.Status);
+            Assert.True(failed.NeedsSignIn);
+            var buttons = row.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).ToArray();
+            Assert.Equal(2, buttons.Length);
+            Assert.Same(toggle, buttons[0]);
+            Assert.Equal(ResourceInspectorStrings.ResourcesMcpSignIn, buttons[1].Content);
+            Assert.False(stopIcon.IsEffectivelyVisible);
+            Assert.True(plugIcon.IsEffectivelyVisible);
+            Assert.Equal(ResourceInspectorStrings.ResourcesMcpConnect, AutomationProperties.GetName(toggle));
+            var tooltip = $"{McpSettingsStrings.StatusOf(failed)} · {McpServerManager.SignInRequiredMessage}";
+            Assert.Equal(tooltip, ToolTip.GetTip(toggle));
+
+            // The connect icon reconnects the failed server; the sign-in button stays beside it.
+            Click(window, toggle);
+            await transport.Reconnected.Task.WaitAsync(ct);
+            SharedUi.Settle(window);
+            Assert.Equal(2, transport.Starts);
+            Assert.Equal(McpServerStatus.Failed, Assert.Single(mcp.States).Status);
+            buttons = [.. row.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible)];
+            Assert.Equal(2, buttons.Length);
+            Assert.Equal(ResourceInspectorStrings.ResourcesMcpSignIn, buttons[1].Content);
+            Assert.Equal(tooltip, ToolTip.GetTip(toggle));
+
+            window.Close();
+        }
+        finally
+        {
+            TempDirectories.Delete(directory);
+        }
+    });
+
+    /// <summary>The icon whose geometry is the named resource: the row draws the stop and the connect glyphs as one pair.</summary>
+    private static FluentIcon Icon(Window window, string key)
+    {
+        var geometry = window.TryFindResource(key, window.ActualThemeVariant, out var value) && value is Geometry found
+            ? found
+            : throw new InvalidOperationException("no geometry " + key);
+        return Assert.Single(
+            window.GetVisualDescendants().OfType<FluentIcon>(),
+            icon => ReferenceEquals(icon.Data, geometry));
+    }
+
+    private static string[] RowTexts(Border row) =>
+        [.. row.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+
+    /// <summary>
+    /// Arms a one-shot wait for the manager to report <paramref name="status"/>: subscribed before the click that causes it,
+    /// and unsubscribed by the report itself.
+    /// </summary>
+    private static Task ExpectState(McpServerManager manager, McpServerStatus status)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnState(McpServerState state)
+        {
+            if (state.Status != status)
+            {
+                return;
+            }
+
+            manager.StateChanged -= OnState;
+            reached.TrySetResult();
+        }
+
+        manager.StateChanged += OnState;
+        return reached.Task;
+    }
+
+    /// <summary>A server whose every connect attempt ends in an OAuth 401: the manager records it as needing sign-in.</summary>
+    private sealed class SignInRequiredTransport : IMcpTransport
+    {
+        private int starts;
+
+        public string Name => "fake";
+
+        public bool IsConnected => false;
+
+        public int Starts => Volatile.Read(ref starts);
+
+        public TaskCompletionSource Reconnected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public event Action<ReadOnlyMemory<byte>>? MessageReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<Exception?>? Closed
+        {
+            add { }
+            remove { }
+        }
+
+        public Task StartAsync(CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref starts) >= 2)
+            {
+                Reconnected.TrySetResult();
+            }
+
+            throw new McpOAuthRequiredException("MCP endpoint 'https://docs.example/mcp' requires OAuth sign-in.");
+        }
+
+        public ValueTask SendAsync(ReadOnlyMemory<byte> payload, CancellationToken ct, long? requestId = null) => ValueTask.CompletedTask;
+
+        public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class EmptyTokenStore : IMcpTokenStore
+    {
+        public ValueTask<McpTokenSet?> LoadAsync(string serverKey, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<McpTokenSet?>(null);
+
+        public ValueTask SaveAsync(string serverKey, McpTokenSet tokens, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask DeleteAsync(string serverKey, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+    }
+
+    private sealed class SilentOAuthUi : IMcpOAuthUi
+    {
+        public void OpenBrowser(Uri authorizationUri)
+        {
+        }
+    }
 
     private static Color Colour(Control context, string key) =>
         ColourOf(context.TryFindResource(key, context.ActualThemeVariant, out var value) && value is not null
