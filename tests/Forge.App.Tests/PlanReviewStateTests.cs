@@ -171,6 +171,49 @@ public sealed class PlanReviewStateTests : IDisposable
         Assert.Equal(PlanStrings.PlanNextReview(1), panel.NextActionText);
     }
 
+    /// <summary>
+    /// The plan panel's banner is the one "Review all" entry: while a step awaits review it shows that count and a "Review
+    /// all" button (the review-all queue's own label, never "Check All"); once the step is approved the banner is gone.
+    /// </summary>
+    [Fact]
+    public Task Plan_review_banner_offers_review_all_only_while_steps_await_review() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sha = new string('5', 40);
+        await using var store = TempDirectories.Todos(Path.Combine(dir, "todos-review-all"));
+        var group = await store.FindOrCreateGroupAsync(SessionId, "Plan", ct);
+        var step = await store.AddAsync(new TodoAddRequest(SessionId, "Awaiting review", GroupId: group.Id), ct);
+        await store.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+        await store.SetCommitResultAsync(step.Id, sha, null, ct);
+
+        using var panel = new PlanPanelViewModel(store, new FakeHost(), new FakeStepReviews([]));
+        await panel.RefreshAsync(ct);
+        Assert.True(panel.NextActionIsReview);
+        Assert.Equal(PlanStrings.PlanNextReview(1), panel.NextActionText);
+        Assert.Equal(PlanStrings.PlanReviewAll, panel.NextActionButtonText);
+        Assert.True(panel.NextActionCommand.CanExecute(null));
+
+        var window = new Window { Width = 1120, Height = 760, Content = new PlanPanelView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+        var button = Assert.Single(
+            window.GetVisualDescendants().OfType<Button>(),
+            candidate => AutomationProperties.GetAutomationId(candidate) == "plan-next-action-go");
+        Assert.True(button.IsEffectivelyVisible);
+        Assert.Equal(PlanStrings.PlanReviewAll, button.Content);
+        Assert.Equal([PlanStrings.PlanNextReview(1)], Texts(window, "plan-next-action-text"));
+        window.Close();
+
+        // The step approved and nothing newer: no unsettled step, so the banner and its button are gone.
+        using var settledPanel = new PlanPanelViewModel(
+            store,
+            new FakeHost(),
+            new FakeStepReviews([new StepReviewEntry(step.Id, new StepReviewRecord(ReviewVerdict.Approve, sha, DateTimeOffset.UtcNow, [sha]), 0)]));
+        await settledPanel.RefreshAsync(ct);
+        Assert.False(settledPanel.HasNextAction);
+        Assert.Equal(PlanStrings.ReviewProgress(1, 1), settledPanel.ReviewProgressText);
+    });
+
     private static List<string> Texts(Visual root, string automationId) =>
         root.GetVisualDescendants()
             .OfType<TextBlock>()
