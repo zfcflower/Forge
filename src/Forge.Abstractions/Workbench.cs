@@ -292,9 +292,6 @@ public interface ITodoStore
             : throw new NotSupportedException("This todo store does not keep groups or item origins.");
 
     Task<bool> RemoveAsync(string id, CancellationToken ct);
-
-    /// <summary>Reorders the item inside its own layer (its group, or the loose queue); the order is clamped to the layer.</summary>
-    Task<bool> MoveAsync(string id, int order, CancellationToken ct);
 }
 
 /// <summary>Group organization for per-session checklists (groups and promoting loose items into groups).</summary>

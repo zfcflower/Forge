@@ -99,8 +99,6 @@ public sealed class StepCommitScopeTests : IDisposable
         }
 
         public Task<bool> RemoveAsync(string id, CancellationToken ct) => Task.FromResult(false);
-
-        public Task<bool> MoveAsync(string id, int order, CancellationToken ct) => Task.FromResult(false);
     }
 
     [Fact]

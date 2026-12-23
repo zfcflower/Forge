@@ -16,11 +16,7 @@
          centred in a column of the same width, runs exactly through the icon's centre. -->
     <DataTemplate x:Key="TodoRowTemplate" x:DataType="vm:TodoRowViewModel">
       <Border Classes="todo-row"
-              AutomationProperties.AutomationId="todo-row"
-              DragDrop.AllowDrop="True"
-              DragDrop.DragOver="OnRowDragOver"
-              DragDrop.Drop="OnRowDrop"
-              PointerPressed="OnRowPointerPressed">
+              AutomationProperties.AutomationId="todo-row">
         <!-- The content block is centred in the row's 28 px band. A row with a detail line is taller than that band, so
              centring is a no-op there and the title stays one caption-height above the sha. -->
         <Grid ColumnDefinitions="30,*,Auto,Auto" RowDefinitions="Auto,Auto" VerticalAlignment="Center">
@@ -206,7 +202,7 @@
 
   <UserControl.Styles>
     <!-- The pinned queue field is drawn as one of the rows: flat, with no Fluent TextBox chrome on hover or focus. -->
-    <!-- Rows and group rows share their surface geometry; only a row is interactive (hover, focus, drag, delete). -->
+    <!-- Rows and group rows share their surface geometry; only a row is interactive (hover, focus, delete). -->
     <Style Selector="Border.todo-row, Border.todo-group-row">
       <Setter Property="MinHeight" Value="28" />
       <Setter Property="CornerRadius" Value="6" />

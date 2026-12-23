@@ -2062,7 +2062,6 @@ internal sealed class TodoRowViewModel : NotifyingObject
             OnPropertyChanged(nameof(IsInProgress));
             OnPropertyChanged(nameof(IsPending));
             OnPropertyChanged(nameof(StatusName));
-            OnPropertyChanged(nameof(CanDrag));
         }
     }
 
@@ -2074,9 +2073,6 @@ internal sealed class TodoRowViewModel : NotifyingObject
     public bool IsInProgress => status == TodoStatus.InProgress;
 
     public bool IsPending => status == TodoStatus.Pending;
-
-    /// <summary>Only a not-started row may be dragged, and a drag only ever reorders it inside its own layer.</summary>
-    public bool CanDrag => IsPending;
 
     /// <summary>True for an item the user queued in the panel, which shows the outline user mark at its right end.</summary>
     public bool IsUserAdded => Origin == TodoOrigin.User;
@@ -2324,8 +2320,8 @@ internal sealed class TodoGroupViewModel : NotifyingObject
 /// <summary>
 /// The TODO panel of the active session: the pinned queue row on top, then the unfinished groups with their steps, the loose
 /// queue, and last the done section (finished groups folded, then finished loose items). The agent's <c>todo</c> tool is the
-/// only writer of the status; the panel queues an item, deletes an item the user added, reorders a row inside its own layer,
-/// retries a failed step commit, and opens the plan overlay.
+/// only writer of the status; the panel queues an item, deletes an item the user added, retries a failed step commit, and
+/// opens the plan overlay.
 /// <para>A store change never rebuilds the panel: it coalesces into one read (a change arriving while a read runs schedules
 /// one follow-up read instead of a second one), and the read patches the rows it already holds, so a status the agent writes
 /// lands on the row on screen and neither the scroll position nor the row under the pointer is lost.</para>
@@ -2555,25 +2551,6 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
             SetStatus(LocText.Literal(exception.Message), failure: true);
         }
     }
-
-    /// <summary>
-    /// Reorders a row inside its own layer (a drag inside the loose queue or inside one group); the store clamps the order to
-    /// the layer. Runs on the thread pool; a failure lands in the status line.
-    /// </summary>
-    internal Task MoveAsync(string id, int order, CancellationToken ct) =>
-        BackgroundRead.RunAsync(
-            async token =>
-            {
-                try
-                {
-                    await store.MoveAsync(id, order, token).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
-                {
-                    await Dispatcher.UIThread.InvokeAsync(() => SetStatus(LocText.Literal(exception.Message), failure: true));
-                }
-            },
-            ct);
 
     /// <summary>
     /// Queues a loose item for the agent, then offers it to the agent when nothing is running and nothing is queued: a todo the

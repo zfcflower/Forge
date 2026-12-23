@@ -9,8 +9,8 @@ namespace Forge.Core.Storage;
 
 /// <summary>
 /// Per-session checklist in <c>forge.db</c>. <see cref="TodoItem.Order"/> is dense and zero-based inside the item's own
-/// layer - the session's loose queue (a null <see cref="TodoItem.GroupId"/>) or one group - and every insert, removal and
-/// move rewrites the orders of that layer only, in the same transaction: callers never have to compact gaps, two items of
+/// layer - the session's loose queue (a null <see cref="TodoItem.GroupId"/>) or one group - and every insert and removal
+/// rewrites the orders of that layer only, in the same transaction: callers never have to compact gaps, two items of
 /// one layer never share an order, and editing one layer never renumbers another. <see cref="TodoGroup.Order"/> is dense
 /// and zero-based across the session's groups. Writing <see cref="TodoStatus.InProgress"/> also returns the session's
 /// other in-progress item to <see cref="TodoStatus.Pending"/> in the same transaction, so one step runs at a time
@@ -979,55 +979,6 @@ public sealed partial class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlan
                     {
                         await DensifyAsync(connection, transaction, existing.SessionId, existing.GroupId, ct).ConfigureAwait(false);
                     }
-                }
-
-                return existing.SessionId;
-            },
-            ct);
-
-        if (sessionId is null)
-        {
-            return false;
-        }
-
-        RaiseChanged(sessionId);
-        return true;
-    }
-
-    /// <summary>
-    /// Reorders the item inside its own layer - its group, or the loose queue - clamping <paramref name="order"/> to the
-    /// layer, and leaves every other layer (and the order of the groups) untouched. Returns false for a missing item.
-    /// </summary>
-    public async Task<bool> MoveAsync(string id, int order, CancellationToken ct)
-    {
-        StoragePaths.SafeSegment(id, nameof(id));
-        ArgumentOutOfRangeException.ThrowIfNegative(order);
-        var sessionId = await _writer.WriteAsync<string?>(
-            async (connection, transaction) =>
-            {
-                var existing = await FindAsync(connection, transaction, id, ct).ConfigureAwait(false);
-                if (existing is null)
-                {
-                    return null;
-                }
-
-                var ids = await OrderedIdsAsync(connection, transaction, existing.SessionId, existing.GroupId, ct)
-                    .ConfigureAwait(false);
-                if (!ids.Remove(id))
-                {
-                    return null;
-                }
-
-                ids.Insert(Math.Min(order, ids.Count), id);
-                for (var index = 0; index < ids.Count; index++)
-                {
-                    await ExecuteAsync(
-                        connection,
-                        transaction,
-                        "UPDATE todos SET order_index = $order WHERE id = $id",
-                        ct,
-                        ("$order", index),
-                        ("$id", ids[index])).ConfigureAwait(false);
                 }
 
                 return existing.SessionId;
