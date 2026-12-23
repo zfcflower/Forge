@@ -201,6 +201,60 @@ public sealed class TurnBarLayoutTests
     }
 
     [Fact]
+    public void A_stage_of_background_jobs_alone_shares_the_bar_between_them()
+    {
+        // No timed step to weigh: three background jobs at 600px had no owner for the width left over after their 3×104px,
+        // and the bar stopped at 316px of its container.
+        var (count, slots) = Compute(
+            [1000, 2000, 3000],
+            [TurnBarLayout.FlagFixed, TurnBarLayout.FlagFixed, TurnBarLayout.FlagFixed],
+            600);
+
+        Assert.Equal(3, count);
+        Assert.Equal(600, Span(count, slots), 3);
+        foreach (var slot in slots.AsSpan(0, count))
+        {
+            Assert.False(slot.IsCluster);
+            Assert.Equal(1, slot.Count);
+            Assert.Equal((600 - (TurnBarLayout.Gap * 2)) / 3, slot.Width, 3);
+        }
+    }
+
+    [Fact]
+    public void A_background_segment_never_takes_a_timed_segment_below_its_minimum()
+    {
+        // Ten failed steps (9px floor each) around a background job in a 120px bar: the job used to claim the whole bar and
+        // the failures were laid out 0px wide, leaving nothing to see or click.
+        var durations = new double[11];
+        var flags = new byte[11];
+        for (var index = 0; index < durations.Length; index++)
+        {
+            durations[index] = 1000;
+            flags[index] = TurnBarLayout.FlagError;
+        }
+
+        flags[5] = TurnBarLayout.FlagFixed;
+
+        var (count, slots) = Compute(durations, flags, 120);
+
+        Assert.Equal(11, count);
+        Assert.Equal(10, slots[5].Width, 3);
+        for (var index = 0; index < count; index++)
+        {
+            if (index == 5)
+            {
+                Assert.Equal(1, slots[index].Count);
+                Assert.Equal(TurnBarLayout.FlagFixed, flags[slots[index].First]);
+                continue;
+            }
+
+            Assert.Equal(TurnBarLayout.ErrorMin, slots[index].Width, 3);
+        }
+
+        Assert.Equal(120, Span(count, slots), 3);
+    }
+
+    [Fact]
     public void Stage_name_picks_highest_frequency_tool_and_breaks_interleaved_ties_by_first_appearance()
     {
         var transcript = new TranscriptViewModel(collapseOlderTurns: false);

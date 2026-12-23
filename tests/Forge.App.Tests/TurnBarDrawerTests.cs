@@ -193,6 +193,52 @@ public sealed class TurnBarDrawerTests
     }
 
     /// <summary>
+    /// A running turn re-cuts the bar on every landed step and every growing duration, so the open drawer's segment has to be
+    /// found by the step it holds: the shape written down at click time stops matching as soon as the step is merged into a run,
+    /// and the bar painted no current segment at all while the panel below still described one.
+    /// </summary>
+    [Fact]
+    public void The_open_segment_stays_current_after_the_layout_merges_it_into_a_run()
+    {
+        var transcript = new TranscriptViewModel(collapseOlderTurns: false);
+        transcript.AddUserMessage("go", At);
+        var card = transcript.BeginTurn(At);
+        foreach (var (id, elapsed) in new[] { ("t1", 1000), ("t2", 20), ("t3", 20), ("t4", 1000) })
+        {
+            var call = new ToolCall(id, "read", """{"path":"a.cs"}""");
+            card.AddTool(call, At);
+            card.CompleteTool(call, new ToolResult([new Forge.Abstractions.TextBlock("ok")]), At.AddMilliseconds(elapsed));
+        }
+
+        var bar = Assert.IsType<TurnBarViewModel>(card.LastBar);
+        var durations = new double[bar.Steps.Count];
+        for (var index = 0; index < durations.Length; index++)
+        {
+            durations[index] = bar.Steps[index].Duration.TotalMilliseconds;
+        }
+
+        var slots = new TurnBarSlot[bar.Steps.Count];
+        var count = TurnBarLayout.Compute(durations, new byte[bar.Steps.Count], 240, slots);
+        Assert.Equal(3, count);
+        Assert.Equal(1, slots[1].First);
+        Assert.Equal(2, slots[1].Count);
+        Assert.True(slots[1].IsCluster);
+
+        // The reader opened step 1 while it stood alone: the recorded shape is one step in its own slot.
+        bar.Select(1, 1);
+        Assert.Same(bar.Steps[1], bar.Selected);
+        Assert.Equal(1, bar.SelectionFirst);
+        Assert.Equal(1, bar.SelectionCount);
+        // Which is not the slot the bar now lays out for that step: matching the recorded shape would paint nothing.
+        Assert.NotEqual(slots[1].Count, bar.SelectionCount);
+
+        // The run that now holds that step is the open one; the neighbouring segments are not.
+        Assert.True(bar.SelectionCovers(slots[1].First, slots[1].Count));
+        Assert.False(bar.SelectionCovers(slots[0].First, slots[0].Count));
+        Assert.False(bar.SelectionCovers(slots[2].First, slots[2].Count));
+    }
+
+    /// <summary>
     /// The tip of one segment: what ran, how long it took and how it ended on the first line, and what it was asked to do on the
     /// second. A reasoning stretch has no arguments, so its own first line stands in — an empty second line was the row with
     /// "nothing happened here" in the merged list.
