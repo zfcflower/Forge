@@ -208,6 +208,25 @@ internal sealed partial class FileDocumentViewModel
                 "editor-lsp:" + path);
         }
     }
+
+    /// <summary>
+    /// A server action that finished the way the user asked: a short toast is the whole report. The status line keeps
+    /// nothing for it — only empty answers and failures stay there, so a success never sits in a failure's slot.
+    /// </summary>
+    internal void ReportEditorLspCompleted(LocText notice, NotificationLevel level = NotificationLevel.Success)
+    {
+        if (notice.IsEmpty)
+        {
+            return;
+        }
+
+        ClearEditorLspNotice();
+        NotificationCenter.Current?.Notify(
+            level,
+            NotificationsStrings.NotificationsTitleEditorDoneText(),
+            notice,
+            "editor-lsp-done:" + path);
+    }
     internal void OpenDefinition(EditorLspDefinitionTarget target) => DefinitionRequested?.Invoke(this, target);
 
     internal void RevealEditorPosition(EditorLspDefinitionTarget target)
@@ -413,7 +432,7 @@ internal sealed partial class FileDocumentViewModel
         }
         else if (mapped.ConvertedSnippets > 0)
         {
-            SetEditorLspStatus(InspectorStrings.FilesEditorLspSnippetsConvertedText(TextFormat.Number(mapped.ConvertedSnippets)));
+            ReportEditorLspCompleted(InspectorStrings.FilesEditorLspSnippetsConvertedText(TextFormat.Number(mapped.ConvertedSnippets)), NotificationLevel.Info);
         }
         else
         {
@@ -558,7 +577,7 @@ internal sealed partial class FileDocumentViewModel
 
         if (locations.Count > 1)
         {
-            SetEditorLspStatus(InspectorStrings.FilesEditorLspDefinitionMultipleText(TextFormat.Number(locations.Count)));
+            ReportEditorLspCompleted(InspectorStrings.FilesEditorLspDefinitionMultipleText(TextFormat.Number(locations.Count)));
         }
         else
         {
@@ -977,7 +996,7 @@ internal sealed partial class FileDocumentViewModel
         }
         else
         {
-            SetEditorLspStatus(InspectorStrings.FilesEditorLspEditAppliedText(TextFormat.Number(files), TextFormat.Number(edits)));
+            ReportEditorLspCompleted(InspectorStrings.FilesEditorLspEditAppliedText(TextFormat.Number(files), TextFormat.Number(edits)));
         }
 
         return result;

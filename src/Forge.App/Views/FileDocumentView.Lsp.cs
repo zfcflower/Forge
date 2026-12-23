@@ -28,6 +28,9 @@ public partial class FileDocumentView
     private CompletionWindow? completionWindow;
     private CancellationTokenSource? completionCts;
     private CancellationTokenSource? hoverCts;
+    private static readonly Cursor DiagnosticHandCursor = new(StandardCursorType.Hand);
+    private Cursor? textCursor;
+    private bool diagnosticPointer;
     private CancellationTokenSource? definitionCts;
     private CancellationTokenSource? referencesCts;
     private ReferenceListView? referenceList;
@@ -51,17 +54,31 @@ public partial class FileDocumentView
     private int hoverPendingOffset = -1;
     private int hoverStart = -1;
     private int hoverEnd = -1;
+    private int hoverPointerOffset = -1;
     private EditorHoverCard? hoverCard;
     private CancellationTokenSource? hoverCloseCts;
     private bool hoverCardPointerInside;
     private DispatcherTimer? hoverIdleTimer;
+    private DispatcherTimer? hoverFadeTimer;
     private int hoverIdleOffset = -1;
 
-    /// <summary>How long the pointer must rest on one symbol before the card is asked for.</summary>
-    private const int HoverIdleMilliseconds = 200;
+    /// <summary>How long the pointer must rest on a symbol before the server is asked for its hover.</summary>
+    private const int HoverIdleMilliseconds = 300;
+
+    /// <summary>Local diagnostics need no round trip: the card follows the pointer faster than a server question.</summary>
+    private const int DiagnosticHoverIdleMilliseconds = 100;
 
     /// <summary>Grace period for the pointer to cross from the symbol into the card; shorter and a diagonal move flickers.</summary>
-    private const int HoverCloseGraceMilliseconds = 220;
+    private const int HoverCloseGraceMilliseconds = 250;
+
+    /// <summary>Delay when the pointer left the editor for good, not on its way into the card.</summary>
+    private const int HoverCloseDelayMilliseconds = 120;
+
+    /// <summary>Delay before a hover resumes when the completion list closed under a resting pointer.</summary>
+    private const int HoverCompletionResumeMilliseconds = 120;
+
+    /// <summary>Length of the pointer-driven fade-out; the card's own transition carries appearance and fade.</summary>
+    private const int HoverFadeOutMilliseconds = 100;
 
     /// <summary>The references list's own width; it shrinks to the editor's when the view is narrower.</summary>
     private const double ReferenceListWidth = 460;
@@ -87,6 +104,7 @@ public partial class FileDocumentView
         lspDocument = document;
         lspGeneration++;
         var textView = Editor.TextArea.TextView;
+        textCursor = textView.Cursor;
         diagnosticRenderer = new EditorLspDiagnosticRenderer(document);
         textView.BackgroundRenderers.Add(diagnosticRenderer);
         var currentVersion = viewModel.EditorDocument?.Version;
@@ -147,6 +165,11 @@ public partial class FileDocumentView
         lspGeneration++;
         CancelEditorLspWork();
         DetachLspExtras();
+        SetDiagnosticPointer(false);
+        hoverPointerOffset = -1;
+        CancelHoverIdle();
+        Editor.TextArea.TextView.Cursor = textCursor;
+        textCursor = null;
         var textView = Editor.TextArea.TextView;
         textView.ScrollOffsetChanged -= OnEditorScrollForInlayHints;
         Editor.TextArea.TextEntered -= OnEditorLspTextEntered;
@@ -322,10 +345,10 @@ public partial class FileDocumentView
             e.Handled = true;
             _ = ShowCompletionAsync(null, automatic: false);
         }
-        else if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None)
+        else if (KeymapApplier.Gesture(KeymapActionIds.EditorDefinition).Matches(e))
         {
             e.Handled = true;
-            _ = GoToDefinitionAsync(Editor.CaretOffset);
+            GoToDefinitionFromMenu();
         }
         else if (KeymapApplier.Gesture(KeymapActionIds.LspReferences).Matches(e))
         {
@@ -346,6 +369,16 @@ public partial class FileDocumentView
         {
             e.Handled = true;
             _ = FormatAsync();
+        }
+        else if (KeymapApplier.Gesture(KeymapActionIds.EditorSignatureHelp).Matches(e))
+        {
+            e.Handled = true;
+            ShowSignatureFromMenu();
+        }
+        else if (KeymapApplier.Gesture(KeymapActionIds.EditorToggleInlayHints).Matches(e))
+        {
+            e.Handled = true;
+            ToggleInlayHints();
         }
         else if (KeymapApplier.Gesture(KeymapActionIds.LspWorkspaceSymbol).Matches(e))
         {
@@ -490,6 +523,17 @@ public partial class FileDocumentView
         CloseReferenceList();
         if (lspModel is null)
         {
+            return;
+        }
+
+        // A plain click on a diagnostic puts the caret on its start and opens the quick-fix list, the same work the bulb
+        // and Ctrl+. do from the caret line.
+        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt)) == KeyModifiers.None &&
+            e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed && TryGetDiagnosticRange(e, out var diagnosticStart, out _))
+        {
+            e.Handled = true;
+            Editor.TextArea.Caret.Offset = diagnosticStart;
+            _ = ShowCodeActionsAsync();
             return;
         }
 
@@ -672,11 +716,31 @@ public partial class FileDocumentView
                 {
                     completionWindow = null;
                     completionIncomplete = false;
+                    ArmHoverAfterCompletion();
                 }
             };
             completionWindow = window;
+            // The list plus one fixed key hint under it: the window's child was the bare list, so the row is detached
+            // before the wrapper claims it.
+            var list = window.CompletionList;
+            window.Child = null;
+            window.Child = new StackPanel
+            {
+                Children =
+                {
+                    list,
+                    new TextBlock
+                    {
+                        Text = Loc.Instance[InspectorStrings.Keys.FilesEditorLspCompletionHint],
+                        FontSize = 10.5,
+                        Opacity = 0.65,
+                        Margin = new Thickness(6, 0, 6, 4),
+                    },
+                },
+            };
             window.Show();
-            window.CompletionList.SelectItem(prefix);
+            list.SelectItem(prefix);
+            CompletionOpened?.Invoke(this, EventArgs.Empty);
         }
         catch
         {
@@ -692,16 +756,19 @@ public partial class FileDocumentView
         completionWindow = null;
         completionIncomplete = false;
         window?.Hide();
+        ArmHoverAfterCompletion();
     }
 
     private void OnEditorHover(object? sender, PointerEventArgs e)
     {
         if (!TryGetOffsetAt(e, out var offset))
         {
+            hoverPointerOffset = -1;
             CloseHover();
             return;
         }
 
+        hoverPointerOffset = offset;
         TryShowHover(offset);
     }
 
@@ -712,8 +779,22 @@ public partial class FileDocumentView
     /// </summary>
     private void OnEditorPointerMovedForHover(object? sender, PointerEventArgs e)
     {
+        var overDiagnostic = TryGetDiagnosticRange(e, out _, out _);
+        SetDiagnosticPointer(overDiagnostic);
         if (!TryGetOffsetAt(e, out var offset))
         {
+            // Off the text (margin, line numbers): the question is gone, so the wait and the request go with it.
+            hoverPointerOffset = -1;
+            CancelHoverIdle();
+            ScheduleHoverClose(HoverCloseGraceMilliseconds);
+            return;
+        }
+
+        hoverPointerOffset = offset;
+        if (completionWindow is not null)
+        {
+            // The completion list owns the pointer until it closes; the close handler arms the hover again.
+            CancelHoverIdle();
             return;
         }
 
@@ -722,15 +803,52 @@ public partial class FileDocumentView
             return;
         }
 
+        if (!overDiagnostic && !HasHoverTarget(offset))
+        {
+            // Blank space with nothing local to explain: close the card promptly instead of asking the server for nothing.
+            CancelHoverIdle();
+            ScheduleHoverClose(HoverCloseDelayMilliseconds);
+            return;
+        }
+
         hoverIdleOffset = offset;
+        ArmHoverIdle(overDiagnostic ? DiagnosticHoverIdleMilliseconds : HoverIdleMilliseconds);
+    }
+
+    private void ArmHoverIdle(int delayMilliseconds)
+    {
         if (hoverIdleTimer is null)
         {
-            hoverIdleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIdleMilliseconds) };
+            hoverIdleTimer = new DispatcherTimer();
             hoverIdleTimer.Tick += OnHoverIdleTick;
         }
 
+        hoverIdleTimer.Interval = TimeSpan.FromMilliseconds(delayMilliseconds);
         hoverIdleTimer.Stop();
         hoverIdleTimer.Start();
+    }
+
+    /// <summary>Stops a pending hover wait and cancels a request in flight; a card already up is closed by its own path.</summary>
+    private void CancelHoverIdle()
+    {
+        hoverIdleTimer?.Stop();
+        hoverIdleOffset = -1;
+        hoverCts?.Cancel();
+        hoverPendingOffset = -1;
+    }
+
+    /// <summary>Whitespace with no diagnostic has nothing a hover could explain; everything else is left to the server.</summary>
+    private bool HasHoverTarget(int offset)
+    {
+        if (Editor.Document is not { } document)
+        {
+            return false;
+        }
+
+        var at = Math.Clamp(offset, 0, document.TextLength);
+        var here = at < document.TextLength ? document.GetCharAt(at) : '\0';
+        var before = at > 0 ? document.GetCharAt(at - 1) : '\0';
+        return !(char.IsWhiteSpace(here) && char.IsWhiteSpace(before));
     }
 
     private void OnHoverIdleTick(object? sender, EventArgs e)
@@ -738,7 +856,7 @@ public partial class FileDocumentView
         hoverIdleTimer?.Stop();
         var offset = hoverIdleOffset;
         hoverIdleOffset = -1;
-        if (offset >= 0)
+        if (offset >= 0 && completionWindow is null)
         {
             TryShowHover(offset);
         }
@@ -768,10 +886,55 @@ public partial class FileDocumentView
             return;
         }
 
-        ScheduleHoverClose();
+        ScheduleHoverClose(HoverCloseGraceMilliseconds);
     }
 
-    private void OnEditorPointerExited(object? sender, PointerEventArgs e) => ScheduleHoverClose();
+    private void OnEditorPointerExited(object? sender, PointerEventArgs e)
+    {
+        SetDiagnosticPointer(false);
+        hoverPointerOffset = -1;
+        CancelHoverIdle();
+        ScheduleHoverClose(HoverCloseDelayMilliseconds);
+    }
+
+    /// <summary>The diagnostic range under the pointer: a squiggle, or the end-of-line mark of a marked line.</summary>
+    private bool TryGetDiagnosticRange(PointerEventArgs e, out int start, out int offset)
+    {
+        start = 0;
+        offset = 0;
+        if (diagnosticRenderer is not { } renderer || !TryGetOffsetAt(e, out offset) || Editor.Document is not { } document)
+        {
+            return false;
+        }
+
+        var covering = renderer.FindAt(offset);
+        if (covering.Count > 0)
+        {
+            start = covering[0].Start;
+            return true;
+        }
+
+        var line = document.GetLineByOffset(Math.Min(offset, document.TextLength));
+        if (offset < line.EndOffset || bridge?.Diagnostics.LineHasDiagnostics(line.EndOffset) != true)
+        {
+            return false;
+        }
+
+        var onLine = renderer.FindOnLine(line.LineNumber);
+        start = onLine.Count > 0 ? onLine[0].Start : offset;
+        return true;
+    }
+
+    private void SetDiagnosticPointer(bool value)
+    {
+        if (diagnosticPointer == value)
+        {
+            return;
+        }
+
+        diagnosticPointer = value;
+        Editor.TextArea.TextView.Cursor = value ? DiagnosticHandCursor : textCursor;
+    }
 
     private async Task ShowHoverAsync(FileDocumentViewModel viewModel, EditorDocument document, int offset)
     {
@@ -821,6 +984,13 @@ public partial class FileDocumentView
                 return;
             }
 
+            // The pointer moved on while the answer was on the wire: nothing is shown at a place it already left.
+            if (!hoverCardPointerInside &&
+                (hoverPointerOffset < 0 || (hoverPointerOffset != offset && (hoverPointerOffset < start || hoverPointerOffset > end))))
+            {
+                return;
+            }
+
             hoverStart = start;
             hoverEnd = end;
             ShowHoverCard(
@@ -860,10 +1030,29 @@ public partial class FileDocumentView
     /// </summary>
     private void ShowHoverCard(int offset, EditorLspHoverContent content)
     {
+        hoverFadeTimer?.Stop();
+        CancelHoverClose();
         var card = hoverCard ??= CreateHoverCard();
+        var appearing = !card.IsVisible;
         card.Show(content);
         card.IsVisible = true;
         PlaceAboveSymbolLine(offset, card, HoverLayer);
+        if (appearing)
+        {
+            card.Opacity = 0;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (card.IsVisible && ReferenceEquals(hoverCard, card))
+                {
+                    card.Opacity = 1;
+                }
+            });
+        }
+        else
+        {
+            card.Opacity = 1;
+        }
+
         HoverCardOpened?.Invoke(this, EventArgs.Empty);
     }
 
@@ -924,7 +1113,7 @@ public partial class FileDocumentView
             // closed a card the pointer had just returned onto (220 ms later) and re-opened it, an off/on blink mid-read.
             if (!IsPointerOverText(e))
             {
-                ScheduleHoverClose();
+                ScheduleHoverClose(HoverCloseGraceMilliseconds);
             }
         };
         return card;
@@ -948,7 +1137,7 @@ public partial class FileDocumentView
         return (origin.X + top.X - scroll.X, origin.Y + top.Y - scroll.Y, origin.Y + bottom.Y - scroll.Y);
     }
 
-    private void ScheduleHoverClose()
+    private void ScheduleHoverClose(int delayMilliseconds)
     {
         if (hoverCardPointerInside || !IsHoverCardOpen)
         {
@@ -956,20 +1145,20 @@ public partial class FileDocumentView
         }
 
         var cts = ReplaceCts(ref hoverCloseCts);
-        _ = CloseHoverWhenIdleAsync(cts);
+        _ = CloseHoverWhenIdleAsync(cts, delayMilliseconds);
     }
 
-    private async Task CloseHoverWhenIdleAsync(CancellationTokenSource cts)
+    private async Task CloseHoverWhenIdleAsync(CancellationTokenSource cts, int delayMilliseconds)
     {
         try
         {
-            await Task.Delay(HoverCloseGraceMilliseconds, cts.Token).ConfigureAwait(true);
+            await Task.Delay(delayMilliseconds, cts.Token).ConfigureAwait(true);
             if (cts.IsCancellationRequested || hoverCardPointerInside)
             {
                 return;
             }
 
-            CloseHover();
+            FadeOutHoverCard();
         }
         catch (OperationCanceledException)
         {
@@ -992,18 +1181,57 @@ public partial class FileDocumentView
         cts?.Cancel();
     }
 
+    /// <summary>Pointer-driven close: the card fades out where it sits and hides only when nothing re-opened it meanwhile.</summary>
+    private void FadeOutHoverCard()
+    {
+        if (hoverCard is not { IsVisible: true } card)
+        {
+            return;
+        }
+
+        card.Opacity = 0;
+        if (hoverFadeTimer is null)
+        {
+            hoverFadeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverFadeOutMilliseconds) };
+            hoverFadeTimer.Tick += OnHoverFadeTick;
+        }
+
+        hoverFadeTimer.Stop();
+        hoverFadeTimer.Start();
+    }
+
+    private void OnHoverFadeTick(object? sender, EventArgs e)
+    {
+        hoverFadeTimer?.Stop();
+        CloseHover();
+    }
+
     private void CloseHover()
     {
         hoverCts?.Cancel();
         CancelHoverClose();
-        if (hoverCard is { IsVisible: true } card)
+        hoverFadeTimer?.Stop();
+        if (hoverCard is { } card)
         {
             card.IsVisible = false;
+            card.Opacity = 1;
         }
 
         hoverCardPointerInside = false;
         hoverStart = -1;
         hoverEnd = -1;
+    }
+
+    /// <summary>When the completion list closes under a resting pointer, ask again a beat later.</summary>
+    private void ArmHoverAfterCompletion()
+    {
+        if (lspModel is null || completionWindow is not null || hoverPointerOffset < 0)
+        {
+            return;
+        }
+
+        hoverIdleOffset = hoverPointerOffset;
+        ArmHoverIdle(HoverCompletionResumeMilliseconds);
     }
 
     private async Task GoToDefinitionAsync(int offset)
@@ -1171,6 +1399,9 @@ public partial class FileDocumentView
     /// <summary>Raised when the card opened, so a test can wait for it instead of sampling.</summary>
     internal event EventHandler? HoverCardOpened;
 
+    /// <summary>Raised once the completion list is shown, so a test can wait for it.</summary>
+    internal event EventHandler? CompletionOpened;
+
     /// <summary>Raised once the references overlay is on screen, so a test can wait for the answer instead of sampling.</summary>
     internal event EventHandler? ReferenceListOpened;
 
@@ -1251,6 +1482,7 @@ public partial class FileDocumentView
         codeActionMargin?.SetCaretLine(Editor.TextArea.Caret.Line);
         ScheduleCodeActionRefresh();
         OnCaretMovedForExtras();
+        OnCaretMovedForSignature();
     }
 
     private void OnEditorSelectionChanged(object? sender, EventArgs e) => ScheduleCodeActionRefresh();
@@ -1716,6 +1948,25 @@ public partial class FileDocumentView
             cts.Dispose();
         }
     }
+
+    // ------------------------------------------------------------------------------------------ menu entries
+
+    // The editor menu's Code submenu and the keymap run these same methods, so the two entry points never diverge.
+
+    internal void GoToDefinitionFromMenu() => _ = GoToDefinitionAsync(Editor.CaretOffset);
+
+    internal void ShowReferencesFromMenu() => _ = ShowReferencesAsync(Editor.CaretOffset);
+
+    internal void RenameFromMenu() => _ = StartRenameAsync();
+
+    internal void ShowCodeActionsFromMenu() => _ = ShowCodeActionsAsync();
+
+    internal void ShowCompletionFromMenu() => _ = ShowCompletionAsync(null, automatic: false);
+
+    internal void OpenSymbolSearchFromMenu() => OpenSymbolSearch();
+
+    /// <summary>The keymap action flips the same setting the editor menu's Display row edits.</summary>
+    internal void ToggleInlayHints() => EditorSettings.Current.ShowInlayHints = !EditorSettings.Current.ShowInlayHints;
 
     private void CancelEditorLspWork()
     {

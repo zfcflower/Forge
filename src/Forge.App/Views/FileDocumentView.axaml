@@ -238,22 +238,30 @@
             AutomationProperties.Name="{Binding [inspector.editorProblems.open], Source={x:Static loc:Loc.Instance}}">
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="10,0">
         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="4" Background="Transparent" Cursor="Hand" Tag="Errors"
+                      PointerPressed="OnStatusCountPressed"
+                      ToolTip.Tip="{Binding [problems.filter.errors], Source={x:Static loc:Loc.Instance}}">
             <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource StatusErrorBrush}" />
             <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorErrorCount}"
                        AutomationProperties.AutomationId="editor-status-errors" />
           </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="4" Background="Transparent" Cursor="Hand" Tag="Warnings"
+                      PointerPressed="OnStatusCountPressed"
+                      ToolTip.Tip="{Binding [problems.filter.warnings], Source={x:Static loc:Loc.Instance}}">
             <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource StatusWarningBrush}" />
             <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorWarningCount}"
                        AutomationProperties.AutomationId="editor-status-warnings" />
           </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="4" Background="Transparent" Cursor="Hand" Tag="Information"
+                      PointerPressed="OnStatusCountPressed"
+                      ToolTip.Tip="{Binding [problems.filter.information], Source={x:Static loc:Loc.Instance}}">
             <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource StatusInfoBrush}" />
             <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorInformationCount}"
                        AutomationProperties.AutomationId="editor-status-information" />
           </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="4" Background="Transparent" Cursor="Hand" Tag="Hints"
+                      PointerPressed="OnStatusCountPressed"
+                      ToolTip.Tip="{Binding [problems.filter.hints], Source={x:Static loc:Loc.Instance}}">
             <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{DynamicResource TextMutedBrush}" />
             <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding EditorHintCount}"
                        AutomationProperties.AutomationId="editor-status-hints" />

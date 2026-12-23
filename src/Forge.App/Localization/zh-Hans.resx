@@ -1381,6 +1381,9 @@
   <data name="editor.settings.inlayHints" feature="editor" xml:space="preserve">
     <value>内联提示（参数名/类型）</value>
   </data>
+  <data name="editor.settings.inlayHintsHint" feature="editor" xml:space="preserve">
+    <value>只作显示，不写入文件；可在键位设置里改切换键。</value>
+  </data>
   <data name="editor.settings.folding" feature="editor" xml:space="preserve">
     <value>自动折叠</value>
   </data>
@@ -1407,6 +1410,9 @@
   </data>
   <data name="editor.menu.commands" feature="editor" xml:space="preserve">
     <value>转换</value>
+  </data>
+  <data name="editor.menu.code" feature="editor" xml:space="preserve">
+    <value>代码</value>
   </data>
   <data name="editor.menu.find" feature="editor" xml:space="preserve">
     <value>查找…</value>
@@ -2803,6 +2809,9 @@
   <data name="files.editorLsp.applyFailed" feature="inspector" xml:space="preserve">
     <value>补全未应用：文档已变化，编辑位置不再对应。</value>
   </data>
+  <data name="files.editorLsp.completionHint" feature="inspector" xml:space="preserve">
+    <value>↑↓ 选择 · Enter/Tab 采纳 · Esc 关闭</value>
+  </data>
   <data name="files.editorLsp.definition.none" feature="inspector" xml:space="preserve">
     <value>未找到定义。</value>
   </data>
@@ -3718,6 +3727,15 @@
   <data name="keymap.action.editor.format" feature="keymap" xml:space="preserve">
     <value>格式化文档</value>
   </data>
+  <data name="keymap.action.editor.definition" feature="keymap" xml:space="preserve">
+    <value>转到定义</value>
+  </data>
+  <data name="keymap.action.editor.signatureHelp" feature="keymap" xml:space="preserve">
+    <value>显示参数信息</value>
+  </data>
+  <data name="keymap.action.editor.toggleInlayHints" feature="keymap" xml:space="preserve">
+    <value>切换内联提示</value>
+  </data>
   <data name="keymap.action.view.saveDocument" feature="keymap" xml:space="preserve">
     <value>保存文件</value>
   </data>
@@ -4580,6 +4598,9 @@
   </data>
   <data name="notifications.title.editorFailed" feature="notifications" xml:space="preserve">
     <value>编辑器操作失败</value>
+  </data>
+  <data name="notifications.title.editorDone" feature="notifications" xml:space="preserve">
+    <value>编辑器操作完成</value>
   </data>
   <data name="notifications.title.lspMissing" feature="notifications" xml:space="preserve">
     <value>未找到语言服务器</value>

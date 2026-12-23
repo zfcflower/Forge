@@ -125,9 +125,23 @@ internal sealed class EditorMenuBuilder(FileDocumentView view)
             () => EditorSettings.Current.Hyperlinks, value => EditorSettings.Current.Hyperlinks = value));
         display.Items.Add(Toggle("editor-toggle-folding", EditorStrings.Keys.EditorSettingsFolding,
             () => EditorSettings.Current.AutoFolding, value => EditorSettings.Current.AutoFolding = value));
-        display.Items.Add(Toggle("editor-toggle-inlay-hints", EditorStrings.Keys.EditorSettingsInlayHints,
-            () => EditorSettings.Current.ShowInlayHints, value => EditorSettings.Current.ShowInlayHints = value));
+        var inlayHints = Toggle("editor-toggle-inlay-hints", EditorStrings.Keys.EditorSettingsInlayHints,
+            () => EditorSettings.Current.ShowInlayHints, value => EditorSettings.Current.ShowInlayHints = value);
+        display.Items.Add(inlayHints);
+        refresh.Add(() => ToolTip.SetTip(inlayHints, Text(EditorStrings.Keys.EditorSettingsInlayHintsHint)));
         items.Add(display);
+
+        // Language server commands: one "Code" submenu so the right-click and the toolbar ellipsis both lead with them.
+        var code = Submenu("editor-menu-code", EditorStrings.Keys.EditorMenuCode);
+        code.Items.Add(Command("editor-definition", KeymapStrings.Keys.KeymapActionEditorDefinition, KeymapActionIds.EditorDefinition, view.GoToDefinitionFromMenu));
+        code.Items.Add(Command("editor-references", KeymapStrings.Keys.KeymapActionViewLspReferences, KeymapActionIds.LspReferences, view.ShowReferencesFromMenu));
+        code.Items.Add(Command("editor-rename", KeymapStrings.Keys.KeymapActionEditorRename, KeymapActionIds.EditorRename, view.RenameFromMenu));
+        code.Items.Add(new Separator());
+        code.Items.Add(Command("editor-code-action", KeymapStrings.Keys.KeymapActionEditorCodeAction, KeymapActionIds.EditorCodeAction, view.ShowCodeActionsFromMenu));
+        code.Items.Add(Command("editor-signature-help", KeymapStrings.Keys.KeymapActionEditorSignatureHelp, KeymapActionIds.EditorSignatureHelp, view.ShowSignatureFromMenu));
+        code.Items.Add(Command("editor-completion", KeymapStrings.Keys.KeymapActionViewLspCompletion, KeymapActionIds.LspCompletion, view.ShowCompletionFromMenu));
+        code.Items.Add(Command("editor-workspace-symbol", KeymapStrings.Keys.KeymapActionViewLspWorkspaceSymbol, KeymapActionIds.LspWorkspaceSymbol, view.OpenSymbolSearchFromMenu));
+        items.Add(code);
 
         var folding = Submenu("editor-menu-folding", EditorStrings.Keys.EditorMenuFolding);
         folding.Items.Add(Command("editor-fold-toggle", EditorStrings.Keys.EditorMenuToggleFold, KeymapActionIds.EditorToggleFold, view.ToggleFoldFromMenu));

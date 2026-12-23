@@ -151,15 +151,20 @@ public partial class FileDocumentView
     private void OnTextEnteredForSignature(FileDocumentViewModel viewModel, string typed)
     {
         var triggers = viewModel.SignatureTriggers;
-        if (triggers.Count == 0)
-        {
-            return;
-        }
-
-        var isTrigger = triggers.Contains(typed);
+        // A server that declares no trigger characters still opens on the two characters every call passes through.
+        var isTrigger = triggers.Count == 0 ? typed is "(" or "," : triggers.Contains(typed);
         if (isTrigger || IsSignatureOpen)
         {
             _ = ShowSignatureAsync(viewModel, isTrigger ? typed : null, retrigger: IsSignatureOpen);
+        }
+    }
+
+    /// <summary>Moving inside an open call re-asks against the new position, throttled by the signature request's own cancellation.</summary>
+    private void OnCaretMovedForSignature()
+    {
+        if (IsSignatureOpen && lspModel is { } viewModel && !Editor.IsReadOnly)
+        {
+            _ = ShowSignatureAsync(viewModel, null, retrigger: true);
         }
     }
 
@@ -201,6 +206,17 @@ public partial class FileDocumentView
 
             cts.Dispose();
         }
+    }
+
+    /// <summary>A manual request from the keymap or the editor menu, asked wherever the caret is.</summary>
+    internal void ShowSignatureFromMenu()
+    {
+        if (lspModel is not { } viewModel || Editor.IsReadOnly)
+        {
+            return;
+        }
+
+        _ = ShowSignatureAsync(viewModel, null, retrigger: true);
     }
 
     /// <summary>

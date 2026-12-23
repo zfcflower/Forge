@@ -1391,6 +1391,9 @@
   <data name="editor.settings.inlayHints" feature="editor" xml:space="preserve">
     <value>Inlay hints (parameter names/types)</value>
   </data>
+  <data name="editor.settings.inlayHintsHint" feature="editor" xml:space="preserve">
+    <value>Display only - never written to the file; rebind the toggle in Keymap settings.</value>
+  </data>
   <data name="editor.settings.folding" feature="editor" xml:space="preserve">
     <value>Automatic folding</value>
   </data>
@@ -1417,6 +1420,9 @@
   </data>
   <data name="editor.menu.commands" feature="editor" xml:space="preserve">
     <value>Transform</value>
+  </data>
+  <data name="editor.menu.code" feature="editor" xml:space="preserve">
+    <value>Code</value>
   </data>
   <data name="editor.menu.find" feature="editor" xml:space="preserve">
     <value>Find…</value>
@@ -2778,6 +2784,9 @@ Try again once it is idle.</value>
   <data name="files.editorLsp.applyFailed" feature="inspector" xml:space="preserve">
     <value>Completion not applied: the document changed and the edit no longer lines up.</value>
   </data>
+  <data name="files.editorLsp.completionHint" feature="inspector" xml:space="preserve">
+    <value>↑↓ select · Enter/Tab accept · Esc close</value>
+  </data>
   <data name="files.editorLsp.definition.none" feature="inspector" xml:space="preserve">
     <value>No definition found.</value>
   </data>
@@ -3710,6 +3719,15 @@ Try again once it is idle.</value>
   <data name="keymap.action.editor.format" feature="keymap" xml:space="preserve">
     <value>Format document</value>
   </data>
+  <data name="keymap.action.editor.definition" feature="keymap" xml:space="preserve">
+    <value>Go to definition</value>
+  </data>
+  <data name="keymap.action.editor.signatureHelp" feature="keymap" xml:space="preserve">
+    <value>Signature help</value>
+  </data>
+  <data name="keymap.action.editor.toggleInlayHints" feature="keymap" xml:space="preserve">
+    <value>Toggle inlay hints</value>
+  </data>
   <data name="keymap.action.view.saveDocument" feature="keymap" xml:space="preserve">
     <value>Save file</value>
   </data>
@@ -4571,6 +4589,9 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.title.editorFailed" feature="notifications" xml:space="preserve">
     <value>Editor failed</value>
+  </data>
+  <data name="notifications.title.editorDone" feature="notifications" xml:space="preserve">
+    <value>Editor action finished</value>
   </data>
   <data name="notifications.title.lspMissing" feature="notifications" xml:space="preserve">
     <value>No language server found</value>

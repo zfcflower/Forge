@@ -2,6 +2,7 @@ using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
 using AvaloniaEdit;
+using Forge.Editor.Lsp;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
 using EditorDocument = AvaloniaEdit.Document.TextDocument;
@@ -22,6 +23,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
     private LiveHint[] liveHints = [];
     private int liveCount;
     private IBrush brush = Brushes.Gray;
+    private IBrush typeBrush = Brushes.Gray;
     private ThemeVariant? brushVariant;
     // The line builder asks again at the same offset right after a zero-length element; returning the same offset twice would
     // never advance it, so the second construction at one offset on the same visual line is refused.
@@ -130,7 +132,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         {
             constructedOffset = offset;
             constructedVisualLine = CurrentContext?.VisualLine;
-            return new InlayHintElement(liveHints[pos].DisplayText, brush);
+            return new InlayHintElement(liveHints[pos].DisplayText, liveHints[pos].IsType ? typeBrush : brush);
         }
 
         return null;
@@ -195,7 +197,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
                 continue;
             }
 
-            liveHints[kept++] = new LiveHint(offset, entry.DisplayText);
+            liveHints[kept++] = new LiveHint(offset, entry.DisplayText, entry.IsType);
         }
 
         liveCount = kept;
@@ -224,7 +226,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
                 }
 
                 prevOffset = hint.Offset;
-                result[index++] = new LiveHint(hint.Offset, Format(hint));
+                result[index++] = new LiveHint(hint.Offset, Format(hint), hint.Kind == InlayHintKind.Type);
             }
         }
 
@@ -271,6 +273,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 
         brushVariant = variant;
         brush = EditorOptionsApplier.Brush(editor, variant, "TextMutedBrush") ?? Brushes.Gray;
+        typeBrush = EditorOptionsApplier.Brush(editor, variant, "TextSecondaryBrush") ?? brush;
     }
 
     private bool CanDraw(int offset) =>
@@ -293,7 +296,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         (true, true) => string.Concat(" ", hint.Label, " "),
     };
 
-    private readonly record struct LiveHint(int Offset, string DisplayText);
+    private readonly record struct LiveHint(int Offset, string DisplayText, bool IsType);
 
     /// <summary>One hint's text, in the muted colour so it reads as an annotation and not as code.</summary>
     private sealed class InlayHintElement(string text, IBrush brush) : VisualLineElement(text.Length, 0)

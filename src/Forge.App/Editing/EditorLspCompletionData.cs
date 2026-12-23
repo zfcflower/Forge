@@ -1,8 +1,12 @@
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
+using Forge.Editor.Lsp;
 
 namespace Forge.App.Editing;
 
@@ -24,6 +28,7 @@ internal sealed class EditorLspCompletionData(
 
     private string? description;
     private bool descriptionBuilt;
+    private object? content;
     private CancellationTokenSource? cancel;
     private CancellationTokenSource? prefetch;
     private Task<EditorLspEdit[]?>? resolution;
@@ -62,7 +67,9 @@ internal sealed class EditorLspCompletionData(
 
     public IImage Image => null!;
     public string Text => item.FilterText;
-    public object Content => item.Label;
+
+    /// <summary>The row: a kind code, the label and the muted detail, built once when the list realizes it.</summary>
+    public object Content => content ??= BuildContent(item);
     public object Description
     {
         get
@@ -200,6 +207,70 @@ internal sealed class EditorLspCompletionData(
             Dispose();
         }
     }
+
+    private static Control BuildContent(EditorLspCompletionItem item)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        row.Children.Add(new TextBlock
+        {
+            Text = KindCode(item.Kind),
+            Width = 18,
+            FontSize = 10,
+            Opacity = 0.65,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        row.Children.Add(new TextBlock
+        {
+            Text = item.Label,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (!string.IsNullOrEmpty(item.Detail))
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = item.Detail,
+                FontSize = 11,
+                Opacity = 0.65,
+                Margin = new Thickness(4, 0, 0, 0),
+                MaxWidth = 220,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        return row;
+    }
+
+    /// <summary>Two letters standing in for the completion kind; plain text so no icon font is needed.</summary>
+    private static string KindCode(CompletionItemKind kind) => kind switch
+    {
+        CompletionItemKind.Method => "Me",
+        CompletionItemKind.Function => "Fn",
+        CompletionItemKind.Constructor => "Ct",
+        CompletionItemKind.Field => "Fd",
+        CompletionItemKind.Variable => "Va",
+        CompletionItemKind.Class => "Cl",
+        CompletionItemKind.Interface => "In",
+        CompletionItemKind.Module => "Mo",
+        CompletionItemKind.Property => "Pr",
+        CompletionItemKind.Unit => "Un",
+        CompletionItemKind.Value => "Vl",
+        CompletionItemKind.Enum => "En",
+        CompletionItemKind.Keyword => "Kw",
+        CompletionItemKind.Snippet => "Sn",
+        CompletionItemKind.Color => "Co",
+        CompletionItemKind.File => "Fi",
+        CompletionItemKind.Reference => "Rf",
+        CompletionItemKind.Folder => "Fo",
+        CompletionItemKind.EnumMember => "Em",
+        CompletionItemKind.Constant => "Cn",
+        CompletionItemKind.Struct => "St",
+        CompletionItemKind.Event => "Ev",
+        CompletionItemKind.Operator => "Op",
+        CompletionItemKind.TypeParameter => "Tp",
+        CompletionItemKind.Text => "Tx",
+        _ => "•",
+    };
 
     private static string? BuildDescription(EditorLspCompletionItem item)
     {

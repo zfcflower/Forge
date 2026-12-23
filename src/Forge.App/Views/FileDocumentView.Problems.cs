@@ -42,6 +42,44 @@ public partial class FileDocumentView
         ProblemsPanelCard.IsVisible = true;
     }
 
+    /// <summary>A status-line count opens the panel on its own filter instead of toggling the whole line's.</summary>
+    private void OnStatusCountPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || sender is not Control { Tag: string tag })
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (DataContext is not FileDocumentViewModel viewModel)
+        {
+            return;
+        }
+
+        if (viewModel.Problems is { } problems)
+        {
+            switch (tag)
+            {
+                case "Errors":
+                    problems.ShowErrorsCommand.Execute(null);
+                    break;
+                case "Warnings":
+                    problems.ShowWarningsCommand.Execute(null);
+                    break;
+                case "Information":
+                    problems.ShowInformationCommand.Execute(null);
+                    break;
+                case "Hints":
+                    problems.ShowHintsCommand.Execute(null);
+                    break;
+            }
+
+            problems.StartRefresh();
+        }
+
+        ProblemsPanelCard.IsVisible = true;
+    }
+
     private void OnProblemsGrabberPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(ProblemsPanelCard).Properties.IsLeftButtonPressed)

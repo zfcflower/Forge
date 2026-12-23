@@ -51,6 +51,9 @@ internal static class KeymapActionIds
     public const string EditorCodeAction = "editor.codeAction";
     public const string EditorRename = "editor.rename";
     public const string EditorFormat = "editor.format";
+    public const string EditorDefinition = "editor.definition";
+    public const string EditorSignatureHelp = "editor.signatureHelp";
+    public const string EditorToggleInlayHints = "editor.toggleInlayHints";
 
     public const string SaveDocument = "view.saveDocument";
     public const string NextUnviewedChange = "view.nextUnviewedChange";
@@ -115,6 +118,12 @@ internal static class KeymapCatalog
             new KeyGesture(Key.F2, KeyModifiers.None)),
         new(KeymapActionIds.EditorFormat, KeymapStrings.Keys.KeymapActionEditorFormat, KeymapScope.Editor,
             new KeyGesture(Key.F, KeyModifiers.Shift | KeyModifiers.Alt)),
+        new(KeymapActionIds.EditorDefinition, KeymapStrings.Keys.KeymapActionEditorDefinition, KeymapScope.Editor,
+            new KeyGesture(Key.F12, KeyModifiers.None)),
+        new(KeymapActionIds.EditorSignatureHelp, KeymapStrings.Keys.KeymapActionEditorSignatureHelp, KeymapScope.Editor,
+            new KeyGesture(Key.Space, KeyModifiers.Control | KeyModifiers.Shift)),
+        new(KeymapActionIds.EditorToggleInlayHints, KeymapStrings.Keys.KeymapActionEditorToggleInlayHints, KeymapScope.Editor,
+            new KeyGesture(Key.I, KeyModifiers.Control | KeyModifiers.Alt)),
 
         // View commands (applied as code key bindings or key handlers, never XAML).
         new(KeymapActionIds.SaveDocument, KeymapStrings.Keys.KeymapActionViewSaveDocument, KeymapScope.View,

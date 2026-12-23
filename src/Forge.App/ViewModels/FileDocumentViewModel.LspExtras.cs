@@ -205,7 +205,7 @@ internal sealed partial class FileDocumentViewModel
             ct).ConfigureAwait(true);
         if (result.Error is null && result.Dropped == 0)
         {
-            SetLspStatus(InspectorStrings.FilesEditorLspFormatAppliedText(TextFormat.Number(edits.Count)));
+            ReportEditorLspCompleted(InspectorStrings.FilesEditorLspFormatAppliedText(TextFormat.Number(edits.Count)));
         }
     }
 

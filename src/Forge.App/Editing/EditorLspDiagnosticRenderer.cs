@@ -236,7 +236,13 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
             DiagnosticSeverity.Error => "StatusErrorBrush",
             DiagnosticSeverity.Warning => "StatusWarningBrush",
             DiagnosticSeverity.Information => "StatusInfoBrush",
-            _ => "TextMutedBrush",
+            _ => "TextSecondaryBrush",
+        };
+        var thickness = severity switch
+        {
+            DiagnosticSeverity.Error => 2d,
+            DiagnosticSeverity.Warning => 1.5d,
+            _ => 1d,
         };
         if (!textView.TryFindResource(key, theme, out var resource) || resource is not IBrush brush)
         {
@@ -245,9 +251,9 @@ internal sealed class EditorLspDiagnosticRenderer : IBackgroundRenderer, IDispos
 
         return pens[slot] = brush switch
         {
-            IImmutableBrush immutable => new ImmutablePen(immutable, 1),
-            ISolidColorBrush solid => new ImmutablePen(new ImmutableSolidColorBrush(solid.Color, solid.Opacity), 1),
-            _ => new Pen(brush, 1),
+            IImmutableBrush immutable => new ImmutablePen(immutable, thickness),
+            ISolidColorBrush solid => new ImmutablePen(new ImmutableSolidColorBrush(solid.Color, solid.Opacity), thickness),
+            _ => new Pen(brush, thickness),
         };
     }
 

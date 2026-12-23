@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using Forge.App.Editing;
@@ -1056,6 +1057,169 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         }
     });
 
+    [Fact]
+    public Task Completion_rows_show_kind_and_detail_and_the_popup_ends_with_the_key_hint() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "completion.cs");
+        await File.WriteAllTextAsync(file, "class C\n{\n    void M() { Add }\n    int Add(int left, int right) => left + right;\n}\n", ct);
+
+        using var server = new FlexibleLspServer
+        {
+            CompletionResult = """{"isIncomplete":false,"items":[{"label":"Add","kind":2,"detail":"int Add(int left, int right)","sortText":"0"}]}""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+
+            var line = view.Editor.Document.GetLineByNumber(3);
+            var add = view.Editor.Document.GetText(line.Offset, line.Length).IndexOf("Add", StringComparison.Ordinal);
+            view.Editor.TextArea.Focus();
+            view.Editor.TextArea.Caret.Offset = line.Offset + add + 3;
+            SharedUi.Settle(window, 3);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.CompletionOpened += (_, _) => opened.TrySetResult();
+            view.ShowCompletionFromMenu();
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            var popup = Assert.IsType<AvaloniaEdit.CodeCompletion.CompletionWindow>(view.CompletionPopup);
+            var panel = Assert.IsType<StackPanel>(popup.Child);
+            var hint = Assert.Single(panel.Children.OfType<TextBlock>());
+            Assert.Equal(Loc.Instance[InspectorStrings.Keys.FilesEditorLspCompletionHint], hint.Text);
+
+            var row = Assert.IsAssignableFrom<AvaloniaEdit.CodeCompletion.ICompletionData>(popup.CompletionList.CompletionData[0]);
+            var texts = Assert.IsAssignableFrom<Control>(row.Content)
+                .GetLogicalDescendants().OfType<TextBlock>().Select(text => text.Text).ToArray();
+            Assert.Contains("Me", texts);
+            Assert.Contains("Add", texts);
+            Assert.Contains("int Add(int left, int right)", texts);
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Signature_help_opens_on_a_parenthesis_when_the_server_declares_no_triggers() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "signature-no-triggers.cs");
+        const string source = """
+            class C
+            {
+                void M() { Add(1, 2); }
+                int Add(int left, int right) => left + right;
+            }
+            """;
+        await File.WriteAllTextAsync(file, source, ct);
+
+        using var server = new FlexibleLspServer
+        {
+            SignatureTriggers = [],
+            SignatureResult = """{"signatures":[{"label":"int Add(int left, int right)"}],"activeSignature":0,"activeParameter":0}""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.SignatureOpened += (_, _) => opened.TrySetResult();
+
+            // Type the parenthesis right after "Add(": no trigger was declared, so the default "(" opens the help.
+            view.Editor.TextArea.Focus();
+            view.Editor.TextArea.Caret.Offset = view.Editor.Document.GetLineByNumber(3).Offset + 19;
+            SharedUi.Settle(window, 3);
+            window.KeyTextInput("(");
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+            Assert.True(view.IsSignatureOpen);
+            Assert.Equal(1, view.SignatureOverlay!.Count);
+        }
+        finally
+        {
+            window.Close();
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Status_line_count_click_opens_the_problems_panel_on_that_filter() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "status-filter.cs");
+        await File.WriteAllTextAsync(file, "class C { }\n", ct);
+
+        var vm = FileDocumentViewModel.Create();
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+
+        using var model = new ProblemsPanelViewModel(null, _ => { }, _ => { });
+        model.SetWorkspace(root, hasActiveRoot: true);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            vm.Problems = model;
+            SharedUi.Settle(window, 6);
+
+            var errors = AutomationControl(window, "editor-status-errors");
+            var point = errors.TranslatePoint(new Avalonia.Point(errors.Bounds.Width / 2, errors.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(new Avalonia.Point(4, 4), Avalonia.Input.RawInputModifiers.None);
+            window.MouseMove(point, Avalonia.Input.RawInputModifiers.None);
+            window.MouseDown(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            window.MouseUp(point, Avalonia.Input.MouseButton.Left, Avalonia.Input.RawInputModifiers.None);
+            SharedUi.Settle(window);
+
+            Assert.True(AutomationControl(window, "editor-problems-panel").IsVisible);
+            Assert.True(model.IsErrorFilter);
+            Assert.Same(model, view.ProblemsView.DataContext);
+        }
+        finally
+        {
+            window.Close();
+            await vm.ReleaseDocumentAsync();
+        }
+    });
     /// <summary>The one colour a brush draws; the resources are all solid brushes and a style setter must name the same one.</summary>
     private static Avalonia.Media.Color Ink(object? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
 
@@ -1151,6 +1315,9 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
         public string PositionEncoding { get; init; } = "utf-16";
 
+        /// <summary>The signatureHelpProvider trigger characters; empty omits the list entirely.</summary>
+        public string[] SignatureTriggers { get; init; } = ["("];
+
         public void DisconnectCleanly() => toClient.Writer.Complete();
 
         public IReadOnlyList<(string Method, JsonElement Params)> SnapshotMessages() => [.. messages];
@@ -1206,9 +1373,14 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             }
         }
 
+        private string InitializeResult() =>
+            """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"hoverProvider":true,"referencesProvider":true,"signatureHelpProvider":{__SIG__},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}"""
+                .Replace("__ENC__", PositionEncoding, StringComparison.Ordinal)
+                .Replace("__SIG__", SignatureTriggers.Length == 0 ? string.Empty : "\"triggerCharacters\":" + JsonSerializer.Serialize(SignatureTriggers), StringComparison.Ordinal);
+
         private string ResultFor(string method, JsonElement parameters) => method switch
         {
-            "initialize" => """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"hoverProvider":true,"referencesProvider":true,"signatureHelpProvider":{"triggerCharacters":["("]},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}""".Replace("__ENC__", PositionEncoding, StringComparison.Ordinal),
+            "initialize" => InitializeResult(),
             "textDocument/completion" => CompletionResult,
             "textDocument/hover" => HoverResult,
             "textDocument/references" => ReferencesHandler?.Invoke() ?? "[]",

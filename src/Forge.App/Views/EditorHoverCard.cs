@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -60,6 +61,10 @@ internal sealed class EditorHoverCard : Border
         CornerRadius = new CornerRadius(8);
         MaxWidth = CardMaxWidth;
         MinWidth = 220;
+        Transitions = new Transitions
+        {
+            new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(100) },
+        };
         ApplyBrushes();
     }
 

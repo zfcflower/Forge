@@ -109,4 +109,59 @@ public sealed class EditorMenuTests
                 Directory.Delete(root, recursive: true);
             }
         });
+
+    [Fact]
+    public Task The_code_submenu_lists_the_language_server_commands_with_their_gestures() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var root = Path.Combine(Path.GetTempPath(), "forge-editor-menu-code-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var file = Path.Combine(root, "a.cs");
+            await File.WriteAllTextAsync(file, "class C { }\n", ct);
+            try
+            {
+                var model = FileDocumentViewModel.Create();
+                model.Workspace = root;
+                await model.LoadAsync(file, ct);
+                var view = new FileDocumentView { DataContext = model };
+                var window = new Window { Width = 1200, Height = 700, Content = view };
+                window.Show();
+                SharedUi.Settle(window);
+
+                var button = view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "EditorMenuButton");
+                var flyout = Assert.IsType<MenuFlyout>(button.Flyout);
+                flyout.ShowAt(button);
+                SharedUi.Settle(window);
+
+                var code = Assert.IsType<MenuItem>(flyout.Items.OfType<MenuItem>()
+                    .Single(item => AutomationProperties.GetAutomationId(item) == "editor-menu-code"));
+                Assert.Equal(Forge.App.Localization.Loc.Instance[Forge.App.Localization.EditorStrings.Keys.EditorMenuCode], code.Header);
+                var ids = code.Items.OfType<MenuItem>().Select(item => AutomationProperties.GetAutomationId(item)).ToArray();
+                Assert.Contains("editor-definition", ids);
+                Assert.Contains("editor-references", ids);
+                Assert.Contains("editor-rename", ids);
+                Assert.Contains("editor-code-action", ids);
+                Assert.Contains("editor-signature-help", ids);
+                Assert.Contains("editor-completion", ids);
+                Assert.Contains("editor-workspace-symbol", ids);
+
+                var definition = code.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == "editor-definition");
+                Assert.Equal(Key.F12, definition.InputGesture!.Key);
+                Assert.Equal(KeyModifiers.None, definition.InputGesture.KeyModifiers);
+                var signature = code.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == "editor-signature-help");
+                Assert.Equal(Key.Space, signature.InputGesture!.Key);
+                Assert.Equal(KeyModifiers.Control | KeyModifiers.Shift, signature.InputGesture.KeyModifiers);
+
+                // The language server rows live only in the submenu: the root stays the clipboard/display list it was.
+                Assert.DoesNotContain(flyout.Items.OfType<MenuItem>(), item => AutomationProperties.GetAutomationId(item) == "editor-definition");
+                flyout.Hide();
+                SharedUi.Settle(window);
+                window.Close();
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        });
 }
