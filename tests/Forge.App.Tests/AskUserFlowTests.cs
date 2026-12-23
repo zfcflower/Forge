@@ -9,8 +9,8 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The ThinkRail-aligned ask_user_question flow: a composer reply supersedes the waiting card as a deferred acknowledgement,
-/// a Skip is a declined answered outcome, a Submit accepted before Stop wins, and the loop keeps one ask per assistant
-/// response and ends the turn on the deferred acknowledgement.
+/// a decline (the remote reply path's Deny) is a declined answered outcome, a Submit accepted before Stop wins, and the
+/// loop keeps one ask per assistant response and ends the turn on the deferred acknowledgement.
 /// </summary>
 public sealed class AskUserFlowTests
 {
@@ -32,6 +32,24 @@ public sealed class AskUserFlowTests
         var response = await asked;
 
         Assert.Equal(UserQuestionOutcome.Deferred, response.Outcome);
+        Assert.Empty(response.Answers);
+        Assert.Empty(queue.Questions);
+    }
+
+    [Fact]
+    public async Task A_declined_card_is_a_declined_answered_outcome_not_a_stopped_run()
+    {
+        var queue = new ApprovalQueue(new InlineDispatcher());
+        using var handler = new SessionQuestionHandler(queue, new SessionInfo("session", ".", "Title", DateTimeOffset.UnixEpoch));
+        var asked = handler.AskAsync(Request(), TestContext.Current.CancellationToken).AsTask();
+        var card = Assert.Single(queue.Questions);
+
+        // The remote reply path declines a pending question by withdrawing it with Deny.
+        await queue.WithdrawAsync(card, new ApprovalCardOutcome(ApprovalCardDecision.Deny));
+        var response = await asked;
+
+        Assert.Equal(UserQuestionOutcome.Answered, response.Outcome);
+        Assert.True(response.Cancelled);
         Assert.Empty(response.Answers);
         Assert.Empty(queue.Questions);
     }

@@ -388,6 +388,16 @@ public sealed class BackgroundJobUiTests : IDisposable
             Finish("shell-33", "call-bg-33");
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(["shell-31", "shell-32", "shell-33"], session.BackgroundJobs.Select(static job => job.Id));
+
+            // A new job started while only finished rows exist joins the running group above them in one placement, and
+            // falls in at its start position once it settles too.
+            Start("shell-34", "call-bg-34");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(["shell-34", "shell-31", "shell-32", "shell-33"], session.BackgroundJobs.Select(static job => job.Id));
+
+            Finish("shell-34", "call-bg-34");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(["shell-31", "shell-32", "shell-33", "shell-34"], session.BackgroundJobs.Select(static job => job.Id));
         }
         finally
         {

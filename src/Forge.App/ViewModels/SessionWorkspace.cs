@@ -4946,8 +4946,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             body,
             ++backgroundJobSequence);
         backgroundJobsById[id] = job;
-        backgroundJobs.Add(job);
-        OrderBackgroundJobs();
+        InsertBackgroundJob(job);
         return job;
     }
 
@@ -4974,6 +4973,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 backgroundJobs.Move(earliest, target);
             }
         }
+    }
+
+    /// <summary>
+    /// Places a new job at its ordered position in one insert, so starting a job never appends it past the finished rows and
+    /// moves it back on a second collection notification.
+    /// </summary>
+    private void InsertBackgroundJob(BackgroundJobViewModel job)
+    {
+        var index = backgroundJobs.Count;
+        while (index > 0 && ComesFirst(job, backgroundJobs[index - 1]))
+        {
+            index--;
+        }
+
+        backgroundJobs.Insert(index, job);
     }
 
     private static bool ComesFirst(BackgroundJobViewModel left, BackgroundJobViewModel right) =>
