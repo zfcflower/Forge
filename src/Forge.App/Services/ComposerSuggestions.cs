@@ -250,6 +250,9 @@ internal static class ComposerSuggestions
     /// <summary>
     /// Up to <paramref name="limit"/> files matching the query: file-name prefix, then file-name substring, then path
     /// substring, then the query's characters in order anywhere in the path (fuzzy). Shorter paths win ties.
+    /// <para>A query containing <c>/</c> names a directory scope: the segments before its last <c>/</c> must match a run
+    /// of whole directory segments anywhere in the path, and the text after it ranks only what remains below that
+    /// run. Files outside every such run do not match at all, so <c>src/</c> lists <c>src</c> and nothing else.</para>
     /// </summary>
     public static IReadOnlyList<string> FilterFiles(IEnumerable<string> files, string query, int limit = MaxFileResults)
     {
@@ -329,7 +332,8 @@ internal static class ComposerSuggestions
 
     /// <summary>
     /// Files and directories matching the file part of a <c>@</c> query, ranked like <see cref="FilterFiles"/> and capped
-    /// at <paramref name="limit"/>.
+    /// at <paramref name="limit"/>. A directory name only satisfies the scope itself for entries below it, so a scoped
+    /// query lists the files and subdirectories inside the named directory, not the directory row.
     /// </summary>
     public static IReadOnlyList<(string Path, bool IsDirectory)> FilterMentionPaths(
         IReadOnlyList<string> files,
@@ -723,8 +727,29 @@ internal static class ComposerSuggestions
             return 0;
         }
 
-        var slash = path.LastIndexOf('/');
-        var name = path.AsSpan(slash + 1);
+        var scopeSlash = query.LastIndexOf('/');
+        if (scopeSlash < 0)
+        {
+            return RankFrom(path, query);
+        }
+
+        var offset = DirectoryScopeOffset(path, query.AsSpan(0, scopeSlash));
+        return offset < 0 ? -1 : RankFrom(path.AsSpan(offset), query.AsSpan(scopeSlash + 1));
+    }
+
+    /// <summary>
+    /// The four-step ladder against <paramref name="remaining"/>: file-name prefix, file-name substring, path substring,
+    /// then the query's characters in order in the path. An empty query matches everything.
+    /// </summary>
+    private static int RankFrom(ReadOnlySpan<char> remaining, ReadOnlySpan<char> query)
+    {
+        if (query.IsEmpty)
+        {
+            return 0;
+        }
+
+        var slash = remaining.LastIndexOf('/');
+        var name = remaining[(slash + 1)..];
         if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
         {
             return 0;
@@ -735,19 +760,100 @@ internal static class ComposerSuggestions
             return 1;
         }
 
-        if (path.Contains(query, StringComparison.OrdinalIgnoreCase))
+        if (remaining.Contains(query, StringComparison.OrdinalIgnoreCase))
         {
             return 2;
         }
 
-        return IsSubsequence(path, query) ? 3 : -1;
+        return IsSubsequence(remaining, query) ? 3 : -1;
+    }
+
+    /// <summary>
+    /// The offset just after the first run of <paramref name="path"/> directory segments equal to
+    /// <paramref name="directory"/> segment for segment (case-insensitive, at any depth), or -1 when the path has no such
+    /// run. The run ends at a <c>/</c>, so the entry's own name never satisfies it and the directory itself is outside the
+    /// scope. An empty scope (<c>/name</c>, or only slashes) scopes nothing and yields 0.
+    /// </summary>
+    private static int DirectoryScopeOffset(ReadOnlySpan<char> path, ReadOnlySpan<char> directory)
+    {
+        var scope = directory;
+        while (!scope.IsEmpty && scope[0] == '/')
+        {
+            scope = scope[1..];
+        }
+
+        if (scope.IsEmpty)
+        {
+            return 0;
+        }
+
+        for (var start = 0; start < path.Length;)
+        {
+            var matched = MatchScope(path[start..], scope);
+            if (matched > 0)
+            {
+                return start + matched;
+            }
+
+            var slash = path[start..].IndexOf('/');
+            if (slash < 0)
+            {
+                return -1;
+            }
+
+            start += slash + 1;
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// How much of <paramref name="path"/>'s leading run of segments matches <paramref name="scope"/> (empty scope
+    /// segments ignored), including the <c>/</c> after each, or 0 when the run does not match or is not made of
+    /// directories (a segment without a following <c>/</c> is the entry's own name).
+    /// </summary>
+    private static int MatchScope(ReadOnlySpan<char> path, ReadOnlySpan<char> scope)
+    {
+        var read = 0;
+        var query = scope;
+        while (TryReadSegment(ref query, out var expected))
+        {
+            var slash = path[read..].IndexOf('/');
+            if (slash < 0 || !path.Slice(read, slash).Equals(expected, StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            read += slash + 1;
+        }
+
+        return read;
+
+        static bool TryReadSegment(ref ReadOnlySpan<char> text, out ReadOnlySpan<char> segment)
+        {
+            while (!text.IsEmpty && text[0] == '/')
+            {
+                text = text[1..];
+            }
+
+            if (text.IsEmpty)
+            {
+                segment = default;
+                return false;
+            }
+
+            var slash = text.IndexOf('/');
+            segment = slash < 0 ? text : text[..slash];
+            text = slash < 0 ? default : text[(slash + 1)..];
+            return true;
+        }
     }
 
     /// <summary>
     /// Whether the query's characters appear in the path in order (case-insensitive), the weakest match the pickers accept.
     /// Shared with the palette's own ranking so "fuzzy" means the same thing in both places.
     /// </summary>
-    internal static bool IsSubsequence(string path, string query)
+    internal static bool IsSubsequence(ReadOnlySpan<char> path, ReadOnlySpan<char> query)
     {
         var at = 0;
         foreach (var ch in path)

@@ -400,7 +400,7 @@ internal static class UiPerfScenarios
                 {
                     Warmup = 5,
                     Iterations = 40,
-                    Note = $"100 prose FindToken calls + FilterFiles({pathCount} paths, 'comp', top 50)",
+                    Note = $"100 prose FindToken calls + FilterFiles({pathCount} paths, 'comp' and directory-scoped 'src/Forge.Module3/', top 50)",
                     Run = _ =>
                     {
                         var sig = 0;
@@ -410,7 +410,8 @@ internal static class UiPerfScenarios
                         }
 
                         var filtered = ComposerSuggestions.FilterFiles(paths, "comp", ComposerSuggestions.MaxFileResults);
-                        return Task.FromResult(new OpResult(Items: pathCount, Signature: sig + filtered.Count));
+                        var scoped = ComposerSuggestions.FilterFiles(paths, "src/Forge.Module3/", ComposerSuggestions.MaxFileResults);
+                        return Task.FromResult(new OpResult(Items: pathCount, Signature: sig + filtered.Count + scoped.Count));
                     },
                 });
             });
