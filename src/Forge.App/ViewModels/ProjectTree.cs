@@ -2398,7 +2398,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>
     /// Applies <paramref name="plans"/> to <paramref name="target"/> while keeping every node that is still part of the
-    /// tree, so expansion state and the scroll position survive a refresh.
+    /// tree, so expansion state and the scroll position survive a refresh. The row keys are only ever matched inside one
+    /// children list, so an agent key built from the agent id alone cannot meet another session's row of the same id: the
+    /// two live under different session rows. Only the active mark needs the session in the row's identity.
     /// </summary>
     private void Merge(List<TreeNodeViewModel> target, IReadOnlyList<TreeNodePlan> plans, int depth = 0)
     {
