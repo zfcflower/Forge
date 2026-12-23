@@ -266,6 +266,14 @@ internal sealed class TurnDurationBar : Control
         for (var slot = 0; slot < slotCount; slot++)
         {
             var geometry = slots[slot];
+            // A segment the layout had to zero - a bar too narrow for the minimums it protects - has no box to paint, and
+            // its gap is not a segment either: skipping it here is what keeps a starved bar from drawing hairlines.
+            if (geometry.Width <= 0)
+            {
+                x += TurnBarLayout.Gap;
+                continue;
+            }
+
             var left = Snap(x, scale);
             var right = Snap(x + Math.Max(0, geometry.Width), scale);
             DrawSlot(context, bar, activePalette, pulseBucket, slot, geometry, new Rect(left, 0.5, Math.Max(0, right - left), BarHeight - Inset));
@@ -1062,7 +1070,9 @@ internal sealed class TurnDurationBar : Control
         for (var slot = 0; slot < slotCount; slot++)
         {
             var right = left + slots[slot].Width;
-            if (x >= left && x <= right)
+            // A zero-width slot has its two edges on the same point: there is no box the pointer could be over, so the
+            // point belongs to no segment (its neighbours already own everything either side of it).
+            if (right > left && x >= left && x <= right)
             {
                 return slot;
             }
