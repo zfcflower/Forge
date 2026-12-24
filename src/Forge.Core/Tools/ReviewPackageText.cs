@@ -4,14 +4,18 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
 
-/// <summary>What the reviewer is told before it reads anything: the intent, the checklist step when there is one, and the caller's focus.</summary>
+/// <summary>One checklist step whose changes a scope review covers, so the reviewer knows what the range was meant to do.</summary>
+public sealed record ReviewCoveredStep(string Id, string Title, string? Commits, string? Summary, string? Verification);
+
+/// <summary>What the reviewer is told before it reads anything: the intent, the checklist step when there is one, the caller's focus.</summary>
 public sealed record ReviewBrief(
     string Intent,
     string? StepTitle = null,
     string? StepNote = null,
     string? StepSummary = null,
     string? StepVerification = null,
-    string? Focus = null);
+    string? Focus = null,
+    IReadOnlyList<ReviewCoveredStep>? CoveredSteps = null);
 
 /// <summary>The rendered package, and whether the diff inside it is incomplete (cut here, or already truncated by the source).</summary>
 public sealed record ReviewPackageBuild(string Text, bool DiffCut);
@@ -62,7 +66,7 @@ public static class ReviewPackageText
         builder.Append("\n\n");
         if (string.IsNullOrWhiteSpace(brief.StepTitle))
         {
-            builder.Append("This review is not about one checklist step: it covers the branch and the uncommitted tree.\n\n");
+            builder.Append("This review is not about one checklist step: ").Append(ScopeSentence(changeSet)).Append("\n\n");
         }
         else
         {
@@ -83,6 +87,26 @@ public static class ReviewPackageText
             builder.Append('\n');
         }
 
+        if (brief.CoveredSteps is { Count: > 0 } covered)
+        {
+            builder.Append("Steps covered by this scope:\n");
+            foreach (var coveredStep in covered)
+            {
+                builder.Append("- ").Append(coveredStep.Id).Append(": ");
+                AppendClamped(builder, coveredStep.Title, cap.FieldChars);
+                if (!string.IsNullOrWhiteSpace(coveredStep.Commits))
+                {
+                    builder.Append(" (commits ").Append(coveredStep.Commits).Append(')');
+                }
+
+                builder.Append('\n');
+                AppendField(builder, "  summary: ", coveredStep.Summary, cap.FieldChars);
+                AppendField(builder, "  verification: ", coveredStep.Verification, cap.FieldChars);
+            }
+
+            builder.Append('\n');
+        }
+
         builder.Append("The change set:\nworktree ").Append(changeSet.WorkingDirectory).Append('\n');
         builder.Append(string.IsNullOrWhiteSpace(changeSet.Branch) ? "HEAD is detached" : "branch " + changeSet.Branch).Append('\n');
         if (string.IsNullOrWhiteSpace(changeSet.Base))
@@ -92,6 +116,17 @@ public static class ReviewPackageText
         else
         {
             builder.Append("base ").Append(ShortSha(changeSet.Base)).Append(" .. ").Append(ShortSha(changeSet.HeadCommit)).Append('\n');
+        }
+
+        if (!changeSet.IncludesWorktree
+            && changeSet.HeadCommit is { Length: > 0 } target
+            && changeSet.WorktreeHead is { Length: > 0 } worktreeHead
+            && !string.Equals(target, worktreeHead, StringComparison.Ordinal))
+        {
+            builder.Append("note: the reviewed range ends at ").Append(ShortSha(target))
+                .Append(", not at the current HEAD (").Append(ShortSha(worktreeHead))
+                .Append("); `read` and `grep` see the current working tree - use the `git_diff` call below, or `git show ")
+                .Append(ShortSha(target)).Append(":<path>` via shell, to inspect the reviewed revision.\n");
         }
 
         builder.Append(Count(changeSet.Files.Count, "file")).Append(" changed, ")
@@ -136,7 +171,12 @@ public static class ReviewPackageText
             }
         }
 
-        builder.Append('\n').Append(UntrackedNote).Append('\n');
+        if (changeSet.IncludesWorktree)
+        {
+            builder.Append('\n').Append(UntrackedNote);
+        }
+
+        builder.Append('\n');
 
         if (!string.IsNullOrWhiteSpace(brief.Focus))
         {
@@ -227,30 +267,83 @@ public static class ReviewPackageText
         }
     }
 
+    /// <summary>What the reviewed range is, in one sentence, for a review that is not about one checklist step.</summary>
+    private static string ScopeSentence(ReviewChangeSet changeSet) => changeSet.Scope switch
+    {
+        ReviewScope.Uncommitted => "it covers the uncommitted working-tree changes against HEAD.",
+        ReviewScope.Commit => $"it covers commit {ShortSha(changeSet.HeadCommit)} against its first parent"
+            + (string.IsNullOrWhiteSpace(changeSet.Base) ? " (the empty tree: a root commit)." : $" ({ShortSha(changeSet.Base)})."),
+        ReviewScope.CommitRange => $"it covers the commits after {ShortSha(changeSet.Base)} up to {ShortSha(changeSet.HeadCommit)}, with no working tree.",
+        ReviewScope.CommitSet => changeSet.SingleSpan
+            ? $"it covers the step commits after {ShortSha(changeSet.Base)} up to {ShortSha(changeSet.HeadCommit)}, with no working tree."
+            : $"it covers {Count(changeSet.Commits.Count, "commit")} read one by one against their own parents, with no working tree.",
+        _ => "it covers the branch and the uncommitted tree.",
+    };
+
     /// <summary>
     /// How to read more of this change set with <c>git_diff</c>, with the arguments that reproduce it. A bare
-    /// <c>git_diff</c> compares the repository's default branch, so after a review against another base (or of one step's
-    /// commit) it would show a different change set and the reviewer would judge changes it was never asked about.
-    /// <c>git_diff</c> reads <c>base...HEAD</c> plus the uncommitted tree: with the merge-base this package was built from
-    /// that is exactly the branch change set, while for a single commit it is that commit and everything after it.
+    /// <c>git_diff</c> compares the repository's default branch, so after a review against another base, of one commit or of
+    /// an explicit range it would show a different change set and the reviewer would judge changes it was never asked about.
     /// </summary>
     private static void AppendGitDiffHint(StringBuilder builder, ReviewChangeSet changeSet, bool statOnly)
     {
         var baseSha = string.IsNullOrWhiteSpace(changeSet.Base) ? null : changeSet.Base.Trim();
-        if (changeSet.SingleCommit && baseSha is null)
+        var headSha = string.IsNullOrWhiteSpace(changeSet.HeadCommit) ? null : changeSet.HeadCommit.Trim();
+        switch (changeSet.Scope)
         {
-            builder.Append("the read tool on the listed files: git_diff cannot isolate a root commit");
-            return;
-        }
+            case ReviewScope.Uncommitted:
+                AppendGitDiffCall(builder, "\"uncommitted\": true", statOnly);
+                builder.Append(statOnly ? string.Empty : ", adding paths to narrow it or \"statOnly\": true for the file list alone");
+                return;
 
-        builder.Append("git_diff {");
-        if (baseSha is not null)
+            case ReviewScope.Commit when headSha is not null:
+                AppendGitDiffCall(builder, "\"commit\": \"" + JsonEncodedText.Encode(headSha).Value + "\"", statOnly);
+                builder.Append(statOnly ? string.Empty : ", adding paths to narrow it or \"statOnly\": true for the file list alone");
+                return;
+
+            case ReviewScope.CommitRange when baseSha is not null && headSha is not null:
+                AppendGitDiffCall(builder, BaseAndTo(baseSha, headSha), statOnly);
+                builder.Append(statOnly ? string.Empty : ", adding paths to narrow it or \"statOnly\": true for the file list alone");
+                return;
+
+            case ReviewScope.CommitSet when changeSet.SingleSpan && baseSha is not null && headSha is not null:
+                AppendGitDiffCall(builder, BaseAndTo(baseSha, headSha), statOnly);
+                return;
+
+            case ReviewScope.CommitSet when changeSet.SingleSpan && headSha is not null && changeSet.Commits.Count == 1:
+                AppendGitDiffCall(builder, "\"commit\": \"" + JsonEncodedText.Encode(headSha).Value + "\"", statOnly);
+                return;
+
+            case ReviewScope.CommitSet:
+                builder.Append("git_diff {\"commit\": \"<sha>\"} for each commit listed above - these commits are not one span, so one range cannot reproduce them");
+                return;
+
+            default:
+                // Branch scope: the merge-base reproduces the committed part; the working tree is read as uncommitted changes.
+                AppendGitDiffCall(builder, baseSha is null ? string.Empty : "\"base\": \"" + JsonEncodedText.Encode(baseSha).Value + "\"", statOnly);
+                if (!statOnly)
+                {
+                    builder.Append(", adding paths to narrow it or \"statOnly\": true for the file list alone");
+                }
+
+                if (baseSha is not null)
+                {
+                    builder.Append(" - that base reproduces exactly this change set; without it git_diff compares the default branch instead");
+                }
+
+                return;
+        }
+    }
+
+    private static string BaseAndTo(string baseSha, string headSha) =>
+        "\"base\": \"" + JsonEncodedText.Encode(baseSha).Value + "\", \"to\": \"" + JsonEncodedText.Encode(headSha).Value + "\"";
+
+    private static void AppendGitDiffCall(StringBuilder builder, string fields, bool statOnly)
+    {
+        builder.Append("git_diff {").Append(fields);
+        if (statOnly && fields.Length > 0)
         {
-            builder.Append("\"base\": \"").Append(JsonEncodedText.Encode(baseSha).Value).Append('"');
-            if (statOnly)
-            {
-                builder.Append(", ");
-            }
+            builder.Append(", ");
         }
 
         if (statOnly)
@@ -259,20 +352,6 @@ public static class ReviewPackageText
         }
 
         builder.Append('}');
-        if (!statOnly)
-        {
-            builder.Append(", adding paths to narrow it or \"statOnly\": true for the file list alone");
-        }
-
-        if (changeSet.SingleCommit)
-        {
-            builder.Append(" - that range also holds every commit after ").Append(ShortSha(changeSet.HeadCommit))
-                .Append(" and the uncommitted tree, so judge only what this commit changed");
-        }
-        else if (baseSha is not null)
-        {
-            builder.Append(" - that base reproduces exactly this change set; without it git_diff compares the default branch instead");
-        }
     }
 
     private static void AppendField(StringBuilder builder, string label, string? value, int limit)

@@ -38,10 +38,10 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Severity = severity,
     };
 
-    //  — nothing consumes a branch-level blocking comment (the gate asks per step, and no pull-request gate
-    // exists), so storing one as blocking would show a person a row that holds nothing back.
+    //  — severity is the reviewer's own verdict and is kept as written even without a step: a step gate reads only
+    // step-bound findings, so a branch-level blocking comment holds no step back while the panel still shows its severity.
     [Fact]
-    public async Task A_comment_that_names_no_step_is_stored_as_a_note_whatever_was_asked_for()
+    public async Task A_comment_that_names_no_step_keeps_its_severity_and_never_gates_a_step()
     {
         var ct = TestContext.Current.CancellationToken;
         var reviews = new ReviewStore(dir);
@@ -49,9 +49,12 @@ public sealed class ReviewRoundClosingTests : IDisposable
         var added = await reviews.AddAsync(Branch(ReviewSeverity.Blocking), ct);
 
         Assert.Null(added.StepId);
-        Assert.Equal(ReviewSeverity.Note, added.Severity);
-        Assert.False(added.IsBlocking);
-        Assert.Empty(await reviews.OpenBlockingByFileAsync(Workspace, Session, ct));
+        Assert.Equal(ReviewSeverity.Blocking, added.Severity);
+        Assert.True(added.IsBlocking);
+        Assert.Empty(await reviews.GetOpenReviewerFindingsAsync(Session, Step, ct));
+        // The file-level "done" guard still counts every open reviewer finding, whatever its step.
+        var blockingFile = Assert.Single(await reviews.OpenBlockingByFileAsync(Workspace, Session, ct));
+        Assert.Equal("a.cs", blockingFile.FilePath);
     }
 
     // forge-workspace — the guide (summary and reading order) is a per-review record, keyed by the target it belongs to: a

@@ -433,7 +433,11 @@ public sealed class ReviewRunner
                     return new ReviewRunResult(ReviewRunStatus.Failed, stepSetError);
                 }
 
-                request = request with { ChangeSet = resolution.Request };
+                request = request with
+                {
+                    ChangeSet = resolution.Request,
+                    Brief = request.Brief with { CoveredSteps = resolution.Covered },
+                };
             }
 
             // Reviews of one plan are serialized across every entry point; a different step queues behind the active one
@@ -602,10 +606,11 @@ public sealed class ReviewRunner
     /// <summary>
     /// Resolves a <see cref="ReviewScope.StepSet"/> against the session's checklist: the commits of the named steps as one
     /// <see cref="ReviewScope.CommitSet"/>, or, when no step has a commit, their changed paths in the working tree as a branch
-    /// scope narrowed to those paths. A step that cannot be found, or steps with no changes at all, fail with words the
-    /// caller can act on.
+    /// scope narrowed to those paths. Each resolved step is described for the reviewer (title, commits, summary, verification
+    /// claim) so the package states what the range covers. A step that cannot be found, or steps with no changes at all, fail
+    /// with words the caller can act on.
     /// </summary>
-    private async ValueTask<(ReviewChangeSetRequest Request, string? Error)> ResolveStepSetAsync(
+    private async ValueTask<(ReviewChangeSetRequest Request, IReadOnlyList<ReviewCoveredStep> Covered, string? Error)> ResolveStepSetAsync(
         string sessionId,
         ReviewScope.StepSet set,
         ReviewChangeSetRequest changeSet,
@@ -614,12 +619,13 @@ public sealed class ReviewRunner
         var commits = new List<string>();
         var paths = new List<string>();
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        var covered = new List<ReviewCoveredStep>(set.StepIds.Count);
         foreach (var id in set.StepIds)
         {
             var step = await FindStepAsync(sessionId, id, changeSet.WorkingDirectory, ct).ConfigureAwait(false);
             if (step is null)
             {
-                return (changeSet,
+                return (changeSet, [],
                     $"No checklist step '{id}' in this session; 'review.steps' must be ids of this session's steps as `todo_list` reports them.");
             }
 
@@ -633,8 +639,6 @@ public sealed class ReviewRunner
                         commits.Add(sha);
                     }
                 }
-
-                continue;
             }
 
             foreach (var artifact in step.Artifacts ?? [])
@@ -646,16 +650,25 @@ public sealed class ReviewRunner
                     paths.Add(artifact.Value.Trim());
                 }
             }
+
+            covered.Add(new ReviewCoveredStep(
+                step.Id,
+                step.Title,
+                stepCommits.Count > 0
+                    ? string.Join(", ", stepCommits.Select(static sha => ReviewPackageText.ShortSha(sha)))
+                    : null,
+                step.Summary,
+                step.Verification));
         }
 
         if (commits.Count > 0)
         {
-            return (changeSet with { Scope = new ReviewScope.CommitSet(commits), NarrowToSession = false }, null);
+            return (changeSet with { Scope = new ReviewScope.CommitSet(commits), NarrowToSession = false }, covered, null);
         }
 
         if (paths.Count == 0 && changeSet.Paths.Count == 0)
         {
-            return (changeSet, "The steps named in 'review.steps' have no changes to review.");
+            return (changeSet, covered, "The steps named in 'review.steps' have no changes to review.");
         }
 
         return (changeSet with
@@ -663,7 +676,7 @@ public sealed class ReviewRunner
             Scope = new ReviewScope.Branch(),
             NarrowToSession = false,
             Paths = changeSet.Paths.Count > 0 ? changeSet.Paths : paths,
-        }, null);
+        }, covered, null);
     }
 
     internal ITodoStore? Todos => todos;

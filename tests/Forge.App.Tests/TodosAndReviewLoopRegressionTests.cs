@@ -344,9 +344,11 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             new ReviewQuery { WorkspacePath = dir, SessionId = Session, Limit = 100 },
             ct));
         Assert.Null(comment.StepId);
-        Assert.Equal(ReviewSeverity.Note, comment.Severity);
+        Assert.Equal(ReviewSeverity.Major, comment.Severity);
         Assert.Equal(ReviewAuthor.Reviewer, comment.Author);
-        Assert.Contains($"findings:\n- [#{comment.Id}] note src/App.cs:1 — Fix the branch defect.", delivery.Report, StringComparison.Ordinal);
+        // Auto-fix is on: the scope-review finding is handed to the worker, not left as a draft.
+        Assert.Equal(ReviewCommentStatus.Sent, comment.Status);
+        Assert.Contains($"findings:\n- [#{comment.Id}] major src/App.cs:1 — Fix the branch defect.", delivery.Report, StringComparison.Ordinal);
         Assert.Contains("Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.", delivery.Report, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not report the step", delivery.Report, StringComparison.Ordinal);
     }

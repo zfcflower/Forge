@@ -230,7 +230,13 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         File.WriteAllText(Path.Combine(repo, "a.txt"), "dirty-without-checkpoint\n");
 
         var reviewResult = await new ReviewChangeSetSource(git, scopes).BuildAsync(
-            new ReviewChangeSetRequest { WorkingDirectory = repo, SessionId = root.Id },
+            new ReviewChangeSetRequest
+            {
+                WorkingDirectory = repo,
+                SessionId = root.Id,
+                Scope = new ReviewScope.Branch(),
+                NarrowToSession = true,
+            },
             ct);
         Assert.True(reviewResult.IsError);
 
@@ -242,7 +248,13 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         // Once the worktree returns clean, the stale failure clears automatically.
         Run("checkout", "--", "a.txt");
         var cleanReview = await new ReviewChangeSetSource(git, scopes).BuildAsync(
-            new ReviewChangeSetRequest { WorkingDirectory = repo, SessionId = root.Id },
+            new ReviewChangeSetRequest
+            {
+                WorkingDirectory = repo,
+                SessionId = root.Id,
+                Scope = new ReviewScope.Branch(),
+                NarrowToSession = true,
+            },
             ct);
         Assert.False(cleanReview.IsError, cleanReview.Error);
     }
