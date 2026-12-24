@@ -100,6 +100,9 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     /// <summary>The <c>authMethods</c> the initialize answer advertises.</summary>
     public object[] AuthMethods { get; set; } = [];
 
+    /// <summary>Whether <c>initialize</c> advertises the unstable <c>session/resume</c> capability; false is a load-only agent.</summary>
+    public bool AdvertiseResume { get; set; }
+
     /// <summary>The result object the <c>authenticate</c> request answers with.</summary>
     public object? AuthenticateResult { get; set; } = new { };
 
@@ -211,7 +214,10 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         switch (method)
         {
             case "initialize":
-                Respond(id, new { protocolVersion = 1, agentCapabilities = new { }, authMethods = AuthMethods });
+                object capabilities = AdvertiseResume
+                    ? new { sessionCapabilities = new { resume = new { } } }
+                    : new { };
+                Respond(id, new { protocolVersion = 1, agentCapabilities = capabilities, authMethods = AuthMethods });
                 return;
             case "session/new":
                 if (FailNextNewSession)

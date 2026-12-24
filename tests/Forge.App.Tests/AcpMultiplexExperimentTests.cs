@@ -343,6 +343,96 @@ public sealed class AcpMultiplexExperimentTests
         Assert.Empty(host.UnansweredMethods);
     }
 
+    [Fact]
+    public async Task A_second_turn_on_one_session_reuses_its_agent_session_id()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var agent = new FakeAcpAgent();
+        var turns = 0;
+        agent.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"{prompt.SessionId}:turn{Interlocked.Increment(ref turns)} ");
+            await prompt.FinishAsync();
+        };
+        await using var host = new Host(agent);
+        await host.ConnectAsync(ct);
+
+        var alpha = new Participant(CwdA);
+        var alphaSession = await NewParticipantAsync(host, alpha, ct);
+
+        await host.Client.PromptAsync(alphaSession, "first", ct);
+        await host.Client.PromptAsync(alphaSession, "second", ct);
+
+        Assert.Equal(1, agent.Received.Count(entry => entry.Method == "session/new"));
+        Assert.Equal(
+            new string?[] { alphaSession, alphaSession },
+            agent.Received
+                .Where(entry => entry.Method == "session/prompt")
+                .Select(entry => entry.Params.GetProperty("sessionId").GetString())
+                .ToArray());
+        Assert.Equal($"{alphaSession}:turn1 {alphaSession}:turn2 ", alpha.Text);
+    }
+
+    [Theory]
+    [InlineData(true, "session/resume")]
+    [InlineData(false, "session/load")]
+    public async Task Two_sessions_continue_independently_after_the_connection_ends(bool advertiseResume, string continueMethod)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string alphaSession;
+        string betaSession;
+
+        // The first agent process: two root sessions, two turns.
+        await using (var firstAgent = new FakeAcpAgent { AdvertiseResume = advertiseResume })
+        {
+            await using var first = new Host(firstAgent);
+            await first.ConnectAsync(ct);
+            Assert.Equal(advertiseResume, first.Client.SupportsResume);
+            alphaSession = await NewParticipantAsync(first, new Participant(CwdA), ct);
+            betaSession = await NewParticipantAsync(first, new Participant(CwdB), ct);
+            await first.Client.PromptAsync(alphaSession, "first", ct);
+            await first.Client.PromptAsync(betaSession, "second", ct);
+        }
+
+        // That process is gone; a fresh one continues both Forge sessions over one connection.
+        await using var agent = new FakeAcpAgent { AdvertiseResume = advertiseResume };
+        agent.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"{prompt.SessionId}:continued ");
+            await prompt.FinishAsync();
+        };
+        await using var host = new Host(agent);
+        await host.ConnectAsync(ct);
+        Assert.Equal(advertiseResume, host.Client.SupportsResume);
+
+        var alpha = new Participant(CwdA) { SessionId = alphaSession };
+        host.Register(alpha);
+        var beta = new Participant(CwdB) { SessionId = betaSession };
+        host.Register(beta);
+
+        await ContinueAsync(host, alphaSession, CwdA, ct);
+        await ContinueAsync(host, betaSession, CwdB, ct);
+
+        Assert.Equal(
+            new[] { (alphaSession, CwdA), (betaSession, CwdB) },
+            agent.Received
+                .Where(entry => entry.Method == continueMethod)
+                .Select(entry => (entry.Params.GetProperty("sessionId").GetString()!, entry.Params.GetProperty("cwd").GetString()!))
+                .ToArray());
+        Assert.DoesNotContain(agent.Received, entry => entry.Method == "session/new");
+
+        await Task.WhenAll(
+            host.Client.PromptAsync(alphaSession, "again", ct),
+            host.Client.PromptAsync(betaSession, "again", ct));
+        Assert.Equal($"{alphaSession}:continued ", alpha.Text);
+        Assert.Equal($"{betaSession}:continued ", beta.Text);
+    }
+
+    private static Task ContinueAsync(Host host, string sessionId, string workingDirectory, CancellationToken ct) =>
+        host.Client.SupportsResume
+            ? host.Client.ResumeSessionAsync(sessionId, workingDirectory, ct)
+            : host.Client.LoadSessionAsync(sessionId, workingDirectory, ct);
+
     private static string? CurrentModel(JsonElement result) =>
         result.ValueKind == JsonValueKind.Object && result.TryGetProperty("configOptions", out var options)
             ? options.EnumerateArray()
