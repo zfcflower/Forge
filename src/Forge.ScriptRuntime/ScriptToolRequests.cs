@@ -1492,6 +1492,12 @@ public readonly record struct SpecEditRequest : IScriptToolRequest
             return "spec_edit: 'action' must be create, update or delete.";
         }
 
+        // Before the action's own required fields: the host refuses a misplaced property first too.
+        if (Misplaced() is { } misplaced)
+        {
+            return misplaced;
+        }
+
         if (string.IsNullOrWhiteSpace(Id))
         {
             return "'id' must be a non-empty string.";
@@ -1524,7 +1530,7 @@ public readonly record struct SpecEditRequest : IScriptToolRequest
             return "spec_edit: 'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'.";
         }
 
-        return Misplaced();
+        return null;
     }
 
     /// <summary>
@@ -1533,33 +1539,30 @@ public readonly record struct SpecEditRequest : IScriptToolRequest
     /// </summary>
     private string? Misplaced()
     {
-        (string Name, string Owner, bool Given)[] scoped =
-        [
-            ("path", "create", Path is not null),
-            ("type", "create", Type is not null),
-            ("title", "create", Title is not null),
-            ("status", "create", Status is not null),
-            ("parent", "create", Parent is not null),
-            ("dependsOn", "create", DependsOn is not null),
-            ("references", "create", References is not null),
-            ("implements", "create", Implements is not null),
-            ("tags", "create", Tags is not null),
-            ("set", "update", Set is not null),
-            ("remove", "update", Remove is not null),
-            ("addList", "update", AddList is not null),
-            ("removeList", "update", RemoveList is not null),
-        ];
-
-        foreach (var (name, owner, given) in scoped)
+        if (Action != "create")
         {
-            if (given && owner != Action)
+            var createOnly = Misplaced(Path, "path", "create") ?? Misplaced(Type, "type", "create")
+                ?? Misplaced(Title, "title", "create") ?? Misplaced(Status, "status", "create")
+                ?? Misplaced(Parent, "parent", "create") ?? Misplaced(DependsOn, "dependsOn", "create")
+                ?? Misplaced(References, "references", "create") ?? Misplaced(Implements, "implements", "create")
+                ?? Misplaced(Tags, "tags", "create");
+            if (createOnly is not null)
             {
-                return $"spec_edit: '{name}' applies to `{owner}` only.";
+                return createOnly;
             }
+        }
+
+        if (Action != "update")
+        {
+            return Misplaced(Set, "set", "update") ?? Misplaced(Remove, "remove", "update")
+                ?? Misplaced(AddList, "addList", "update") ?? Misplaced(RemoveList, "removeList", "update");
         }
 
         return null;
     }
+
+    private static string? Misplaced(object? given, string name, string owner) =>
+        given is null ? null : $"spec_edit: '{name}' applies to `{owner}` only.";
 
     public void WriteArguments(Utf8JsonWriter writer)
     {
