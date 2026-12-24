@@ -465,12 +465,13 @@ internal static class ShellPolicy
     }
 
     /// <summary>
-    /// <c>gh pr</c>, <c>gh run</c>, <c>gh workflow</c> and <c>gh api</c> (which reaches the same endpoints) change things on a
-    /// hosting platform. Forge has no tool that does that — shipping is an app action and merging is a person's — so shell
-    /// does not become the way around it. Reading is open: the agent is meant to read a pull request and its checks with
-    /// <c>gh</c>. <c>gh repo sync</c> is a git sync and follows the git rule; every other <c>gh</c> command is unrestricted.
+    /// <c>gh pr</c>, <c>gh run</c>, <c>gh workflow</c>, <c>gh release</c> and <c>gh api</c> (which reaches the same
+    /// endpoints) change things on a hosting platform. Forge has no tool that does that — shipping is an app action, merging
+    /// is a person's, and a release is published by the workflow a tag push triggers — so shell does not become the way
+    /// around it. Reading is open: the agent is meant to read a pull request, its checks and a release with <c>gh</c>.
+    /// <c>gh repo sync</c> is a git sync and follows the git rule; every other <c>gh</c> command is unrestricted.
     /// </summary>
-    private static readonly HashSet<string> GhRepositoryCommands = new(["pr", "run", "workflow", "api"], StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> GhRepositoryCommands = new(["pr", "run", "workflow", "release", "api"], StringComparer.OrdinalIgnoreCase);
 
     private static string? CheckGh(IReadOnlyList<string> arguments, IToolRegistry? tools)
     {
@@ -483,9 +484,10 @@ internal static class ShellPolicy
 
         if (!GhReads(subcommand, VerbAfter(arguments, subcommand), arguments))
         {
-            return $"shell does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request or CI " +
-                "(shipping is the app's Open PR row and merging is a person's), and shell does not replace one. " +
-                "Reading (gh pr view/list/diff/checks, gh run list/view, gh workflow list/view, a GET through gh api) is open.";
+            return $"shell does not run 'gh {subcommand}' to change anything: Forge has no tool that changes a pull request, CI " +
+                "or a release (shipping is the app's Open PR row, merging is a person's, and a release is published by the " +
+                "workflow a tag push triggers), and shell does not replace one. Reading (gh pr view/list/diff/checks, " +
+                "gh run list/view, gh workflow list/view, gh release view/list, a GET through gh api) is open.";
         }
 
         return null;
@@ -558,11 +560,11 @@ internal static class ShellPolicy
         argument is "-R" or "--repo" or "--hostname" or "--config";
 
     /// <summary>
-    /// The <c>glab</c> subcommands that change something on a GitLab host: merge requests, issues, CI and the raw API (which
-    /// reaches the same endpoints). Reading is open, exactly like <c>gh</c>; a merge, a comment, a pipeline retry and an issue
-    /// edit are refused to every caller.
+    /// The <c>glab</c> subcommands that change something on a GitLab host: merge requests, issues, releases, CI and the raw
+    /// API (which reaches the same endpoints). Reading is open, exactly like <c>gh</c>; a merge, a comment, an issue edit and
+    /// a release upload are refused to every caller.
     /// </summary>
-    private static readonly HashSet<string> GlabWritingCommands = new(["mr", "issue", "ci", "api"], StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> GlabWritingCommands = new(["mr", "issue", "release", "ci", "api"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The <c>gh repo</c> forms this policy classifies: only <c>sync</c> is not a plain read.</summary>
     private static readonly HashSet<string> GhRepoCommands = new(["repo"], StringComparer.OrdinalIgnoreCase);
@@ -592,8 +594,9 @@ internal static class ShellPolicy
         var verb = VerbAfter(arguments, command);
         return GlabReads(command, verb)
             ? null
-            : $"shell does not run 'glab {command} {verb}' to change anything: shipping is the app's own row and merging is a person's, " +
-              "and shell does not replace one. Reading (glab mr view/list/diff, glab ci status/view, glab issue view/list) is open.";
+            : $"shell does not run 'glab {command} {verb}' to change anything: shipping is the app's own row, merging is a person's " +
+              "and a release is published by the workflow a tag push triggers; shell does not replace one. " +
+              "Reading (glab mr view/list/diff, glab ci status/view, glab issue view/list, glab release view/list) is open.";
     }
 
     /// <summary>The reading <c>glab</c> calls, open like any other read.</summary>
@@ -601,6 +604,7 @@ internal static class ShellPolicy
     {
         "mr" => verb is "view" or "list" or "diff" or "show",
         "issue" => verb is "view" or "list" or "show",
+        "release" => verb is "view" or "list",
         "ci" => verb is "status" or "view" or "list" or "trace",
         _ => false,
     };
@@ -612,6 +616,7 @@ internal static class ShellPolicy
             "pr" => verb is "view" or "list" or "diff" or "checks" or "status",
             "run" => verb is "list" or "view" or "watch",
             "workflow" => verb is "list" or "view",
+            "release" => verb is "view" or "list",
             "api" => !arguments.Any(static argument =>
                 argument is "-f" or "-F" or "--field" or "--raw-field" or "--input"
                 || argument.StartsWith("--field=", StringComparison.Ordinal) || argument.StartsWith("--raw-field=", StringComparison.Ordinal))
