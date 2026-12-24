@@ -3139,6 +3139,13 @@ internal sealed class TranscriptViewModel : ObservableObject
 
         current = lastCard;
         lastRound = lastCard;
+        if (CollapseOlderTurns)
+        {
+            // A round change in a collapsing transcript leaves no closed card as the current turn either: the child's
+            // next run opens its own turn under the task bubble it is handed, the way a replayed page leaves it.
+            ForgetClosedTurn();
+        }
+
         round = lastCard?.Round ?? lastUser?.Round ?? 0;
         lastUserAt = lastUser?.At;
         pendingRound = null;
@@ -3914,6 +3921,27 @@ internal sealed class TranscriptViewModel : ObservableObject
     {
         EndTurn(elapsed, error, at);
         current = null;
+    }
+
+    /// <summary>
+    /// Forgets the card a replayed page closed, without finishing it again: the page's own <see cref="EndTurn"/> already
+    /// did, and re-closing would drop the elapsed time and outcome the replay seeded from its metrics row. A transcript
+    /// that isolates its turns - a sub-agent's - names no card after the page: the next task's bubble opens a round of its
+    /// own, and the run that follows it must begin a card in that round instead of appending to the closed card the page
+    /// left as <see cref="Current"/> (that card sits above the previous round's divider, which is what put a resumed
+    /// child's stage bar above its task bubble). A turn still running is kept.
+    /// </summary>
+    internal void ForgetClosedTurn()
+    {
+        if (current is not { IsRunning: false })
+        {
+            return;
+        }
+
+        current = null;
+        // The panel's status row reads the card the transcript names: the model line falls back to the last round, and
+        // this notification keeps that read in step with every other place that lets go of the current turn.
+        RoundHeaderChanged();
     }
 
     /// <summary>

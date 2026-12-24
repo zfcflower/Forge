@@ -136,7 +136,8 @@ public sealed class AdoptedCommitTests : IDisposable
         Assert.Equal(id, notice.StepId);
         Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
         Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, id)?.Verdict);
-        Assert.Equal(loose, Assert.Single(requests).Commit);
+        var adoptedRequest = Assert.Single(requests);
+        Assert.Equal([loose], Assert.IsType<ReviewScope.CommitSet>(adoptedRequest.Scope).Revisions);
     }
 
     [Fact]
@@ -217,10 +218,17 @@ public sealed class AdoptedCommitTests : IDisposable
                 requests.Add(request);
             }
 
+            var commit = request.Scope switch
+            {
+                ReviewScope.Commit single => single.Revision,
+                ReviewScope.CommitSet set when set.Revisions.Count > 0 => set.Revisions[^1],
+                _ => "head",
+            };
             return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
             {
                 WorkingDirectory = request.WorkingDirectory,
-                HeadCommit = request.Commit ?? "head",
+                HeadCommit = commit,
+                Scope = request.Scope,
                 Files = [new ReviewChangedFile("loose.ts", "added", false)],
                 DiffText = "diff --git a/loose.ts b/loose.ts\n+export const loose = 1;\n",
             }));

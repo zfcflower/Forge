@@ -181,30 +181,31 @@ public sealed class ReviewRunner
     public bool RecordsFindings => findingWriter is not null;
 
     /// <summary>
-    /// The request a review of the session's current work runs with: the branch plus the uncommitted tree, no step, so no
-    /// ledger entry. <c>spawn_agent</c> builds it when its Reviewer kind carries no <c>review.stepId</c>,
-    /// so a model's branch review reads one change set through one construction path.
+    /// The request a review of an explicit scope runs with: no checklist step, so no ledger entry and no automatic re-review
+    /// - the scope is the range the caller named (branch, uncommitted tree, one commit, a commit range, or a step's commits),
+    /// so a scope review and a step review read one change set through one construction path.
     /// </summary>
     /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
     /// <param name="parentAgentId">The agent the reviewer is spawned under, which is what its report names as the parent.</param>
     /// <param name="sink">Fallback destination of the reviewer's events; the host's session seam takes them first when it has one.</param>
     /// <param name="intent">What the change is supposed to do: the tool's <c>task</c> argument.</param>
+    /// <param name="scope">The range to read.</param>
     /// <param name="focus">What the caller wants concentrated on; null leaves the reviewer undirected.</param>
-    /// <param name="againstBase">Commit or ref to review against; null means the repository's default branch.</param>
     /// <param name="paths">Limits the change set to these paths; null or empty means the whole change set.</param>
-    public static ReviewRunRequest BranchReview(
+    public static ReviewRunRequest ScopeReview(
         ToolContext context,
         string parentAgentId,
         IAgentEventSink sink,
         string intent,
+        ReviewScope scope,
         string? focus = null,
-        string? againstBase = null,
         IReadOnlyList<string>? paths = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(parentAgentId);
         ArgumentNullException.ThrowIfNull(sink);
         ArgumentException.ThrowIfNullOrWhiteSpace(intent);
+        ArgumentNullException.ThrowIfNull(scope);
         return new ReviewRunRequest
         {
             Brief = new ReviewBrief(intent, Focus: focus),
@@ -212,7 +213,7 @@ public sealed class ReviewRunner
             {
                 WorkingDirectory = context.WorkingDirectory,
                 SessionId = context.SessionId,
-                Base = againstBase,
+                Scope = scope,
                 Paths = paths ?? [],
             },
             Step = null,
@@ -260,7 +261,8 @@ public sealed class ReviewRunner
 
     /// <summary>
     /// The change set request a step review reads: its own commits when it has any; otherwise the changed paths recorded as
-    /// artifacts (or the caller's explicit path narrowing), so a commitless step never reviews the whole branch by accident.
+    /// artifacts (or the caller's explicit path narrowing) in the working tree, and the session's own paths when neither
+    /// names one - so a commitless step never reviews the whole branch by accident.
     /// </summary>
     internal static ReviewChangeSetRequest StepChangeSetRequest(
         TodoItem step,
@@ -270,12 +272,23 @@ public sealed class ReviewRunner
     {
         ArgumentNullException.ThrowIfNull(step);
         var stepCommits = step.AllCommitIds();
+        if (stepCommits.Count > 0)
+        {
+            return new ReviewChangeSetRequest
+            {
+                WorkingDirectory = workingDirectory,
+                SessionId = sessionId,
+                Scope = new ReviewScope.CommitSet(stepCommits),
+                Paths = paths ?? [],
+            };
+        }
+
         IReadOnlyList<string> narrowed;
         if (paths is { Count: > 0 })
         {
             narrowed = paths;
         }
-        else if (stepCommits.Count == 0)
+        else
         {
             var changePaths = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -295,17 +308,13 @@ public sealed class ReviewRunner
 
             narrowed = changePaths;
         }
-        else
-        {
-            narrowed = [];
-        }
 
         return new ReviewChangeSetRequest
         {
             WorkingDirectory = workingDirectory,
             SessionId = sessionId,
-            Commit = stepCommits.Count == 1 ? stepCommits[0] : null,
-            Commits = stepCommits,
+            Scope = new ReviewScope.Branch(),
+            NarrowToSession = true,
             Paths = narrowed,
         };
     }
@@ -414,6 +423,19 @@ public sealed class ReviewRunner
                 return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
+            // A scope review that names checklist steps resolves them here, against the session's plan, before anything is
+            // read: the change set is their commits (or their changed paths when no step has a commit).
+            if (request.Step is null && request.ChangeSet.Scope is ReviewScope.StepSet stepSet)
+            {
+                var resolution = await ResolveStepSetAsync(context.SessionId, stepSet, request.ChangeSet, ct).ConfigureAwait(false);
+                if (resolution.Error is { } stepSetError)
+                {
+                    return new ReviewRunResult(ReviewRunStatus.Failed, stepSetError);
+                }
+
+                request = request with { ChangeSet = resolution.Request };
+            }
+
             // Reviews of one plan are serialized across every entry point; a different step queues behind the active one
             // instead of starting a second provider stream or being dropped as busy.
             planGate = planGates.GetOrAdd(PlanKey(context.SessionId, context.WorkingDirectory), static _ => new SemaphoreSlim(1, 1));
@@ -461,7 +483,7 @@ public sealed class ReviewRunner
                 var step = request.Step;
                 var nothing = step is not null && deltaFrom is null
                     ? $"TODO \"{step.Id}\" has no change set to review. No reviewer was started."
-                    : $"Nothing to review: {DescribeEmpty(changeSet, wanted.Commit is not null)}. No reviewer was started.";
+                    : $"Nothing to review: {DescribeEmpty(changeSet)}. No reviewer was started.{EmptyPointer(changeSet)}";
                 if (deltaFrom is not null)
                 {
                     nothing += " Its last recorded verdict stands: nothing changed since " + ReviewPackageText.ShortSha(deltaFrom) + ".";
@@ -577,6 +599,73 @@ public sealed class ReviewRunner
     /// <summary>Whether this runner can resolve a checklist step at all (its host has a todo store).</summary>
     public bool HasChecklist => todos is not null;
 
+    /// <summary>
+    /// Resolves a <see cref="ReviewScope.StepSet"/> against the session's checklist: the commits of the named steps as one
+    /// <see cref="ReviewScope.CommitSet"/>, or, when no step has a commit, their changed paths in the working tree as a branch
+    /// scope narrowed to those paths. A step that cannot be found, or steps with no changes at all, fail with words the
+    /// caller can act on.
+    /// </summary>
+    private async ValueTask<(ReviewChangeSetRequest Request, string? Error)> ResolveStepSetAsync(
+        string sessionId,
+        ReviewScope.StepSet set,
+        ReviewChangeSetRequest changeSet,
+        CancellationToken ct)
+    {
+        var commits = new List<string>();
+        var paths = new List<string>();
+        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in set.StepIds)
+        {
+            var step = await FindStepAsync(sessionId, id, changeSet.WorkingDirectory, ct).ConfigureAwait(false);
+            if (step is null)
+            {
+                return (changeSet,
+                    $"No checklist step '{id}' in this session; 'review.steps' must be ids of this session's steps as `todo_list` reports them.");
+            }
+
+            var stepCommits = step.AllCommitIds();
+            if (stepCommits.Count > 0)
+            {
+                foreach (var sha in stepCommits)
+                {
+                    if (!commits.Contains(sha, StringComparer.Ordinal))
+                    {
+                        commits.Add(sha);
+                    }
+                }
+
+                continue;
+            }
+
+            foreach (var artifact in step.Artifacts ?? [])
+            {
+                if (artifact.Kind == TodoArtifactKind.Change
+                    && !string.IsNullOrWhiteSpace(artifact.Value)
+                    && seenPaths.Add(artifact.Value.Trim()))
+                {
+                    paths.Add(artifact.Value.Trim());
+                }
+            }
+        }
+
+        if (commits.Count > 0)
+        {
+            return (changeSet with { Scope = new ReviewScope.CommitSet(commits), NarrowToSession = false }, null);
+        }
+
+        if (paths.Count == 0 && changeSet.Paths.Count == 0)
+        {
+            return (changeSet, "The steps named in 'review.steps' have no changes to review.");
+        }
+
+        return (changeSet with
+        {
+            Scope = new ReviewScope.Branch(),
+            NarrowToSession = false,
+            Paths = changeSet.Paths.Count > 0 ? changeSet.Paths : paths,
+        }, null);
+    }
+
     internal ITodoStore? Todos => todos;
 
     internal StepReviewLedger? Ledger => ledger;
@@ -632,12 +721,7 @@ public sealed class ReviewRunner
                 : (last.ReviewedShas is { Count: > 0 } ? last.ReviewedShas[^1] : unreviewed[0]);
             return (
                 request.Brief with { Focus = RereviewFocus(request.Brief.Focus, watermark) },
-                request.ChangeSet with
-                {
-                    Commit = unreviewed.Count == 1 ? unreviewed[0] : null,
-                    Commits = unreviewed,
-                    Base = null,
-                },
+                request.ChangeSet with { Scope = new ReviewScope.CommitSet(unreviewed) },
                 watermark);
         }
 
@@ -650,10 +734,9 @@ public sealed class ReviewRunner
         return (
             request.Brief with { Focus = RereviewFocus(request.Brief.Focus, from) },
 
-            // Range form, not a commit: the delta runs from the reviewed commit to the working tree, so the step's own commit
-            // is not what is reviewed again (and a request carrying both would be read as the single-commit form, which ignores
-            // the base and would silently review the same commit a second time).
-            request.ChangeSet with { Commit = null, Commits = [], Base = from },
+            // Branch form, not a commit: the delta runs from the reviewed commit to the working tree, so the step's own commit
+            // is not what is reviewed again.
+            request.ChangeSet with { Scope = new ReviewScope.Branch(from), NarrowToSession = true },
             from);
     }
 
@@ -766,16 +849,17 @@ public sealed class ReviewRunner
             }
 
             var reviewRound = priorRounds == StepReviewLedger.TerminalRounds ? StepReviewLedger.TerminalRounds : priorRounds + 1;
+            // The fix budget belongs to a checklist step (its ledger counts the rounds). A scope review has no rounds to spend:
+            // with auto-fix on, its findings are handed over the same way and the worker re-requests the same scope after
+            // fixing; with it off, they stay drafts for the user to send or dismiss.
             var autoFixAllowed = readable
                 && verdict == ReviewVerdict.RequestChanges
                 && ownsStep
-                && step is not null
                 && findingWriter is not null
                 && (!requestDeliverFix || deliverFix is not null)
                 && policy.AutoFix
-                && reviewRound != StepReviewLedger.TerminalRounds
-                && reviewRound <= Math.Max(1, policy.MaxRounds);
-            var sentFindings = step is null || autoFixAllowed;
+                && (step is null || (reviewRound != StepReviewLedger.TerminalRounds && reviewRound <= Math.Max(1, policy.MaxRounds)));
+            var sentFindings = autoFixAllowed;
 
             // An approving verdict does not settle a step whose earlier reviewer findings are still open: the approval is
             // not recorded (the step must be reviewed again after they close), the conclusion says so and the report tells the
@@ -1107,7 +1191,9 @@ public sealed class ReviewRunner
         }
 
         var stepCommits = step?.AllCommitIds();
-        var reviewedSha = stepCommits is { Count: > 0 } ? stepCommits[^1] : null;
+        var reviewedSha = step is null
+            ? changeSet.HeadCommit
+            : stepCommits is { Count: > 0 } ? stepCommits[^1] : null;
         try
         {
             var stored = await findingWriter
@@ -1230,21 +1316,36 @@ public sealed class ReviewRunner
             : intent;
 
     /// <summary>
-    /// Why there was nothing to review. <paramref name="commitReview"/> says the caller asked for one commit, so the empty
-    /// answer is about that commit against its parent rather than about a branch; saying the wrong one would read as if the
-    /// review had happened and found nothing wrong.
+    /// Why there was nothing to review, worded for the scope that came back empty so the caller cannot mistake it for a
+    /// review that ran and found nothing wrong.
     /// </summary>
-    private static string DescribeEmpty(ReviewChangeSet changeSet, bool commitReview)
+    private static string DescribeEmpty(ReviewChangeSet changeSet) => changeSet.Scope switch
     {
-        if (commitReview)
-        {
-            return $"commit {ReviewPackageText.ShortSha(changeSet.HeadCommit)} changes nothing against its parent";
-        }
-
-        return string.IsNullOrWhiteSpace(changeSet.Base)
+        ReviewScope.Uncommitted =>
+            $"the working tree has no uncommitted changes against HEAD ({ReviewPackageText.ShortSha(changeSet.HeadCommit)})",
+        ReviewScope.Commit =>
+            $"commit {ReviewPackageText.ShortSha(changeSet.HeadCommit)} changes nothing against its parent",
+        ReviewScope.CommitRange =>
+            $"commits {ReviewPackageText.ShortSha(changeSet.Base)}..{ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes",
+        ReviewScope.CommitSet =>
+            $"the step commits {ReviewPackageText.ShortSha(changeSet.Base)}..{ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes",
+        _ => string.IsNullOrWhiteSpace(changeSet.Base)
             ? "the branch and the uncommitted tree contain no change"
-            : $"the branch and the uncommitted tree against {ReviewPackageText.ShortSha(changeSet.Base)} contain no change";
-    }
+            : $"the branch and the uncommitted tree against {ReviewPackageText.ShortSha(changeSet.Base)} contain no change",
+    };
+
+    /// <summary>
+    /// The way out of an empty scope review: name the range differently instead of leaving the caller stuck on "nothing to
+    /// review". Empty when the scope was already explicit enough that only a different target helps.
+    /// </summary>
+    private static string EmptyPointer(ReviewChangeSet changeSet) => changeSet.Scope switch
+    {
+        ReviewScope.Uncommitted =>
+            " If the work is already committed, pass review.commit, review.base + review.to, or review.steps, or omit review.uncommitted to review the branch.",
+        ReviewScope.Branch =>
+            " If those commits already landed, review them by scope: pass review.commit, review.base + review.to, or review.steps.",
+        _ => string.Empty,
+    };
 
     /// <summary>One key per plan/session and worktree, so every review entry point serializes on the same gate.</summary>
     private static string PlanKey(string sessionId, string workingDirectory) =>

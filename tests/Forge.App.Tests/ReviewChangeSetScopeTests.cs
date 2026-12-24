@@ -37,7 +37,8 @@ public sealed class ReviewChangeSetScopeTests : IDisposable
     {
         WorkingDirectory = repo,
         SessionId = sessionId,
-        Base = "HEAD",
+        Scope = new ReviewScope.Branch("HEAD"),
+        NarrowToSession = true,
     };
 
     [Fact]

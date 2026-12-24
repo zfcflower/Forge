@@ -89,7 +89,13 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
 
         // Review change set excludes unrelated WIP.
         var changeSetResult = await new ReviewChangeSetSource(git, scopes).BuildAsync(
-            new ReviewChangeSetRequest { WorkingDirectory = repo, SessionId = root.Id, Base = "HEAD" },
+            new ReviewChangeSetRequest
+            {
+                WorkingDirectory = repo,
+                SessionId = root.Id,
+                Scope = new ReviewScope.Branch("HEAD"),
+                NarrowToSession = true,
+            },
             ct);
         Assert.False(changeSetResult.IsError, changeSetResult.Error);
         var reviewedFile = Assert.Single(changeSetResult.ChangeSet!.Files);
@@ -387,7 +393,13 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
         Assert.Equal(SessionCommitScopeSource.ModelChildReason, workerScope.Reason);
 
         var review = await new ReviewChangeSetSource(git, scopes).BuildAsync(
-            new ReviewChangeSetRequest { WorkingDirectory = repo, SessionId = rootRow.Id, Base = "HEAD" },
+            new ReviewChangeSetRequest
+            {
+                WorkingDirectory = repo,
+                SessionId = rootRow.Id,
+                Scope = new ReviewScope.Branch("HEAD"),
+                NarrowToSession = true,
+            },
             ct);
         Assert.False(review.IsError, review.Error);
         Assert.Equal(["a.txt"], review.ChangeSet!.Files.Select(static f => f.Path));

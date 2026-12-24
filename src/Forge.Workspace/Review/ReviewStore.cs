@@ -207,10 +207,10 @@ public sealed partial class ReviewStore : IDisposable
         start = isReview || isRegion ? 0 : start;
         end = isReview || isRegion ? 0 : end;
 
-        // A comment that is not bound to a step is about the branch, and no gate reads a branch-level comment
-        // (findings that hold a step's review back are step-bound). Storing one as blocking would put a row in front of a
-        // person that holds nothing back, so the write itself drops it to note.
-        var severity = string.IsNullOrWhiteSpace(comment.StepId) ? ReviewSeverity.Note : comment.Severity;
+        // Severity is the reviewer's own verdict, kept as written even when the comment is not bound to a step: gates read only
+        // step-bound findings (OpenBlockingAsync filters by step), so a branch-level blocking note holds nothing back, and
+        // rewriting it to note would hide the reviewer's judgment from the panel.
+        var severity = comment.Severity;
 
         var now = DateTimeOffset.UtcNow;
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
@@ -927,9 +927,9 @@ public sealed partial class ReviewStore : IDisposable
     /// Stores a reviewer's findings as review comments of their own — the same rows as the user's comments, authored by the
     /// reviewer — in one transaction, and returns the inserted rows in the order given. <paramref name="sent"/> marks them
     /// sent when a fix round hands them to the worker, or draft when auto-fix is off or the round budget is spent. A finding
-    /// that names its own step keeps it, otherwise the batch's step is stored. A finding with no step (a branch review) is
-    /// branch-level and, like every branch-level comment, stored as a <see cref="ReviewSeverity.Note"/>. An empty batch writes
-    /// nothing and announces nothing.
+    /// that names its own step keeps it, otherwise the batch's step is stored. A finding with no step (a scope review) is
+    /// stored without one and keeps its severity: step gates read only step-bound findings. An empty batch writes nothing and
+    /// announces nothing.
     /// </summary>
     public async Task<IReadOnlyList<ReviewComment>> AddFindingsAsync(
         string workspacePath,
@@ -1012,7 +1012,7 @@ public sealed partial class ReviewStore : IDisposable
                 ? DBNull.Value
                 : JsonSerializer.Serialize(finding.Anchor, WorkspaceJsonContext.Default.DiffAnchor);
             var findingStep = string.IsNullOrWhiteSpace(finding.StepId) ? stepId : finding.StepId;
-            severity.Value = (int)(string.IsNullOrWhiteSpace(findingStep) ? ReviewSeverity.Note : finding.Severity);
+            severity.Value = (int)finding.Severity;
             step.Value = string.IsNullOrWhiteSpace(findingStep) ? DBNull.Value : findingStep;
             kind.Value = (int)finding.Kind;
             origin.Value = finding.Origin is null

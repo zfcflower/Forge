@@ -32,7 +32,7 @@ public sealed class ReviewFixDeliveryTests : IDisposable
         const string sha = "1111111111111111111111111111111111111111";
         await todos.SetCommitResultAsync(step.Id, sha, null, ct);
         using var reviews = new ReviewStore(Path.Combine(root, "reviews-ok"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var endpoint = new FakeEndpoint(accept: true);
         var stepStore = new SignalStepStore();
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -73,7 +73,7 @@ public sealed class ReviewFixDeliveryTests : IDisposable
         await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
         await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct);
         using var reviews = new ReviewStore(Path.Combine(root, "reviews-fail"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var endpoint = new FakeEndpoint(accept: false);
         var stepStore = new SignalStepStore();
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -105,7 +105,7 @@ public sealed class ReviewFixDeliveryTests : IDisposable
         await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
         await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct);
         using var reviews = new ReviewStore(Path.Combine(root, "reviews-writer-fail"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var endpoint = new FakeEndpoint(accept: true);
         var stepStore = new SignalStepStore();
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -144,7 +144,7 @@ public sealed class ReviewFixDeliveryTests : IDisposable
         await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
         await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct);
         using var reviews = new ReviewStore(Path.Combine(root, "reviews-error"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var endpoint = new FakeEndpoint(accept: true);
         var stepStore = new SignalStepStore();
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -172,7 +172,7 @@ public sealed class ReviewFixDeliveryTests : IDisposable
         await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
         await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct);
         using var reviews = new ReviewStore(Path.Combine(root, "reviews-stopped"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var endpoint = new FakeEndpoint(accept: true);
         var stepStore = new SignalStepStore();
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);

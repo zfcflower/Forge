@@ -183,7 +183,7 @@ public sealed class ReviewStaleFindingTests : IDisposable
         await todos.SetCommitResultAsync(step.Id, Sha2, null, ct);
 
         using var reviews = new ReviewStore(Path.Combine(root, "reviews"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         await seam.RecordAsync(
             Session,
             step.Id,

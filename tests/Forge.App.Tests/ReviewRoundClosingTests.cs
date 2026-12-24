@@ -300,7 +300,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var reviews = new Forge.Workspace.ReviewStore(Path.Combine(dir, "reviews-running"));
-        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos);
+        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         using var host = new AgentHost(
             new AgentHostOptions
             {
@@ -461,7 +461,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         var branchOff = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
         Assert.Contains("Do not fix these findings on your own", branchOff, StringComparison.Ordinal);
         var branchOn = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
-        Assert.Contains("Branch-review findings are recorded as notes and do not gate a step.", branchOn, StringComparison.Ordinal);
+        Assert.Contains("Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.", branchOn, StringComparison.Ordinal);
         var adopted = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
         Assert.Contains("belongs to no plan step", adopted, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not report the step as done", adopted, StringComparison.Ordinal);

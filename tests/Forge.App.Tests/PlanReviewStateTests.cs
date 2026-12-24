@@ -123,7 +123,7 @@ public sealed class PlanReviewStateTests : IDisposable
         await store.SetCommitResultAsync(step.Id, sha1, null, ct);
         await store.SetCommitResultAsync(step.Id, sha2, null, ct);
         using var reviews = new ReviewStore(Path.Combine(dir, "reviews-stale"));
-        var seam = new ReviewFindingSeam(reviews, store);
+        var seam = new ReviewFindingSeam(reviews, store, new Forge.Workspace.GitCli());
         await seam.RecordAsync(
             SessionId,
             step.Id,

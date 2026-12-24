@@ -351,7 +351,7 @@ public sealed class ReviewBackgroundTests : IDisposable
         await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
         var step = await AddReviewableStepAsync(todos, ct);
         using var reviews = new Forge.Workspace.ReviewStore(Path.Combine(dir, "reviews"));
-        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos);
+        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var ledger = new StepReviewLedger();
@@ -619,7 +619,7 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     private static SpawnAgentTool Tool(SubAgentScheduler scheduler, ReviewRunner runner) =>
-        new(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: true);
+        new(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: true);
 
     private static async Task<ToolResult> Review(SpawnAgentTool tool, string stepId, CancellationToken ct)
     {

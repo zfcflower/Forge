@@ -268,9 +268,9 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         Assert.Equal(ReviewRunStatus.Started, run.Status);
         var sent = Assert.Single(requests);
         // Only the unreviewed fix commit bbbb2222 is sent for delta re-review.
-        Assert.Equal("bbbb2222", sent.Commit);
-        Assert.Equal(["bbbb2222"], sent.Commits);
-        Assert.Null(sent.Base);
+        var delta = Assert.IsType<ReviewScope.CommitSet>(sent.Scope);
+        Assert.Equal(["bbbb2222"], delta.Revisions);
+        Assert.Empty(sent.Paths);
 
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         var completion = await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
@@ -724,7 +724,12 @@ public sealed class ThinkRailAlignmentTests : IDisposable
     {
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
         {
-            var commit = request.Commit ?? (request.Commits.Count > 0 ? request.Commits[^1] : string.Empty);
+            var commit = request.Scope switch
+            {
+                ReviewScope.Commit single => single.Revision,
+                ReviewScope.CommitSet set when set.Revisions.Count > 0 => set.Revisions[^1],
+                _ => string.Empty,
+            };
             lock (requested)
             {
                 requested.Add(commit);
@@ -795,15 +800,15 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var starter = new ReviewStarter(runner, scheduler);
 
         var direct = ReviewRunner.StepReview(new ToolContext(Session, Workspace), "main", NoOpAgentEventSink.Instance, step);
-        Assert.Null(direct.ChangeSet.Commit);
-        Assert.Empty(direct.ChangeSet.Commits);
+        Assert.Equal(new ReviewScope.Branch(), direct.ChangeSet.Scope);
+        Assert.True(direct.ChangeSet.NarrowToSession);
         Assert.Equal(["src/A.cs"], direct.ChangeSet.Paths);
 
         var started = await starter.StartStepReviewAsync(Session, Workspace, step.Id, ct);
         Assert.Equal(ReviewStartStatus.Started, started.Status);
         var request = Assert.Single(requests);
-        Assert.Null(request.Commit);
-        Assert.Empty(request.Commits);
+        Assert.Equal(new ReviewScope.Branch(), request.Scope);
+        Assert.True(request.NarrowToSession);
         Assert.Equal(["src/A.cs"], request.Paths);
 
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
@@ -932,30 +937,35 @@ public sealed class ThinkRailAlignmentTests : IDisposable
                 requests.Add(request);
             }
 
-            if (emptyCommit is not null && string.Equals(request.Commit, emptyCommit, StringComparison.Ordinal))
+            if (emptyCommit is not null
+                && request.Scope is ReviewScope.Commit emptySingle
+                && string.Equals(emptySingle.Revision, emptyCommit, StringComparison.Ordinal))
             {
                 return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
                 {
                     WorkingDirectory = request.WorkingDirectory,
                     HeadCommit = emptyCommit,
+                    Scope = request.Scope,
                     Files = [],
                     Commits = [],
                     DiffText = string.Empty,
                 }));
             }
 
-            var commitSha = request.Commit ?? (request.Commits.Count > 0 ? request.Commits[^1] : "head1234");
+            var single = request.Scope as ReviewScope.Commit;
+            var revisions = request.Scope is ReviewScope.CommitSet set ? set.Revisions : [];
+            var commitSha = single?.Revision ?? (revisions.Count > 0 ? revisions[^1] : "head1234");
             // Match ReviewChangeSetSource ordering: newest-first.
-            var commits = request.Commits.Count > 0
-                ? request.Commits.Reverse().Select(static sha => new ReviewCommit(sha, "commit " + sha)).ToList()
+            var commits = revisions.Count > 0
+                ? revisions.Reverse().Select(static sha => new ReviewCommit(sha, "commit " + sha)).ToList()
                 : [new ReviewCommit(commitSha, "commit " + commitSha)];
 
             return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
             {
                 WorkingDirectory = request.WorkingDirectory,
                 HeadCommit = commitSha,
-                Base = request.Base,
-                SingleCommit = !string.IsNullOrWhiteSpace(request.Commit),
+                Base = request.Scope is ReviewScope.Branch branch ? branch.Base : null,
+                Scope = request.Scope,
                 Files = [new ReviewChangedFile("src/Demo.cs", "modified", false)],
                 Commits = commits,
                 DiffText = "diff --git a/src/Demo.cs b/src/Demo.cs\n+changed\n",

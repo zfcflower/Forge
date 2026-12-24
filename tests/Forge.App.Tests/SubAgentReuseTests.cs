@@ -503,7 +503,7 @@ public sealed class SubAgentReuseTests
             return ValueTask.CompletedTask;
         };
 
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, stepReviews: false);
         Assert.Contains("\"fresh\"", tool.Definition.InputSchemaJson, StringComparison.Ordinal);
         Assert.Contains("reuse", tool.Definition.Description, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("action: \"list\"", tool.Definition.Description, StringComparison.Ordinal);

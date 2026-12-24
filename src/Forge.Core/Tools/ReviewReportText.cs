@@ -88,7 +88,7 @@ public static class ReviewReportText
 
             if (!stepReview)
             {
-                return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then review the change set again with spawn_agent (kind Reviewer and the same review request). Branch-review findings are recorded as notes and do not gate a step.";
+                return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request the same scope review again with spawn_agent (kind Reviewer and the same review request). Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.";
             }
 
             if (adoptedCommit)

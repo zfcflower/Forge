@@ -34,7 +34,7 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         var data = Path.Combine(root, "data");
         await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-a"));
         using var reviews = new ReviewStore(data);
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
 
         await seam.RecordAsync(
             "s1",
@@ -106,7 +106,7 @@ public sealed class ReviewFindingRecordingTests : IDisposable
     }
 
     [Fact]
-    public async Task Findings_are_filed_under_the_worked_directory_and_branch_findings_are_notes()
+    public async Task Findings_are_filed_under_the_worked_directory_and_scope_findings_keep_their_severity_without_a_step()
     {
         var ct = TestContext.Current.CancellationToken;
         var original = Path.Combine(root, "original");
@@ -115,7 +115,7 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(worked, "src", "A.cs"), "one\ntwo\nthree", ct);
         await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-b"));
         using var reviews = new ReviewStore(Path.Combine(root, "data"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
 
         var recorded = await seam.RecordAsync(
             "s1",
@@ -148,12 +148,12 @@ public sealed class ReviewFindingRecordingTests : IDisposable
             sent: true,
             ct);
         var branchRecorded = Assert.Single(branch);
-        Assert.Equal(CoreSeverity.Note, branchRecorded.Severity);
+        Assert.Equal(CoreSeverity.Blocking, branchRecorded.Severity);
         var branchComment = (await reviews.QueryAsync(
             new ReviewQuery { WorkspacePath = worked, SessionId = "s1", Limit = 100 },
             ct)).Single(static comment => comment.Body == "branch finding");
         Assert.Null(branchComment.StepId);
-        Assert.Equal(ReviewSeverity.Note, branchComment.Severity);
+        Assert.Equal(ReviewSeverity.Blocking, branchComment.Severity);
         Assert.Equal(ReviewAuthor.Reviewer, branchComment.Author);
         Assert.Equal(stepFinding.Id, Assert.Single(await reviews.OpenBlockingAsync("s1", "step-1", ct)).Id);
     }
@@ -164,7 +164,7 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-c"));
         using var reviews = new ReviewStore(Path.Combine(root, "draft-data"));
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var recorded = await seam.RecordAsync(
             "s1",
             "step-1",

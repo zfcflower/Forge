@@ -256,7 +256,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         await using var todos = TempDirectories.Todos(Path.Combine(dir, "branch-guide-todos"));
         var reviews = new ReviewStore(dir);
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new ReviewRunner(
@@ -302,7 +302,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(dir, "src", "App.cs"), "class App {}", ct);
         await using var todos = TempDirectories.Todos(Path.Combine(dir, "branch-finding-todos"));
         var reviews = new ReviewStore(dir);
-        var seam = new ReviewFindingSeam(reviews, todos);
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -347,7 +347,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         Assert.Equal(ReviewSeverity.Note, comment.Severity);
         Assert.Equal(ReviewAuthor.Reviewer, comment.Author);
         Assert.Contains($"findings:\n- [#{comment.Id}] note src/App.cs:1 — Fix the branch defect.", delivery.Report, StringComparison.Ordinal);
-        Assert.Contains("Branch-review findings are recorded as notes and do not gate a step.", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.", delivery.Report, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not report the step", delivery.Report, StringComparison.Ordinal);
     }
 
@@ -565,7 +565,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 WorkingDirectory = request.WorkingDirectory,
                 Branch = "feat/test",
                 HeadCommit = headCommit,
-                Base = request.Base ?? "base0000",
+                Base = request.Scope is ReviewScope.Branch branch ? branch.Base ?? "base0000" : "base0000",
+                Scope = request.Scope,
                 Files = [new ReviewChangedFile(filePath, "modified", IsBinary: false)],
                 Commits = [new ReviewCommit(headCommit, "test commit")],
                 DiffText = $"diff --git a/{filePath} b/{filePath}\n+changed\n",

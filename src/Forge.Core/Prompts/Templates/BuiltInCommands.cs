@@ -13,14 +13,23 @@ public static class BuiltInCommands
         PromptTemplateKind.Command,
         "review",
         "review",
-        "Review this branch's changes (or the given paths) and report material findings.",
+        "Review a branch, commit, range, steps or paths and report material findings.",
         """
-        Review this branch's changes over the default branch (including uncommitted edits), or only the specified scope: $ARGUMENTS
+        Review this scope and report material findings: $ARGUMENTS
 
-        Read the diff (`git_diff`), surrounding code and callers (`read`/`find_references`), and owning specs (`spec_get` via `run_code` when active, if available). Report correctness bugs, broken contracts, missed call sites, unhandled failure/cancellation, and missing tests — ordered most severe first, each with `path:line`, a concrete failure scenario, and a concrete fix (or state cleanly if none). Do not edit files.
+        Start the review through the review pipeline with `spawn_agent` (kind "Reviewer"; `task` states what the change is supposed to do, taken from the user's message or the plan):
+        - no scope given → omit `review` (the branch and uncommitted tree against the default branch)
+        - `<ref>` → `review: {"commit": "<ref>"}` (one commit against its parent)
+        - `<from>..<to>` → `review: {"base": "<from>", "to": "<to>"}` (`to` need not be HEAD)
+        - `base=<ref>` → `review: {"base": "<ref>"}` (the branch against that ref)
+        - `uncommitted` → `review: {"uncommitted": true}` (only the working tree)
+        - step ids from `todo_list` → `review: {"steps": ["<id>"]}` (their changes; no step ledger)
+        - paths or focus named → add `review: {"paths": [...]}` / `review: {"focus": "..."}` alongside the scope
+
+        Do not review the diff yourself in prose: the Reviewer returns a structured verdict and findings in the review panel. When its `<background-result>` arrives, present the verdict, the findings and the next action it states to the user in substance. Do not edit files.
         """,
         [],
-        ArgumentHint: "[paths or focus]");
+        ArgumentHint: "[<commit> | <from>..<to> | base=<ref> | steps=<ids> | uncommitted | paths or focus]");
 
     public static BuiltInPromptTemplate Explain { get; } = new(
         PromptTemplateKind.Command,

@@ -93,7 +93,7 @@ public sealed class SubAgentResumeByIdTests : IDisposable
         Assert.NotNull(permit);
         using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var context = new ToolContext(root.Id, directory) { AgentId = "main", AgentName = "main", MessageSeq = 1 };
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, stepReviews: false);
 
         var firstReport = reports.Next(ct);
         var started = await tool.InvokeAsync(
@@ -138,7 +138,7 @@ public sealed class SubAgentResumeByIdTests : IDisposable
         Assert.NotNull(permit);
         using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
         var context = new ToolContext(root.Id, directory) { AgentId = "main", AgentName = "main", MessageSeq = 1 };
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, stepReviews: false);
 
         var firstReport = reports.Next(ct);
         var started = await tool.InvokeAsync(

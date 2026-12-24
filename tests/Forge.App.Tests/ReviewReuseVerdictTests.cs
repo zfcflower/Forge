@@ -21,7 +21,7 @@ public sealed class ReviewReuseVerdictTests
         var replies = new Queue<string>(["```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```", "Read the new diff again; nothing else stands out."]);
         var scheduler = Scheduler(replies);
         var conclusions = new Conclusions();
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions), reviewArguments: true);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions), stepReviews: true);
 
         // A review runs in the background now, so each one is started and then waited for through its report: a second review
         // while the first is still reading would be a different reviewer and would make this case assert nothing.
@@ -83,7 +83,7 @@ public sealed class ReviewReuseVerdictTests
                 null,
                 "probe")),
             reviewRunner: new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions),
-            reviewArguments: true);
+            stepReviews: true);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
@@ -150,7 +150,7 @@ public sealed class ReviewReuseVerdictTests
             scheduler.Kinds,
             spawnModels: _ => SpawnModelChoice.Resolved(new ModelSettings("m-2")),
             reviewRunner: new ReviewRunner(scheduler, changeSets, conclusions: conclusions),
-            reviewArguments: true);
+            stepReviews: true);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();

@@ -5,15 +5,16 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// Builds the git side of a review request: what changed, in which commits, as the raw unified diff. A request from a main
-/// session is narrowed to that session's own paths - the same ones its commit would take - so the gate's fingerprint and the
-/// diff the reviewer reads describe one change set instead of the worktree's whole unrelated state.
+/// Builds the git side of a review request: what changed in the requested <see cref="ReviewScope"/>, in which commits, as
+/// the raw unified diff. A commitless step review narrows to that session's own paths - the same ones its commit would
+/// take - so the gate's fingerprint and the diff the reviewer reads describe one change set instead of the worktree's whole
+/// unrelated state; every other request reads exactly the range it named.
 /// </summary>
 internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSource scopes)
     : IReviewChangeSetSource
 {
     /// <summary>
-    /// Commits listed for a branch review, newest first; one more than the cap is fetched so a truncated list is known to be
+    /// Commits listed for a range review, newest first; one more than the cap is fetched so a truncated list is known to be
     /// truncated instead of being presented as the branch's commit count.
     /// </summary>
     internal const int DefaultCommitListLimit = 1_000;
@@ -28,9 +29,9 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
     private readonly int commitCap = DefaultCommitListLimit;
 
     /// <summary>
-    /// Reads one change set: one commit against its first parent, or the branch plus the uncommitted tree against a base
-    /// (the repository's default branch unless one is given), narrowed to the requested paths. Runs once per review on a
-    /// background thread, so it keeps one pass and no state.
+    /// Reads one change set: the requested scope resolved against the worktree, narrowed to the requested paths (or, for a
+    /// commitless step review, the session's own paths). Runs once per review on a background thread, so it keeps one pass
+    /// and no state.
     /// </summary>
     public async Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
     {
@@ -55,6 +56,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     new ReviewChangeSet
                     {
                         WorkingDirectory = directory,
+                        Scope = request.Scope,
                         Files = [],
                         Commits = [],
                         DiffText = string.Empty,
@@ -73,189 +75,16 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             var status = await git.GetBranchStatusAsync(directory, ct).ConfigureAwait(false);
 
             // Null only in an unborn repository: there is no HEAD to review against yet.
-            var head = status.HeadCommit;
+            var worktreeHead = status.HeadCommit;
 
-            // The revision the diff runs from: the reviewed commit's parent, or the merge-base the branch is compared against.
-            string? baseRevision;
-            IReadOnlyList<ReviewCommit> commits;
-            bool commitsTruncated;
-            var singleCommit = !string.IsNullOrWhiteSpace(request.Commit)
-                || (request.Commits.Count == 1 && !string.IsNullOrWhiteSpace(request.Commits[0]));
-            var multiCommit = !singleCommit && request.Commits.Count > 1;
-            GitDiffSnapshot snapshot;
-
-            if (singleCommit)
+            var built = await BuildScopeAsync(directory, request.Scope, paths, worktreeHead, ct).ConfigureAwait(false);
+            if (built.Error is { } error)
             {
-                var targetCommit = !string.IsNullOrWhiteSpace(request.Commit) ? request.Commit! : request.Commits[0];
-                // Resolve first: `git log <missing sha>` exits 128 with git's own fatal line, and a step whose commit was
-                // rebased away or collected must come back as something the model can act on.
-                var commitSha = await git.RevParseAsync(directory, targetCommit + "^{commit}", ct).ConfigureAwait(false);
-                var matches = commitSha is null
-                    ? []
-                    : await git.GetCommitsAsync(directory, exclude: string.Empty, head: commitSha, limit: 1, ct).ConfigureAwait(false);
-                if (matches.Count == 0)
-                {
-                    return ReviewChangeSetResult.Failed($"Commit '{targetCommit}' does not exist in this repository.");
-                }
-
-                var commit = matches[0];
-                baseRevision = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : null;
-                var options = new GitDiffOptions
-                {
-                    // A root commit has no parent; the empty tree is what it is reviewed against, and git resolves that object
-                    // even when the repository does not contain it.
-                    From = baseRevision ?? GitCli.EmptyTreeSha,
-                    To = commit.Sha,
-                    Paths = paths,
-                };
-                snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
-                commits = [new ReviewCommit(commit.Sha, commit.Subject)];
-                head = commit.Sha;
-                commitsTruncated = false;
-            }
-            else if (multiCommit)
-            {
-                // Resolve every commit in chronological order; fail explicitly if any commit is missing.
-                var resolved = new List<GitCommitInfo>(request.Commits.Count);
-                for (var index = 0; index < request.Commits.Count; index++)
-                {
-                    var arg = request.Commits[index];
-                    var sha = await git.RevParseAsync(directory, arg + "^{commit}", ct).ConfigureAwait(false);
-                    var info = sha is null
-                        ? []
-                        : await git.GetCommitsAsync(directory, exclude: string.Empty, head: sha, limit: 1, ct).ConfigureAwait(false);
-                    if (info.Count == 0)
-                    {
-                        return ReviewChangeSetResult.Failed($"Commit '{arg}' does not exist in this repository.");
-                    }
-
-                    resolved.Add(info[0]);
-                }
-
-                // Check whether the commits form a contiguous parent chain; if interleaved unrelated commits sit in
-                // between, diff each commit against its own first parent so unrelated commits never leak into the review.
-                var contiguous = true;
-                for (var index = 1; index < resolved.Count; index++)
-                {
-                    if (resolved[index].ParentShas.Count == 0
-                        || !string.Equals(resolved[index].ParentShas[0], resolved[index - 1].Sha, StringComparison.Ordinal))
-                    {
-                        contiguous = false;
-                        break;
-                    }
-                }
-
-                baseRevision = resolved[0].ParentShas.Count > 0 ? resolved[0].ParentShas[0] : null;
-                if (contiguous)
-                {
-                    var options = new GitDiffOptions
-                    {
-                        From = baseRevision ?? GitCli.EmptyTreeSha,
-                        To = resolved[^1].Sha,
-                        Paths = paths,
-                    };
-                    snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    var combinedFilesByPath = new Dictionary<string, FileDiff>(StringComparer.Ordinal);
-                    var textParts = new List<string>(resolved.Count);
-                    for (var index = 0; index < resolved.Count; index++)
-                    {
-                        var commit = resolved[index];
-                        var partOptions = new GitDiffOptions
-                        {
-                            From = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : GitCli.EmptyTreeSha,
-                            To = commit.Sha,
-                            Paths = paths,
-                        };
-                        var part = await git.GetDiffSnapshotAsync(directory, partOptions, ct).ConfigureAwait(false);
-                        foreach (var file in part.Files)
-                        {
-                            combinedFilesByPath[file.Path] = file;
-                        }
-
-                        if (!string.IsNullOrEmpty(part.Text))
-                        {
-                            textParts.Add(part.Text.TrimEnd('\n'));
-                        }
-                    }
-
-                    var combinedFiles = combinedFilesByPath.Values.ToList();
-                    combinedFiles.Sort(static (left, right) => string.CompareOrdinal(left.Path, right.Path));
-                    snapshot = new GitDiffSnapshot(string.Join("\n", textParts), combinedFiles);
-                }
-
-                var spanCommits = new List<ReviewCommit>(resolved.Count);
-                for (var index = resolved.Count - 1; index >= 0; index--)
-                {
-                    spanCommits.Add(new ReviewCommit(resolved[index].Sha, resolved[index].Subject));
-                }
-
-                commits = spanCommits;
-                head = resolved[^1].Sha;
-                commitsTruncated = false;
-            }
-            else
-            {
-                var baseName = string.IsNullOrWhiteSpace(request.Base)
-                    ? await git.GetDefaultBranchAsync(directory, ct).ConfigureAwait(false)
-                    : request.Base.Trim();
-
-                // Threaded into `git diff` after --end-of-options, but git would still read a leading '-' as an option of its own.
-                if (baseName is { Length: > 0 } && baseName[0] == '-')
-                {
-                    return ReviewChangeSetResult.Failed(
-                        $"Base '{baseName}' cannot be used: a leading '-' would be read as a git option rather than a revision.");
-                }
-
-                var baseSha = baseName is null
-                    ? null
-                    : await git.RevParseAsync(directory, baseName, ct).ConfigureAwait(false);
-                if (baseName is not null && baseSha is null)
-                {
-                    return ReviewChangeSetResult.Failed(
-                        $"Base '{baseName}' does not resolve in this repository; fetch first, or pass base explicitly.");
-                }
-
-                // Compare from the merge-base, not from the base itself: `git diff <base>` is two-dot and would show every
-                // commit the base gained since the fork as a deletion in this change set, while the rest of the app (git_diff,
-                // the pull request body) reads `base...HEAD`. The merge-base is also a sha, so the package can
-                // shorten it - a ref name shortened to seven characters reads as `origin/`.
-                if (baseSha is not null && head is not null)
-                {
-                    baseSha = await git.GetMergeBaseAsync(directory, baseSha, head, ct).ConfigureAwait(false);
-                    if (baseSha is null)
-                    {
-                        return ReviewChangeSetResult.Failed(
-                            $"Base '{baseName}' shares no history with HEAD, so there is no change set to compare.");
-                    }
-                }
-
-                // No base at all means nothing committed is in the change set, so it is the uncommitted tree against HEAD
-                // (ReviewChangeSet.Base names that case); only an unborn repository has neither.
-                baseRevision = baseSha ?? head;
-                var options = new GitDiffOptions
-                {
-                    // From the merge-base to the working tree in one read: that is the branch's commits plus everything
-                    // uncommitted, without a second diff of committed-then-uncommitted.
-                    From = baseRevision,
-                    Paths = paths,
-                    // git has no diff text for a file it does not track; the file list adds synthetic add-diffs for them.
-                    IncludeUntracked = true,
-                    MaxUntrackedBytes = UntrackedProbeBytes,
-                };
-                snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
-
-                var history = head is null || baseRevision is null
-                    ? []
-                    : await ReadCommitsAsync(directory, baseRevision, head, paths, ct).ConfigureAwait(false);
-                commitsTruncated = history.Count > commitCap;
-                commits = commitsTruncated ? [.. history.Take(commitCap)] : history;
+                return ReviewChangeSetResult.Failed(error);
             }
 
-            var changed = new List<ReviewChangedFile>(snapshot.Files.Count);
-            foreach (var file in snapshot.Files)
+            var changed = new List<ReviewChangedFile>(built.Snapshot.Files.Count);
+            foreach (var file in built.Snapshot.Files)
             {
                 changed.Add(new ReviewChangedFile(file.Path, StatusWord(file.Status), file.IsBinary));
             }
@@ -265,14 +94,17 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 {
                     WorkingDirectory = directory,
                     Branch = status.Branch,
-                    HeadCommit = head,
-                    Base = baseRevision,
-                    SingleCommit = singleCommit,
+                    HeadCommit = built.Head,
+                    Base = built.Base,
+                    Scope = request.Scope,
+                    WorktreeHead = worktreeHead,
+                    IncludesWorktree = request.Scope is ReviewScope.Branch or ReviewScope.Uncommitted,
+                    SingleSpan = built.SingleSpan,
                     Paths = paths,
                     Files = changed,
-                    Commits = commits,
-                    CommitsTruncated = commitsTruncated,
-                    DiffText = snapshot.Text,
+                    Commits = built.Commits,
+                    CommitsTruncated = built.CommitsTruncated,
+                    DiffText = built.Snapshot.Text,
                     // This source returns git's text whole or fails above; it never cuts the diff itself.
                     DiffTruncated = false,
                 });
@@ -292,6 +124,290 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             return ReviewChangeSetResult.Failed("Reading the change set failed: " + exception.Message);
         }
     }
+
+    /// <summary>What one scope resolved to, or why it resolved to nothing.</summary>
+    private sealed record ScopeBuild(
+        GitDiffSnapshot Snapshot,
+        string? Base,
+        string? Head,
+        IReadOnlyList<ReviewCommit> Commits,
+        bool CommitsTruncated)
+    {
+        public string? Error { get; init; }
+
+        public bool SingleSpan { get; init; } = true;
+
+        public static ScopeBuild Failed(string error) =>
+            new(new GitDiffSnapshot(string.Empty, []), null, null, [], false) { Error = error };
+    }
+
+    /// <summary>Resolves the requested scope to a diff, a start commit and a list of commits.</summary>
+    private async Task<ScopeBuild> BuildScopeAsync(
+        string directory,
+        ReviewScope scope,
+        IReadOnlyList<string> paths,
+        string? worktreeHead,
+        CancellationToken ct)
+    {
+        switch (scope)
+        {
+            case ReviewScope.Uncommitted:
+            {
+                var options = new GitDiffOptions
+                {
+                    // No HEAD yet (an unborn branch) means the whole index and worktree is the change set.
+                    From = worktreeHead,
+                    Paths = paths,
+                    IncludeUntracked = true,
+                    MaxUntrackedBytes = UntrackedProbeBytes,
+                };
+                var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+                return new ScopeBuild(snapshot, worktreeHead, worktreeHead, [], false);
+            }
+
+            case ReviewScope.Commit commit:
+                return await BuildCommitsAsync(directory, [commit.Revision], paths, ct).ConfigureAwait(false);
+
+            case ReviewScope.CommitSet set:
+                return set.Revisions.Count == 0
+                    ? ScopeBuild.Failed("The review has no commits to compare.")
+                    : await BuildCommitsAsync(directory, set.Revisions, paths, ct).ConfigureAwait(false);
+
+            case ReviewScope.CommitRange range:
+                return await BuildRangeAsync(directory, range, paths, ct).ConfigureAwait(false);
+
+            case ReviewScope.Branch branch:
+                return await BuildBranchAsync(directory, branch.Base, paths, worktreeHead, ct).ConfigureAwait(false);
+
+            default:
+                return await BuildBranchAsync(directory, null, paths, worktreeHead, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Branch scope: the merge-base of the base and HEAD (a base that moved ahead must not turn upstream commits into
+    /// deletions) to the working tree, untracked files included, plus the commits the branch has since that fork point.
+    /// </summary>
+    private async Task<ScopeBuild> BuildBranchAsync(
+        string directory,
+        string? requestedBase,
+        IReadOnlyList<string> paths,
+        string? worktreeHead,
+        CancellationToken ct)
+    {
+        var baseName = string.IsNullOrWhiteSpace(requestedBase)
+            ? await git.GetDefaultBranchAsync(directory, ct).ConfigureAwait(false)
+            : requestedBase.Trim();
+
+        // Threaded into `git diff` after --end-of-options, but git would still read a leading '-' as an option of its own.
+        if (baseName is { Length: > 0 } && baseName[0] == '-')
+        {
+            return ScopeBuild.Failed(
+                $"Base '{baseName}' cannot be used: a leading '-' would be read as a git option rather than a revision.");
+        }
+
+        var baseSha = baseName is null
+            ? null
+            : await git.RevParseAsync(directory, baseName, ct).ConfigureAwait(false);
+        if (baseName is not null && baseSha is null)
+        {
+            return ScopeBuild.Failed(
+                $"Base '{baseName}' does not resolve in this repository; fetch first, or pass base explicitly.");
+        }
+
+        // Compare from the merge-base, not from the base itself: `git diff <base>` is two-dot and would show every
+        // commit the base gained since the fork as a deletion in this change set, while the rest of the app (git_diff,
+        // the pull request body) reads `base...HEAD`. The merge-base is also a sha, so the package can shorten it - a ref
+        // name shortened to seven characters reads as `origin/`.
+        if (baseSha is not null && worktreeHead is not null)
+        {
+            baseSha = await git.GetMergeBaseAsync(directory, baseSha, worktreeHead, ct).ConfigureAwait(false);
+            if (baseSha is null)
+            {
+                return ScopeBuild.Failed(
+                    $"Base '{baseName}' shares no history with HEAD, so there is no change set to compare.");
+            }
+        }
+
+        // No base at all means nothing committed is in the change set, so it is the uncommitted tree against HEAD
+        // (ReviewChangeSet.Base names that case); only an unborn repository has neither.
+        var baseRevision = baseSha ?? worktreeHead;
+        var options = new GitDiffOptions
+        {
+            // From the merge-base to the working tree in one read: that is the branch's commits plus everything uncommitted,
+            // without a second diff of committed-then-uncommitted.
+            From = baseRevision,
+            Paths = paths,
+            // git has no diff text for a file it does not track; the file list adds synthetic add-diffs for them.
+            IncludeUntracked = true,
+            MaxUntrackedBytes = UntrackedProbeBytes,
+        };
+        var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+
+        var history = worktreeHead is null || baseRevision is null
+            ? []
+            : await ReadCommitsAsync(directory, baseRevision, worktreeHead, paths, ct).ConfigureAwait(false);
+        var truncated = history.Count > commitCap;
+        return new ScopeBuild(snapshot, baseRevision, worktreeHead, truncated ? [.. history.Take(commitCap)] : history, truncated);
+    }
+
+    /// <summary>
+    /// One list of commits: a single one against its first parent (a root commit against the empty tree), or a step's
+    /// commits as one span against the oldest commit's first parent. Commits that are not a parent chain are read one by
+    /// one against their own parents so interleaved unrelated commits never leak into the review.
+    /// </summary>
+    private async Task<ScopeBuild> BuildCommitsAsync(
+        string directory,
+        IReadOnlyList<string> revisions,
+        IReadOnlyList<string> paths,
+        CancellationToken ct)
+    {
+        var resolved = new List<GitCommitInfo>(revisions.Count);
+        for (var index = 0; index < revisions.Count; index++)
+        {
+            var revision = revisions[index];
+            // Resolve first: `git log <missing sha>` exits 128 with git's own fatal line, and a commit that was rebased away
+            // or collected must come back as something the model can act on.
+            var sha = await git.RevParseAsync(directory, revision + "^{commit}", ct).ConfigureAwait(false);
+            var info = sha is null
+                ? []
+                : await git.GetCommitsAsync(directory, exclude: string.Empty, head: sha, limit: 1, ct).ConfigureAwait(false);
+            if (info.Count == 0)
+            {
+                return ScopeBuild.Failed($"Commit '{revision}' does not exist in this repository.");
+            }
+
+            resolved.Add(info[0]);
+        }
+
+        if (resolved.Count == 1)
+        {
+            var commit = resolved[0];
+            var parent = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : null;
+            var options = new GitDiffOptions
+            {
+                // A root commit has no parent; the empty tree is what it is reviewed against, and git resolves that object
+                // even when the repository does not contain it.
+                From = parent ?? GitCli.EmptyTreeSha,
+                To = commit.Sha,
+                Paths = paths,
+            };
+            var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+            return new ScopeBuild(snapshot, parent, commit.Sha, [new ReviewCommit(commit.Sha, commit.Subject)], false);
+        }
+
+        // Check whether the commits form a contiguous parent chain; if interleaved unrelated commits sit in
+        // between, diff each commit against its own first parent so unrelated commits never leak into the review.
+        var contiguous = true;
+        for (var index = 1; index < resolved.Count; index++)
+        {
+            if (resolved[index].ParentShas.Count == 0
+                || !string.Equals(resolved[index].ParentShas[0], resolved[index - 1].Sha, StringComparison.Ordinal))
+            {
+                contiguous = false;
+                break;
+            }
+        }
+
+        var firstParent = resolved[0].ParentShas.Count > 0 ? resolved[0].ParentShas[0] : null;
+        GitDiffSnapshot span;
+        if (contiguous)
+        {
+            var options = new GitDiffOptions
+            {
+                From = firstParent ?? GitCli.EmptyTreeSha,
+                To = resolved[^1].Sha,
+                Paths = paths,
+            };
+            span = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var combinedFilesByPath = new Dictionary<string, FileDiff>(StringComparer.Ordinal);
+            var textParts = new List<string>(resolved.Count);
+            for (var index = 0; index < resolved.Count; index++)
+            {
+                var commit = resolved[index];
+                var partOptions = new GitDiffOptions
+                {
+                    From = commit.ParentShas.Count > 0 ? commit.ParentShas[0] : GitCli.EmptyTreeSha,
+                    To = commit.Sha,
+                    Paths = paths,
+                };
+                var part = await git.GetDiffSnapshotAsync(directory, partOptions, ct).ConfigureAwait(false);
+                foreach (var file in part.Files)
+                {
+                    combinedFilesByPath[file.Path] = file;
+                }
+
+                if (!string.IsNullOrEmpty(part.Text))
+                {
+                    textParts.Add(part.Text.TrimEnd('\n'));
+                }
+            }
+
+            var combinedFiles = combinedFilesByPath.Values.ToList();
+            combinedFiles.Sort(static (left, right) => string.CompareOrdinal(left.Path, right.Path));
+            span = new GitDiffSnapshot(string.Join("\n", textParts), combinedFiles);
+        }
+
+        var spanCommits = new List<ReviewCommit>(resolved.Count);
+        for (var index = resolved.Count - 1; index >= 0; index--)
+        {
+            spanCommits.Add(new ReviewCommit(resolved[index].Sha, resolved[index].Subject));
+        }
+
+        return new ScopeBuild(span, firstParent, resolved[^1].Sha, spanCommits, false) { SingleSpan = contiguous };
+    }
+
+    /// <summary>
+    /// Explicit commit range: both ends are resolved to commits and compared from their merge-base to <c>To</c>, the same
+    /// rule the branch scope applies (commits the <c>From</c> ref gained since the fork never surface as phantom deletions).
+    /// </summary>
+    private async Task<ScopeBuild> BuildRangeAsync(
+        string directory,
+        ReviewScope.CommitRange range,
+        IReadOnlyList<string> paths,
+        CancellationToken ct)
+    {
+        var fromSha = await git.RevParseAsync(directory, range.From + "^{commit}", ct).ConfigureAwait(false);
+        if (fromSha is null)
+        {
+            return ScopeBuild.Failed($"Review base '{range.From}' does not resolve in this repository; fetch first, or correct base.");
+        }
+
+        var toSha = await git.RevParseAsync(directory, range.To + "^{commit}", ct).ConfigureAwait(false);
+        if (toSha is null)
+        {
+            return ScopeBuild.Failed($"Review to '{range.To}' does not resolve in this repository; fetch first, or correct to.");
+        }
+
+        if (string.Equals(fromSha, toSha, StringComparison.Ordinal))
+        {
+            return ScopeBuild.Failed(
+                $"Review base and to resolve to the same commit ({ShortSha(fromSha)}); pass review.commit to review that commit against its parent.");
+        }
+
+        var mergeBase = await git.GetMergeBaseAsync(directory, fromSha, toSha, ct).ConfigureAwait(false);
+        if (mergeBase is null)
+        {
+            return ScopeBuild.Failed("Review base and to share no common history, so there is no change set to compare.");
+        }
+
+        if (string.Equals(mergeBase, toSha, StringComparison.Ordinal))
+        {
+            return ScopeBuild.Failed(
+                $"Review to ({ShortSha(toSha)}) is an ancestor of base ({ShortSha(fromSha)}); swap base and to.");
+        }
+
+        var options = new GitDiffOptions { From = mergeBase, To = toSha, Paths = paths };
+        var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+        var history = await ReadCommitsAsync(directory, mergeBase, toSha, paths, ct).ConfigureAwait(false);
+        var truncated = history.Count > commitCap;
+        return new ScopeBuild(snapshot, mergeBase, toSha, truncated ? [.. history.Take(commitCap)] : history, truncated);
+    }
+
+    private static string ShortSha(string sha) => sha.Length <= 7 ? sha : sha[..7];
 
     /// <summary>
     /// The commits the package lists: the range's own commits, newest first, narrowed to the requested paths like the file
@@ -322,9 +438,10 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
     /// <summary>
     /// The paths this review is narrowed to. The model's own <c>paths</c> argument wins - it asked for a narrower review than
-    /// the one this would build. Root sessions and user-driven child sessions otherwise get their own paths, so reviewing a
-    /// shared worktree ignores pre-existing WIP and other sessions' work. Such a session that has not changed anything yet is
-    /// <see cref="Narrowing.Empty"/> - an empty path list would mean "everything".
+    /// the one this would build. Only a commitless step review (<see cref="ReviewChangeSetRequest.NarrowToSession"/>) is
+    /// narrowed to the session's own written paths, so reviewing a shared worktree ignores pre-existing WIP and other
+    /// sessions' work; such a session that has not changed anything yet is <see cref="Narrowing.Empty"/> - an empty path list
+    /// would mean "everything". Every other scope reads the range it named.
     /// </summary>
     private async Task<Narrowing> NarrowAsync(ReviewChangeSetRequest request, CancellationToken ct)
     {
@@ -333,12 +450,9 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             return new Narrowing(request.Paths, Empty: false);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Commit))
-        {
-            return new Narrowing([], Empty: false);
-        }
-
-        if (string.IsNullOrWhiteSpace(request.SessionId))
+        if (!request.NarrowToSession
+            || string.IsNullOrWhiteSpace(request.SessionId)
+            || request.Scope is not (ReviewScope.Branch or ReviewScope.Uncommitted))
         {
             return new Narrowing([], Empty: false);
         }
