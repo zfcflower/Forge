@@ -14,7 +14,7 @@ public static class SemanticGuidance
         Semantic code lookups (language server):
         - Before reading a long or unfamiliar file whole → call `file_symbols` first (returns outline + exact line numbers for targeted `read`).
         - Finding a declaration by name → `find_symbol` instead of `grep`.
-        - Tracing callers or impact before changing a signature/contract → `find_references` (a text sweep misses aliases/overloads and pollutes with comments/strings).
+        - Tracing callers or impact before changing a signature/contract → `find_references` (a text sweep misses aliases/overloads and pollutes with comments/strings); its `path`/`line` come from `file_symbols`, `find_symbol` or a `grep` hit, and `column` alone picks the identifier.
         - Use directly for one-off lookups, or chain inside `run_code` (e.g. `find_symbol` → `find_references` → parallel `read`). Fall back to `grep`/`read` when a server returns empty or is unavailable.
         """;
 }

@@ -934,6 +934,83 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_references_accepts_a_column_without_a_symbol_and_reads_the_token_under_it()
+    {
+        // The caller copies `path:line:col` from find_symbol or a grep-like position and lets the tool name the identifier:
+        // guessing a token when only path+line are given was refused, but a column points at exactly one token.
+        Make("caller.cs", "class C\n{\n    void M() { this.Value = Value; }\n}\n");
+        var fileUri = LspUri.FromPath(Path.Combine(workspace, "caller.cs"));
+        using var server = new FakeLspServer
+        {
+            References = "[{\"uri\":\"" + fileUri
+                + "\",\"range\":{\"start\":{\"line\":2,\"character\":28},\"end\":{\"line\":2,\"character\":33}}}]",
+        };
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"column":29}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("caller.cs:3:29", result.Content);
+        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/references");
+        using var parameters = JsonDocument.Parse(asked.ParamsJson);
+        Assert.Equal(2, parameters.RootElement.GetProperty("position").GetProperty("line").GetInt32());
+        Assert.Equal(28, parameters.RootElement.GetProperty("position").GetProperty("character").GetInt32());
+
+        // A blank symbol reads as omitted, the same way the other optional strings do.
+        var blank = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("blank", "find_references", """{"path":"caller.cs","line":3,"symbol":"  ","column":29}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+        Assert.False(blank.IsError, blank.Content);
+        Assert.Equal("caller.cs:3:29", blank.Content);
+    }
+
+    [Fact]
+    public async Task Find_references_without_symbol_or_column_is_an_argument_error()
+    {
+        // Neither names the identifier: picking the first token on the line could silently answer about another symbol.
+        Make("caller.cs", "class C\n{\n    void M() { this.Value = Value; }\n}\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            ArgumentError("find_references", "either 'symbol' or 'column' is required to pick the identifier on that line"),
+            result.Content);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/references");
+    }
+
+    [Fact]
+    public async Task Find_references_refuses_a_column_that_is_not_on_an_identifier()
+    {
+        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"column":1}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            ArgumentError("find_references", "column 1 is not on an identifier on line 3 of 'caller.cs':     void M() { Compute(1); }"),
+            result.Content);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/references");
+    }
+
+    [Fact]
     public async Task A_document_left_open_by_an_earlier_call_is_refreshed_when_the_file_changed()
     {
         // a document the session already holds carries the text it was opened with. Reusing it without
@@ -1165,12 +1242,14 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             tools.Select(tool => tool.Definition.Name));
         Assert.All(tools, tool => Assert.Equal(ToolSideEffect.ReadOnly, tool.SideEffect));
 
-        // The position-taking tool demands the place; the other two do not take one at all, so filling the wrong one is not
-        // expressible.
+        // The position-taking tool demands the place only; the other two do not take one at all, so filling the wrong one is
+        // not expressible.
         var schema = Tool(tools, "find_references").Definition.InputSchemaJson;
-        Assert.Contains("\"required\":[\"path\",\"line\",\"symbol\"]", schema, StringComparison.Ordinal);
+        Assert.Contains("\"required\":[\"path\",\"line\"]", schema, StringComparison.Ordinal);
+        Assert.Contains("\"symbol\":{\"type\":\"string\"", schema, StringComparison.Ordinal);
 
-        // The column is offered and required by nobody: it is only needed when one line holds the name twice.
+        // The column is offered and required by nobody: it picks the occurrence on the line, or the identifier when `symbol`
+        // is omitted.
         Assert.Contains("\"column\"", schema, StringComparison.Ordinal);
         Assert.DoesNotContain("as `read`", schema, StringComparison.Ordinal);
         Assert.DoesNotContain("\"column\"", Tool(tools, "file_symbols").Definition.InputSchemaJson, StringComparison.Ordinal);

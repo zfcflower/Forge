@@ -18,7 +18,7 @@ public static class ToolStructures
         ("edit", "EditRequest(string path, string oldString, string newString, bool replaceAll = false)"),
         ("file_symbols", "FileSymbolsRequest(string path)"),
         ("find", "FindRequest(string? glob = null, string? path = null, int? depth = null, int? totalBytes = null, bool includeIgnored = false)"),
-        ("find_references", "FindReferencesRequest(string path, int line, string symbol, int? column = null)"),
+        ("find_references", "FindReferencesRequest(string path, int line, string? symbol = null, int? column = null)"),
         ("find_symbol", "FindSymbolRequest(string query, string? language = null)"),
         ("git_branch", "GitBranchRequest(string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false)"),
         ("git_commit", "GitCommitRequest(string subject, string? body = null)"),

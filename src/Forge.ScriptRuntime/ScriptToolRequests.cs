@@ -397,7 +397,7 @@ internal static class RequestValidation
         _ => "argument must be at least 0.",
     };
 
-    public static string? Position(string path, int line, string symbol, int? column)
+    public static string? Position(string path, int line, string? symbol, int? column)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -409,19 +409,23 @@ internal static class RequestValidation
             return "'line' must be at least 1.";
         }
 
-        if (string.IsNullOrWhiteSpace(symbol))
+        if (string.IsNullOrWhiteSpace(symbol) && column is null)
         {
-            return "'symbol' must not be empty.";
+            return "either 'symbol' or 'column' is required.";
         }
 
         return PositiveInt(column, "column");
     }
 
-    public static void WritePosition(Utf8JsonWriter writer, string path, int line, string symbol, int? column)
+    public static void WritePosition(Utf8JsonWriter writer, string path, int line, string? symbol, int? column)
     {
         writer.WriteString("path"u8, path);
         writer.WriteNumber("line"u8, line);
-        writer.WriteString("symbol"u8, symbol);
+        if (!string.IsNullOrWhiteSpace(symbol))
+        {
+            writer.WriteString("symbol"u8, symbol);
+        }
+
         if (column.HasValue)
         {
             writer.WriteNumber("column"u8, column.Value);
@@ -1148,7 +1152,7 @@ public readonly record struct FindSymbolRequest : IScriptToolRequest
 
 public readonly record struct FindReferencesRequest : IScriptToolRequest
 {
-    public FindReferencesRequest(string path, int line, string symbol, int? column = null)
+    public FindReferencesRequest(string path, int line, string? symbol = null, int? column = null)
     {
         Path = path;
         Line = line;
@@ -1158,7 +1162,7 @@ public readonly record struct FindReferencesRequest : IScriptToolRequest
 
     public string Path { get; init; }
     public int Line { get; init; }
-    public string Symbol { get; init; }
+    public string? Symbol { get; init; }
     public int? Column { get; init; }
 
     public static string ToolName => "find_references";

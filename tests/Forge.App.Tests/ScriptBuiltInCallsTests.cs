@@ -441,6 +441,31 @@ public sealed class ScriptBuiltInCallsTests
     }
 
     [Fact]
+    public async Task Find_references_request_omits_an_absent_symbol_and_accepts_a_column()
+    {
+        var host = new RecordingHost();
+        var result = await RunAsync(
+            """
+            var withSymbol = await Tools.CallAsync(new FindReferencesRequest("a.cs", 3, "Foo"));
+            var withColumn = await Tools.CallAsync(new FindReferencesRequest("a.cs", 3, column: 29));
+            var blankSymbol = await Tools.CallAsync(new FindReferencesRequest("a.cs", 3, "  ", 29));
+            return $"{withSymbol.IsSuccess}|{withColumn.IsSuccess}|{blankSymbol.IsSuccess}";
+            """,
+            host,
+            [Declared("find_references")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\nTrue|True|True", result.Content);
+        Assert.Equal(
+            [
+                ("find_references", """{"path":"a.cs","line":3,"symbol":"Foo"}"""),
+                ("find_references", """{"path":"a.cs","line":3,"column":29}"""),
+                ("find_references", """{"path":"a.cs","line":3,"column":29}"""),
+            ],
+            host.Calls);
+    }
+
+    [Fact]
     public async Task Git_models_verification_and_review_requests_serialize_their_schema_arguments()
     {
         var host = new RecordingHost();
@@ -593,6 +618,7 @@ public sealed class ScriptBuiltInCallsTests
             var badUrl = await Tools.CallAsync(new WebFetchRequest("ftp://invalid"));
             var badSpec = await Tools.CallAsync(new SpecGetRequest(id: "a", path: "b"));
             var badReferences = await Tools.CallAsync(new FindReferencesRequest("a.cs", 0, "X"));
+            var bareReferences = await Tools.CallAsync(new FindReferencesRequest("a.cs", 3));
             var searchNeither = await Tools.CallAsync(new SpecSearchRequest());
             var searchBoth = await Tools.CallAsync(new SpecSearchRequest(query: "a", pattern: "b"));
             var searchRegexOnQuery = await Tools.CallAsync(new SpecSearchRequest(query: "a", regex: true));
@@ -604,6 +630,7 @@ public sealed class ScriptBuiltInCallsTests
                 badUrl.IsSuccess + "|" + badUrl.Error,
                 badSpec.IsSuccess + "|" + badSpec.Error,
                 badReferences.IsSuccess + "|" + badReferences.Error,
+                bareReferences.IsSuccess + "|" + bareReferences.Error,
                 searchNeither.IsSuccess + "|" + searchNeither.Error,
                 searchBoth.IsSuccess + "|" + searchBoth.Error,
                 searchRegexOnQuery.IsSuccess + "|" + searchRegexOnQuery.Error,
@@ -620,6 +647,10 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("False|WebFetchRequest: 'url' must be an absolute http or https URL", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|SpecGetRequest: spec_get needs exactly one of 'id' or 'path'", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|FindReferencesRequest: 'line' must be at least 1", result.Content, StringComparison.Ordinal);
+        Assert.Contains(
+            "False|FindReferencesRequest: either 'symbol' or 'column' is required",
+            result.Content,
+            StringComparison.Ordinal);
         Assert.Contains(
             "False|SpecSearchRequest: spec_search needs exactly one of 'query' or 'pattern'",
             result.Content,

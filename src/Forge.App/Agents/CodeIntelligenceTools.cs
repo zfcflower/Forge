@@ -266,8 +266,8 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         """
         "path":{"type":"string","description":"Target file path."},
         "line":{"type":"integer","description":"1-based line of the symbol.","minimum":1},
-        "symbol":{"type":"string","description":"Identifier as written on that line (column auto-detected)."},
-        "column":{"type":"integer","description":"Optional 1-based column if identifier appears multiple times on the line (default: first).","minimum":1}
+        "symbol":{"type":"string","description":"Identifier as written on that line; omit it when `column` (e.g. from a `path:line:col` result) already points at the identifier."},
+        "column":{"type":"integer","description":"Optional 1-based column: picks the occurrence on the line, or the identifier when `symbol` is omitted.","minimum":1}
         """;
 
     /// <summary>The arguments this tool declares, read once from its own schema: an argument outside it is refused, never ignored.</summary>
@@ -290,7 +290,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     /// </summary>
     protected const string PositionSchema =
         "{\"type\":\"object\",\"properties\":{" + LocationProperties
-        + "},\"required\":[\"path\",\"line\",\"symbol\"],\"additionalProperties\":false}";
+        + "},\"required\":[\"path\",\"line\"],\"additionalProperties\":false}";
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -580,19 +580,18 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         _ => "symbol",
     };
 
-    /// <summary>The 1-based <c>path:line:col</c> of a symbol on a line, and the offset the protocol asks for.</summary>
+    /// <summary>The 1-based <c>path:line:col</c> of a symbol on a line, the offset the protocol asks for, and its name.</summary>
     /// <remarks>
-    /// The model names the identifier it read, not a column, so the column is found here: <see cref="string.IndexOf(string, StringComparison)"/>
-    /// on the line's text (the same text that was sent to the server, so the offset cannot disagree with it). A line without
-    /// the identifier is an argument error naming the line — asking the server about some other token would answer a
-    /// question nobody asked. When the identifier appears more than once the caller passes <paramref name="column"/>, which
-    /// selects the occurrence whose text the 1-based column falls in or immediately touches; without it the first one is
-    /// asked about.
+    /// The caller names the identifier it read, or points with a <paramref name="column"/> (from a <c>path:line:col</c>
+    /// result) and lets the token under that column name it. A line without the identifier is an argument error naming the
+    /// line — asking the server about some other token would answer a question nobody asked. When the identifier appears
+    /// more than once the caller passes <paramref name="column"/>, which selects the occurrence whose text the 1-based
+    /// column falls in or immediately touches; without either the call is malformed.
     /// </remarks>
-    protected static (int Offset, int Line, int Column) Locate(
+    protected static (int Offset, int Line, int Column, string Symbol) Locate(
         TextSnapshot snapshot,
         int line,
-        string symbol,
+        string? symbol,
         string requested,
         int? column = null)
     {
@@ -603,6 +602,17 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
         var index = line - 1;
         var text = snapshot.GetLineText(index);
+        if (symbol is null)
+        {
+            if (column is not { } at)
+            {
+                throw new ToolArgumentException("either 'symbol' or 'column' is required to pick the identifier on that line.");
+            }
+
+            var (start, length) = IdentifierSpanAt(text, at, line, requested);
+            return (snapshot.GetLineStart(index) + start, line, start + 1, text.Substring(start, length));
+        }
+
         if (text.IndexOf(symbol, StringComparison.Ordinal) < 0)
         {
             var nearby = new List<int>();
@@ -632,7 +642,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
                 var snappedIndex = snappedLine - 1;
                 var snappedFirst = IndexOfIdentifier(snapshot.GetLineText(snappedIndex), symbol);
-                return (snapshot.GetLineStart(snappedIndex) + snappedFirst, snappedLine, snappedFirst + 1);
+                return (snapshot.GetLineStart(snappedIndex) + snappedFirst, snappedLine, snappedFirst + 1, symbol);
             }
 
             if (nearby.Count > 1)
@@ -655,7 +665,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
                 // The caret may sit anywhere inside the token the caller read (or right after it), so containment is the test.
                 if (start >= next && start <= next + symbol.Length)
                 {
-                    return (snapshot.GetLineStart(index) + next, line, next + 1);
+                    return (snapshot.GetLineStart(index) + next, line, next + 1, symbol);
                 }
             }
 
@@ -664,7 +674,38 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         }
 
         var first = text.IndexOf(symbol, StringComparison.Ordinal);
-        return (snapshot.GetLineStart(index) + first, line, first + 1);
+        return (snapshot.GetLineStart(index) + first, line, first + 1, symbol);
+    }
+
+    /// <summary>
+    /// The identifier token the 1-based <paramref name="column"/> points at: the identifier containing that column, or the
+    /// one it immediately follows (a <c>path:line:col</c> pointer names the identifier's first character).
+    /// </summary>
+    private static (int Start, int Length) IdentifierSpanAt(string text, int column, int line, string requested)
+    {
+        var position = column - 1;
+        int start;
+        if (position < text.Length && IsIdentChar(text[position]))
+        {
+            start = position;
+        }
+        else if (position > 0 && position <= text.Length && IsIdentChar(text[position - 1]))
+        {
+            start = position - 1;
+        }
+        else
+        {
+            var shown = text.Length > 120 ? text[..120] + "…" : text;
+            throw new ToolArgumentException($"column {column} is not on an identifier on line {line} of '{requested}': {shown}");
+        }
+
+        var end = start;
+        while (end < text.Length && IsIdentChar(text[end]))
+        {
+            end++;
+        }
+
+        return (start, end - start);
     }
 
     private static int IndexOfIdentifier(string text, string symbol)
@@ -688,7 +729,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     private static bool IsIdentChar(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
 
     /// <summary>The position arguments, read once for the tool that takes them.</summary>
-    protected static (string Path, int Line, string Symbol, int? Column) Position(JsonElement arguments, ToolContext context)
+    protected static (string Path, int Line, string? Symbol, int? Column) Position(JsonElement arguments, ToolContext context)
     {
         // The schema makes `line` required, so a missing one is a malformed call: defaulting it to line 1 would answer about
         // a place the model never named.
@@ -697,12 +738,21 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
             throw ToolArgumentException.Missing("line");
         }
 
-        return (ResolveFile(arguments, context),
-                ToolJson.OptionalInt(arguments, "line", 1, 1, int.MaxValue),
-                ToolJson.RequiredString(arguments, "symbol"),
-                arguments.TryGetProperty("column", out _)
-                    ? ToolJson.OptionalInt(arguments, "column", 1, 1, int.MaxValue)
-                    : null);
+        var path = ResolveFile(arguments, context);
+        var line = ToolJson.OptionalInt(arguments, "line", 1, 1, int.MaxValue);
+        // An omitted, null or blank `symbol` means "not given": the caller may point with `column` instead.
+        var symbol = ToolJson.OptionalString(arguments, "symbol") is { } name && !string.IsNullOrWhiteSpace(name) ? name : null;
+        var column = arguments.TryGetProperty("column", out var columnElement) && columnElement.ValueKind != JsonValueKind.Null
+            ? ToolJson.OptionalInt(arguments, "column", 1, 1, int.MaxValue)
+            : (int?)null;
+        if (symbol is null && column is null)
+        {
+            // Without a name the column is what points at the identifier on that line; guessing one would ask the server
+            // about some other token.
+            throw new ToolArgumentException("either 'symbol' or 'column' is required to pick the identifier on that line.");
+        }
+
+        return (path, line, symbol, column);
     }
 }
 
@@ -1187,6 +1237,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         options,
         "find_references",
         "List all semantic uses of the symbol at a file position plus its declaration (`includeDeclaration: true`), as sorted `path:line:col`. "
+        + "`symbol` is the identifier on `line`; omit it when you pass `column` from a `path:line:col` result. "
         + "Use before changing signatures/contracts.",
         PositionSchema)
 {
@@ -1198,6 +1249,8 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         var failure = (string?)null;
         var at = 0;
         var resolvedLine = line;
+        var resolvedSymbol = symbol ?? string.Empty;
+        var subject = symbol is { Length: > 0 } ? $"'{symbol}'" : $"column {column} of line {line}";
 
         var (references, reason) = await WithDocumentAsync(
             Pool,
@@ -1207,7 +1260,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
             {
                 if (session.Client?.Capabilities is { SupportsReferences: false })
                 {
-                    failure = $"find_references: {Unsupported(session, "textDocument/references", $"list what uses '{symbol}'")}";
+                    failure = $"find_references: {Unsupported(session, "textDocument/references", $"list what uses {subject}")}";
                     return [];
                 }
 
@@ -1218,6 +1271,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
                     offset = located.Offset;
                     resolvedLine = located.Line;
                     at = located.Column;
+                    resolvedSymbol = located.Symbol;
                 }
                 catch (ToolArgumentException exception)
                 {
@@ -1265,7 +1319,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
             context,
             lines,
             lines.Count,
-            $"no references to '{symbol}' at {requested}:{resolvedLine}:{at}, and the declaration itself was included in the request. "
+            $"no references to '{resolvedSymbol}' at {requested}:{resolvedLine}:{at}, and the declaration itself was included in the request. "
             + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.");
     }
 }
