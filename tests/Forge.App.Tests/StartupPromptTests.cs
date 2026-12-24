@@ -53,6 +53,8 @@ public sealed class StartupPromptTests : IDisposable
         Assert.True(prompt.IsReady);
         Assert.False(prompt.ShowDismiss);
         Assert.Equal(SetupStrings.SetupPromptContinue, prompt.PrimaryText);
+        Assert.Equal(ProviderStrings.ProviderPromptReadyTitle, prompt.Title);
+        Assert.Equal(ProviderStrings.ProviderPromptReadyDetail, prompt.Detail);
 
         prompt.PrimaryCommand.Execute(null);
         Assert.Equal((1, 2), (opened, dismissed));
@@ -87,6 +89,8 @@ public sealed class StartupPromptTests : IDisposable
         Assert.True(prompt.IsReady);
         Assert.False(prompt.ShowDismiss);
         Assert.Equal(EnvironmentStrings.EnvironmentPromptReady, prompt.StatusText);
+        Assert.Equal(EnvironmentStrings.EnvironmentPromptReadyTitle, prompt.Title);
+        Assert.Equal(EnvironmentStrings.EnvironmentPromptReadyDetail, prompt.Detail);
         Assert.Equal(SetupStrings.SetupPromptContinue, prompt.PrimaryText);
 
         prompt.PrimaryCommand.Execute(null);

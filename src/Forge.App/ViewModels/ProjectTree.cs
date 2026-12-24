@@ -1167,6 +1167,12 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// <summary>The home page's "new workspace" card: the project row's own new-worktree flow.</summary>
     internal Task NewWorkspaceAsync(ProjectInfo project, CancellationToken ct) => CreateWorktreeSessionAsync(project, ct);
 
+    /// <summary>
+    /// Checks the required environment before a Git-dependent tree action. Null on hosts without a shell gate; the shell sets
+    /// it so the new-workspace entry asks before the repository probe (which itself needs git) runs.
+    /// </summary>
+    internal Func<CancellationToken, Task<bool>>? EnsureRequiredEnvironment { get; set; }
+
     /// <summary>"Close project…" (7.7): the soft close; the hard <see cref="IProjectRegistry.RemoveAsync"/> is never offered.</summary>
     public Func<ProjectInfo, CancellationToken, Task>? CloseProject { get; set; }
 
@@ -2850,6 +2856,11 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// </summary>
     private async Task CreateWorktreeSessionAsync(ProjectInfo project, CancellationToken ct)
     {
+        if (EnsureRequiredEnvironment is { } ensure && !await ensure(ct).ConfigureAwait(true))
+        {
+            return;
+        }
+
         var isRepository = await BackgroundRead
             .RunAsync(token => worktrees.IsRepositoryAsync(project.RootPath, token), ct)
             .ConfigureAwait(true);

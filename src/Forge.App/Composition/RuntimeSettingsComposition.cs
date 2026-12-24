@@ -78,11 +78,9 @@ internal static class RuntimeSettingsComposition
             "IconTerminal"));
 
         // The guide owns no platform state of its own, so it builds the notifier it probes with; the notification center keeps
-        // its own instance, because a cancelled toast must not reach into the guide's probe. The wizard (wave W9) reads the
-        // frozen interface, the section asks for the wider INotificationPermissionSection that also offers the test
-        // notification settling the state.
+        // its own instance, because a cancelled toast must not reach into the guide's probe. The section asks for the wider
+        // INotificationPermissionSection that also offers the test notification settling the state.
         var guide = new SystemNotificationPermissionGuide(new SystemNotifier());
-        composition.NotificationPermissionGuide = guide;
         // The notifications page is one page for the whole surface: the switch on top, the system permission below it.
         SectionViewTemplate.Register<NotificationsSettingsViewModel>(static () => new NotificationsSettingsView());
         settings.Add(new SettingsSection(

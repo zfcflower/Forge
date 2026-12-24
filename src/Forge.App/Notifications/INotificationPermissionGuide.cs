@@ -16,7 +16,7 @@ internal enum NotificationPermissionState
 
 /// <summary>
 /// Reads the OS notification permission and walks the user to where it is fixed. Declared by wave W0; wave W1 implements it
-/// (and owns <c>Notifications/**</c>), the first-run wizard (W9) only calls it.
+/// (and owns <c>Notifications/**</c>).
 /// </summary>
 internal interface INotificationPermissionGuide
 {

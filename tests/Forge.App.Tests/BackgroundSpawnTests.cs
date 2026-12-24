@@ -71,7 +71,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };
@@ -201,7 +201,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };
@@ -284,7 +284,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };
@@ -415,7 +415,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };
@@ -483,7 +483,7 @@ public sealed class BackgroundSpawnTests : IDisposable
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
             {
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
             };

@@ -123,7 +123,7 @@ public sealed class InboxLifecycleTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };

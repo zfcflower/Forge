@@ -28,11 +28,16 @@ public partial class FileDocumentView
     private CompletionWindow? completionWindow;
     private CancellationTokenSource? completionCts;
     private CancellationTokenSource? hoverCts;
-    private static readonly Cursor DiagnosticHandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     private bool diagnosticPointer;
+    private bool inlayLinkPointer;
     private int diagnosticPressOffset = -1;
     private Point diagnosticPressPoint;
     private int diagnosticPressCount;
+    private EditorLspDefinitionTarget? inlayPressTarget;
+    private Point inlayPressPoint;
+    private int inlayPressCount;
+    private EditorLspDefinitionTarget? inlayClickTarget;
     private DispatcherTimer? diagnosticClickTimer;
     private int diagnosticClickOffset = -1;
     private TopLevel? diagnosticClickDismissalRoot;
@@ -60,6 +65,11 @@ public partial class FileDocumentView
     private int hoverStart = -1;
     private int hoverEnd = -1;
     private int hoverPointerOffset = -1;
+    private InlayHintHoverKey? hoverInlayKey;
+    private EditorLspDefinitionTarget? hoverInlayTarget;
+    private InlayHintHoverKey? hoverPointerInlay;
+    private InlayHintHit? hoverPointerInlayHit;
+    private InlayHintHit? hoverIdleInlay;
     private EditorHoverCard? hoverCard;
     private CancellationTokenSource? hoverCloseCts;
     private bool hoverCardPointerInside;
@@ -171,8 +181,12 @@ public partial class FileDocumentView
         lspGeneration++;
         CancelEditorLspWork();
         DetachLspExtras();
-        SetDiagnosticPointer(false);
+        UpdateEditorPointerCursor(false, false);
+        diagnosticPressOffset = -1;
+        inlayPressTarget = null;
         hoverPointerOffset = -1;
+        hoverPointerInlay = null;
+        hoverPointerInlayHit = null;
         CancelHoverIdle();
         CancelDiagnosticClick();
         var textView = Editor.TextArea.TextView;
@@ -537,9 +551,41 @@ public partial class FileDocumentView
         // from the caret line. The press stays unhandled so drag-selection and double-click still reach the editor; the
         // release decides whether it was a click.
         diagnosticPressOffset = -1;
+        inlayPressTarget = null;
+        var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt);
+        var isLeft = e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed;
+        if (isLeft && TryGetInlayHintAt(e, out var inlayHit))
+        {
+            if (inlayHit.Target is { } target)
+            {
+                if (modifiers is KeyModifiers.Control or KeyModifiers.Meta)
+                {
+                    e.Handled = true;
+                    NavigateToDefinitionTarget(target);
+                    return;
+                }
+
+                if (e.ClickCount == 1 && modifiers == KeyModifiers.None)
+                {
+                    inlayPressTarget = target;
+                    inlayPressPoint = e.GetPosition(Editor);
+                    inlayPressCount = e.ClickCount;
+                }
+
+                return;
+            }
+
+            if (modifiers is KeyModifiers.None or KeyModifiers.Control or KeyModifiers.Meta)
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (e.ClickCount == 1 &&
-            (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt)) == KeyModifiers.None &&
-            e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed && TryGetDiagnosticRange(e, out var diagnosticStart))
+            modifiers == KeyModifiers.None &&
+            isLeft && TryGetDiagnosticRange(e, out var diagnosticStart))
         {
             diagnosticPressOffset = diagnosticStart;
             diagnosticPressPoint = e.GetPosition(Editor);
@@ -555,9 +601,8 @@ public partial class FileDocumentView
             return;
         }
 
-        var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift | KeyModifiers.Alt);
         if (modifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
-            !e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed ||
+            !isLeft ||
             !TryGetOffsetAt(e, out var offset))
         {
             return;
@@ -574,6 +619,25 @@ public partial class FileDocumentView
     /// </summary>
     private void OnEditorLspPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        var target = inlayPressTarget;
+        inlayPressTarget = null;
+        if (target is not null)
+        {
+            if (inlayPressCount == 1 && e.InitialPressMouseButton == MouseButton.Left && lspModel is not null &&
+                Editor.SelectionLength == 0)
+            {
+                var inlayDelta = e.GetPosition(Editor) - inlayPressPoint;
+                if (Math.Abs(inlayDelta.X) <= 3 && Math.Abs(inlayDelta.Y) <= 3)
+                {
+                    inlayClickTarget = target;
+                    diagnosticClickOffset = -1;
+                    ArmDeferredClickTimer();
+                }
+            }
+
+            return;
+        }
+
         var start = diagnosticPressOffset;
         diagnosticPressOffset = -1;
         if (start < 0 || diagnosticPressCount != 1 || e.InitialPressMouseButton != MouseButton.Left || lspModel is null)
@@ -587,7 +651,13 @@ public partial class FileDocumentView
             return;
         }
 
+        inlayClickTarget = null;
         diagnosticClickOffset = start;
+        ArmDeferredClickTimer();
+    }
+
+    private void ArmDeferredClickTimer()
+    {
         if (diagnosticClickTimer is null)
         {
             diagnosticClickTimer = new DispatcherTimer();
@@ -602,8 +672,16 @@ public partial class FileDocumentView
     private void OnDiagnosticClickTick(object? sender, EventArgs e)
     {
         diagnosticClickTimer?.Stop();
+        var inlayTarget = inlayClickTarget;
+        inlayClickTarget = null;
         var start = diagnosticClickOffset;
         diagnosticClickOffset = -1;
+        if (inlayTarget is not null)
+        {
+            NavigateToDefinitionTarget(inlayTarget);
+            return;
+        }
+
         if (start < 0 || lspModel is null || Editor.Document is not { } document || start > document.TextLength ||
             diagnosticRenderer is not { } renderer || renderer.FindAt(Math.Min(start, document.TextLength)) is not { Count: > 0 })
         {
@@ -618,6 +696,7 @@ public partial class FileDocumentView
     {
         diagnosticClickTimer?.Stop();
         diagnosticClickOffset = -1;
+        inlayClickTarget = null;
     }
 
     /// <summary>Any press anywhere in the window drops a pending diagnostic click, so typing or a click elsewhere wins.</summary>
@@ -847,6 +926,17 @@ public partial class FileDocumentView
 
     private void OnEditorHover(object? sender, PointerEventArgs e)
     {
+        if (TryGetInlayHintAt(e, out var inlayHit))
+        {
+            hoverPointerOffset = -1;
+            hoverPointerInlay = inlayHit.Key;
+            hoverPointerInlayHit = inlayHit;
+            TryShowInlayHover(inlayHit);
+            return;
+        }
+
+        hoverPointerInlay = null;
+        hoverPointerInlayHit = null;
         if (!TryGetOffsetAt(e, out var offset))
         {
             hoverPointerOffset = -1;
@@ -865,8 +955,51 @@ public partial class FileDocumentView
     /// </summary>
     private void OnEditorPointerMovedForHover(object? sender, PointerEventArgs e)
     {
+        if (TryGetInlayHintAt(e, out var inlayHit))
+        {
+            UpdateEditorPointerCursor(overDiagnostic: false, overInlayLink: inlayHit.Target is not null);
+            hoverPointerOffset = -1;
+            hoverPointerInlay = inlayHit.Key;
+            hoverPointerInlayHit = inlayHit;
+            if (completionWindow is not null)
+            {
+                CancelHoverIdle();
+                return;
+            }
+
+            if (IsHoverCardOpen && hoverInlayKey == inlayHit.Key)
+            {
+                CancelHoverClose();
+                return;
+            }
+
+            if (hoverIdleTimer?.IsEnabled == true && hoverIdleInlay is { } pending && pending.Key == inlayHit.Key)
+            {
+                return;
+            }
+
+            hoverCts?.Cancel();
+            hoverPendingOffset = -1;
+            hoverIdleOffset = -1;
+            hoverIdleInlay = inlayHit;
+            ArmHoverIdle(DiagnosticHoverIdleMilliseconds);
+            return;
+        }
+
+        hoverPointerInlay = null;
+        hoverPointerInlayHit = null;
+        if (hoverIdleInlay is not null)
+        {
+            CancelHoverIdle();
+        }
+
+        if (IsHoverCardOpen && hoverInlayKey is not null)
+        {
+            ScheduleHoverClose(HoverCloseGraceMilliseconds);
+        }
+
         var overDiagnostic = TryGetDiagnosticRange(e, out _);
-        SetDiagnosticPointer(overDiagnostic);
+        UpdateEditorPointerCursor(overDiagnostic, overInlayLink: false);
         if (!TryGetOffsetAt(e, out var offset))
         {
             // Off the text (margin, line numbers): the question is gone, so the wait and the request go with it.
@@ -884,7 +1017,7 @@ public partial class FileDocumentView
             return;
         }
 
-        if ((IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd) || (hoverCts is not null && hoverPendingOffset == offset))
+        if ((IsHoverCardOpen && hoverInlayKey is null && offset >= hoverStart && offset <= hoverEnd) || (hoverCts is not null && hoverPendingOffset == offset))
         {
             return;
         }
@@ -919,6 +1052,7 @@ public partial class FileDocumentView
     {
         hoverIdleTimer?.Stop();
         hoverIdleOffset = -1;
+        hoverIdleInlay = null;
         hoverCts?.Cancel();
         hoverPendingOffset = -1;
     }
@@ -940,9 +1074,20 @@ public partial class FileDocumentView
     private void OnHoverIdleTick(object? sender, EventArgs e)
     {
         hoverIdleTimer?.Stop();
+        var inlay = hoverIdleInlay;
+        hoverIdleInlay = null;
         var offset = hoverIdleOffset;
         hoverIdleOffset = -1;
-        if (offset >= 0 && completionWindow is null)
+        if (completionWindow is not null)
+        {
+            return;
+        }
+
+        if (inlay is { } hit)
+        {
+            TryShowInlayHover(hit);
+        }
+        else if (offset >= 0)
         {
             TryShowHover(offset);
         }
@@ -956,7 +1101,7 @@ public partial class FileDocumentView
             return;
         }
 
-        if ((IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd) ||
+        if ((IsHoverCardOpen && hoverInlayKey is null && offset >= hoverStart && offset <= hoverEnd) ||
             (hoverCts is not null && hoverPendingOffset == offset))
         {
             return;
@@ -965,9 +1110,115 @@ public partial class FileDocumentView
         _ = ShowHoverAsync(viewModel, document, offset);
     }
 
+    private void TryShowInlayHover(InlayHintHit hit)
+    {
+        if (lspModel is null || completionWindow is not null || hoverPointerInlay != hit.Key)
+        {
+            return;
+        }
+
+        var tooltip = ResolveInlayHintTooltip(hit);
+        if (tooltip is null)
+        {
+            if (IsHoverCardOpen)
+            {
+                CloseHover();
+            }
+
+            return;
+        }
+
+        hoverCts?.Cancel();
+        hoverPendingOffset = -1;
+        hoverStart = -1;
+        hoverEnd = -1;
+        hoverInlayKey = hit.Key;
+        hoverInlayTarget = hit.Target;
+        ShowHoverCard(
+            InlayRectInEditor(hit.VisualRect),
+            new EditorLspHoverContent([], tooltip, IsMarkdown: false, ShowDefinition: hit.Target is not null, ShowReferences: false));
+    }
+
+    private static string? ResolveInlayHintTooltip(InlayHintHit hit)
+    {
+        if (hit.Tooltip is { Length: > 0 } serverTooltip)
+        {
+            return serverTooltip;
+        }
+
+        if (hit.Kind == InlayHintKind.Parameter)
+        {
+            var name = CleanHintFallbackName(hit.Text, hit.HintLabel, isType: false);
+            return name.Length == 0 ? null : EditorStrings.EditorInlayHintParameterText(LocText.Literal(name)).ToString();
+        }
+
+        if (hit.Kind == InlayHintKind.Type)
+        {
+            var name = CleanHintFallbackName(hit.Text, hit.HintLabel, isType: true);
+            return name.Length == 0 ? null : EditorStrings.EditorInlayHintTypeText(LocText.Literal(name)).ToString();
+        }
+
+        return null;
+    }
+
+    private static string CleanHintFallbackName(string partText, string hintLabel, bool isType)
+    {
+        var candidate = CleanPartName(partText, isType);
+        if (HasIdentifierChar(candidate))
+        {
+            return candidate;
+        }
+
+        var full = CleanPartName(hintLabel, isType);
+        return full.Length > 0 ? full : candidate;
+    }
+
+    private static bool HasIdentifierChar(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (char.IsLetterOrDigit(ch) || ch == '_')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string CleanPartName(string text, bool isType)
+    {
+        var span = text.AsSpan().Trim();
+        span = isType ? span.TrimStart(':').Trim() : span.TrimEnd(':').Trim();
+        return span.Length == 0 ? string.Empty : span.ToString();
+    }
+
+    private bool TryGetInlayHintAt(PointerEventArgs e, out InlayHintHit hit)
+    {
+        hit = default;
+        if (inlayHints is not { Enabled: true } hints)
+        {
+            return false;
+        }
+
+        var textView = Editor.TextArea.TextView;
+        if (!textView.VisualLinesValid)
+        {
+            return false;
+        }
+
+        var local = e.GetPosition(textView);
+        return new Rect(textView.Bounds.Size).Contains(local) && hints.HitTest(local + textView.ScrollOffset, out hit);
+    }
+
     private void OnEditorHoverStopped(object? sender, PointerEventArgs e)
     {
-        if (TryGetOffsetAt(e, out var offset) && IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd)
+        if (hoverInlayKey is { } openInlay && TryGetInlayHintAt(e, out var inlayHit) && inlayHit.Key == openInlay)
+        {
+            return;
+        }
+
+        if (hoverInlayKey is null && TryGetOffsetAt(e, out var offset) && IsHoverCardOpen && offset >= hoverStart && offset <= hoverEnd)
         {
             return;
         }
@@ -977,8 +1228,10 @@ public partial class FileDocumentView
 
     private void OnEditorPointerExited(object? sender, PointerEventArgs e)
     {
-        SetDiagnosticPointer(false);
+        UpdateEditorPointerCursor(false, false);
         hoverPointerOffset = -1;
+        hoverPointerInlay = null;
+        hoverPointerInlayHit = null;
         CancelHoverIdle();
         ScheduleHoverClose(HoverCloseDelayMilliseconds);
     }
@@ -1051,19 +1304,20 @@ public partial class FileDocumentView
         return true;
     }
 
-    private void SetDiagnosticPointer(bool value)
+    private void UpdateEditorPointerCursor(bool overDiagnostic, bool overInlayLink)
     {
-        diagnosticPointer = value;
+        diagnosticPointer = overDiagnostic;
+        inlayLinkPointer = overInlayLink;
         var textView = Editor.TextArea.TextView;
-        if (value)
+        if (overDiagnostic || overInlayLink)
         {
             // The editor resets its view cursor on some pointer moves; re-assign so the hand survives element changes.
-            if (!ReferenceEquals(textView.Cursor, DiagnosticHandCursor))
+            if (!ReferenceEquals(textView.Cursor, HandCursor))
             {
-                textView.Cursor = DiagnosticHandCursor;
+                textView.Cursor = HandCursor;
             }
         }
-        else if (ReferenceEquals(textView.Cursor, DiagnosticHandCursor))
+        else if (ReferenceEquals(textView.Cursor, HandCursor))
         {
             textView.ClearValue(InputElement.CursorProperty);
         }
@@ -1119,15 +1373,18 @@ public partial class FileDocumentView
 
             // The pointer moved on while the answer was on the wire: nothing is shown at a place it already left.
             if (!hoverCardPointerInside &&
-                (hoverPointerOffset < 0 || (hoverPointerOffset != offset && (hoverPointerOffset < start || hoverPointerOffset > end))))
+                (hoverPointerInlay is not null || hoverPointerOffset < 0 ||
+                 (hoverPointerOffset != offset && (hoverPointerOffset < start || hoverPointerOffset > end))))
             {
                 return;
             }
 
+            hoverInlayKey = null;
+            hoverInlayTarget = null;
             hoverStart = start;
             hoverEnd = end;
             ShowHoverCard(
-                start,
+                SymbolLineInEditor(start),
                 new EditorLspHoverContent(diagnostics, hover?.Markup ?? string.Empty, hover?.IsMarkdown ?? true));
         }
         catch (OperationCanceledException)
@@ -1161,7 +1418,7 @@ public partial class FileDocumentView
     /// Opens the card under the symbol at <paramref name="offset"/>, or re-points the one already open: the pointer moving to
     /// another symbol replaces the content and the anchor instead of tearing a popup down and building another.
     /// </summary>
-    private void ShowHoverCard(int offset, EditorLspHoverContent content)
+    private void ShowHoverCard((double Left, double Top, double Bottom) anchor, EditorLspHoverContent content)
     {
         hoverFadeTimer?.Stop();
         CancelHoverClose();
@@ -1169,7 +1426,7 @@ public partial class FileDocumentView
         var appearing = !card.IsVisible;
         card.Show(content);
         card.IsVisible = true;
-        PlaceAboveSymbolLine(offset, card, HoverLayer);
+        PlaceAboveAnchor(anchor, card, HoverLayer);
         if (appearing)
         {
             card.Opacity = 0;
@@ -1195,9 +1452,11 @@ public partial class FileDocumentView
     /// it (SPEC「悬停卡片 · 位置」). It is clamped into <paramref name="layer"/> and flips below the line, top edge 2 px under
     /// it, only when the view has no room above. The hover card and the references list are placed the same way on purpose.
     /// </summary>
-    private void PlaceAboveSymbolLine(int offset, Control overlay, Canvas layer)
+    private void PlaceAboveSymbolLine(int offset, Control overlay, Canvas layer) =>
+        PlaceAboveAnchor(SymbolLineInEditor(offset), overlay, layer);
+
+    private static void PlaceAboveAnchor((double Left, double Top, double Bottom) line, Control overlay, Canvas layer)
     {
-        var line = SymbolLineInEditor(offset);
         var available = layer.Bounds;
         overlay.InvalidateMeasure();
         overlay.Measure(new Size(Math.Max(240, available.Width - 16), Math.Max(120, available.Height - 16)));
@@ -1220,9 +1479,17 @@ public partial class FileDocumentView
         HoverLayer.Children.Add(card);
         card.DefinitionRequested += (_, _) =>
         {
+            var inlayTarget = hoverInlayTarget;
             var offset = hoverStart;
             CloseHover();
-            _ = GoToDefinitionAsync(offset);
+            if (inlayTarget is not null)
+            {
+                NavigateToDefinitionTarget(inlayTarget);
+            }
+            else
+            {
+                _ = GoToDefinitionAsync(offset);
+            }
         };
         card.ReferencesRequested += (_, _) =>
         {
@@ -1236,6 +1503,7 @@ public partial class FileDocumentView
         {
             hoverCardPointerInside = true;
             CancelHoverClose();
+            CancelHoverIdle();
         };
         card.PointerExited += (_, e) =>
         {
@@ -1244,12 +1512,20 @@ public partial class FileDocumentView
             // symbol keeps the card, moving to another symbol re-points it, leaving the symbol closes it through
             // OnEditorHoverStopped. Only a trip out of the editor starts the grace period here; scheduling it on every exit
             // closed a card the pointer had just returned onto (220 ms later) and re-opened it, an off/on blink mid-read.
-            if (!IsPointerOverText(e))
+            if (!IsPointerOverText(e) && !TryGetInlayHintAt(e, out InlayHintHit _))
             {
                 ScheduleHoverClose(HoverCloseGraceMilliseconds);
             }
         };
         return card;
+    }
+
+    private (double Left, double Top, double Bottom) InlayRectInEditor(Rect docRect)
+    {
+        var textView = Editor.TextArea.TextView;
+        var origin = textView.TranslatePoint(default, Editor) ?? default;
+        var scroll = textView.ScrollOffset;
+        return (origin.X + docRect.Left - scroll.X, origin.Y + docRect.Top - scroll.Y, origin.Y + docRect.Bottom - scroll.Y);
     }
 
     /// <summary>The hovered line's edges in the editor's own coordinates, at the symbol's x.</summary>
@@ -1353,18 +1629,50 @@ public partial class FileDocumentView
         hoverCardPointerInside = false;
         hoverStart = -1;
         hoverEnd = -1;
+        hoverInlayKey = null;
+        hoverInlayTarget = null;
     }
 
     /// <summary>When the completion list closes under a resting pointer, ask again a beat later.</summary>
     private void ArmHoverAfterCompletion()
     {
-        if (lspModel is null || completionWindow is not null || hoverPointerOffset < 0)
+        if (lspModel is null || completionWindow is not null)
+        {
+            return;
+        }
+
+        if (hoverPointerInlayHit is { } hit)
+        {
+            hoverIdleInlay = hit;
+            hoverIdleOffset = -1;
+            ArmHoverIdle(HoverCompletionResumeMilliseconds);
+            return;
+        }
+
+        if (hoverPointerOffset < 0)
         {
             return;
         }
 
         hoverIdleOffset = hoverPointerOffset;
         ArmHoverIdle(HoverCompletionResumeMilliseconds);
+    }
+
+    private void NavigateToDefinitionTarget(EditorLspDefinitionTarget target)
+    {
+        if (lspModel is not { } viewModel)
+        {
+            return;
+        }
+
+        if (viewModel.IsEditorPath(target.Path))
+        {
+            viewModel.RevealEditorPosition(target);
+        }
+        else
+        {
+            viewModel.OpenDefinition(target);
+        }
     }
 
     private async Task GoToDefinitionAsync(int offset)
@@ -1541,8 +1849,14 @@ public partial class FileDocumentView
     /// <summary>Whether the pointer currently rests on a diagnostic (the hand cursor); a test hook like <see cref="HoverCardRange"/>.</summary>
     internal bool IsDiagnosticPointerOver => diagnosticPointer;
 
+    /// <summary>Whether the pointer currently rests on a clickable inlay hint part.</summary>
+    internal bool IsInlayHintLinkPointerOver => inlayLinkPointer;
+
     /// <summary>Whether a single diagnostic click is waiting out the double-click interval.</summary>
     internal bool HasPendingDiagnosticClick => diagnosticClickTimer?.IsEnabled == true;
+
+    /// <summary>Whether a single clickable inlay hint click is waiting out the double-click interval.</summary>
+    internal bool HasPendingInlayHintClick => inlayClickTarget is not null && diagnosticClickTimer?.IsEnabled == true;
 
     /// <summary>Raised once the references overlay is on screen, so a test can wait for the answer instead of sampling.</summary>
     internal event EventHandler? ReferenceListOpened;
@@ -1566,15 +1880,47 @@ public partial class FileDocumentView
 
     internal EditorInlayHints? InlayHintsView => inlayHints;
 
+    private void ClearInlayHintInteractionState(bool cancelClicks)
+    {
+        hoverPointerInlay = null;
+        hoverPointerInlayHit = null;
+        if (hoverIdleInlay is not null)
+        {
+            CancelHoverIdle();
+        }
+
+        if (hoverInlayKey is not null)
+        {
+            CloseHover();
+        }
+
+        inlayPressTarget = null;
+        if (cancelClicks && inlayClickTarget is not null)
+        {
+            CancelDiagnosticClick();
+        }
+
+        UpdateEditorPointerCursor(diagnosticPointer, overInlayLink: false);
+    }
+
     private void OnEditorSettingsChangedForInlayHints(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(EditorSettings.ShowInlayHints))
         {
-            inlayHints?.SetEnabled(EditorSettings.Current.ShowInlayHints);
+            var enabled = EditorSettings.Current.ShowInlayHints;
+            inlayHints?.SetEnabled(enabled);
+            if (!enabled)
+            {
+                ClearInlayHintInteractionState(cancelClicks: true);
+            }
         }
     }
 
-    private void OnInlayHintsChanged(object? sender, EditorLspInlayHintsEventArgs e) => inlayHints?.SetIndex(e.Index);
+    private void OnInlayHintsChanged(object? sender, EditorLspInlayHintsEventArgs e)
+    {
+        ClearInlayHintInteractionState(cancelClicks: true);
+        inlayHints?.SetIndex(e.Index);
+    }
 
     private (int StartLine, int EndLine)? GetVisibleLineRange()
     {
@@ -1591,6 +1937,7 @@ public partial class FileDocumentView
     private void OnEditorScrollForInlayHints(object? sender, EventArgs e)
     {
         CancelDiagnosticClick();
+        ClearInlayHintInteractionState(cancelClicks: false);
         // The overlays are pinned to lines in the text's own coordinates: scrolling takes those lines away from them.
         if (IsHoverCardOpen)
         {
@@ -2115,6 +2462,7 @@ public partial class FileDocumentView
     {
         hoverIdleTimer?.Stop();
         hoverIdleOffset = -1;
+        hoverIdleInlay = null;
         completionCts?.Cancel();
         definitionCts?.Cancel();
         codeActionCts?.Cancel();

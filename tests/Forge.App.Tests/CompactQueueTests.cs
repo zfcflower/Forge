@@ -50,7 +50,7 @@ public sealed class CompactQueueTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
@@ -132,7 +132,7 @@ public sealed class CompactQueueTests : IDisposable
 
         var provider = new ChildCompactionProvider();
         using var http = new HttpClient();
-        var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);
+        var providers = TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
         var firstRuntime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => provider,

@@ -307,7 +307,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
@@ -359,7 +359,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
@@ -544,7 +544,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),
         };
@@ -596,7 +596,7 @@ public sealed class PromptTemplateSlotTests : IDisposable
     private ComposerViewModel CreateComposer()
     {
         Directory.CreateDirectory(directory);
-        var providers = new ProviderServices(Path.Combine(directory, "settings.json"), directory, http);
+        var providers = TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
         var composer = new ComposerViewModel(
             providers,
             static (_, _) => { },

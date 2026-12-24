@@ -7,7 +7,7 @@
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
   </UserControl.Styles>
-  <!-- The `notification-permission` section body: OS permission state, test/settings actions, and first-run reprompt toggle. -->
+  <!-- The `notification-permission` section body: OS permission state, test/settings actions, and background reprompt toggle. -->
   <Border Classes="group-card">
     <StackPanel>
       <Border Classes="group-row">

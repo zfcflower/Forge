@@ -249,6 +249,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         Projects.IsSessionUnread = IsSessionUnread;
         Projects.SessionRenamed = OnSessionRenamed;
         WireLifecycle(Projects);
+        Projects.EnsureRequiredEnvironment = EnsureRequiredEnvironmentAsync;
         Projects.AgentTrees = sessionId =>
             sessions.TryGetValue(sessionId, out var session) ? session.AgentSnapshots() : [];
         Projects.OpenSubAgent = OpenSubAgentTabAsync;
@@ -3556,15 +3557,8 @@ archive ? InspectorStrings.FilesArchiveConfirm : InspectorStrings.FilesDiscardCo
         dialogs is null ? null : await dialogs.PromptTextAsync(title, initial).ConfigureAwait(true);
 
     /// <summary>Opens the new-branch dialog; a shell without dialogs (a headless host) creates nothing.</summary>
-    private async Task<NewBranchChoice?> PickNewBranchAsync(NewBranchRequest request, CancellationToken ct)
-    {
-        if (dialogs is null || !await EnsureRequiredEnvironmentAsync(ct).ConfigureAwait(true))
-        {
-            return null;
-        }
-
-        return await dialogs.PickNewBranchAsync(request, ct).ConfigureAwait(true);
-    }
+    private async Task<NewBranchChoice?> PickNewBranchAsync(NewBranchRequest request, CancellationToken ct) =>
+        dialogs is null ? null : await dialogs.PickNewBranchAsync(request, ct).ConfigureAwait(true);
 
     /// <summary>
     /// Opens the settings page on one section: the click target of the app's "open settings" links. The window is created on

@@ -826,7 +826,8 @@ internal sealed partial class FileDocumentViewModel
         WorkspaceEdit edit,
         int version,
         Action<IReadOnlyList<EditorLspEdit>> applyLocal,
-        CancellationToken ct)
+        CancellationToken ct,
+        LocText? completedNotice = null)
     {
         ArgumentNullException.ThrowIfNull(edit);
         ArgumentNullException.ThrowIfNull(applyLocal);
@@ -996,7 +997,7 @@ internal sealed partial class FileDocumentViewModel
         }
         else
         {
-            ReportEditorLspCompleted(InspectorStrings.FilesEditorLspEditAppliedText(TextFormat.Number(files), TextFormat.Number(edits)));
+            ReportEditorLspCompleted(completedNotice ?? InspectorStrings.FilesEditorLspEditAppliedText(TextFormat.Number(files), TextFormat.Number(edits)));
         }
 
         return result;

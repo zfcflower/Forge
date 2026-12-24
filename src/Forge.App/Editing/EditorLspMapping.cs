@@ -171,10 +171,46 @@ internal static class EditorLspMapping
                 continue;
             }
 
-            mapped.Add(new EditorInlayHint(hint.Position.Line, offset, hint.Label, hint.Kind, hint.PaddingLeft, hint.PaddingRight));
+            var hintTooltip = EditorLspMarkup.ToPlain(hint.Tooltip, 1200, 20);
+            EditorInlayHintPart[]? parts = null;
+            if (hint.Parts is { Count: > 0 } rawParts)
+            {
+                var mappedParts = new List<EditorInlayHintPart>(rawParts.Count);
+                foreach (var part in rawParts)
+                {
+                    if (part.Value.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var partTooltip = EditorLspMarkup.ToPlain(part.Tooltip, 1200, 20) ?? hintTooltip;
+                    var target = ToDefinitionTarget(part.Location, encoding);
+                    mappedParts.Add(new EditorInlayHintPart(part.Value, partTooltip, target));
+                }
+
+                if (mappedParts.Count > 0)
+                {
+                    parts = [.. mappedParts];
+                }
+            }
+
+            mapped.Add(new EditorInlayHint(hint.Position.Line, offset, hint.Label, hint.Kind, hint.PaddingLeft, hint.PaddingRight, hintTooltip, parts));
         }
 
         return InlayHintLineIndex.Build(mapped, snapshot.LineCount, snapshot.Version);
+    }
+
+    private static EditorLspDefinitionTarget? ToDefinitionTarget(LspLocation? location, PositionEncoding encoding)
+    {
+        if (location is not { } loc ||
+            loc.Range.Start.Line < 0 ||
+            loc.Range.Start.Character < 0 ||
+            LspUri.ToPath(loc.Uri) is not { Length: > 0 } targetPath)
+        {
+            return null;
+        }
+
+        return new EditorLspDefinitionTarget(targetPath, loc.Range.Start, encoding);
     }
 
     public static string NormalizeNewLines(string text, string newLine)

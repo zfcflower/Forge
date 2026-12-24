@@ -7,10 +7,12 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
+using AvaloniaEdit.Rendering;
 using Forge.App.Editing;
 using Forge.App.Localization;
 using Forge.App.ViewModels;
 using Forge.App.Views;
+using Forge.Editor.Lsp;
 
 namespace Forge.Bench;
 
@@ -43,7 +45,43 @@ internal static class EditorScenarios
         yield return HoverOpen(longAnswer: false);
         yield return HoverOpen(longAnswer: true);
         yield return HoverOpenCold();
+        yield return InlayHitTest();
     }
+
+    /// <summary>One inlay hit-test burst's budget: 10,000 queries p95 ≤ 5 ms (&lt; 0.5 µs per pointer move).</summary>
+    private static Verdict? InlayHitTestBudget(Comparison comparison) => new(
+        "10,000 次内联提示命中测试 p95 ≤ 5 ms",
+        string.Create(CultureInfo.InvariantCulture, $"p95={comparison.Implementation.P95Ms:F2} ms"),
+        comparison.Implementation.P95Ms <= 5.0);
+
+    private static BenchScenario InlayHitTest() => new(
+        "editor.inlay-hit-test",
+        "editor",
+        Heavy: false,
+        PrepareAsync: async cancellationToken =>
+        {
+            var rig = await EditorRig.GetAsync(cancellationToken).ConfigureAwait(false);
+            await rig.PrepareInlayHintsAsync().ConfigureAwait(false);
+            return new BenchCase
+            {
+                Warmup = 4,
+                Iterations = 25,
+                ProcessWideAllocation = true,
+                Note = "10,000 inlay hit-test queries (hits, padding misses, code misses, empty lines), UI thread",
+                Check = InlayHitTestBudget,
+                Run = async _ =>
+                {
+                    var (ms, hits) = await rig.RunInlayHitTestsAsync(cached: true).ConfigureAwait(false);
+                    return new OpResult(Items: 10_000, Signature: hits, Observation: string.Create(CultureInfo.InvariantCulture, $"{ms:F2} ms, {hits} hits"));
+                },
+                Baseline = async _ =>
+                {
+                    var (ms, hits) = await rig.RunInlayHitTestsAsync(cached: false).ConfigureAwait(false);
+                    return new OpResult(Items: 10_000, Signature: hits, Observation: string.Create(CultureInfo.InvariantCulture, $"{ms:F2} ms, {hits} hits"));
+                },
+                BaselineName = "uncached visual-line walk (before)",
+            };
+        });
 
     /// <summary>One hover's complete UI-thread cost, measured against the one-frame budget.</summary>
     private static Verdict? HoverBudget(Comparison comparison) => new(
@@ -229,10 +267,16 @@ internal static class EditorScenarios
     }
 
     /// <summary>The Avalonia UI thread the views are built on; one per process, shared by every case of this family.</summary>
-    private sealed class EditorRig
+    private sealed class EditorRig : IDisposable
     {
         private static Task<EditorRig>? starting;
         private Window window = null!;
+
+        public void Dispose()
+        {
+            inlayHints?.Dispose();
+            inlayHints = null;
+        }
 
         public static Task<EditorRig> GetAsync(CancellationToken cancellationToken) => starting ??= StartAsync(cancellationToken);
 
@@ -451,6 +495,207 @@ internal static class EditorScenarios
         private Canvas? hoverCardLayer;
         private TextBlock? hoverTip;
         private int variant;
+        private TextEditor? inlayEditor;
+        private EditorInlayHints? inlayHints;
+        private Point[] inlayQueryPoints = [];
+        private readonly Dictionary<int, (bool Left, bool Right)> inlayPaddingByOffset = [];
+        private const int InlayHitTestCount = 10_000;
+
+        public Task PrepareInlayHintsAsync() => Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var source = new StringBuilder(2048);
+            var hints = new List<EditorInlayHint>(64);
+            var target = new EditorLspDefinitionTarget("Sample.cs", new LspPosition(0, 0), Forge.Editor.Text.PositionEncoding.Utf16);
+            var offset = 0;
+            for (var line = 0; line < 40; line++)
+            {
+                if (line % 2 == 0)
+                {
+                    var text = $"var item{line:D2} = Combine(left, right);\n";
+                    var varEnd = offset + 10;
+                    var leftArg = offset + text.IndexOf("left", StringComparison.Ordinal);
+                    var rightArg = offset + text.IndexOf("right", StringComparison.Ordinal);
+                    source.Append(text);
+                    hints.Add(new EditorInlayHint(
+                        line,
+                        varEnd,
+                        ": List<string>",
+                        InlayHintKind.Type,
+                        PaddingLeft: false,
+                        PaddingRight: false,
+                        Tooltip: "Inferred return type",
+                        Parts:
+                        [
+                            new EditorInlayHintPart(": ", null, null),
+                            new EditorInlayHintPart("List", "System.Collections.Generic.List<T>", target),
+                            new EditorInlayHintPart("<", null, null),
+                            new EditorInlayHintPart("string", "System.String", target),
+                            new EditorInlayHintPart(">", null, null),
+                        ]));
+                    hints.Add(new EditorInlayHint(
+                        line,
+                        leftArg,
+                        "first:",
+                        InlayHintKind.Parameter,
+                        PaddingLeft: false,
+                        PaddingRight: true,
+                        Tooltip: "First operand"));
+                    hints.Add(new EditorInlayHint(
+                        line,
+                        rightArg,
+                        "second:",
+                        InlayHintKind.Parameter,
+                        PaddingLeft: true,
+                        PaddingRight: true,
+                        Tooltip: "Second operand"));
+                    offset += text.Length;
+                }
+                else
+                {
+                    var text = $"    // spacer line {line:D2} with no inlay hints\n";
+                    source.Append(text);
+                    offset += text.Length;
+                }
+            }
+
+            var doc = new TextDocument(source.ToString());
+            inlayHints?.Dispose();
+            inlayEditor = new TextEditor
+            {
+                Document = doc,
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 13,
+            };
+            inlayHints = new EditorInlayHints(inlayEditor, doc);
+            inlayEditor.TextArea.TextView.ElementGenerators.Add(inlayHints);
+            window.Content = inlayEditor;
+            window.UpdateLayout();
+            var index = InlayHintLineIndex.Build(hints, doc.LineCount, doc.Version.GetHashCode());
+            inlayPaddingByOffset.Clear();
+            foreach (var h in hints)
+            {
+                inlayPaddingByOffset[h.Offset] = (h.PaddingLeft, h.PaddingRight);
+            }
+
+            inlayHints.SetIndex(index);
+            window.UpdateLayout();
+
+            var textView = inlayEditor.TextArea.TextView;
+            var points = new List<Point>(64);
+            for (var i = 0; i < hints.Count && points.Count < 40; i++)
+            {
+                var h = hints[i];
+                if (inlayHints.TryGetHintRect(h.Offset, h.Parts is { Count: > 1 } ? 1 : 0, out var rect))
+                {
+                    points.Add(new Point(rect.Center.X, rect.Center.Y));
+                    points.Add(new Point(Math.Max(0, rect.Left - 2), rect.Center.Y));
+                    points.Add(new Point(rect.Right + 10, rect.Center.Y));
+                }
+            }
+
+            var maxY = textView.VisualLines.Count > 0 ? textView.VisualLines[^1].VisualTop + textView.VisualLines[^1].Height : 100;
+            while (points.Count < 64)
+            {
+                var lineIndex = points.Count % Math.Max(1, textView.VisualLines.Count);
+                var visualLine = textView.VisualLines[lineIndex];
+                points.Add(new Point(20 + (points.Count * 7 % 200), Math.Min(maxY - 1, visualLine.VisualTop + (visualLine.Height * 0.5))));
+            }
+
+            inlayQueryPoints = [.. points.Take(64)];
+            // Warm the hit cache before timing.
+            inlayHints.HitTest(inlayQueryPoints[0], out _);
+        }).GetTask();
+
+        public Task<(double Ms, long Hits)> RunInlayHitTestsAsync(bool cached) =>
+            Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var hints = inlayHints!;
+                var view = inlayEditor!.TextArea.TextView;
+                var points = inlayQueryPoints;
+                var hits = 0L;
+                var watch = Stopwatch.StartNew();
+                if (cached)
+                {
+                    for (var i = 0; i < InlayHitTestCount; i++)
+                    {
+                        if (hints.HitTest(points[i & 63], out _))
+                        {
+                            hits++;
+                        }
+                    }
+                }
+                else
+                {
+                    for (var i = 0; i < InlayHitTestCount; i++)
+                    {
+                        if (HitTestUncached(view, points[i & 63], inlayPaddingByOffset))
+                        {
+                            hits++;
+                        }
+                    }
+                }
+
+                return (watch.Elapsed.TotalMilliseconds, hits);
+            }).GetTask();
+
+        private static bool HitTestUncached(TextView textView, Point documentPoint, Dictionary<int, (bool Left, bool Right)> paddingByOffset)
+        {
+            var visualLines = textView.VisualLines;
+            for (var l = 0; l < visualLines.Count; l++)
+            {
+                var visualLine = visualLines[l];
+                var top = visualLine.VisualTop;
+                if (documentPoint.Y < top || documentPoint.Y > top + visualLine.Height)
+                {
+                    continue;
+                }
+
+                var elements = visualLine.Elements;
+                for (var e = 0; e < elements.Count; e++)
+                {
+                    var element = elements[e];
+                    if (element.DocumentLength != 0 || element.VisualLength == 0)
+                    {
+                        continue;
+                    }
+
+                    var offset = visualLine.StartOffset + element.RelativeTextOffset;
+                    var (padLeft, padRight) = paddingByOffset.TryGetValue(offset, out var padding) ? padding : default;
+                    var startCol = element.VisualColumn + (padLeft ? 1 : 0);
+                    var endCol = element.VisualColumn + element.VisualLength - (padRight ? 1 : 0);
+                    if (endCol <= startCol)
+                    {
+                        continue;
+                    }
+
+                    var textLines = visualLine.TextLines;
+                    for (var t = 0; t < textLines.Count; t++)
+                    {
+                        var textLine = textLines[t];
+                        var lineStart = visualLine.GetTextLineVisualStartColumn(textLine);
+                        var lineEnd = lineStart + textLine.Length;
+                        var segStart = Math.Max(startCol, lineStart);
+                        var segEnd = Math.Min(endCol, lineEnd);
+                        if (segEnd <= segStart)
+                        {
+                            continue;
+                        }
+
+                        var x1 = visualLine.GetTextLineVisualXPosition(textLine, segStart);
+                        var x2 = visualLine.GetTextLineVisualXPosition(textLine, segEnd);
+                        var y1 = visualLine.GetTextLineVisualYPosition(textLine, VisualYPosition.LineTop);
+                        var y2 = visualLine.GetTextLineVisualYPosition(textLine, VisualYPosition.LineBottom);
+                        if (documentPoint.X >= Math.Min(x1, x2) && documentPoint.X < Math.Max(x1, x2) &&
+                            documentPoint.Y >= y1 && documentPoint.Y <= y2)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
 
         public Task<OpenReport> OpenAsync(string path, CancellationToken cancellationToken) =>
             Dispatcher.UIThread.InvokeAsync(async () =>

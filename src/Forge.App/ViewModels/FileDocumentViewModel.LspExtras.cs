@@ -198,15 +198,12 @@ internal sealed partial class FileDocumentViewModel
             return;
         }
 
-        var result = await ApplyWorkspaceEditAsync(
+        await ApplyWorkspaceEditAsync(
             new WorkspaceEdit([new LspFileEdit(LspUri.FromPath(Path), edits)]),
             request.Snapshot.Version,
             applyLocal,
-            ct).ConfigureAwait(true);
-        if (result.Error is null && result.Dropped == 0)
-        {
-            ReportEditorLspCompleted(InspectorStrings.FilesEditorLspFormatAppliedText(TextFormat.Number(edits.Count)));
-        }
+            ct,
+            InspectorStrings.FilesEditorLspFormatAppliedText(TextFormat.Number(edits.Count))).ConfigureAwait(true);
     }
 
     /// <summary>

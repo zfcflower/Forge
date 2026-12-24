@@ -80,7 +80,7 @@ internal sealed class OverloadSession : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, new HttpClient()),
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, new HttpClient())),
             instrumentSources: instruments?.Invoke(directory))
         {
             // Nothing fires behind an assertion unless the case asks for it.

@@ -73,7 +73,12 @@ public sealed class ReviewPanelGroupingTests : IDisposable
         Assert.False(overallGroup.CanOpen);
         Assert.Equal("overall draft", Assert.Single(overallGroup.Drafts).Body);
 
-        var groupA = panel.Files[1];
+        // Files are ordered by their newest comment, not by path: src/B.cs (#4) sits before src/A.cs (newest #3).
+        var groupB = panel.Files[1];
+        Assert.Equal("src/B.cs", groupB.Path);
+        Assert.Equal(otherDraft.Id, Assert.Single(groupB.Drafts).Id);
+
+        var groupA = panel.Files[2];
         Assert.Equal("src/A.cs", groupA.Path);
         Assert.Equal(1, groupA.DraftCount);
         Assert.Equal(1, groupA.OpenCount);
@@ -84,9 +89,6 @@ public sealed class ReviewPanelGroupingTests : IDisposable
         Assert.Equal(sent.Id, Assert.Single(groupA.Open).Id);
         Assert.Equal(resolved.Id, Assert.Single(groupA.Resolved).Id);
         Assert.True(Assert.Single(groupA.Resolved).IsClosed);
-
-        var groupB = panel.Files[2];
-        Assert.Equal(otherDraft.Id, Assert.Single(groupB.Drafts).Id);
 
         // Every file group starts collapsed; the reader unfolds the ones to read.
         Assert.False(overallGroup.IsExpanded);
@@ -138,12 +140,59 @@ public sealed class ReviewPanelGroupingTests : IDisposable
         var later = await Add("src/A.cs", 20, "another draft");
         await store.MarkSentAsync([later.Id], ct);
         await panel.RefreshAsync(ct);
-        var refreshedA = panel.Files[1];
+        var refreshedA = panel.Files[0];
+        Assert.Equal("src/A.cs", refreshedA.Path);
         Assert.True(refreshedA.IsExpanded);
         Assert.Equal(2, refreshedA.OpenCount);
+        Assert.Equal("src/B.cs", panel.Files[2].Path);
         Assert.False(panel.Files[2].IsExpanded);
 
         Assert.Equal((3, 2, 1), (panel.DraftCount, panel.OpenCount, panel.ResolvedCount));
+    }
+
+    [Fact]
+    public async Task File_cards_and_their_rows_are_ordered_newest_first()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new ReviewStore(Path.Combine(root, "data-order"));
+
+        async Task<ReviewComment> Add(string path, int line, string body) =>
+            await store.AddAsync(
+                new NewReviewComment
+                {
+                    WorkspacePath = workspace,
+                    SessionId = SessionId,
+                    FilePath = path,
+                    NewLineStart = line,
+                    NewLineEnd = line,
+                    Body = body,
+                },
+                ct);
+
+        var aOld = await Add("src/a.cs", 1, "a old");
+        var aNew = await Add("src/a.cs", 2, "a new");
+        var z = await Add("src/z.cs", 1, "z");
+        var b = await Add("src/b.cs", 1, "b");
+
+        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null);
+        panel.Attach(new PanelContext(SessionId, workspace, null));
+        await panel.RefreshAsync(ct);
+
+        // Newest comment first across cards (path order would read a, b, z), and newest row first inside a card.
+        Assert.Equal(["src/b.cs", "src/z.cs", "src/a.cs"], panel.Files.Select(static group => group.Path));
+        Assert.Equal(b.Id, panel.Files[0].Drafts[0].Id);
+        Assert.Equal(z.Id, panel.Files[1].Drafts[0].Id);
+        Assert.Equal([aNew.Id, aOld.Id], panel.Files[2].Drafts.Select(static row => row.Id));
+        Assert.Equal(["1.", "2."], panel.Files[2].Drafts.Select(static row => row.OrdinalText));
+
+        // A comment on src/a.cs moves its card to the top; the card's rows stay newest first.
+        var aLatest = await Add("src/a.cs", 3, "a latest");
+        await panel.RefreshAsync(ct);
+
+        Assert.Equal(["src/a.cs", "src/b.cs", "src/z.cs"], panel.Files.Select(static group => group.Path));
+        var drafts = panel.Files[0].Drafts;
+        Assert.Equal([aLatest.Id, aNew.Id, aOld.Id], drafts.Select(static row => row.Id));
+        Assert.Equal(["1.", "2.", "3."], drafts.Select(static row => row.OrdinalText));
     }
 
     [Fact]

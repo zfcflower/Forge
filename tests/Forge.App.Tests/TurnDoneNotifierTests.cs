@@ -348,31 +348,8 @@ public sealed class TurnDoneNotifierTests : IDisposable
             }
         });
     /// <summary>The shell gates sending on a configured provider; this harness registers one so SendCommand runs.</summary>
-    private ProviderServices ConfiguredProviders(HttpClient http)
-    {
-        var path = Path.Combine(directory, "settings.json");
-        var providers = new ProviderServices(path, directory, http);
-        providers.Store.Save(
-            [
-                new ProviderDefinition
-                {
-                    Id = "probe",
-                    PresetId = "custom",
-                    DisplayName = "Probe",
-                    Protocol = ProviderProtocol.OpenAiCompatible,
-                    BaseUrl = "https://example.invalid",
-                    CredentialKind = ProviderCredentialKind.ApiKey,
-                    Models = ["test-model"],
-                    DefaultModel = "test-model",
-                    Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
-                },
-            ],
-            "probe",
-            ContextWindowDefault.Empty,
-            providers.Catalog.ModelCatalogSourceUrl);
-        providers.Reload();
-        return providers;
-    }
+    private ProviderServices ConfiguredProviders(HttpClient http) =>
+        TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
 
     private async Task<(SqliteSessionStore Store, SessionRuntime Runtime, SessionWorkspaceViewModel Tab)> NewJobTabAsync(        TaskCompletionSource jobRelease)
     {

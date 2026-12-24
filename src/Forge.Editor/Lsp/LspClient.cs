@@ -2232,6 +2232,7 @@ public sealed class LspClient : IAsyncDisposable
         // A label is either one string or InlayHintLabelPart[]; an empty label is kept because `inlayHint/resolve` may be
         // where the server fills it in, which is exactly the case the caller has to resolve.
         var label = string.Empty;
+        List<InlayHintLabelPart>? parts = null;
         if (item.TryGetProperty("label", out var labelElement))
         {
             if (labelElement.ValueKind == JsonValueKind.String)
@@ -2240,17 +2241,36 @@ public sealed class LspClient : IAsyncDisposable
             }
             else if (labelElement.ValueKind == JsonValueKind.Array)
             {
-                var parts = new List<string>(labelElement.GetArrayLength());
+                var builder = new System.Text.StringBuilder();
                 foreach (var part in labelElement.EnumerateArray())
                 {
-                    if (part.ValueKind == JsonValueKind.Object && part.TryGetProperty("value", out var value) &&
-                        value.ValueKind == JsonValueKind.String)
+                    if (part.ValueKind != JsonValueKind.Object ||
+                        !part.TryGetProperty("value", out var valueElement) ||
+                        valueElement.ValueKind != JsonValueKind.String)
                     {
-                        parts.Add(value.GetString() ?? string.Empty);
+                        continue;
                     }
+
+                    var value = valueElement.GetString() ?? string.Empty;
+                    if (value.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    builder.Append(value);
+                    var partTooltip = NormalizeTooltip(ReadMarkup(part, "tooltip"));
+                    LspLocation? partLocation = null;
+                    if (part.TryGetProperty("location", out var locationElement) &&
+                        TryParseLocationStrict(locationElement, out var parsedLocation))
+                    {
+                        partLocation = parsedLocation;
+                    }
+
+                    (parts ??= new List<InlayHintLabelPart>(labelElement.GetArrayLength()))
+                        .Add(new InlayHintLabelPart(value, partTooltip, partLocation));
                 }
 
-                label = string.Concat(parts);
+                label = builder.ToString();
             }
         }
 
@@ -2261,13 +2281,37 @@ public sealed class LspClient : IAsyncDisposable
             kind = (InlayHintKind)kindValue;
         }
 
+        var tooltip = NormalizeTooltip(ReadMarkup(item, "tooltip"));
+
         return new InlayHint(
             position,
             label,
             kind,
             item.TryGetProperty("paddingLeft", out var paddingLeft) && paddingLeft.ValueKind == JsonValueKind.True,
             item.TryGetProperty("paddingRight", out var paddingRight) && paddingRight.ValueKind == JsonValueKind.True,
-            item.Clone());
+            item.Clone(),
+            tooltip,
+            parts);
+    }
+
+    private static string? NormalizeTooltip(string? tooltip) =>
+        string.IsNullOrWhiteSpace(tooltip) ? null : tooltip;
+
+    private static bool TryParseLocationStrict(JsonElement element, out LspLocation location)
+    {
+        location = default;
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty("uri", out var uriElement) ||
+            uriElement.ValueKind != JsonValueKind.String ||
+            uriElement.GetString() is not { Length: > 0 } uri ||
+            !element.TryGetProperty("range", out var rangeElement) ||
+            !TryParseRangeStrict(rangeElement, out var range))
+        {
+            return false;
+        }
+
+        location = new LspLocation(uri, range);
+        return true;
     }
 
     /// <summary>

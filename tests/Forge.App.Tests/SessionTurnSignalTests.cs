@@ -55,7 +55,7 @@ public sealed class SessionTurnSignalTests : IDisposable
                 runtime,
                 checkpoints: null,
                 store,
-                new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+                TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
             {
                 // Nothing fires behind an assertion unless the case asks for it.
                 AutoResumeDelay = TimeSpan.FromMinutes(5),
@@ -245,7 +245,7 @@ public sealed class SessionTurnSignalTests : IDisposable
             runtime,
             checkpoints: null,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http))
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)))
         {
             // Nothing fires behind an assertion unless the case asks for it.
             AutoResumeDelay = TimeSpan.FromMinutes(5),

@@ -1063,7 +1063,7 @@ public sealed class SessionMessageActionsTests : IDisposable
             runtime,
             checkpoints: checkpoints,
             store,
-            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
+            TestProviders.Configure(new ProviderServices(Path.Combine(directory, "settings.json"), directory, http)),
             notifications: notifications)
         {
             AutoResumeDelay = TimeSpan.FromMinutes(5),

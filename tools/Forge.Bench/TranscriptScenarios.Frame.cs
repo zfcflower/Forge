@@ -665,7 +665,7 @@ internal static partial class TranscriptScenarios
                 ("ApprovalQueueOverlay", () => new Forge.App.Approval.ApprovalQueueOverlay(), ["ChromeStyles", "DiffStyles"]),
                 ("ResourceInspectorView", () => new Forge.App.Views.ResourceInspectorView(), ["ChromeStyles"]),
                 ("FinishedSubAgentsHeaderView", () => new Forge.App.Views.FinishedSubAgentsHeaderView(), ["ChromeStyles"]),
-                ("OnboardingView", () => new Forge.App.Views.OnboardingView(), ["ChromeStyles"]),
+                ("SetupPromptView", () => new Forge.App.Views.SetupPromptView(), ["ChromeStyles"]),
                 ("McpSettingsView", () => new Forge.App.Views.McpSettingsView(), ["ChromeStyles"]),
                 ("ChangesView", () => new Forge.App.Views.ChangesView(), ["DiffStyles"]),
                 ("DiffFileHeader", () => new Forge.App.Changes.DiffFileHeader(), ["DiffStyles"]),

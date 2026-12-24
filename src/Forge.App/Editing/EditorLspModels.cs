@@ -38,7 +38,12 @@ internal sealed record EditorLspCompletionMap(EditorLspCompletion Completion, in
 internal sealed record EditorLspHover(int Version, int Start, int End, string Markup, bool IsMarkdown);
 
 /// <summary>The card's content: the diagnostics on that offset (already formatted) and the server's text.</summary>
-internal sealed record EditorLspHoverContent(IReadOnlyList<string> Diagnostics, string Markup, bool IsMarkdown);
+internal sealed record EditorLspHoverContent(
+    IReadOnlyList<string> Diagnostics,
+    string Markup,
+    bool IsMarkdown,
+    bool ShowDefinition = true,
+    bool ShowReferences = true);
 
 internal enum EditorLspDefinitionKind
 {
@@ -121,8 +126,22 @@ internal sealed record EditorLspWorkspaceEditResult(int Files, int Edits, int Ot
 /// <summary>Whether a rename may start at the caret, and the name the input box is seeded with (null = the word at the caret).</summary>
 internal sealed record EditorLspPrepareRename(bool Allowed, string? Placeholder);
 
+/// <summary>One segment of a multi-part inlay hint label mapped to app tooltip text and a position-based target.</summary>
+internal sealed record EditorInlayHintPart(
+    string Text,
+    string? Tooltip,
+    EditorLspDefinitionTarget? Target);
+
 /// <summary>One inlay hint mapped to a document offset: the label drawn after that offset, on its line.</summary>
-internal sealed record EditorInlayHint(int Line, int Offset, string Label, InlayHintKind? Kind, bool PaddingLeft, bool PaddingRight);
+internal sealed record EditorInlayHint(
+    int Line,
+    int Offset,
+    string Label,
+    InlayHintKind? Kind,
+    bool PaddingLeft,
+    bool PaddingRight,
+    string? Tooltip = null,
+    IReadOnlyList<EditorInlayHintPart>? Parts = null);
 
 /// <summary>
 /// Inlay hints bucketed per document line: the renderer reads the array of the line it is about to draw and never scans the

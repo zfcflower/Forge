@@ -1356,6 +1356,945 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             await vm.ReleaseDocumentAsync();
         }
     });
+
+    [Fact]
+    public Task Inlay_hint_hover_opens_above_the_line_with_server_tooltip_and_closes_when_pointer_leaves() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-hover.cs");
+        var lines = Enumerable.Range(1, 20).Select(i => i == 15 ? "    void M() { Add(1, 2); }" : $"    int F{i}() => {i};").ToArray();
+        await File.WriteAllTextAsync(file, string.Join('\n', lines), ct);
+
+        using var server = new FlexibleLspServer
+        {
+            InlayHintResult = """[{"position":{"line":14,"character":19},"label":"left:","kind":2,"paddingRight":true,"tooltip":"Argument for left parameter"}]""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var hintOffset = view.Editor.Document.GetOffset(15, 20);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var hintPoint = InlayPointInWindow(view, window, hintRect);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.HoverCardOpened += (_, _) => opened.TrySetResult();
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(hintPoint, RawInputModifiers.None);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            var card = view.HoverCardView!;
+            Assert.True(view.IsHoverCardOpen);
+            Assert.Equal(["Argument for left parameter"], card.Body.Texts.ToArray());
+            var buttons = HoverFooterButtons(card, out var footer);
+            Assert.False(footer.IsVisible);
+            Assert.False(buttons[0].IsVisible);
+            Assert.False(buttons[1].IsVisible);
+
+            var layer = Assert.IsType<Canvas>(card.Parent);
+            var cardTop = Canvas.GetTop(card);
+            var lineTop = LineTopIn(view.Editor.TextArea.TextView, layer, 15);
+            Assert.True(
+                Math.Abs(cardTop + card.Bounds.Height - (lineTop - 2)) <= 1,
+                $"card ends at {cardTop + card.Bounds.Height}, expected 2 px above line 15 top ({lineTop})");
+
+            var closed = WaitForHoverCardClosedAsync(card, ct);
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            await closed;
+            Assert.False(view.IsHoverCardOpen);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Inlay_hint_without_tooltip_uses_localized_fallback_by_kind_and_skips_kindless_hints() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-fallback.cs");
+        await File.WriteAllTextAsync(file, "void M() { var x = Add(1, 2); }\n", ct);
+
+        using var server = new FlexibleLspServer
+        {
+            InlayHintResult = """
+                [
+                  {"position":{"line":0,"character":16},"label":": int","kind":1,"paddingLeft":true},
+                  {"position":{"line":0,"character":23},"label":"left:","kind":2,"paddingRight":true},
+                  {"position":{"line":0,"character":26},"label":"note"}
+                ]
+                """,
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 3, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var document = view.Editor.Document;
+            Assert.True(view.InlayHintsView!.TryGetHintRect(document.GetOffset(1, 17), 0, out var typeRect));
+            Assert.True(view.InlayHintsView.TryGetHintRect(document.GetOffset(1, 24), 0, out var paramRect));
+            Assert.True(view.InlayHintsView.TryGetHintRect(document.GetOffset(1, 27), 0, out var plainRect));
+
+            TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var openCount = 0;
+            view.HoverCardOpened += (_, _) =>
+            {
+                openCount++;
+                opened.TrySetResult();
+            };
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(InlayPointInWindow(view, window, typeRect), RawInputModifiers.None);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+            var card = view.HoverCardView!;
+            Assert.Equal([EditorStrings.EditorInlayHintTypeText(LocText.Literal("int")).ToString()], card.Body.Texts.ToArray());
+
+            opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.MouseMove(InlayPointInWindow(view, window, paramRect), RawInputModifiers.None);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+            Assert.Equal([EditorStrings.EditorInlayHintParameterText(LocText.Literal("left")).ToString()], card.Body.Texts.ToArray());
+
+            var countBeforeKindless = openCount;
+            var closed = WaitForHoverCardClosedAsync(card, ct);
+            window.MouseMove(InlayPointInWindow(view, window, plainRect), RawInputModifiers.None);
+            await closed;
+            Assert.False(view.IsHoverCardOpen);
+            Assert.Equal(countBeforeKindless, openCount);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Multipart_inlay_hint_switches_cursor_tooltip_and_footer_and_yields_to_adjacent_code() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-multipart.cs");
+        await File.WriteAllTextAsync(file, "void M() { Add(1, 2); }\nint Add(int left, int right) => left + right;\n", ct);
+        var uri = LspUri.FromPath(file);
+
+        using var server = new FlexibleLspServer
+        {
+            HoverResult = """{"contents":{"kind":"plaintext","value":"Literal argument 1"},"range":{"start":{"line":0,"character":15},"end":{"line":0,"character":16}}}""",
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":0,"character":15},
+                    "paddingLeft":false,
+                    "paddingRight":false,
+                    "label":[
+                      {
+                        "value":"left",
+                        "tooltip":"Go to left param",
+                        "location":{"uri":"__URI__","range":{"start":{"line":1,"character":12},"end":{"line":1,"character":16}}}
+                      },
+                      {
+                        "value":":",
+                        "tooltip":"Separator punctuation"
+                      }
+                    ]
+                  }
+                ]
+                """.Replace("__URI__", uri, StringComparison.Ordinal),
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var textView = view.Editor.TextArea.TextView;
+            var hintOffset = view.Editor.Document.GetOffset(1, 16);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var linkRect));
+            Assert.True(view.InlayHintsView.TryGetHintRect(hintOffset, 1, out var plainPartRect));
+
+            TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.HoverCardOpened += (_, _) => opened.TrySetResult();
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(InlayPointInWindow(view, window, linkRect), RawInputModifiers.None);
+            SharedUi.Settle(window);
+            Assert.True(view.IsInlayHintLinkPointerOver);
+            Assert.Equal("Hand", textView.Cursor?.ToString());
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+            var card = view.HoverCardView!;
+            Assert.Equal(["Go to left param"], card.Body.Texts.ToArray());
+            var buttons = HoverFooterButtons(card, out var footer);
+            Assert.True(footer.IsVisible);
+            Assert.True(buttons[0].IsVisible);
+            Assert.False(buttons[1].IsVisible);
+
+            opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.MouseMove(InlayPointInWindow(view, window, plainPartRect), RawInputModifiers.None);
+            SharedUi.Settle(window);
+            Assert.False(view.IsInlayHintLinkPointerOver);
+            Assert.NotEqual("Hand", textView.Cursor?.ToString());
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+            Assert.Equal(["Separator punctuation"], card.Body.Texts.ToArray());
+            Assert.False(footer.IsVisible);
+            Assert.False(buttons[0].IsVisible);
+            Assert.False(buttons[1].IsVisible);
+
+            // Adjacent character '1' shares the exact same document offset as the zero-length hint.
+            var codeDocPoint = new Point(plainPartRect.Right + 2, plainPartRect.Center.Y);
+            Assert.False(view.InlayHintsView.HitTest(codeDocPoint, out _));
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            var codePoint = new Point(origin.X + codeDocPoint.X - textView.ScrollOffset.X, origin.Y + codeDocPoint.Y - textView.ScrollOffset.Y);
+
+            opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.MouseMove(codePoint, RawInputModifiers.None);
+            var hoverRequest = await server.WaitForMethodAsync("textDocument/hover").WaitAsync(HangGuard, ct);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            Assert.Equal(0, hoverRequest.GetProperty("position").GetProperty("line").GetInt32());
+            Assert.Equal(15, hoverRequest.GetProperty("position").GetProperty("character").GetInt32());
+            Assert.Equal(["Literal argument 1"], card.Body.Texts.ToArray());
+            Assert.True(footer.IsVisible);
+            Assert.True(buttons[0].IsVisible);
+            Assert.True(buttons[1].IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Clicking_same_file_inlay_hint_jumps_caret_to_target_offset() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-jump-same.cs");
+        await File.WriteAllTextAsync(file, "void M() { Add(1, 2); }\nint Add(int left, int right) => left + right;\n", ct);
+        var uri = LspUri.FromPath(file);
+
+        using var server = new FlexibleLspServer
+        {
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":0,"character":15},
+                    "label":[{"value":"left:","location":{"uri":"__URI__","range":{"start":{"line":1,"character":12},"end":{"line":1,"character":16}}}}]
+                  }
+                ]
+                """.Replace("__URI__", uri, StringComparison.Ordinal),
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var document = view.Editor.Document;
+            var hintOffset = document.GetOffset(1, 16);
+            var targetOffset = document.GetOffset(2, 13);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var point = InlayPointInWindow(view, window, hintRect);
+
+            view.Editor.TextArea.Caret.Offset = 0;
+            var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var revealed = 0;
+            vm.RevealRequested += (_, _) => revealed++;
+            view.Editor.TextArea.Caret.PositionChanged += (_, _) =>
+            {
+                if (view.Editor.TextArea.Caret.Offset == targetOffset)
+                {
+                    moved.TrySetResult();
+                }
+            };
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(point, RawInputModifiers.None);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            Assert.True(view.HasPendingInlayHintClick);
+
+            await moved.Task.WaitAsync(HangGuard, ct);
+            Assert.Equal(1, revealed);
+            Assert.Equal(targetOffset, view.Editor.TextArea.Caret.Offset);
+            Assert.Equal(string.Empty, view.Editor.SelectedText);
+            Assert.False(view.HasPendingInlayHintClick);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Clicking_cross_file_inlay_hint_raises_definition_requested_with_exact_target() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-jump-cross.cs");
+        var otherFile = Path.Combine(root, "Target.cs");
+        await File.WriteAllTextAsync(file, "void M() { Add(1, 2); }\n", ct);
+        var otherUri = LspUri.FromPath(otherFile);
+
+        using var server = new FlexibleLspServer
+        {
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":0,"character":15},
+                    "label":[{"value":"left:","location":{"uri":"__URI__","range":{"start":{"line":4,"character":9},"end":{"line":4,"character":13}}}}]
+                  }
+                ]
+                """.Replace("__URI__", otherUri, StringComparison.Ordinal),
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var hintOffset = view.Editor.Document.GetOffset(1, 16);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var point = InlayPointInWindow(view, window, hintRect);
+
+            view.Editor.TextArea.Caret.Offset = 0;
+            var requested = new TaskCompletionSource<EditorLspDefinitionTarget>(TaskCreationOptions.RunContinuationsAsynchronously);
+            vm.DefinitionRequested += (_, target) => requested.TrySetResult(target);
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(point, RawInputModifiers.None);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+
+            var actual = await requested.Task.WaitAsync(HangGuard, ct);
+            Assert.Equal(
+                new EditorLspDefinitionTarget(Path.GetFullPath(otherFile), new LspPosition(4, 9), PositionEncoding.Utf16),
+                actual);
+            // PointerPressed stays unhandled on clickable hints so drag-selection works; AvaloniaEdit puts the caret at the hint's offset.
+            Assert.Equal(hintOffset, view.Editor.TextArea.Caret.Offset);
+            Assert.False(view.HasPendingInlayHintClick);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Clicking_non_clickable_inlay_hint_does_not_jump_move_caret_or_open_menu() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-static.cs");
+        await File.WriteAllTextAsync(file, "void M() { Add(1, 2); }\n", ct);
+
+        using var server = new FlexibleLspServer
+        {
+            InlayHintResult = """[{"position":{"line":0,"character":15},"label":"left:","kind":2,"tooltip":"No location"}]""",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var hintOffset = view.Editor.Document.GetOffset(1, 16);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var point = InlayPointInWindow(view, window, hintRect);
+
+            var definitions = 0;
+            var reveals = 0;
+            var menus = 0;
+            vm.DefinitionRequested += (_, _) => definitions++;
+            vm.RevealRequested += (_, _) => reveals++;
+            view.CodeActionMenuOpened += (_, _) => menus++;
+            view.Editor.TextArea.Caret.Offset = 0;
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(point, RawInputModifiers.None);
+            SharedUi.Settle(window);
+            Assert.False(view.IsInlayHintLinkPointerOver);
+
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            SharedUi.Settle(window, 6);
+
+            Assert.False(view.HasPendingInlayHintClick);
+            Assert.Equal(0, view.Editor.TextArea.Caret.Offset);
+            Assert.Equal(0, definitions);
+            Assert.Equal(0, reveals);
+            Assert.Equal(0, menus);
+            Assert.Null(view.CodeActionMenu);
+            Assert.False(view.IsHoverCardOpen);
+
+            // Double-click directly on the non-clickable inlay hint must also be swallowed cleanly.
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            SharedUi.Settle(window, 6);
+
+            Assert.False(view.HasPendingInlayHintClick);
+            Assert.Equal(0, view.Editor.TextArea.Caret.Offset);
+            Assert.Equal(string.Empty, view.Editor.SelectedText);
+            Assert.Equal(0, definitions);
+            Assert.Equal(0, reveals);
+            Assert.Equal(0, menus);
+            Assert.Null(view.CodeActionMenu);
+            Assert.False(view.IsHoverCardOpen);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Drag_selecting_and_double_clicking_around_clickable_inlay_hint_never_trigger_jump() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-gestures.cs");
+        var otherFile = Path.Combine(root, "Target.cs");
+        await File.WriteAllTextAsync(file, "void M() { Add(alpha, beta); }\n", ct);
+        var otherUri = LspUri.FromPath(otherFile);
+
+        using var server = new FlexibleLspServer
+        {
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":0,"character":15},
+                    "paddingLeft":false,
+                    "paddingRight":false,
+                    "label":[{"value":"left:","location":{"uri":"__URI__","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":4}}}}]
+                  }
+                ]
+                """.Replace("__URI__", otherUri, StringComparison.Ordinal),
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var document = view.Editor.Document;
+            var textView = view.Editor.TextArea.TextView;
+            var hintOffset = document.GetOffset(1, 16);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            Point ToWindow(Point docPoint) =>
+                new(origin.X + docPoint.X - textView.ScrollOffset.X, origin.Y + docPoint.Y - textView.ScrollOffset.Y);
+
+            var alphaEndPos = textView.GetVisualPosition(
+                new AvaloniaEdit.TextViewPosition(document.GetLocation(document.GetOffset(1, 21))),
+                AvaloniaEdit.Rendering.VisualYPosition.TextMiddle);
+            var hintPoint = InlayPointInWindow(view, window, hintRect);
+            var afterAlpha = ToWindow(new Point(alphaEndPos.X + 1, hintRect.Center.Y));
+            var adjacentAlpha = ToWindow(new Point(hintRect.Right + 2, hintRect.Center.Y));
+
+            var definitions = 0;
+            var reveals = 0;
+            vm.DefinitionRequested += (_, _) => definitions++;
+            vm.RevealRequested += (_, _) => reveals++;
+
+            // 1. Drag from the clickable inlay hint across "alpha".
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(hintPoint, RawInputModifiers.None);
+            window.MouseDown(hintPoint, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(afterAlpha, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(afterAlpha, MouseButton.Left, RawInputModifiers.None);
+            SharedUi.Settle(window, 3);
+            Assert.Equal("alpha", view.Editor.SelectedText);
+            Assert.False(view.HasPendingInlayHintClick);
+
+            // 2. Drag from the left half of '(' across the inlay hint and "alpha".
+            var parenStartPos = textView.GetVisualPosition(
+                new AvaloniaEdit.TextViewPosition(document.GetLocation(document.GetOffset(1, 15))),
+                AvaloniaEdit.Rendering.VisualYPosition.TextMiddle);
+            var beforeHint = ToWindow(new Point(parenStartPos.X + 1, hintRect.Center.Y));
+            window.MouseMove(beforeHint, RawInputModifiers.None);
+            window.MouseDown(beforeHint, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(afterAlpha, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(afterAlpha, MouseButton.Left, RawInputModifiers.None);
+            SharedUi.Settle(window, 3);
+            Assert.Equal("(alpha", view.Editor.SelectedText);
+            Assert.False(view.HasPendingInlayHintClick);
+
+            // 3. Double-click "alpha" immediately after the inlay hint.
+            view.Editor.TextArea.ClearSelection();
+            window.MouseMove(adjacentAlpha, RawInputModifiers.None);
+            window.MouseDown(adjacentAlpha, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(adjacentAlpha, MouseButton.Left, RawInputModifiers.None);
+            window.MouseDown(adjacentAlpha, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(adjacentAlpha, MouseButton.Left, RawInputModifiers.None);
+            SharedUi.Settle(window, 6);
+            Assert.Equal("alpha", view.Editor.SelectedText);
+            Assert.False(view.HasPendingInlayHintClick);
+
+            // 4. Double-click directly on the clickable inlay hint.
+            window.MouseMove(hintPoint, RawInputModifiers.None);
+            window.MouseDown(hintPoint, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(hintPoint, MouseButton.Left, RawInputModifiers.None);
+            window.MouseDown(hintPoint, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(hintPoint, MouseButton.Left, RawInputModifiers.None);
+            SharedUi.Settle(window, 6);
+            Assert.False(view.HasPendingInlayHintClick);
+
+            Assert.Equal(0, definitions);
+            Assert.Equal(0, reveals);
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Clearing_inlay_hints_under_resting_pointer_resets_cursor_and_closes_hover() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-clear-under-pointer.cs");
+        await File.WriteAllTextAsync(file, "void M() { Add(1, 2); }\nint Add(int left, int right) => left + right;\n", ct);
+        var uri = LspUri.FromPath(file);
+        var serveHints = 1;
+        var hintPayload = """
+            [
+              {
+                "position":{"line":0,"character":15},
+                "paddingLeft":false,
+                "paddingRight":false,
+                "label":[
+                  {
+                    "value":"left:",
+                    "tooltip":"Go to left param",
+                    "location":{"uri":"__URI__","range":{"start":{"line":1,"character":12},"end":{"line":1,"character":16}}}
+                  }
+                ]
+              }
+            ]
+            """.Replace("__URI__", uri, StringComparison.Ordinal);
+
+        using var server = new FlexibleLspServer
+        {
+            HoverResult = """{"contents":{"kind":"plaintext","value":"Literal argument 1"},"range":{"start":{"line":0,"character":15},"end":{"line":0,"character":16}}}""",
+            InlayHintHandler = _ => Volatile.Read(ref serveHints) != 0 ? hintPayload : "[]",
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var textView = view.Editor.TextArea.TextView;
+            var hintOffset = view.Editor.Document.GetOffset(1, 16);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            // Near the left edge so the same point lands on '1' once the zero-length hint disappears.
+            var samePoint = new Point(
+                origin.X + hintRect.Left + 2 - textView.ScrollOffset.X,
+                origin.Y + hintRect.Center.Y - textView.ScrollOffset.Y);
+
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.HoverCardOpened += (_, _) => opened.TrySetResult();
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(samePoint, RawInputModifiers.None);
+            SharedUi.Settle(window);
+            Assert.True(view.IsInlayHintLinkPointerOver);
+            Assert.Equal("Hand", textView.Cursor?.ToString());
+
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+            var card = view.HoverCardView!;
+            Assert.True(view.IsHoverCardOpen);
+            Assert.Equal(["Go to left param"], card.Body.Texts.ToArray());
+
+            var hintsCleared = WaitForInlayHintsAsync(vm, expectedCount: 0, ct);
+            Volatile.Write(ref serveHints, 0);
+            await server.SendServerRequestAsync(99, "workspace/inlayHint/refresh").WaitAsync(HangGuard, ct);
+            await hintsCleared;
+            SharedUi.Settle(window, 6);
+
+            Assert.False(view.IsHoverCardOpen);
+            Assert.False(view.IsInlayHintLinkPointerOver);
+            Assert.NotEqual("Hand", textView.Cursor?.ToString());
+
+            opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.MouseMove(samePoint, RawInputModifiers.None);
+            var hoverRequest = await server.WaitForMethodAsync("textDocument/hover").WaitAsync(HangGuard, ct);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            Assert.Equal(0, hoverRequest.GetProperty("position").GetProperty("line").GetInt32());
+            Assert.Equal(15, hoverRequest.GetProperty("position").GetProperty("character").GetInt32());
+            Assert.Equal(["Literal argument 1"], card.Body.Texts.ToArray());
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task Scrolling_before_inlay_hover_idle_expires_cancels_pending_hover_and_cursor() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "inlay-scroll-cancel-hover.cs");
+        var lines = Enumerable.Range(1, 60)
+            .Select(i => i switch
+            {
+                5 => "    void M() { Add(1, 2); }",
+                40 => "    void Target() { Call(3); }",
+                _ => $"    int F{i}() => {i};",
+            })
+            .ToArray();
+        await File.WriteAllTextAsync(file, string.Join('\n', lines), ct);
+        var uri = LspUri.FromPath(file);
+
+        using var server = new FlexibleLspServer
+        {
+            HoverResult = """{"contents":{"kind":"plaintext","value":"Target on line 40"},"range":{"start":{"line":39,"character":20},"end":{"line":39,"character":24}}}""",
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":4,"character":19},
+                    "paddingLeft":false,
+                    "paddingRight":false,
+                    "label":[
+                      {
+                        "value":"left:",
+                        "tooltip":"Go to left param",
+                        "location":{"uri":"__URI__","range":{"start":{"line":4,"character":15},"end":{"line":4,"character":18}}}
+                      }
+                    ]
+                  }
+                ]
+                """.Replace("__URI__", uri, StringComparison.Ordinal),
+        };
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        await vm.LoadAsync(file, ct);
+        await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+        var originalShow = EditorSettings.Current.ShowInlayHints;
+        EditorSettings.Current.ShowInlayHints = true;
+        var hintsLoaded = WaitForInlayHintsAsync(vm, expectedCount: 1, ct);
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 400, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            window.Activate();
+            SharedUi.Settle(window, 6);
+            await hintsLoaded;
+            SharedUi.Settle(window, 6);
+
+            var textView = view.Editor.TextArea.TextView;
+            var hintOffset = view.Editor.Document.GetOffset(5, 20);
+            Assert.True(view.InlayHintsView!.TryGetHintRect(hintOffset, 0, out var hintRect));
+            var hintPoint = InlayPointInWindow(view, window, hintRect);
+
+            var openCount = 0;
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.HoverCardOpened += (_, _) =>
+            {
+                openCount++;
+                opened.TrySetResult();
+            };
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(hintPoint, RawInputModifiers.None);
+            Assert.True(view.IsInlayHintLinkPointerOver);
+            Assert.Equal("Hand", textView.Cursor?.ToString());
+
+            // Scroll away before the 100 ms inlay hover idle timer expires.
+            view.Editor.ScrollToLine(40);
+            SharedUi.Settle(window, 6);
+
+            Assert.False(view.IsInlayHintLinkPointerOver);
+            Assert.NotEqual("Hand", textView.Cursor?.ToString());
+            Assert.False(view.IsHoverCardOpen);
+            Assert.Equal(0, openCount);
+
+            // Hovering line 40 waits out the 300 ms symbol hover idle (> 100 ms inlay idle), confirming line 5 never opened.
+            var callPos = textView.GetVisualPosition(
+                new AvaloniaEdit.TextViewPosition(40, 22),
+                AvaloniaEdit.Rendering.VisualYPosition.TextMiddle);
+            var origin = textView.TranslatePoint(default, window)!.Value;
+            var callPoint = new Point(
+                origin.X + callPos.X - textView.ScrollOffset.X + 2,
+                origin.Y + callPos.Y - textView.ScrollOffset.Y);
+
+            window.MouseMove(new Point(4, 4), RawInputModifiers.None);
+            window.MouseMove(callPoint, RawInputModifiers.None);
+            var hoverRequest = await server.WaitForMethodAsync("textDocument/hover").WaitAsync(HangGuard, ct);
+            await opened.Task.WaitAsync(HangGuard, ct);
+            SharedUi.Settle(window, 3);
+
+            Assert.Equal(1, openCount);
+            Assert.Equal(39, hoverRequest.GetProperty("position").GetProperty("line").GetInt32());
+            Assert.Equal(["Target on line 40"], view.HoverCardView!.Body.Texts.ToArray());
+        }
+        finally
+        {
+            window.Close();
+            EditorSettings.Current.ShowInlayHints = originalShow;
+            vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    private static Point InlayPointInWindow(FileDocumentView view, Window window, Rect docRect)
+    {
+        var textView = view.Editor.TextArea.TextView;
+        var origin = textView.TranslatePoint(default, window)!.Value;
+        return new Point(
+            origin.X + docRect.Center.X - textView.ScrollOffset.X,
+            origin.Y + docRect.Center.Y - textView.ScrollOffset.Y);
+    }
+
+    private static List<Button> HoverFooterButtons(EditorHoverCard card, out StackPanel footer)
+    {
+        var buttons = card.GetLogicalDescendants().OfType<Button>().ToList();
+        Assert.Equal(2, buttons.Count);
+        footer = Assert.IsType<StackPanel>(buttons[0].Parent);
+        return buttons;
+    }
+
+    private static async Task WaitForInlayHintsAsync(FileDocumentViewModel vm, int expectedCount, CancellationToken ct)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, EditorLspInlayHintsEventArgs e)
+        {
+            if (e.Index.HintCount == expectedCount)
+            {
+                reached.TrySetResult();
+            }
+        }
+
+        vm.InlayHintsChanged += OnChanged;
+        try
+        {
+            if (vm.EditorInlayHints.HintCount != expectedCount)
+            {
+                await reached.Task.WaitAsync(HangGuard, ct);
+            }
+        }
+        finally
+        {
+            vm.InlayHintsChanged -= OnChanged;
+        }
+
+        Assert.Equal(expectedCount, vm.EditorInlayHints.HintCount);
+    }
+
+    private static async Task WaitForHoverCardClosedAsync(EditorHoverCard card, CancellationToken ct)
+    {
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property == Visual.IsVisibleProperty && !card.IsVisible)
+            {
+                closed.TrySetResult();
+            }
+        }
+
+        card.PropertyChanged += OnPropertyChanged;
+        try
+        {
+            if (card.IsVisible)
+            {
+                await closed.Task.WaitAsync(HangGuard, ct);
+            }
+        }
+        finally
+        {
+            card.PropertyChanged -= OnPropertyChanged;
+        }
+
+        Assert.False(card.IsVisible);
+    }
     /// <summary>The one colour a brush draws; the resources are all solid brushes and a style setter must name the same one.</summary>
     private static Avalonia.Media.Color Ink(object? brush) => ((Avalonia.Media.ISolidColorBrush)brush!).Color;
 
@@ -1453,6 +2392,14 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
         public string PositionEncoding { get; init; } = "utf-16";
 
+        public Func<JsonElement, string>? InlayHintHandler { get; init; }
+
+        public string InlayHintResult { get; init; } = "[]";
+
+        public Func<JsonElement, string>? InlayHintResolveHandler { get; init; }
+
+        public bool SupportsInlayHintResolve { get; init; }
+
         /// <summary>The signatureHelpProvider trigger characters; empty omits the list entirely.</summary>
         public string[] SignatureTriggers { get; init; } = ["("];
 
@@ -1512,8 +2459,9 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         }
 
         private string InitializeResult() =>
-            """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":true,"hoverProvider":true,"referencesProvider":true,"signatureHelpProvider":{__SIG__},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}"""
+            """{"capabilities":{"positionEncoding":"__ENC__","textDocumentSync":2,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":true,"diagnosticProvider":{"interFileDependencies":false,"workspaceDiagnostics":false},"inlayHintProvider":__INLAY__,"hoverProvider":true,"referencesProvider":true,"signatureHelpProvider":{__SIG__},"semanticTokensProvider":{"legend":{"tokenTypes":["variable"],"tokenModifiers":[]},"full":true}}}"""
                 .Replace("__ENC__", PositionEncoding, StringComparison.Ordinal)
+                .Replace("__INLAY__", SupportsInlayHintResolve ? """{"resolveProvider":true}""" : "true", StringComparison.Ordinal)
                 .Replace("__SIG__", SignatureTriggers.Length == 0 ? string.Empty : "\"triggerCharacters\":" + JsonSerializer.Serialize(SignatureTriggers), StringComparison.Ordinal);
 
         private string ResultFor(string method, JsonElement parameters) => method switch
@@ -1525,7 +2473,8 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             "textDocument/signatureHelp" => SignatureResult,
             "textDocument/codeAction" => CodeActionResult,
             "textDocument/diagnostic" => DiagnosticHandler?.Invoke(parameters) ?? """{"kind":"full","items":[]}""",
-            "textDocument/inlayHint" => "[]",
+            "textDocument/inlayHint" => InlayHintHandler?.Invoke(parameters) ?? InlayHintResult,
+            "inlayHint/resolve" => InlayHintResolveHandler?.Invoke(parameters) ?? "null",
             "textDocument/semanticTokens/full" => """{"data":[]}""",
             _ => "null",
         };

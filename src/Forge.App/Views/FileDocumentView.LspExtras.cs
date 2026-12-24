@@ -159,15 +159,6 @@ public partial class FileDocumentView
         }
     }
 
-    /// <summary>Moving inside an open call re-asks against the new position, throttled by the signature request's own cancellation.</summary>
-    private void OnCaretMovedForSignature()
-    {
-        if (IsSignatureOpen && lspModel is { } viewModel && !Editor.IsReadOnly)
-        {
-            _ = ShowSignatureAsync(viewModel, null, retrigger: true);
-        }
-    }
-
     private async Task ShowSignatureAsync(FileDocumentViewModel viewModel, string? trigger, bool retrigger)
     {
         var generation = lspGeneration;

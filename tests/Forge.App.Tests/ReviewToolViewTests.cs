@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
@@ -103,6 +104,38 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.Equal(InspectorStrings.ReviewPanelSendSelected(1), sendSelected is Button selected ? selected.Content : null);
         Assert.True(FindAll(window, "review-delete-selected").Single().IsEffectivelyVisible);
         Assert.False(FindAll(window, "review-archive-selected").Single().IsEffectivelyVisible);
+
+        // The strip wears the files panel's git row: 28 px tall, flush to the panel's left, right and bottom edges, with
+        // its label and buttons centred vertically and 8 px of side padding.
+        var bar = FindAll(window, "review-action-bar").Single();
+        Assert.True(bar.IsEffectivelyVisible);
+        Assert.Equal(28, bar.Bounds.Height);
+        var barOrigin = bar.TranslatePoint(new Point(0, 0), view)!.Value;
+        Assert.Equal(0d, barOrigin.X, 2);
+        Assert.Equal(view.Bounds.Width, barOrigin.X + bar.Bounds.Width, 2);
+        Assert.Equal(view.Bounds.Height, barOrigin.Y + bar.Bounds.Height, 2);
+        var divider = FindAll(window, "review-action-bar-divider").Single();
+        Assert.Equal(0d, divider.TranslatePoint(new Point(0, 0), bar)!.Value.X, 2);
+        Assert.Equal(bar.Bounds.Width, divider.Bounds.Width, 2);
+        // With no status line shown the list still starts at the 8 px panel inset plus its own 6 px gap.
+        var firstCard = window.GetVisualDescendants()
+            .OfType<Border>()
+            .First(border => border.Classes.Contains("card") && border.IsEffectivelyVisible);
+        Assert.Equal(14d, firstCard.TranslatePoint(new Point(0, 0), view)!.Value.Y, 2);
+        var selection = FindText(window, panel.SelectionLabel).Single(static text => text.IsEffectivelyVisible);
+        var selectionOrigin = selection.TranslatePoint(new Point(0, 0), bar)!.Value;
+        Assert.Equal(8d, selectionOrigin.X, 2);
+        Assert.Equal(bar.Bounds.Height / 2, selectionOrigin.Y + selection.Bounds.Height / 2, 2);
+        var barButtons = bar.GetVisualDescendants()
+            .OfType<Button>()
+            .Where(static button => button is not CheckBox && button.IsEffectivelyVisible)
+            .ToList();
+        Assert.NotEmpty(barButtons);
+        Assert.All(barButtons, button =>
+        {
+            var top = button.TranslatePoint(new Point(0, 0), bar)!.Value.Y;
+            Assert.Equal(bar.Bounds.Height / 2, top + button.Bounds.Height / 2, 2);
+        });
 
         // Folding a file hides its rows while its heading stays; unfolding brings them back.
         groupA.ToggleCommand.Execute(null);

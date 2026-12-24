@@ -2971,6 +2971,9 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>The review comment id in <c>review_comments</c> (the same id the agent answers with <c>review_comment_resolve</c>).</summary>
     public long Id => comment.Id;
 
+    /// <summary>When the comment was written, which is what orders the file cards it sits in.</summary>
+    internal DateTimeOffset CreatedAt => comment.CreatedAt;
+
     /// <summary>The file as stored; empty for a review-level comment, which is about no file.</summary>
     public string Path => comment.FilePath;
 
@@ -3415,7 +3418,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         Loc.Instance.LanguageChanged += OnLanguageChanged;
     }
 
-    /// <summary>The file-grouped list: one group per file (and one for the review-level comments), sorted by path.</summary>
+    /// <summary>The file-grouped list: one group per file (and one for the review-level comments), newest comment first.</summary>
     public ObservableCollection<ReviewFileGroupViewModel> Files { get; } = [];
 
     public AsyncRelayCommand RefreshCommand { get; }
@@ -3814,9 +3817,12 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
         }
 
         var files = new List<ReviewFileGroupViewModel>(read.Comments.Count);
+        // A file card sits where its newest comment does, so the list reads newest to oldest across files too; the rows
+        // inside each card keep the store's own newest-first order.
         foreach (var group in rows
             .GroupBy(static row => row.Path, StringComparer.Ordinal)
-            .OrderBy(static group => group.Key, StringComparer.Ordinal))
+            .OrderByDescending(static group => group.Max(static row => row.CreatedAt))
+            .ThenByDescending(static group => group.Max(static row => row.Id)))
         {
             var drafts = new List<ReviewEntryViewModel>();
             var open = new List<ReviewEntryViewModel>();

@@ -71,6 +71,15 @@ public enum InlayHintKind
 }
 
 /// <summary>
+/// One segment of a multi-part <c>textDocument/inlayHint</c> label (LSP 3.17 <c>InlayHintLabelPart</c>).
+/// <c>command</c> is intentionally omitted because this client does not advertise <c>workspace/executeCommand</c>.
+/// </summary>
+public sealed record InlayHintLabelPart(
+    string Value,
+    string? Tooltip,
+    LspLocation? Location);
+
+/// <summary>
 /// One <c>textDocument/inlayHint</c> entry. <paramref name="Raw"/> is the entry exactly as received, because
 /// <c>inlayHint/resolve</c> takes the whole hint back; a hint whose label only arrives after a resolve is kept with an empty
 /// label (<see cref="NeedsResolve"/>) rather than dropped.
@@ -81,7 +90,9 @@ public sealed record InlayHint(
     InlayHintKind? Kind,
     bool PaddingLeft,
     bool PaddingRight,
-    JsonElement Raw)
+    JsonElement Raw,
+    string? Tooltip = null,
+    IReadOnlyList<InlayHintLabelPart>? Parts = null)
 {
     /// <summary>True when the label is still missing and the server declared <c>resolveProvider</c>.</summary>
     public bool NeedsResolve => Label.Length == 0;

@@ -65,6 +65,12 @@ internal sealed class ScriptedServer
     /// <summary>The method this server answers with a JSON-RPC error instead of its fixed result.</summary>
     public string? FailMethod { get; init; }
 
+    /// <summary>The JSON result for <c>textDocument/inlayHint</c>; empty list by default.</summary>
+    public string InlayHintResult { get; init; } = "[]";
+
+    /// <summary>The JSON result for <c>inlayHint/resolve</c>; null by default.</summary>
+    public string InlayHintResolveResult { get; init; } = "null";
+
     public Task<JsonElement> ConfigurationAnswer => configurationAnswer.Task;
 
     public IEnumerable<string> Methods => received.Select(message => message.Method);
@@ -124,15 +130,17 @@ internal sealed class ScriptedServer
         }
     }
 
-    private static string ResultFor(string method) => method switch
+    private string ResultFor(string method) => method switch
     {
-        "initialize" => """{"capabilities":{"textDocumentSync":2,"completionProvider":{"triggerCharacters":["."],"resolveProvider":true},"signatureHelpProvider":{"triggerCharacters":["("],"retriggerCharacters":[","]},"documentHighlightProvider":true,"documentFormattingProvider":true,"workspaceSymbolProvider":true}}""",
+        "initialize" => """{"capabilities":{"textDocumentSync":2,"completionProvider":{"triggerCharacters":["."],"resolveProvider":true},"signatureHelpProvider":{"triggerCharacters":["("],"retriggerCharacters":[","]},"documentHighlightProvider":true,"documentFormattingProvider":true,"workspaceSymbolProvider":true,"inlayHintProvider":{"resolveProvider":true}}}""",
         "textDocument/completion" => """{"isIncomplete":false,"items":[{"label":"Foo","kind":3,"data":{"id":7}}]}""",
         "completionItem/resolve" => """{"label":"Foo","kind":3,"data":{"id":7},"additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"import { Foo } from './foo';\n"}]}""",
         "textDocument/signatureHelp" => """{"signatures":[{"label":"add(a: number, b: number)","parameters":[{"label":[4,13]},{"label":"b: number"}]}],"activeSignature":0,"activeParameter":1}""",
         "textDocument/documentHighlight" => """[{"range":{"start":{"line":0,"character":6},"end":{"line":0,"character":9}},"kind":2},{"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":3}}}]""",
         "textDocument/formatting" => """[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"x"}]""",
         "workspace/symbol" => """[{"name":"Widget","kind":5,"containerName":"Ui","location":{"uri":"file:///c%3A/src/Widget.cs","range":{"start":{"line":3,"character":4},"end":{"line":3,"character":10}}}}]""",
+        "textDocument/inlayHint" => InlayHintResult,
+        "inlayHint/resolve" => InlayHintResolveResult,
         _ => "null",
     };
 

@@ -1384,6 +1384,12 @@
   <data name="editor.settings.inlayHintsHint" feature="editor" xml:space="preserve">
     <value>只作显示，不写入文件；可在键位设置里改切换键。</value>
   </data>
+  <data name="editor.inlayHint.parameter" feature="editor" xml:space="preserve">
+    <value>参数名：{0}</value>
+  </data>
+  <data name="editor.inlayHint.type" feature="editor" xml:space="preserve">
+    <value>推断类型：{0}</value>
+  </data>
   <data name="editor.settings.folding" feature="editor" xml:space="preserve">
     <value>自动折叠</value>
   </data>
@@ -4504,7 +4510,7 @@
     <value>再次提示</value>
   </data>
   <data name="notifications.permission.repromptHint" feature="notifications" xml:space="preserve">
-    <value>关掉后，首启向导与后台通知不再反复提示修复通知权限。</value>
+    <value>关掉后，后台通知不再反复提示修复通知权限。</value>
   </data>
   <data name="notifications.permission.testTitle" feature="notifications" xml:space="preserve">
     <value>通知测试</value>
@@ -4637,6 +4643,12 @@
   </data>
   <data name="provider.prompt.detail" feature="provider" xml:space="preserve">
     <value>打开设置窗口，在「模型提供商」中登录已有套餐、填写 API Key 或添加自定义提供商。</value>
+  </data>
+  <data name="provider.prompt.readyTitle" feature="provider" xml:space="preserve">
+    <value>提供商已连接</value>
+  </data>
+  <data name="provider.prompt.readyDetail" feature="provider" xml:space="preserve">
+    <value>可以开始对话；随时可在设置里添加或切换提供商。</value>
   </data>
   <data name="provider.prompt.open" feature="provider" xml:space="preserve">
     <value>打开提供商设置</value>
@@ -8607,6 +8619,12 @@
   </data>
   <data name="environment.prompt.detail" feature="environment" xml:space="preserve">
     <value>打开 设置 › 运行时环境 可自动安装（当前平台提供安装包时），或打开下载页自行安装；Git 就绪后本提示会更新状态。</value>
+  </data>
+  <data name="environment.prompt.readyTitle" feature="environment" xml:space="preserve">
+    <value>必需项已就绪</value>
+  </data>
+  <data name="environment.prompt.readyDetail" feature="environment" xml:space="preserve">
+    <value>可以继续操作；进入工作台后本提示会关闭。</value>
   </data>
   <data name="environment.prompt.open" feature="environment" xml:space="preserve">
     <value>打开运行时环境</value>

@@ -179,6 +179,194 @@ public sealed class LanguageClientProtocolTests : IDisposable
         Assert.DoesNotContain("project/open", server.Methods);
     }
 
+    [Fact]
+    public async Task Inlay_hints_with_string_labels_preserve_plain_and_markup_tooltips()
+    {
+        var inlayServer = new ScriptedServer
+        {
+            InlayHintResult = """
+                [
+                  {"position":{"line":0,"character":4},"label":"x:","kind":2,"paddingRight":true,"tooltip":"Parameter x"},
+                  {"position":{"line":1,"character":8},"label":": string","kind":1,"paddingLeft":true,"tooltip":{"kind":"markdown","value":"**Inferred** `string`"}}
+                ]
+                """,
+        };
+        await using var client = await LspClient.ConnectAsync(new ScriptedProcess(inlayServer), ct: TestContext.Current.CancellationToken);
+        var document = new TextDocument("add(1)\nlet name = \"a\"", Path.Combine(root, "a.ts"));
+
+        var hints = await client.RequestInlayHintsAsync(
+            document,
+            new LspRange(new LspPosition(0, 0), new LspPosition(1, 14)),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, hints.Count);
+        Assert.Equal(new LspPosition(0, 4), hints[0].Position);
+        Assert.Equal("x:", hints[0].Label);
+        Assert.Equal(InlayHintKind.Parameter, hints[0].Kind);
+        Assert.False(hints[0].PaddingLeft);
+        Assert.True(hints[0].PaddingRight);
+        Assert.Equal("Parameter x", hints[0].Tooltip);
+        Assert.Null(hints[0].Parts);
+        Assert.False(hints[0].NeedsResolve);
+
+        Assert.Equal(new LspPosition(1, 8), hints[1].Position);
+        Assert.Equal(": string", hints[1].Label);
+        Assert.Equal(InlayHintKind.Type, hints[1].Kind);
+        Assert.True(hints[1].PaddingLeft);
+        Assert.False(hints[1].PaddingRight);
+        Assert.Equal("**Inferred** `string`", hints[1].Tooltip);
+        Assert.Null(hints[1].Parts);
+        Assert.False(hints[1].NeedsResolve);
+    }
+
+    [Fact]
+    public async Task Inlay_hint_label_parts_keep_tooltips_and_locations_and_ignore_commands()
+    {
+        var inlayServer = new ScriptedServer
+        {
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":0,"character":3},
+                    "kind":1,
+                    "label":[
+                      {
+                        "value":"Foo",
+                        "tooltip":"Part tooltip",
+                        "location":{"uri":"file:///c%3A/src/Foo.cs","range":{"start":{"line":2,"character":4},"end":{"line":2,"character":7}}},
+                        "command":{"title":"Open","command":"ext.open","arguments":[1]}
+                      },
+                      {
+                        "value":": ",
+                        "tooltip":{"kind":"markdown","value":"`separator`"}
+                      },
+                      {
+                        "value":"Bar",
+                        "location":{"uri":"file:///c%3A/src/Bar.cs","range":{"start":{"line":5,"character":1},"end":{"line":5,"character":4}}}
+                      }
+                    ]
+                  }
+                ]
+                """,
+        };
+        await using var client = await LspClient.ConnectAsync(new ScriptedProcess(inlayServer), ct: TestContext.Current.CancellationToken);
+        var document = new TextDocument("var x = f();", Path.Combine(root, "a.cs"));
+
+        var hints = await client.RequestInlayHintsAsync(
+            document,
+            new LspRange(new LspPosition(0, 0), new LspPosition(0, 12)),
+            TestContext.Current.CancellationToken);
+
+        var hint = Assert.Single(hints);
+        Assert.Equal("Foo: Bar", hint.Label);
+        Assert.Equal(InlayHintKind.Type, hint.Kind);
+        Assert.False(hint.NeedsResolve);
+        Assert.Equal(
+            [
+                new InlayHintLabelPart(
+                    "Foo",
+                    "Part tooltip",
+                    new LspLocation("file:///c%3A/src/Foo.cs", new LspRange(new LspPosition(2, 4), new LspPosition(2, 7)))),
+                new InlayHintLabelPart(": ", "`separator`", null),
+                new InlayHintLabelPart(
+                    "Bar",
+                    null,
+                    new LspLocation("file:///c%3A/src/Bar.cs", new LspRange(new LspPosition(5, 1), new LspPosition(5, 4)))),
+            ],
+            hint.Parts);
+    }
+
+    [Fact]
+    public async Task Empty_inlay_hint_label_resolves_into_multi_part_label_with_tooltip_and_location()
+    {
+        var inlayServer = new ScriptedServer
+        {
+            InlayHintResult = """[{"position":{"line":0,"character":2},"label":"","kind":1,"data":{"id":42}}]""",
+            InlayHintResolveResult = """
+                {
+                  "position":{"line":0,"character":2},
+                  "kind":1,
+                  "paddingLeft":true,
+                  "data":{"id":42},
+                  "label":[
+                    {"value":": ","tooltip":"colon"},
+                    {
+                      "value":"Widget",
+                      "tooltip":{"kind":"plaintext","value":"Type Widget"},
+                      "location":{"uri":"file:///c%3A/src/Widget.cs","range":{"start":{"line":1,"character":6},"end":{"line":1,"character":12}}}
+                    }
+                  ]
+                }
+                """,
+        };
+        await using var client = await LspClient.ConnectAsync(new ScriptedProcess(inlayServer), ct: TestContext.Current.CancellationToken);
+        var document = new TextDocument("var w = make();", Path.Combine(root, "a.cs"));
+
+        var hints = await client.RequestInlayHintsAsync(
+            document,
+            new LspRange(new LspPosition(0, 0), new LspPosition(0, 15)),
+            TestContext.Current.CancellationToken);
+
+        var hint = Assert.Single(hints);
+        Assert.True(hint.NeedsResolve);
+        Assert.Equal(string.Empty, hint.Label);
+
+        var resolved = await client.ResolveInlayHintAsync(hint, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(resolved);
+        Assert.False(resolved!.NeedsResolve);
+        Assert.Equal(": Widget", resolved.Label);
+        Assert.Equal(InlayHintKind.Type, resolved.Kind);
+        Assert.True(resolved.PaddingLeft);
+        Assert.Equal(
+            [
+                new InlayHintLabelPart(": ", "colon", null),
+                new InlayHintLabelPart(
+                    "Widget",
+                    "Type Widget",
+                    new LspLocation("file:///c%3A/src/Widget.cs", new LspRange(new LspPosition(1, 6), new LspPosition(1, 12)))),
+            ],
+            resolved.Parts);
+        Assert.Equal(42, inlayServer.All("inlayHint/resolve").Single().GetProperty("data").GetProperty("id").GetInt32());
+    }
+
+    [Fact]
+    public async Task Malformed_inlay_hint_part_locations_become_null_without_dropping_the_part()
+    {
+        var inlayServer = new ScriptedServer
+        {
+            InlayHintResult = """
+                [
+                  {
+                    "position":{"line":0,"character":0},
+                    "label":[
+                      {"value":"a","tooltip":"missing range","location":{"uri":"file:///c%3A/a.cs"}},
+                      {"value":"b","location":{"uri":"","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}},
+                      {"value":"c","location":{"uri":"file:///c%3A/c.cs","range":{"start":{"line":3,"character":5},"end":{"line":3,"character":2}}}}
+                    ]
+                  }
+                ]
+                """,
+        };
+        await using var client = await LspClient.ConnectAsync(new ScriptedProcess(inlayServer), ct: TestContext.Current.CancellationToken);
+        var document = new TextDocument("abc", Path.Combine(root, "a.cs"));
+
+        var hints = await client.RequestInlayHintsAsync(
+            document,
+            new LspRange(new LspPosition(0, 0), new LspPosition(0, 3)),
+            TestContext.Current.CancellationToken);
+
+        var hint = Assert.Single(hints);
+        Assert.Equal("abc", hint.Label);
+        Assert.Equal(
+            [
+                new InlayHintLabelPart("a", "missing range", null),
+                new InlayHintLabelPart("b", null, null),
+                new InlayHintLabelPart("c", null, null),
+            ],
+            hint.Parts);
+    }
+
     private LanguageSession Session(string command, string[] arguments) =>
         new(
             new LanguageServerLaunch(command, arguments),

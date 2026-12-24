@@ -25,6 +25,7 @@ internal sealed class EditorHoverCard : Border
     private readonly EditorHoverBody body;
     private readonly Button definition;
     private readonly Button references;
+    private readonly StackPanel footer;
     private readonly StackPanel sections;
 
     public EditorHoverCard(TextEditor editor)
@@ -42,7 +43,7 @@ internal sealed class EditorHoverCard : Border
 
         // The actions sit at the card's trailing edge: the body above them is prose, so a left-aligned pair read as the
         // card's first lines instead of its controls.
-        var footer = new StackPanel
+        footer = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -82,6 +83,9 @@ internal sealed class EditorHoverCard : Border
     {
         ArgumentNullException.ThrowIfNull(content);
         ApplyBrushes();
+        definition.IsVisible = content.ShowDefinition;
+        references.IsVisible = content.ShowReferences;
+        footer.IsVisible = content.ShowDefinition || content.ShowReferences;
         body.SetContent(content);
         // A fresh content needs the body measured again: invalidating the card alone leaves a valid StackPanel skippable.
         sections.InvalidateMeasure();

@@ -178,25 +178,27 @@
       <Setter Property="TextDecorations" Value="Strikethrough" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <!-- The bottom action bar: the panel's batches, on their own strip only while there is something to send or tick. -->
+    <!-- The bottom action bar: the panel's batches, on the same 28 px panel band the files panel's git row wears - the band
+         fill and its top hairline stretched to the panel's own edges, content centred vertically with 8 px side padding.
+         A minimum height, not a fixed one, so a narrow panel wraps the batches onto a second line instead of clipping them. -->
     <Style Selector="Border.review-action-bar">
+      <Setter Property="MinHeight" Value="28" />
       <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-      <Setter Property="BorderThickness" Value="0,1,0,0" />
-      <Setter Property="Padding" Value="0,6,0,0" />
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,*,Auto" Margin="8" Background="Transparent">
+  <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
     <!-- The status line: what the last batch did ("已发送 2 个文件 · 1 个文件未发出：…"), the store's failure, or why there is
-         nothing to show. -->
-    <TextBlock Grid.Row="0"
-               Classes="caption"
-               Text="{Binding Summary}"
-               IsVisible="{Binding HasSummary}"
-               TextWrapping="Wrap" />
+         nothing to show. Its border keeps the top inset even while the text is hidden, so the list below still starts where
+         it did when the panel carried the margin. -->
+    <Border Grid.Row="0" Padding="8,8,8,0">
+      <TextBlock Classes="caption"
+                 Text="{Binding Summary}"
+                 IsVisible="{Binding HasSummary}"
+                 TextWrapping="Wrap" />
+    </Border>
 
-    <ScrollViewer Grid.Row="1" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Grid.Row="1" Margin="8,6,8,8" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="10">
         <!-- The state layer only speaks while the list has no rows: loading, or the failure link that retries the same read. -->
         <TextBlock Classes="caption"
@@ -238,39 +240,55 @@
 
     <!-- The batch strip: only while there is a draft to send or a row ticked. It names what the tick would do so the buttons
          never read as "everything". -->
-    <Border Grid.Row="2" Classes="review-action-bar" IsVisible="{Binding ShowActionBar}">
-      <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="4" VerticalAlignment="Center">
-        <TextBlock Classes="caption"
-                   VerticalAlignment="Center"
-                   Text="{Binding SelectionLabel}"
-                   IsVisible="{Binding HasSelection}" />
-        <Button Classes="primary small"
-                Command="{Binding SendSelectedCommand}"
-                Content="{Binding SendSelectedLabel}"
-                IsVisible="{Binding HasSelectedDrafts}"
-                AutomationProperties.AutomationId="review-send-selected"
-                AutomationProperties.Name="{Binding SendSelectedLabel}" />
-        <Button Classes="outline"
-                Command="{Binding DeleteSelectedCommand}"
-                Content="{Binding DeleteSelectedLabel}"
-                IsVisible="{Binding HasSelectedDrafts}"
-                AutomationProperties.AutomationId="review-delete-selected"
-                AutomationProperties.Name="{Binding DeleteSelectedLabel}" />
-        <Button Classes="outline"
-                Command="{Binding ArchiveSelectedCommand}"
-                Content="{Binding ArchiveSelectedLabel}"
-                IsVisible="{Binding HasSelectedClosed}"
-                AutomationProperties.AutomationId="review-archive-selected"
-                AutomationProperties.Name="{Binding ArchiveSelectedLabel}" />
-        <Button Classes="link"
-                Command="{Binding SendAllCommand}"
-                Content="{Binding SendAllLabel}"
-                IsVisible="{Binding HasDrafts}"
-                VerticalAlignment="Center"
-                Margin="6,0,0,0"
-                AutomationProperties.AutomationId="review-send-all"
-                AutomationProperties.Name="{Binding SendAllLabel}" />
-      </WrapPanel>
+    <Border Grid.Row="2"
+            Classes="review-action-bar"
+            IsVisible="{Binding ShowActionBar}"
+            AutomationProperties.AutomationId="review-action-bar">
+      <Panel>
+        <!-- The git row's top hairline, painted under the band's content instead of inside its padding: the 28 px row holds
+             28 px buttons, so a layout border would grow the row to 29. -->
+        <Border Height="1"
+                VerticalAlignment="Top"
+                Background="{DynamicResource BorderBrush}"
+                IsHitTestVisible="False"
+                AutomationProperties.AutomationId="review-action-bar-divider" />
+        <WrapPanel Orientation="Horizontal"
+                   ItemSpacing="8"
+                   LineSpacing="4"
+                   Margin="8,0"
+                   VerticalAlignment="Center">
+          <TextBlock Classes="caption"
+                     VerticalAlignment="Center"
+                     Text="{Binding SelectionLabel}"
+                     IsVisible="{Binding HasSelection}" />
+          <Button Classes="primary small"
+                  Command="{Binding SendSelectedCommand}"
+                  Content="{Binding SendSelectedLabel}"
+                  IsVisible="{Binding HasSelectedDrafts}"
+                  AutomationProperties.AutomationId="review-send-selected"
+                  AutomationProperties.Name="{Binding SendSelectedLabel}" />
+          <Button Classes="outline"
+                  Command="{Binding DeleteSelectedCommand}"
+                  Content="{Binding DeleteSelectedLabel}"
+                  IsVisible="{Binding HasSelectedDrafts}"
+                  AutomationProperties.AutomationId="review-delete-selected"
+                  AutomationProperties.Name="{Binding DeleteSelectedLabel}" />
+          <Button Classes="outline"
+                  Command="{Binding ArchiveSelectedCommand}"
+                  Content="{Binding ArchiveSelectedLabel}"
+                  IsVisible="{Binding HasSelectedClosed}"
+                  AutomationProperties.AutomationId="review-archive-selected"
+                  AutomationProperties.Name="{Binding ArchiveSelectedLabel}" />
+          <Button Classes="link"
+                  Command="{Binding SendAllCommand}"
+                  Content="{Binding SendAllLabel}"
+                  IsVisible="{Binding HasDrafts}"
+                  VerticalAlignment="Center"
+                  Margin="6,0,0,0"
+                  AutomationProperties.AutomationId="review-send-all"
+                  AutomationProperties.Name="{Binding SendAllLabel}" />
+        </WrapPanel>
+      </Panel>
     </Border>
   </Grid>
 </UserControl>

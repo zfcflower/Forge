@@ -4,7 +4,7 @@ using Forge.App.ViewModels;
 namespace Forge.App.Localization;
 
 /// <summary>
-/// The list of UI language choices, shared by the settings section and the first-run wizard so the two can never drift:
+/// The list of UI language choices for the settings section:
 /// "follow the system" first — naming the language it currently resolves to — then every language this build ships, each
 /// in its own script. Checking one writes <see cref="Preferences.AppPreferences.Language"/>; unchecking is ignored, so the
 /// group behaves like a radio group without a converter.

@@ -8,8 +8,8 @@ namespace Forge.App.Composition;
 
 /// <summary>
 /// Wave W9's composition module: the <c>projects</c> settings section (where a clone or a new project goes, and how long a
-/// clone may run). The add-project dialog and the first-run wizard need no registration here — the shell opens them from the
-/// services <see cref="AppComposition"/> already owns. <see cref="FeatureComposition.RegisterAll"/> calls this, so the wave
+/// clone may run). The add-project dialog needs no registration here — the shell opens it from the services
+/// <see cref="AppComposition"/> already owns. <see cref="FeatureComposition.RegisterAll"/> calls this, so the wave
 /// never edits <c>AppComposition.cs</c>; the section's id and order come from <see cref="SettingsSectionIds"/>.
 /// </summary>
 internal static class ProjectsComposition

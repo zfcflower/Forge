@@ -8,8 +8,8 @@ namespace Forge.App.Notifications;
 /// <summary>
 /// What the settings section needs on top of the frozen seam wave W0 declared: the state it can bind synchronously, whether
 /// there is a settings page to offer, and the test notification that is the only way to learn the state at all.
-/// <para>It extends <see cref="INotificationPermissionGuide"/> instead of adding members to it, because that interface is the
-/// contract wave W9 already calls; the section asks for this wider facet, a bare composition supplies it, and the wizard never sees it.</para>
+/// <para>It extends <see cref="INotificationPermissionGuide"/> instead of adding members to it: the section asks for this
+/// wider facet, a bare composition supplies it, and readers of only the base interface never see it.</para>
 /// </summary>
 internal interface INotificationPermissionSection : INotificationPermissionGuide
 {
@@ -23,7 +23,7 @@ internal interface INotificationPermissionSection : INotificationPermissionGuide
     Task<NotificationPermissionState> SendTestAsync(CancellationToken ct);
 }
 
-/// <summary>The sentences of one <see cref="NotificationPermissionState"/>, shared by the settings section and wave W9.</summary>
+/// <summary>The sentences of one <see cref="NotificationPermissionState"/>, shared by the settings section.</summary>
 internal static class NotificationPermissionTexts
 {
     /// <summary>The <see cref="Loc"/> key of <paramref name="state"/>'s sentence.</summary>
@@ -50,8 +50,7 @@ internal static class NotificationPermissionTexts
 /// answer is "unknown until something was actually sent"; a dropped notification comes back as a non-zero exit code or a
 /// failing tool and settles the state as denied. Test results are remembered for the life of the process; the OS can still
 /// change its mind, which is why the section also offers the settings page.</para>
-/// <para>Implements the seam wave W0 declared: the first-run wizard (wave W9) calls only
-/// <see cref="INotificationPermissionGuide"/>, while the settings section asks for the wider
+/// <para>Implements the seam wave W0 declared: the settings section asks for the wider
 /// <see cref="INotificationPermissionSection"/> because it also offers the test notification that settles the state.</para>
 /// </summary>
 internal sealed class SystemNotificationPermissionGuide : INotificationPermissionSection
@@ -113,11 +112,11 @@ internal sealed class SystemNotificationPermissionGuide : INotificationPermissio
     /// <inheritdoc />
     /// <remarks>
     /// Nothing is sent here: the state can only come from a real notification (<see cref="SendTestAsync"/>), so a read
-    /// answers what the last one said - <see cref="NotificationPermissionState.Unknown"/> until then, which is what the
-    /// wizard has to say in a process where nobody pressed "send a test notification". It stays async because the seam wave
-    /// W9 was written against is async, and a future platform that *can* be queried must be able to answer without changing
+    /// answers what the last one said - <see cref="NotificationPermissionState.Unknown"/> until then. It stays async because
+    /// the seam wave W9 was written against is async, and a future platform that *can* be queried must be able to answer
+    /// without changing
     /// the contract. <paramref name="cancellationToken"/> is ignored on purpose: the read is one field, so there is nothing
-    /// to cancel, and the frozen contract says the member never throws - a wizard whose token expired must still get an
+    /// to cancel, and the frozen contract says the member never throws - a caller whose token expired must still get an
     /// answer instead of an exception.
     /// </remarks>
     public Task<NotificationPermissionState> GetStateAsync(CancellationToken cancellationToken = default) =>

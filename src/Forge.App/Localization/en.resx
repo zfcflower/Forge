@@ -1394,6 +1394,12 @@
   <data name="editor.settings.inlayHintsHint" feature="editor" xml:space="preserve">
     <value>Display only - never written to the file; rebind the toggle in Keymap settings.</value>
   </data>
+  <data name="editor.inlayHint.parameter" feature="editor" xml:space="preserve">
+    <value>Parameter: {0}</value>
+  </data>
+  <data name="editor.inlayHint.type" feature="editor" xml:space="preserve">
+    <value>Inferred type: {0}</value>
+  </data>
   <data name="editor.settings.folding" feature="editor" xml:space="preserve">
     <value>Automatic folding</value>
   </data>
@@ -4495,7 +4501,7 @@ Try again once it is idle.</value>
     <value>Ask again</value>
   </data>
   <data name="notifications.permission.repromptHint" feature="notifications" xml:space="preserve">
-    <value>When off, the first-run wizard and background notifications stop offering to fix the notification permission.</value>
+    <value>When off, background notifications stop offering to fix the notification permission.</value>
   </data>
   <data name="notifications.permission.testTitle" feature="notifications" xml:space="preserve">
     <value>Notification test</value>
@@ -4628,6 +4634,12 @@ Try again once it is idle.</value>
   </data>
   <data name="provider.prompt.detail" feature="provider" xml:space="preserve">
     <value>Open the settings window and connect one under Model providers: sign in with an existing plan, enter an API key, or add a custom provider.</value>
+  </data>
+  <data name="provider.prompt.readyTitle" feature="provider" xml:space="preserve">
+    <value>Provider connected</value>
+  </data>
+  <data name="provider.prompt.readyDetail" feature="provider" xml:space="preserve">
+    <value>You can start chatting; add or switch providers in settings at any time.</value>
   </data>
   <data name="provider.prompt.open" feature="provider" xml:space="preserve">
     <value>Open provider settings</value>
@@ -8641,6 +8653,12 @@ This folder is not a git repository. Run git init here?</value>
   </data>
   <data name="environment.prompt.detail" feature="environment" xml:space="preserve">
     <value>Open Settings › Runtime environment to install it automatically (when this platform provides a package) or open the download page; this prompt updates when Git is ready.</value>
+  </data>
+  <data name="environment.prompt.readyTitle" feature="environment" xml:space="preserve">
+    <value>Requirements ready</value>
+  </data>
+  <data name="environment.prompt.readyDetail" feature="environment" xml:space="preserve">
+    <value>You can continue; this message closes when you go on.</value>
   </data>
   <data name="environment.prompt.open" feature="environment" xml:space="preserve">
     <value>Open runtime environment</value>

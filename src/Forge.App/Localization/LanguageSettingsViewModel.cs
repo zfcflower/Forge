@@ -8,8 +8,7 @@ namespace Forge.App.Localization;
 /// <see cref="Preferences.AppPreferences.Language"/>. The composition root owns the rest of the path — its preference
 /// handler pushes the value into <see cref="Loc"/>, which refreshes every bound text — so this class never detects the
 /// system language itself and never touches the settings file.
-/// <para>The choices come from <see cref="LanguagePicker"/>, which the first-run wizard uses too, so the two lists cannot
-/// drift and a new language appears in both without a code change.</para>
+/// <para>The choices come from <see cref="LanguagePicker"/> as one shared list.</para>
 /// <para>Long-lived: the section lives as long as the settings page, and <see cref="Dispose"/> exists so the composition
 /// root can drop the subscriptions instead of leaking them.</para>
 /// </summary>

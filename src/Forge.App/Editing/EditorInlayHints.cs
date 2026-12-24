@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
@@ -9,6 +10,21 @@ using EditorDocument = AvaloniaEdit.Document.TextDocument;
 
 namespace Forge.App.Editing;
 
+internal readonly record struct InlayHintHoverKey(int Offset, int PartIndex, string Text);
+
+internal readonly record struct InlayHintHit(
+    int Offset,
+    int PartIndex,
+    string Text,
+    string? Tooltip,
+    EditorLspDefinitionTarget? Target,
+    InlayHintKind? Kind,
+    string HintLabel,
+    Rect VisualRect)
+{
+    public InlayHintHoverKey Key => new(Offset, PartIndex, Text);
+}
+
 /// <summary>
 /// Draws the language server's inlay hints — parameter names and inferred types — inside the text of the visible lines.
 /// <para>Each hint is a zero-document-length <see cref="VisualLineElement"/>: it adds width and a text run at its offset and
@@ -19,9 +35,14 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 {
     private readonly TextEditor editor;
     private readonly EditorDocument document;
+    private readonly List<CachedLineSpan> cachedLines = [];
+    private readonly List<CachedPartRect> cachedRects = [];
     private InlayHintLineIndex index = InlayHintLineIndex.Empty;
     private LiveHint[] liveHints = [];
     private int liveCount;
+    private double cachedMinY = double.PositiveInfinity;
+    private double cachedMaxY = double.NegativeInfinity;
+    private bool hitCacheValid;
     private IBrush brush = Brushes.Gray;
     private IBrush typeBrush = Brushes.Gray;
     private ThemeVariant? brushVariant;
@@ -39,6 +60,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         this.editor = editor;
         this.document = document;
         this.document.Changed += OnDocumentChanged;
+        this.editor.TextArea.TextView.VisualLinesChanged += OnVisualLinesChanged;
     }
 
     /// <summary>The index being drawn; the view's currently kept build.</summary>
@@ -60,6 +82,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         liveCount = liveHints.Length;
         constructedOffset = -1;
         constructedVisualLine = null;
+        hitCacheValid = false;
         RefreshBrush();
         Redraw();
     }
@@ -75,11 +98,96 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         enabled = value;
         constructedOffset = -1;
         constructedVisualLine = null;
+        hitCacheValid = false;
         Redraw();
     }
 
     /// <summary>Drops the hints, e.g. when the language server goes away or the document is rebound.</summary>
     public void Clear() => SetIndex(InlayHintLineIndex.Empty);
+
+    public bool HitTest(Point documentPoint, out InlayHintHit hit)
+    {
+        hit = default;
+        if (disposed || !enabled || liveCount == 0)
+        {
+            return false;
+        }
+
+        EnsureHitCache();
+        if (!hitCacheValid || cachedLines.Count == 0 || documentPoint.Y < cachedMinY || documentPoint.Y > cachedMaxY)
+        {
+            return false;
+        }
+
+        var lo = 0;
+        var hi = cachedLines.Count - 1;
+        while (lo <= hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            var line = cachedLines[mid];
+            if (documentPoint.Y < line.Top)
+            {
+                hi = mid - 1;
+            }
+            else if (documentPoint.Y > line.Bottom)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                var end = line.StartIndex + line.Count;
+                for (var i = line.StartIndex; i < end; i++)
+                {
+                    var r = cachedRects[i];
+                    if (documentPoint.X >= r.Left && documentPoint.X < r.Right &&
+                        documentPoint.Y >= r.Top && documentPoint.Y <= r.Bottom)
+                    {
+                        hit = new InlayHintHit(
+                            r.Offset,
+                            r.PartIndex,
+                            r.Text,
+                            r.Tooltip,
+                            r.Target,
+                            r.Kind,
+                            r.HintLabel,
+                            new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    internal bool TryGetHintRect(int offset, int partIndex, out Rect visualRect)
+    {
+        visualRect = default;
+        if (disposed || !enabled || liveCount == 0)
+        {
+            return false;
+        }
+
+        EnsureHitCache();
+        if (!hitCacheValid)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < cachedRects.Count; i++)
+        {
+            var r = cachedRects[i];
+            if (r.Offset == offset && r.PartIndex == partIndex)
+            {
+                visualRect = new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public override int GetFirstInterestedOffset(int startOffset)
     {
@@ -132,7 +240,8 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         {
             constructedOffset = offset;
             constructedVisualLine = CurrentContext?.VisualLine;
-            return new InlayHintElement(liveHints[pos].DisplayText, liveHints[pos].IsType ? typeBrush : brush);
+            var entry = liveHints[pos];
+            return new InlayHintElement(entry.DisplayText, entry.IsType ? typeBrush : brush, entry.Source);
         }
 
         return null;
@@ -147,9 +256,146 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
 
         disposed = true;
         document.Changed -= OnDocumentChanged;
+        editor.TextArea.TextView.VisualLinesChanged -= OnVisualLinesChanged;
         index = InlayHintLineIndex.Empty;
         liveHints = [];
         liveCount = 0;
+        cachedLines.Clear();
+        cachedRects.Clear();
+        hitCacheValid = false;
+    }
+
+    private void OnVisualLinesChanged(object? sender, EventArgs e) => hitCacheValid = false;
+
+    private void EnsureHitCache()
+    {
+        if (hitCacheValid)
+        {
+            return;
+        }
+
+        RebuildHitCache();
+    }
+
+    private void RebuildHitCache()
+    {
+        cachedLines.Clear();
+        cachedRects.Clear();
+        cachedMinY = double.PositiveInfinity;
+        cachedMaxY = double.NegativeInfinity;
+
+        var textView = editor.TextArea.TextView;
+        if (disposed || !enabled || liveCount == 0 || !textView.VisualLinesValid)
+        {
+            return;
+        }
+
+        var visualLines = textView.VisualLines;
+        for (var l = 0; l < visualLines.Count; l++)
+        {
+            var visualLine = visualLines[l];
+            var elements = visualLine.Elements;
+            var lineStartIndex = cachedRects.Count;
+            for (var e = 0; e < elements.Count; e++)
+            {
+                if (elements[e] is not InlayHintElement element)
+                {
+                    continue;
+                }
+
+                var source = element.Source;
+                var offset = visualLine.StartOffset + element.RelativeTextOffset;
+                var col = element.VisualColumn + (source.PaddingLeft ? 1 : 0);
+                var maxCol = element.VisualColumn + element.VisualLength - (source.PaddingRight ? 1 : 0);
+                if (maxCol <= col)
+                {
+                    continue;
+                }
+
+                if (source.Parts is { Count: > 0 } parts)
+                {
+                    for (var p = 0; p < parts.Count; p++)
+                    {
+                        var part = parts[p];
+                        var partStart = col;
+                        var partEnd = Math.Min(col + part.Text.Length, maxCol);
+                        col = partEnd;
+                        AppendPartRects(visualLine, partStart, partEnd, offset, p, part.Text, part.Tooltip, part.Target, source.Kind, source.Label);
+                        if (col >= maxCol)
+                        {
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    var partEnd = Math.Min(col + source.Label.Length, maxCol);
+                    AppendPartRects(visualLine, col, partEnd, offset, 0, source.Label, source.Tooltip, null, source.Kind, source.Label);
+                }
+            }
+
+            var lineRectCount = cachedRects.Count - lineStartIndex;
+            if (lineRectCount > 0)
+            {
+                var top = visualLine.VisualTop;
+                var bottom = top + visualLine.Height;
+                cachedLines.Add(new CachedLineSpan(top, bottom, lineStartIndex, lineRectCount));
+                if (top < cachedMinY)
+                {
+                    cachedMinY = top;
+                }
+
+                if (bottom > cachedMaxY)
+                {
+                    cachedMaxY = bottom;
+                }
+            }
+        }
+
+        hitCacheValid = true;
+    }
+
+    private void AppendPartRects(
+        VisualLine visualLine,
+        int startCol,
+        int endCol,
+        int offset,
+        int partIndex,
+        string text,
+        string? tooltip,
+        EditorLspDefinitionTarget? target,
+        InlayHintKind? kind,
+        string hintLabel)
+    {
+        if (endCol <= startCol)
+        {
+            return;
+        }
+
+        var textLines = visualLine.TextLines;
+        for (var i = 0; i < textLines.Count; i++)
+        {
+            var textLine = textLines[i];
+            var lineStart = visualLine.GetTextLineVisualStartColumn(textLine);
+            var lineEnd = lineStart + textLine.Length;
+            var segStart = Math.Max(startCol, lineStart);
+            var segEnd = Math.Min(endCol, lineEnd);
+            if (segEnd <= segStart)
+            {
+                continue;
+            }
+
+            var x1 = visualLine.GetTextLineVisualXPosition(textLine, segStart);
+            var x2 = visualLine.GetTextLineVisualXPosition(textLine, segEnd);
+            var top = visualLine.GetTextLineVisualYPosition(textLine, VisualYPosition.LineTop);
+            var bottom = visualLine.GetTextLineVisualYPosition(textLine, VisualYPosition.LineBottom);
+            var left = Math.Min(x1, x2);
+            var right = Math.Max(x1, x2);
+            if (right > left && bottom > top)
+            {
+                cachedRects.Add(new CachedPartRect(left, top, right, bottom, offset, partIndex, text, tooltip, target, kind, hintLabel));
+            }
+        }
     }
 
     private void OnDocumentChanged(object? sender, DocumentChangeEventArgs e)
@@ -197,12 +443,18 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
                 continue;
             }
 
-            liveHints[kept++] = new LiveHint(offset, entry.DisplayText, entry.IsType);
+            liveHints[kept++] = entry with { Offset = offset };
+        }
+
+        if (kept < liveCount)
+        {
+            Array.Clear(liveHints, kept, liveCount - kept);
         }
 
         liveCount = kept;
         constructedOffset = -1;
         constructedVisualLine = null;
+        hitCacheValid = false;
     }
 
     private static LiveHint[] Flatten(InlayHintLineIndex next)
@@ -226,7 +478,7 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
                 }
 
                 prevOffset = hint.Offset;
-                result[index++] = new LiveHint(hint.Offset, Format(hint), hint.Kind == InlayHintKind.Type);
+                result[index++] = new LiveHint(hint.Offset, Format(hint), hint.Kind == InlayHintKind.Type, hint);
             }
         }
 
@@ -296,11 +548,28 @@ internal sealed class EditorInlayHints : VisualLineElementGenerator, IDisposable
         (true, true) => string.Concat(" ", hint.Label, " "),
     };
 
-    private readonly record struct LiveHint(int Offset, string DisplayText, bool IsType);
+    private readonly record struct LiveHint(int Offset, string DisplayText, bool IsType, EditorInlayHint Source);
+
+    private readonly record struct CachedLineSpan(double Top, double Bottom, int StartIndex, int Count);
+
+    private readonly record struct CachedPartRect(
+        double Left,
+        double Top,
+        double Right,
+        double Bottom,
+        int Offset,
+        int PartIndex,
+        string Text,
+        string? Tooltip,
+        EditorLspDefinitionTarget? Target,
+        InlayHintKind? Kind,
+        string HintLabel);
 
     /// <summary>One hint's text, in the muted colour so it reads as an annotation and not as code.</summary>
-    private sealed class InlayHintElement(string text, IBrush brush) : VisualLineElement(text.Length, 0)
+    private sealed class InlayHintElement(string text, IBrush brush, EditorInlayHint source) : VisualLineElement(text.Length, 0)
     {
+        public EditorInlayHint Source => source;
+
         public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context)
         {
             TextRunProperties?.SetForegroundBrush(brush);

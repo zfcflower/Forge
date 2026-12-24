@@ -683,26 +683,8 @@ public sealed class LocalCommandRoutingTests : IDisposable
         HttpClient http)
     {
         var dataDirectory = Path.GetDirectoryName(store.DatabasePath)!;
-        var providers = new ProviderServices(Path.Combine(dataDirectory, "settings.json"), dataDirectory, http);
-        providers.Store.Save(
-            [
-                new ProviderDefinition
-                {
-                    Id = "probe",
-                    PresetId = "custom",
-                    DisplayName = "Probe",
-                    Protocol = ProviderProtocol.OpenAiCompatible,
-                    BaseUrl = "https://example.invalid",
-                    CredentialKind = ProviderCredentialKind.ApiKey,
-                    Models = ["test-model"],
-                    DefaultModel = "test-model",
-                    Overrides = new Dictionary<string, ModelMetadata>(StringComparer.Ordinal),
-                },
-            ],
-            "probe",
-            ContextWindowDefault.Empty,
-            providers.Catalog.ModelCatalogSourceUrl);
-        providers.Reload();
+        var providers = TestProviders.Configure(
+            new ProviderServices(Path.Combine(dataDirectory, "settings.json"), dataDirectory, http));
         return new SessionWorkspaceViewModel(
             root,
             runtime,

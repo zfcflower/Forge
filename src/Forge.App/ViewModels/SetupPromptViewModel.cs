@@ -65,16 +65,16 @@ internal sealed class SetupPromptViewModel : NotifyingObject, IDisposable
         : environment.Current.Items.Count > 0 && !environment.Current.HasBlocking;
 
     public string Title => Kind == SetupPromptKind.Provider
-        ? ProviderStrings.ProviderPromptTitle
-        : EnvironmentStrings.EnvironmentPromptTitle;
+        ? (IsReady ? ProviderStrings.ProviderPromptReadyTitle : ProviderStrings.ProviderPromptTitle)
+        : (IsReady ? EnvironmentStrings.EnvironmentPromptReadyTitle : EnvironmentStrings.EnvironmentPromptTitle);
 
     public string Intro => Kind == SetupPromptKind.Provider
         ? ProviderStrings.ProviderPromptIntro
         : EnvironmentStrings.EnvironmentPromptIntro;
 
     public string Detail => Kind == SetupPromptKind.Provider
-        ? ProviderStrings.ProviderPromptDetail
-        : EnvironmentStrings.EnvironmentPromptDetail;
+        ? (IsReady ? ProviderStrings.ProviderPromptReadyDetail : ProviderStrings.ProviderPromptDetail)
+        : (IsReady ? EnvironmentStrings.EnvironmentPromptReadyDetail : EnvironmentStrings.EnvironmentPromptDetail);
 
     public string StatusText => Kind == SetupPromptKind.Provider
         ? providers.StatusText.Resolve()
@@ -179,6 +179,8 @@ internal sealed class SetupPromptViewModel : NotifyingObject, IDisposable
     private void RefreshState()
     {
         OnPropertyChanged(nameof(IsReady));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Detail));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(PrimaryText));
         OnPropertyChanged(nameof(ShowDismiss));
