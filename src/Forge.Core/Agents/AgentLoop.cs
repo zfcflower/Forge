@@ -2158,8 +2158,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
             var repeated = await SpillAsync(new ToolResult(first.Content + SameCallAgain, first.IsError), ct).ConfigureAwait(false);
-            log.AddToolCall(call.Name);
-            sink.Emit(new AgentToolFinished(instance.Id, call, repeated));
+            sink.Emit(new AgentToolFinished(instance.Id, call, repeated) { Executed = false });
             return new ToolResultBlock(call.Id, repeated.Blocks, repeated.IsError);
         }
 
@@ -2185,8 +2184,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
             var refusal = await SpillAsync(new ToolResult(refused, IsError: true), ct).ConfigureAwait(false);
-            log.AddToolCall(call.Name);
-            sink.Emit(new AgentToolFinished(instance.Id, call, refusal));
+            sink.Emit(new AgentToolFinished(instance.Id, call, refusal) { Executed = false });
             return new ToolResultBlock(call.Id, refusal.Blocks, refusal.IsError);
         }
 

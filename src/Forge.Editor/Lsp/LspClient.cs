@@ -1598,6 +1598,19 @@ public sealed class LspClient : IAsyncDisposable
             return;
         }
 
+        // No work is running on a closed connection; a stale token must not keep IsBusy true for readers of a dead client.
+        bool wasBusy;
+        lock (progressGate)
+        {
+            wasBusy = activeProgressTokens.Count > 0;
+            activeProgressTokens.Clear();
+        }
+
+        if (wasBusy)
+        {
+            BusyChanged?.Invoke(false);
+        }
+
         Closed?.Invoke(this, new LspClientClosedEventArgs(reason));
     }
 
@@ -1628,8 +1641,12 @@ public sealed class LspClient : IAsyncDisposable
         }
     }
 
-    /// <summary>Counts open work-done tokens by token id, so overlapping server work reports one busy window and a missing
-    /// <c>end</c> for one token cannot leave the client busy forever.</summary>
+    /// <summary>
+    /// Tracks open work-done tokens by token id, so overlapping server work reports one busy window: a repeated
+    /// <c>begin</c> for the same token does not stack, and an <c>end</c> without a matching <c>begin</c> is ignored. A token
+    /// the server begins and never ends keeps the client busy for the rest of the connection; closing the connection clears
+    /// the set.
+    /// </summary>
     private void OnProgress(JsonElement parameters)
     {
         if (!parameters.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Object ||

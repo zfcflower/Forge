@@ -31,7 +31,14 @@ public sealed record AgentToolStarted(string AgentId, ToolCall Call, bool Awaiti
 /// </summary>
 public sealed record AgentToolRunning(string AgentId, ToolCall Call) : AgentEvent(AgentId);
 
-public sealed record AgentToolFinished(string AgentId, ToolCall Call, ToolResult Result) : AgentEvent(AgentId);
+public sealed record AgentToolFinished(string AgentId, ToolCall Call, ToolResult Result) : AgentEvent(AgentId)
+{
+    /// <summary>
+    /// Whether the tool actually ran. False for a call answered from the turn's repeat cache or refused before approval or
+    /// invocation: the call produced a result row but no execution, so usage counts and the store's tally skip it.
+    /// </summary>
+    public bool Executed { get; init; } = true;
+}
 
 /// <summary>The user-role input of a turn was stored under <paramref name="Seq"/>; not emitted when the host has no store.</summary>
 public sealed record AgentUserMessagePersisted(string AgentId, long Seq) : AgentEvent(AgentId);

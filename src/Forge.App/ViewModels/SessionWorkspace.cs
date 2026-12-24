@@ -4822,7 +4822,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
         else if (value is AgentToolFinished finished)
         {
-            CountToolCall(finished.Call.Name);
+            if (finished.Executed)
+            {
+                CountToolCall(finished.Call.Name);
+            }
+
             if (string.Equals(finished.AgentId, "root", StringComparison.Ordinal))
             {
                 Interlocked.Add(ref turnResultBytes, ResultBytes(finished.Result));
@@ -6134,11 +6138,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
+    /// <summary>The calls counted for one tool: the stored tally seeded at load plus live calls since.</summary>
+    internal int ToolCallCount(string name) => toolCallsByName.GetValueOrDefault(name);
+
     /// <summary>
     /// Seeds <see cref="toolCallsByName"/> from the session's stored tally, so a reopened session reports what it did instead
-    /// of zero until it calls something again. Live increments that arrive while the tally is being read are preserved: only
-    /// the calls counted after the read started are added on top of the stored figure. Best effort - a read failure leaves
-    /// the counts at what this tab has seen, and the window still shows sizes.
+    /// of zero until it calls something again. Live increments that arrive while the tally is being read are preserved
+    /// atomically: the merge adds only the calls counted after the read started on top of the stored figure. Best effort - a
+    /// read failure leaves the counts at what this tab has seen, and the window still shows sizes.
     /// </summary>
     private async Task LoadToolCallCountsAsync(CancellationToken ct)
     {
@@ -6156,8 +6163,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             foreach (var entry in await store.ToolCallsAsync(SessionId, ct).ConfigureAwait(true))
             {
                 var baseline = before.TryGetValue(entry.Name, out var was) ? was : 0;
-                var live = toolCallsByName.GetValueOrDefault(entry.Name) - baseline;
-                toolCallsByName[entry.Name] = entry.Calls + Math.Max(0, live);
+                toolCallsByName.AddOrUpdate(
+                    entry.Name,
+                    entry.Calls,
+                    (_, current) => entry.Calls + Math.Max(0, current - baseline));
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

@@ -1006,6 +1006,38 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_references_names_the_whole_identifier_for_a_column_inside_or_right_after_it()
+    {
+        // A column copied from a path:line:col hit may point anywhere inside the token (or just after its last character);
+        // the tool must still ask about the whole identifier from its first character, never a truncated suffix.
+        Make("caller.cs", "class C\n{\n    void M() { this.Value = Value; }\n}\n");
+        using var server = new FakeLspServer();
+        var (tools, _, pool) = await StartAsync(server);
+        await using var _ = pool;
+
+        foreach (var column in new[] { 31, 34 })
+        {
+            var result = await Tool(tools, "find_references").InvokeAsync(
+                new ToolCall($"call{column}", "find_references", $$"""{"path":"caller.cs","line":3,"column":{{column}}}"""),
+                Context(workspace),
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.Equal(
+                "no references to 'Value' at caller.cs:3:29, and the declaration itself was included in the request. "
+                + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.",
+                result.Content);
+        }
+
+        Assert.Equal(
+            [28, 28],
+            server.Requests
+                .Where(request => request.Method == "textDocument/references")
+                .Select(request => JsonElement.Parse(request.ParamsJson).GetProperty("position").GetProperty("character").GetInt32())
+                .ToArray());
+    }
+
+    [Fact]
     public async Task Find_references_without_symbol_or_column_is_an_argument_error()
     {
         // Neither names the identifier: picking the first token on the line could silently answer about another symbol.
@@ -1275,6 +1307,27 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20)],
             time.Waits);
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/documentSymbol");
+    }
+
+    [Fact]
+    public async Task Find_symbol_names_the_other_servers_when_the_default_server_never_settles()
+    {
+        using var csharp = new FakeLspServer { Progress = FakeLspServer.ProgressMode.HeldOpen };
+        using var typeScript = new FakeLspServer();
+        var (tools, pool) = await StartTwoLanguagesAsync(csharp, typeScript);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "find_symbol: the csharp language server is still loading this workspace's projects after 3 retries (5s, 10s, 20s), "
+            + "so it could not answer workspace/symbol. Also served here: typescript; pass `language` to ask one of them.",
+            result.Content);
+        Assert.DoesNotContain(csharp.Requests, request => request.Method == "workspace/symbol");
     }
 
     [Fact]

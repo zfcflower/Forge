@@ -1,6 +1,8 @@
+using System.Net.Http;
 using System.Runtime.CompilerServices;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Providers;
 using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.Core.Agents;
@@ -80,6 +82,67 @@ public sealed class SessionToolCallCountTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repeat_answer_that_never_ran_the_tool_is_not_counted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteSessionStore(directory);
+        var session = await store.CreateSessionAsync(directory, "repeat", ct);
+        var tool = new RepeatProbeTool();
+        var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = _ => new RepeatScriptedProvider(),
+            Tools = [tool],
+            Layers = new PromptLayers("sys", null, null),
+            Store = store,
+        });
+        var root = host.CreateRoot(session.Id, directory);
+        var finished = new List<AgentToolFinished>();
+        await foreach (var evt in host.RunAsync(root, "run twice", ct))
+        {
+            if (evt is AgentToolFinished done)
+            {
+                finished.Add(done);
+            }
+        }
+
+        Assert.Equal(1, tool.Executions);
+        Assert.Equal([new ToolCallCount("repeat_tool", 1)], await store.ToolCallsAsync(session.Id, ct));
+        // The repeat still produced a row, but says it never executed.
+        Assert.Equal([true, false], finished.Select(static done => done.Executed));
+    }
+
+    [Fact]
+    public async Task Seeding_from_the_store_keeps_live_calls_that_arrive_while_it_reads()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var session = await store.CreateSessionAsync(directory, "seed", ct);
+        await store.RecordToolCallsAsync(session.Id, "read", 4, ct);
+        await store.RecordToolCallsAsync(session.Id, "edit", 1, ct);
+        var gate = new BlockingToolCallsStore(store);
+        using var http = new HttpClient();
+        using var workspace = new SessionWorkspaceViewModel(
+            session,
+            runtime: null,
+            checkpoints: null,
+            gate,
+            new ProviderServices(Path.Combine(directory, "settings.json"), directory, http));
+
+        var loading = workspace.LoadHistoryAsync(ct);
+        await gate.Reading.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        workspace.OnAgentEvent(new AgentToolFinished("root", new ToolCall("c1", "read", "{}"), new ToolResult("ok")));
+        workspace.OnAgentEvent(new AgentToolFinished("root", new ToolCall("c2", "grep", "{}"), new ToolResult("ok")));
+        gate.Release();
+        await loading;
+
+        // The stored 4 reads plus the live read that arrived during the read, the new live tool, and the untouched stored edit.
+        Assert.Equal(5, workspace.ToolCallCount("read"));
+        Assert.Equal(1, workspace.ToolCallCount("grep"));
+        Assert.Equal(1, workspace.ToolCallCount("edit"));
+    }
+
+    [Fact]
     public void The_window_carries_each_tools_count_and_sums_it_per_group()
     {
         var descriptors = new[]
@@ -138,6 +201,65 @@ public sealed class SessionToolCallCountTests : IDisposable
                     new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
                     TokenUsage.Empty,
                     StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>A repeatable probe: the second identical call of one turn answers from the cache and never invokes it.</summary>
+    private sealed class RepeatProbeTool : ITool, ITurnRepeatableTool
+    {
+        public int Executions { get; private set; }
+
+        public ToolDefinition Definition { get; } = new("repeat_tool", "repeatable", "{}");
+
+        public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+
+        public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
+        {
+            Executions++;
+            return ValueTask.FromResult(new ToolResult("ok"));
+        }
+    }
+
+    /// <summary>Calls <c>repeat_tool</c> with the same arguments in two turns of one run, then answers with text.</summary>
+    private sealed class RepeatScriptedProvider : IChatProvider
+    {
+        private int requests;
+
+        public string Id => "scripted-repeat";
+
+        public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
+            ChatRequest request,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            var index = Interlocked.Increment(ref requests);
+            yield return index <= 2
+                ? new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new ToolCallBlock($"call-{index}", "repeat_tool", "{}")]),
+                    TokenUsage.Empty,
+                    StopReason.ToolUse)
+                : new MessageCompleted(
+                    new ChatMessage(MessageRole.Assistant, [new TextBlock("done")]),
+                    TokenUsage.Empty,
+                    StopReason.EndTurn);
+        }
+    }
+
+    /// <summary>Holds <see cref="ToolCallsAsync"/> open until the test releases it, so live events can arrive mid-read.</summary>
+    private sealed class BlockingToolCallsStore(ISessionStore inner) : ForwardingSessionStore(inner)
+    {
+        private readonly TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reading => started.Task;
+
+        public void Release() => released.TrySetResult();
+
+        public override async Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct)
+        {
+            started.TrySetResult();
+            await released.Task.WaitAsync(ct).ConfigureAwait(false);
+            return await base.ToolCallsAsync(sessionId, ct).ConfigureAwait(false);
         }
     }
 

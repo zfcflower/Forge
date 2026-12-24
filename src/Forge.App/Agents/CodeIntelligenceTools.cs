@@ -466,7 +466,7 @@ internal abstract class CodeTool(
     {
         var language = session?.LanguageId is { Length: > 0 } id ? id : "language";
         var server = $"the {language} language server";
-        if (session?.Client is { } client && (client.IsBusy || !client.IsSettled))
+        if (session?.Client is { IsAlive: true } client && (client.IsBusy || !client.IsSettled))
         {
             return $"{tool}: {server} is still loading this workspace's projects after 3 retries (5s, 10s, 20s), "
                 + $"so it could not answer {question}.";
@@ -850,6 +850,11 @@ internal abstract class CodeTool(
             throw new ToolArgumentException($"column {column} is not on an identifier on line {line} of '{requested}': {shown}");
         }
 
+        while (start > 0 && IsIdentChar(text[start - 1]))
+        {
+            start--;
+        }
+
         var end = start;
         while (end < text.Length && IsIdentChar(text[end]))
         {
@@ -1132,7 +1137,9 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
 
         if (outcome.Retryable)
         {
-            return new ToolResult(RetryExhausted("find_symbol", outcome.Session ?? session, "workspace/symbol"), IsError: true);
+            return new ToolResult(
+                $"{(RetryExhausted("find_symbol", outcome.Session ?? session, "workspace/symbol"))}{Asked(others)}",
+                IsError: true);
         }
 
         if (outcome.Failure is not null)
