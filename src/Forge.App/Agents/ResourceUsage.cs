@@ -29,8 +29,8 @@ internal readonly record struct UsageSize(int Chars, int Tokens)
 
 /// <summary>One tool the session registered, sized as the model is sent its definition. <paramref name="InScripts"/>: the
 /// model reaches it only inside <c>run_code</c>, so its definition is not in context (its size is zero) - it is listed so the
-/// window still shows what the session holds. <paramref name="Calls"/>: top-level calls the session made with it, from the
-/// stored transcript (a script's inner calls count as the <c>run_code</c> that made them).</summary>
+/// window still shows what the session holds. <paramref name="Calls"/>: executed calls the session made with it, top-level
+/// and the script calls that ran inside <c>run_code</c>, from the tally the store keeps.</summary>
 internal sealed record ToolUsageEntry(string Name, UsageSize Size, bool InScripts = false, int Calls = 0);
 
 /// <summary>The built-in and plugin tools of one group (<see cref="ToolGroups"/>) as the model is sent their definitions.</summary>
@@ -195,8 +195,8 @@ internal static class ResourceUsageBuilder
                     groups[group] = entries;
                 }
 
-                // A call count is the session's, not the scope's: the transcript does not record which agent made a call, so
-                // every scope names the same session-wide figure instead of guessing a split.
+                // A call count is the owning session's, not the scope's: the tally is written per session by the loop, so
+                // every agent scope names the same session-wide figure instead of guessing a split.
                 entries.Add(new ToolUsageEntry(definition.Name, size, inScripts, calls is { } counted && counted.TryGetValue(definition.Name, out var count) ? count : 0));
             }
         }

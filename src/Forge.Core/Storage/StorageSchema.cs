@@ -409,6 +409,25 @@ internal static partial class StorageSchema
         await EnsureOwnedTimestampsAsync(connection, "background_jobs", ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Creates the tool-call tally table when the file does not have it yet (a new side table, not a ladder step). Rows are
+    /// accumulated at execution time, so top-level calls and calls a <c>run_code</c> script made both live here by tool name.
+    /// </summary>
+    public static async Task EnsureToolCallCountsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS tool_call_counts (
+                session_id TEXT NOT NULL,
+                tool_name  TEXT NOT NULL,
+                calls      INTEGER NOT NULL,
+                PRIMARY KEY (session_id, tool_name)
+            ) WITHOUT ROWID;
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>Adds a column an older build of an owner-created table did not have; a no-op once it is there.</summary>
     private static async Task EnsureColumnAsync(
         SqliteConnection connection,

@@ -695,9 +695,9 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
     };
 
     /// <summary>
-    /// Counts the session's top-level tool calls by name: one pass over its assistant messages, each unpacked by
-    /// <c>json_each</c> so the count comes from the stored calls themselves rather than a second tally that could drift.
-    /// Calls are named exactly as the tool was, so a renamed tool appears twice - which is what the transcript shows too.
+    /// The session's executed tool calls by name, read from the tally recorded at execution time: top-level calls and the
+    /// calls scripts made inside <c>run_code</c> both sit here, each under the tool that ran it. Most used first, ties by
+    /// name. A session with no recorded calls (including one from before the tally existed) reports none.
     /// </summary>
     public async Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct)
     {
@@ -707,13 +707,10 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         await using var command = StorageDb.Command(
             connection,
             """
-            SELECT json_extract(call.value, '$.name') AS name, COUNT(*)
-            FROM messages m, json_each(m.content_json, '$.content') AS call
-            WHERE m.session_id = $session
-              AND m.role = 'assistant'
-              AND json_extract(call.value, '$.type') = 'tool_call'
-            GROUP BY name
-            ORDER BY COUNT(*) DESC, name
+            SELECT tool_name, calls
+            FROM tool_call_counts
+            WHERE session_id = $session
+            ORDER BY calls DESC, tool_name
             """);
         command.Parameters.AddWithValue("$session", sessionId);
         var counts = new List<ToolCallCount>();
@@ -729,6 +726,15 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         }
 
         return counts;
+    }
+
+    /// <summary>Adds executed calls of one tool to the session's tally; see <see cref="ISessionStore.RecordToolCallsAsync"/>.</summary>
+    public Task RecordToolCallsAsync(string sessionId, string toolName, int calls, CancellationToken ct)
+    {
+        StoragePaths.SafeSegment(sessionId, nameof(sessionId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(calls);
+        return EnqueueAsync(new RecordToolCallsOp(sessionId, toolName, calls, ct), ct);
     }
 
     public async ValueTask DisposeAsync()
@@ -912,6 +918,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             await StorageSchema.EnsureAsync(connection, _databasePath, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureSubAgentStateAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureBackgroundJobsAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            await StorageSchema.EnsureToolCallCountsAsync(connection, CancellationToken.None).ConfigureAwait(false);
         }
 
         _writerLoop = Task.Run(RunWriterAsync, CancellationToken.None);
@@ -1191,6 +1198,30 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
         }
 
         public void Reset() => _pending.Clear();
+    }
+
+    private sealed class RecordToolCallsOp(string sessionId, string toolName, int calls, CancellationToken ct) : WriteOp<bool>(ct)
+    {
+        protected override async ValueTask<bool> ExecuteAsync(
+            SqliteConnection connection,
+            SqliteTransaction transaction,
+            SeqAllocator sequences)
+        {
+            _ = sequences;
+            await using var command = StorageDb.Command(
+                connection,
+                transaction,
+                """
+                INSERT INTO tool_call_counts (session_id, tool_name, calls)
+                VALUES ($session, $tool, $calls)
+                ON CONFLICT (session_id, tool_name) DO UPDATE SET calls = calls + excluded.calls
+                """);
+            command.Parameters.AddWithValue("$session", sessionId);
+            command.Parameters.AddWithValue("$tool", toolName);
+            command.Parameters.AddWithValue("$calls", calls);
+            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            return true;
+        }
     }
 
     private sealed class TouchSessionOp(string sessionId, DateTimeOffset at, CancellationToken ct) : WriteOp<bool>(ct)

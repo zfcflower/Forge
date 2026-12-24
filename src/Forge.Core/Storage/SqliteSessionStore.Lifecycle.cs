@@ -688,6 +688,12 @@ public sealed partial class SqliteSessionStore
                 await DeleteSessionRowsAsync(connection, transaction, "session_written_paths", json).ConfigureAwait(false);
             }
 
+            // The tool-call tally is the same kind of side table; its rows die with the session like the others.
+            if (await TableExistsAsync(connection, transaction, "tool_call_counts").ConfigureAwait(false))
+            {
+                await DeleteSessionRowsAsync(connection, transaction, "tool_call_counts", json).ConfigureAwait(false);
+            }
+
             // The ACP continuation state arrives with the v24 step; a database at an older version has no table yet.
             if (await TableExistsAsync(connection, transaction, "provider_sessions").ConfigureAwait(false))
             {

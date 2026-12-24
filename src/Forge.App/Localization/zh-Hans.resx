@@ -6974,7 +6974,7 @@
     <value>调用</value>
   </data>
   <data name="resources.column.callsTooltip" feature="resourceInspector" xml:space="preserve">
-    <value>本会话的顶层调用次数；脚本在 run_code 里发出的调用算作那个脚本本身</value>
+    <value>本会话实际执行的调用次数，含顶层调用与 run_code 脚本内的调用；被拒绝而未执行的调用不计</value>
   </data>
 <data name="resources.total" feature="resourceInspector" xml:space="preserve">
     <value>合计</value>

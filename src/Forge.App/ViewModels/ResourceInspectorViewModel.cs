@@ -676,7 +676,7 @@ internal sealed class ResourceInspectorViewModel : NotifyingObject, IDisposable
 
     public string ColumnCalls => ResourceInspectorStrings.ResourcesColumnCalls;
 
-    /// <summary>What the count column means: it is the session's, and a script's inner calls count as the script.</summary>
+    /// <summary>What the count column means: it is the session's executed calls, including the calls a script made inside run_code.</summary>
     public string ColumnCallsTooltip => ResourceInspectorStrings.ResourcesColumnCallsTooltip;
 
     public string ColumnChars => ResourceInspectorStrings.ResourcesColumnChars;

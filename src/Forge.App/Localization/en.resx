@@ -7017,7 +7017,7 @@ Try again once it is idle.</value>
     <value>Calls</value>
   </data>
   <data name="resources.column.callsTooltip" feature="resourceInspector" xml:space="preserve">
-    <value>Top-level calls this session made; a call a script makes inside run_code counts as the script that made it</value>
+    <value>Executed calls this session made, top-level and inside run_code scripts; a denied or refused call never ran and is not counted</value>
   </data>
 <data name="resources.total" feature="resourceInspector" xml:space="preserve">
     <value>Total</value>

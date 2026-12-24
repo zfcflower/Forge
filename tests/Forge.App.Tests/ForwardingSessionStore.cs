@@ -73,6 +73,9 @@ internal class ForwardingSessionStore(ISessionStore inner) : ISessionStore
 
     public virtual Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct) =>
         Inner.ToolCallsAsync(sessionId, ct);
+
+    public virtual Task RecordToolCallsAsync(string sessionId, string toolName, int calls, CancellationToken ct) =>
+        Inner.RecordToolCallsAsync(sessionId, toolName, calls, ct);
 }
 
 /// <summary>Counts the reads a caller makes and can fail full-history reads, to prove a path is bounded.</summary>

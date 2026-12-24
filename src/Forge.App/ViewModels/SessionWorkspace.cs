@@ -255,9 +255,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private int turnSearchReads;
 
     /// <summary>
-    /// Top-level tool calls this session made, by tool name: the transcript's stored calls, seeded once when the history loads
-    /// and kept current from the event funnel. The transcript does not record which agent made a call, so this is the session's
-    /// figure, not an agent scope's - the resources window labels it as such rather than splitting it by guesswork.
+    /// Executed tool calls of this session's tree by tool name: top-level calls and the calls a <c>run_code</c> script made
+    /// inside it. Seeded once from the session's stored tally when the history loads and kept current from the event funnel
+    /// (the same events the store's tally is written from, so a reopened tab shows what the live one counted). The figure is
+    /// the session's, not an agent scope's - the resources window labels it as such rather than splitting it by guesswork.
     /// </summary>
     private readonly ConcurrentDictionary<string, int> toolCallsByName = new(StringComparer.Ordinal);
 
@@ -4846,6 +4847,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                 Interlocked.Exchange(ref runningTools, 0);
             }
         }
+        else if (value is AgentInnerToolFinished innerFinished)
+        {
+            // A call a script made inside run_code: counted under the tool that ran it, exactly as the store's tally records it.
+            // A call denied or refused before it ran never executed and is not counted.
+            if (innerFinished.Inner.Outcome is InnerCallOutcome.Ok or InnerCallOutcome.Failed)
+            {
+                CountToolCall(innerFinished.Inner.Name);
+            }
+        }
         else if (value is AgentApprovalDenied)
         {
             // A denied call is terminal on its own (no finished follows it), so its in-flight counter leaves here too.
@@ -6115,7 +6125,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
-    /// <summary>Adds one finished top-level call to the session's by-name tally (see <see cref="toolCallsByName"/>).</summary>
+    /// <summary>Adds one executed call (top-level or inside a <c>run_code</c> script) to the session's by-name tally.</summary>
     private void CountToolCall(string name)
     {
         if (name.Length > 0)
@@ -6125,9 +6135,10 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// Seeds <see cref="toolCallsByName"/> from the stored transcript: the same calls the table shows, so a reopened session
-    /// reports what it did instead of zero until it calls something again. Best effort - a read failure leaves the counts at
-    /// what this tab has seen, and the window still shows sizes.
+    /// Seeds <see cref="toolCallsByName"/> from the session's stored tally, so a reopened session reports what it did instead
+    /// of zero until it calls something again. Live increments that arrive while the tally is being read are preserved: only
+    /// the calls counted after the read started are added on top of the stored figure. Best effort - a read failure leaves
+    /// the counts at what this tab has seen, and the window still shows sizes.
     /// </summary>
     private async Task LoadToolCallCountsAsync(CancellationToken ct)
     {
@@ -6138,9 +6149,15 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         try
         {
+            var before = toolCallsByName.ToDictionary(
+                static pair => pair.Key,
+                static pair => pair.Value,
+                StringComparer.Ordinal);
             foreach (var entry in await store.ToolCallsAsync(SessionId, ct).ConfigureAwait(true))
             {
-                toolCallsByName[entry.Name] = entry.Calls;
+                var baseline = before.TryGetValue(entry.Name, out var was) ? was : 0;
+                var live = toolCallsByName.GetValueOrDefault(entry.Name) - baseline;
+                toolCallsByName[entry.Name] = entry.Calls + Math.Max(0, live);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

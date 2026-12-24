@@ -1713,6 +1713,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     {
         private readonly List<(string Parent, InnerToolCall Call)> inner = [];
         private readonly List<string> changed = [];
+        private readonly Dictionary<string, int> toolCalls = new(StringComparer.Ordinal);
         private int terminate;
 
         public bool Terminate => Volatile.Read(ref terminate) != 0;
@@ -1738,6 +1739,32 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 {
                     return [.. changed];
                 }
+            }
+        }
+
+        /// <summary>Executed calls of this batch by tool name: top-level calls and the script calls that ran inside them.</summary>
+        public (string Name, int Calls)[] ToolCalls
+        {
+            get
+            {
+                lock (toolCalls)
+                {
+                    return [.. toolCalls.Select(pair => (pair.Key, pair.Value))];
+                }
+            }
+        }
+
+        /// <summary>Counts one executed call. A call that was denied or refused before running is never added.</summary>
+        public void AddToolCall(string name)
+        {
+            if (name.Length == 0)
+            {
+                return;
+            }
+
+            lock (toolCalls)
+            {
+                toolCalls[name] = toolCalls.GetValueOrDefault(name) + 1;
             }
         }
 
@@ -1862,10 +1889,30 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             Budget = services.Options.Budget,
         };
         string? steering = null;
+
+        async Task RecordToolCallsAsync()
+        {
+            if (services.Store is not { } store)
+            {
+                return;
+            }
+
+            foreach (var (name, count) in log.ToolCalls)
+            {
+                try
+                {
+                    await store.RecordToolCallsAsync(ownerSessionId, name, count, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn("agent.tool", $"tool call count {name} x{count} for session {ownerSessionId} was not recorded", exception);
+                }
+            }
+        }
+
         try
         {
-            var index = 0;
-            while (index < calls.Length)
+            var index = 0;            while (index < calls.Length)
             {
                 if (control is not null && control.TakeSteering() is { } instruction)
                 {
@@ -1913,9 +1960,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             var storedSeq = await PersistAsync(instance, new ChatMessage(MessageRole.Tool, completed), null, CancellationToken.None)
                 .ConfigureAwait(false);
             EmitToolPersisted(sink, instance.Id, completed, storedSeq);
+            await RecordToolCallsAsync().ConfigureAwait(false);
             throw;
         }
 
+        await RecordToolCallsAsync().ConfigureAwait(false);
         return (Complete(calls, results, "Cancelled."), steering, log);
     }
 
@@ -2071,6 +2120,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         }
 
         result = await SpillAsync(result, ct).ConfigureAwait(false);
+        log.AddToolCall(call.Name);
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(block.Id, result.Blocks, result.IsError);
     }
@@ -2108,6 +2158,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
             var repeated = await SpillAsync(new ToolResult(first.Content + SameCallAgain, first.IsError), ct).ConfigureAwait(false);
+            log.AddToolCall(call.Name);
             sink.Emit(new AgentToolFinished(instance.Id, call, repeated));
             return new ToolResultBlock(call.Id, repeated.Blocks, repeated.IsError);
         }
@@ -2134,6 +2185,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
             var refusal = await SpillAsync(new ToolResult(refused, IsError: true), ct).ConfigureAwait(false);
+            log.AddToolCall(call.Name);
             sink.Emit(new AgentToolFinished(instance.Id, call, refusal));
             return new ToolResultBlock(call.Id, refusal.Blocks, refusal.IsError);
         }
@@ -2179,6 +2231,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                 InnerCalls = innerCall =>
                 {
                     log.AddInner(call.Id, innerCall);
+                    if (innerCall.Outcome is InnerCallOutcome.Ok or InnerCallOutcome.Failed)
+                    {
+                        log.AddToolCall(innerCall.Name);
+                    }
+
                     sink.Emit(new AgentInnerToolFinished(instance.Id, call, innerCall));
                 },
             };
@@ -2237,6 +2294,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             }
         }
 
+        log.AddToolCall(call.Name);
         sink.Emit(new AgentToolFinished(instance.Id, call, result));
         return new ToolResultBlock(call.Id, result.Blocks, result.IsError);
     }

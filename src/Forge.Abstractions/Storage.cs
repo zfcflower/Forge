@@ -61,7 +61,7 @@ public sealed record CompactionRecord(
     public string? CredentialId { get; init; }
 }
 
-/// <summary>One tool and how many top-level calls the session made with it (see <c>ISessionStore.ToolCallsAsync</c>).</summary>
+/// <summary>One tool and how many executed calls the session made with it (see <c>ISessionStore.ToolCallsAsync</c>).</summary>
 public sealed record ToolCallCount(string Name, int Calls);
 
 public interface ISessionStore
@@ -228,12 +228,19 @@ public interface ISessionStore
         Task.FromResult<CompactionRecord?>(null);
 
     /// <summary>
-    /// Top-level tool calls this session made, by name: the <c>tool_call</c> blocks of its assistant messages, which is what the
-    /// transcript stores. A call a script makes inside <c>run_code</c> is not a message of its own, so it counts as the script
-    /// that made it. A store that cannot answer reports nothing rather than guessing.
+    /// Executed tool calls this session made, by name: every call that ran, including the calls a <c>run_code</c> script made
+    /// inside it (the script itself is one call too). Denied or refused calls never executed and are not counted. A store that
+    /// does not keep the tally reports nothing rather than guessing.
     /// </summary>
     Task<IReadOnlyList<ToolCallCount>> ToolCallsAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<ToolCallCount>>([]);
+
+    /// <summary>
+    /// Adds <paramref name="calls"/> executed calls of <paramref name="toolName"/> to <paramref name="sessionId"/>'s tally.
+    /// Counted at execution time, so a call a script makes inside <c>run_code</c> is attributed to the tool that ran it. A
+    /// store without a tally records nothing.
+    /// </summary>
+    Task RecordToolCallsAsync(string sessionId, string toolName, int calls, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Resolves a stable external message id (#9) to its sequence number; null when no message carries it.</summary>
     Task<long?> FindMessageSeqByExternalIdAsync(string sessionId, string messageId, CancellationToken ct) =>
