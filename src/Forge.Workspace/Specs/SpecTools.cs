@@ -546,9 +546,28 @@ public sealed class SpecTools
         private const string ActionUpdate = "update";
         private const string ActionDelete = "delete";
 
+        /// <summary>
+        /// The properties one action reads. A property the call carries under another action would be silently dropped, so
+        /// it is refused instead - a model writing <c>{"action":"update","status":"active"}</c> must learn that <c>status</c>
+        /// is create-only (updates go through <c>set</c>).
+        /// </summary>
+        private static readonly (string Name, string Owner)[] ScopedProperties =
+        [
+            ("path", ActionCreate), ("type", ActionCreate), ("title", ActionCreate), ("status", ActionCreate),
+            ("parent", ActionCreate), ("dependsOn", ActionCreate), ("references", ActionCreate),
+            ("implements", ActionCreate), ("tags", ActionCreate),
+            ("set", ActionUpdate), ("remove", ActionUpdate), ("addList", ActionUpdate), ("removeList", ActionUpdate),
+        ];
+
         protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
         {
-            return SpecToolJson.String(arguments, "action") switch
+            var action = SpecToolJson.String(arguments, "action");
+            if (Misplaced(action, arguments) is { } misplaced)
+            {
+                return new ToolResult(ToolArgumentError.Refusal(Definition.Name, misplaced), IsError: true);
+            }
+
+            return action switch
             {
                 ActionCreate => await CreateAsync(arguments, graph, ct).ConfigureAwait(false),
                 ActionUpdate => await UpdateAsync(arguments, graph, ct).ConfigureAwait(false),
@@ -556,6 +575,25 @@ public sealed class SpecTools
                 _ => new ToolResult(
                     ToolArgumentError.Refusal(Definition.Name, "'action' must be create, update or delete."), IsError: true),
             };
+        }
+
+        /// <summary>Why a property does not belong to this action, or null when every property the call carries applies.</summary>
+        private static string? Misplaced(string? action, JsonElement arguments)
+        {
+            if (action is not (ActionCreate or ActionUpdate or ActionDelete))
+            {
+                return null;
+            }
+
+            foreach (var (name, owner) in ScopedProperties)
+            {
+                if (owner != action && arguments.TryGetProperty(name, out _))
+                {
+                    return $"'{name}' applies to `{owner}` only.";
+                }
+            }
+
+            return null;
         }
 
         private async Task<ToolResult> CreateAsync(JsonElement arguments, SpecGraph graph, CancellationToken ct)
@@ -965,8 +1003,9 @@ public sealed class SpecTools
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve, Func<string, VerificationPolicy?>? policyFor) : SpecToolBase(
         resolve,
         "spec_validate",
-        "Validate the specs: duplicate ids, missing parents, dangling links, parent cycles, every spec's status line "
-        + "(`draft`, `active` or `deprecated`), and rule ids in spec bodies (`<spec-id>-<n>` prefix, unique numbers, valid tag).",
+        "Validate the specs: every spec's status line (`draft`, `active` or `deprecated`); and, for `active` specs only, "
+        + "duplicate ids, missing parents, dangling links, parent cycles and rule ids in spec bodies (`<spec-id>-<n>` prefix, "
+        + "unique numbers, valid tag). A draft's rules and links are not checked until it is active.",
         """{"type":"object","properties":{},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {

@@ -721,12 +721,13 @@ internal static class ShellPolicy
                 return (Owned(subcommand, "git_sync", tools), null);
             case "lfs" when rest.Contains("push"):
                 return (Owned("lfs push", "git_sync", tools), null);
-            case "add" or "commit" when Holds(tools, GitToolNames.Commit):
+            case "commit" when Holds(tools, GitToolNames.Commit):
                 // The commit tool carries the session's own path list and stages only what it commits; the raw command would
-                // take whatever else is staged in the shared worktree.
+                // take whatever else is staged in the shared worktree. `git add` only stages what a conflict resolution or a
+                // later commit needs, so it stays allowed below.
                 return ($"shell does not run 'git {subcommand}': use the {GitToolNames.Commit} tool, which commits only the paths this session's own turns changed.", null);
             default:
-                // What no tool covers (add, commit, stash, reset, restore, ...) needs a write tool.
+                // What no tool covers (add, stash, reset, restore, ...) needs a write tool.
                 return (HoldsWriteGitTool(tools)
                     ? null
                     : $"shell does not run 'git {subcommand}': this agent holds only read-only git tools (git_branch or git_sync are what allow changing the repository), " +

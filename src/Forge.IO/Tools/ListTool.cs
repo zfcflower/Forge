@@ -16,7 +16,7 @@ namespace Forge.IO.Tools;
 public sealed class ListTool : ToolBase
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list (default: workspace root)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline budget; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Omit ignored-entry marking (default false; `.git` is never entered and links are never followed)."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory to list, or a file path to print `f <path>` (default: workspace root)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline budget; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Suppress the trailing note that names ignored entries (default false; the listing itself is unchanged)."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -33,8 +33,8 @@ public sealed class ListTool : ToolBase
     public ListTool(Func<ToolOptions> options)
         : base(
             "ls",
-            "List one directory level sorted by path: `d <path>/`, `f <path>`, `l <path>` (use `find` for deeper levels; never enters `.git`). "
-            + "Lists all entries and notes ignored ones on the last line unless `includeIgnored: true`. "
+            "List one directory level sorted by path: `d <path>/`, `f <path>`, `l <path>` (use `find` for deeper levels; the `.git` entry is omitted and links are listed but never followed). "
+            + "Adds one trailing note naming the entries the project ignores unless `includeIgnored: true`, which only suppresses that note - the listing is the same either way. "
             + "Returns workspace-relative paths (absolute outside workspace) up to `totalBytes` and 2000 lines, reporting omitted count.",
             Schema,
             ToolSideEffect.ReadOnly)

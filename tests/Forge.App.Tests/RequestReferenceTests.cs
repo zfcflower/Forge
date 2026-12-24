@@ -2,6 +2,7 @@ using System.Reflection;
 using Forge.Abstractions;
 using Forge.App.Skills;
 using Forge.Scripting.Tools;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace Forge.App.Tests;
@@ -123,9 +124,7 @@ public sealed class RequestReferenceTests
             var expected = Structure(type, nullability);
             var actual = ToolStructures.Of(tool);
             var byType = ToolStructures.OfRequestType(type.Name);
-            // `@base` is how C# names the parameter at a call site; reflection reports the bare name.
-            if (actual is null || actual != byType
-                || actual.Replace("@", string.Empty, StringComparison.Ordinal) != expected.Replace("@", string.Empty, StringComparison.Ordinal))
+            if (actual is null || actual != byType || actual != expected)
             {
                 mismatches.Add($"{tool}: table [{actual ?? "missing"}] type lookup [{byType ?? "missing"}] vs compiled [{expected}]");
             }
@@ -134,7 +133,7 @@ public sealed class RequestReferenceTests
         Assert.Empty(mismatches);
     }
 
-    /// <summary>The constructor as an argument error spells it: <c>StringOrArray</c> reads <c>string | string[]</c>.</summary>
+    /// <summary>The constructor as an argument error spells it, keyword parameters included (<c>@base</c>).</summary>
     private static string Structure(Type type, NullabilityInfoContext nullability)
     {
         var constructor = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance).SingleOrDefault();
@@ -143,11 +142,15 @@ public sealed class RequestReferenceTests
         {
             var name = StructureTypeName(parameter.ParameterType, nullability.Create(parameter));
             return parameter.HasDefaultValue
-                ? $"{name} {parameter.Name} = {Literal(parameter.DefaultValue)}"
-                : $"{name} {parameter.Name}";
+                ? $"{name} {ParameterName(parameter.Name)} = {Literal(parameter.DefaultValue)}"
+                : $"{name} {ParameterName(parameter.Name)}";
         });
         return $"{type.Name}({string.Join(", ", parameters)})";
     }
+
+    /// <summary>A parameter as C# spells it at a call site: a reserved keyword keeps its <c>@</c> prefix.</summary>
+    private static string ParameterName(string? name) =>
+        name is null ? string.Empty : SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
 
     private static string StructureTypeName(Type type, NullabilityInfo info)
     {
@@ -155,7 +158,7 @@ public sealed class RequestReferenceTests
         if ((underlying ?? type) == typeof(StringOrArray))
         {
             var nullable = underlying is not null || info.ReadState == NullabilityState.Nullable;
-            return nullable ? "string? | string[]?" : "string | string[]";
+            return nullable ? "StringOrArray?" : "StringOrArray";
         }
 
         return TypeName(type, info);
@@ -211,8 +214,8 @@ public sealed class RequestReferenceTests
                 {
                     var name = TypeName(parameter.ParameterType, nullability.Create(parameter));
                     return parameter.HasDefaultValue
-                        ? $"{name} {parameter.Name} = {Literal(parameter.DefaultValue)}"
-                        : $"{name} {parameter.Name}";
+                        ? $"{name} {ParameterName(parameter.Name)} = {Literal(parameter.DefaultValue)}"
+                        : $"{name} {ParameterName(parameter.Name)}";
                 });
                 var signature = string.Join(", ", parameters);
                 return $"| `{entry.Tool}` | `{entry.Type.Name}` | {(signature.Length == 0 ? "none" : $"`{signature}`")} |";

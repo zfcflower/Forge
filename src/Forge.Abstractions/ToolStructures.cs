@@ -13,8 +13,8 @@ public static class ToolStructures
     private static readonly (string Tool, string Structure)[] Rows =
     [
         ("cancel", "CancelRequest(IReadOnlyList<string> ids)"),
-        ("copy", "CopyRequest(string | string[] from, string to, bool overwrite = false)"),
-        ("delete", "DeleteRequest(string | string[] path, bool recursive = false, bool includeIgnored = false)"),
+        ("copy", "CopyRequest(StringOrArray from, string to, bool overwrite = false)"),
+        ("delete", "DeleteRequest(StringOrArray path, bool recursive = false, bool includeIgnored = false)"),
         ("edit", "EditRequest(string path, string oldString, string newString, bool replaceAll = false)"),
         ("file_symbols", "FileSymbolsRequest(string path)"),
         ("find", "FindRequest(string? glob = null, string? path = null, int? depth = null, int? totalBytes = null, bool includeIgnored = false)"),
@@ -32,7 +32,7 @@ public static class ToolStructures
         ("mcp_resource", "McpResourceRequest(string action, string? server = null, string? uri = null)"),
         ("message_session", "MessageSessionRequest(string target, string message)"),
         ("models", "ModelsRequest(string? provider = null, string? model = null)"),
-        ("move", "MoveRequest(string | string[] from, string to, bool overwrite = false)"),
+        ("move", "MoveRequest(StringOrArray from, string to, bool overwrite = false)"),
         ("patch", "PatchRequest(string patchText)"),
         ("read", "ReadRequest(string path, int? offset = null, int? limit = null, int? column = null)"),
         ("repo_map", "RepoMapRequest(string? path = null, int? depth = null)"),
@@ -46,7 +46,7 @@ public static class ToolStructures
         ("spec_edit", "SpecEditRequest(string action, string? id = null, string? path = null, string? type = null, string? title = null, string? status = null, string? parent = null, IReadOnlyList<string>? dependsOn = null, IReadOnlyList<string>? references = null, IReadOnlyList<string>? implements = null, IReadOnlyList<string>? tags = null, IReadOnlyDictionary<string, string>? set = null, IReadOnlyList<string>? remove = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? addList = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? removeList = null)"),
         ("spec_get", "SpecGetRequest(string? id = null, string? path = null, string? section = null)"),
         ("spec_graph", "SpecGraphRequest(string id, string? direction = null, string? edge = null, int? depth = null)"),
-        ("spec_search", "SpecSearchRequest(string? | string[]? query = null, string? pattern = null, bool? regex = null, bool? ignoreCase = null, string? type = null, string? tag = null, string? parent = null, string? dependsOn = null, int? limit = null, int? offset = null)"),
+        ("spec_search", "SpecSearchRequest(StringOrArray? query = null, string? pattern = null, bool? regex = null, bool? ignoreCase = null, string? type = null, string? tag = null, string? parent = null, string? dependsOn = null, int? limit = null, int? offset = null)"),
         ("spec_validate", "SpecValidateRequest()"),
         ("subagent", "SubagentRequest(string action, string? agentId = null, string? instruction = null, string? reason = null)"),
         ("todo_add", "TodoAddRequest(string title, string? group = null, string? after = null, string? note = null)"),

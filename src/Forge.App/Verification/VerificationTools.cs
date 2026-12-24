@@ -27,11 +27,11 @@ internal sealed class VerifySpecsTool : ITool
     public ToolDefinition Definition { get; } = new(
         VerificationToolNames.VerifySpecs,
         "Run the verification check on demand. `verify` (default) audits tagged Specs and static anti-cheat/traceability rules and "
-        + "executes the allowed Formal/E2E (plus Hybrid Unit) test layers; `audit` runs the Spec/static/traceability audit only. "
-        + "Optional `rules`/`seed` narrow a verify run to rule ids or a reproduction seed. "
-        + "Returns compact JSON: mode, passed, stage, coverage, gaps, diagnostics, manual checklist, run summaries and nextStep.",
+        + "executes the test layers the active rules require (Formal/E2E, plus Unit in Hybrid mode); `audit` runs the Spec/static/traceability audit only. "
+        + "`rules` (rule ids) and `seed` (reproduction seed for the layer runs) apply to `verify` only and are refused with `audit`. "
+        + "Returns compact JSON: mode, passed, stage, rulesTotal, rulesCovered, gaps, diagnostics, manual, runs and nextStep.",
         """
-        {"type":"object","properties":{"action":{"type":"string","enum":["verify","audit"],"description":"verify (default) or audit only."},"rules":{"type":"array","items":{"type":"string"},"description":"Optional rule ids for a targeted verification run."},"seed":{"type":"string","description":"Optional reproduction seed for targeted formal tests."}},"additionalProperties":false}
+        {"type":"object","properties":{"action":{"type":"string","enum":["verify","audit"],"description":"verify (default) or audit only."},"rules":{"type":"array","items":{"type":"string"},"description":"Rule ids for a targeted `verify` run (refused with `audit`)."},"seed":{"type":"string","description":"Reproduction seed for a targeted `verify` run (refused with `audit`)."}},"additionalProperties":false}
         """);
 
     public ToolSideEffect SideEffect => ToolSideEffect.Execute;
@@ -76,6 +76,11 @@ internal sealed class VerifySpecsTool : ITool
             }
 
             var seed = StringValue(arguments, "seed");
+            if (action == "audit" && (rules is not null || seed is not null))
+            {
+                return Error(ToolArgumentError.Refusal(Definition.Name, "'rules' and 'seed' apply to `verify` only."));
+            }
+
             try
             {
                 var policy = policyProvider(context.WorkingDirectory);

@@ -238,6 +238,11 @@ public sealed class AskUserTool : ITool
             return Problem(at + "requires a 'header' string");
         }
 
+        if (header.Length > MaxHeaderLength)
+        {
+            return Problem(at + $"header is {header.Length} characters; the limit is {MaxHeaderLength}");
+        }
+
         if (!TryGetString(item, "preview", required: false, out var preview)
             || !TryGetString(item, "previewFile", required: false, out var previewFile)
             || !TryGetString(item, "previewBefore", required: false, out var previewBefore))
@@ -276,6 +281,11 @@ public sealed class AskUserTool : ITool
                 return Problem(at + "each option requires a 'label' string");
             }
 
+            if (label.Length > MaxLabelLength)
+            {
+                return Problem(at + $"option label is {label.Length} characters; the limit is {MaxLabelLength}");
+            }
+
             if (reserved.Contains(label))
             {
                 return Problem($"Option label is reserved ({string.Join(", ", ReservedLabels)})");
@@ -297,6 +307,11 @@ public sealed class AskUserTool : ITool
                 || !TryGetString(option, "recommendedReason", required: false, out var recommendedReason))
             {
                 return Problem(at + "option preview fields and 'recommendedReason' must be strings");
+            }
+
+            if (recommendedReason is { Length: > MaxRecommendedReasonLength } reason)
+            {
+                return Problem(at + $"'recommendedReason' is {reason.Length} characters; the limit is {MaxRecommendedReasonLength}");
             }
 
             options.Add(new UserQuestionOption(label, description, optionPreview, optionPreviewFile, optionPreviewBefore, recommendedReason));

@@ -725,15 +725,37 @@ public sealed class ShellPolicyTests : IDisposable
     }
 
     // forge-io「shell 只拒绝缺失的写能力,重复只引导」: the description must state the git rule the way CheckGit enforces
-    // it - holding git_commit refuses `git add`/`git commit` (pointing at the tool) and is not what lets other git writes
-    // through, which only git_branch/git_sync do.
+    // it - holding git_commit refuses `git commit` (pointing at the tool) while `git add` stays allowed, and holding
+    // git_commit is not what lets other git writes through, which only git_branch/git_sync do.
     [Fact]
     public void The_description_states_the_git_rule_the_policy_enforces()
     {
         var description = new ShellTool(new RecordingRunner()).Definition.Description;
 
-        Assert.Contains("add/commit → `git_commit` when held", description, StringComparison.Ordinal);
+        Assert.Contains("commit → `git_commit` when held", description, StringComparison.Ordinal);
+        Assert.Contains("`git add` stays allowed", description, StringComparison.Ordinal);
         Assert.Contains("other writes need `git_branch`/`git_sync` held", description, StringComparison.Ordinal);
         Assert.DoesNotContain("write git tool", description, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A session holding `git_commit` still stages through shell: `git add` is what a conflict resolution needs before
+    /// `git_sync continue`, and the raw commit - the one the tool exists to guard - stays refused.
+    /// </summary>
+    [Fact]
+    public async Task Holding_git_commit_refuses_the_commit_but_keeps_a_stage_through_shell()
+    {
+        string[] tools = [.. RootTools, "git_commit"];
+
+        var (add, addRunner) = await RunAsync("git add src/A.cs", tools);
+        Assert.False(add.IsError, add.Content);
+        Assert.Single(addRunner.Requests);
+
+        var (commit, commitRunner) = await RunAsync("git commit -m x", tools);
+        Assert.True(commit.IsError);
+        Assert.Equal(
+            "shell does not run 'git commit': use the git_commit tool, which commits only the paths this session's own turns changed.",
+            commit.Content);
+        Assert.Empty(commitRunner.Requests);
     }
 }

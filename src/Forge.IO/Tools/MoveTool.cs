@@ -15,11 +15,12 @@ namespace Forge.IO.Tools;
 public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"from":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"Destination path or target directory (trailing `/` = into dir)."},"overwrite":{"type":"boolean","description":"Replace existing file (default false; never replaces a dir)."}},"required":["from","to"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"from":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"Destination path or target directory (trailing `/` = into dir)."},"overwrite":{"type":"boolean","description":"Replace an existing file from a file source (default false; a directory is never replaced)."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
         "Move or rename files/directories (`mv`; creates parent dirs). Target rule: single plain file -> exact `to` (or inside `to` if existing dir); single plain dir -> exact `to`; multiple sources, globs, or trailing `/` -> inside dir `to`. "
-        + "Existing targets fail unless `overwrite: true` (existing dirs are never replaced). Globs skip dot-names unless segment starts with `.`, and empty match errors.";
+        + "Existing targets fail unless `overwrite: true`; an existing directory is never replaced and a directory source never overwrites a file. "
+        + "Globs skip dot-names unless segment starts with `.`, and empty match errors. A destination inside the OS temp folder is refused.";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "from", "to");

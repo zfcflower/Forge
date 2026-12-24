@@ -10,11 +10,11 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
     git,
     GitTools.DiffName,
     "Show changes by scope: the branch diff (`git diff <base>...HEAD`) plus uncommitted working-tree diff and untracked files " +
-    "(`base` defaults to the repo's default branch); one commit (`commit`, against its first parent); a commit range (`base` + `to`, " +
+    "(`base` defaults to the repo's default branch: `origin/<name>` when `refs/remotes/origin/HEAD` resolves, else `main`/`master`/`trunk`); one commit (`commit`, against its first parent); a commit range (`base` + `to`, " +
     "from their merge-base to `to`, no working tree); or only uncommitted changes (`uncommitted: true`). " +
     "Stops at session inline byte and line budgets and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only.",
     """
-    {"type":"object","properties":{"base":{"type":"string","description":"Base commit/ref; alone = branch diff against it (default: repo's default branch), with `to` = commits from their merge-base to `to`. One revision, not a range."},"to":{"type":"string","description":"Range end commit/ref; needs `base`. Reads merge-base(base, to)..to with no working tree."},"commit":{"type":"string","description":"One commit/ref against its first parent (root: empty tree). No working tree."},"uncommitted":{"type":"boolean","description":"Only the uncommitted working-tree changes against HEAD (default false)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of diff text (default false)."}},"additionalProperties":false}
+    {"type":"object","properties":{"base":{"type":"string","description":"Base commit/ref; alone = branch diff against it (default: the repo's default branch, `origin/<name>` when the remote HEAD resolves), with `to` = commits from their merge-base to `to`. One revision, not a range."},"to":{"type":"string","description":"Range end commit/ref; needs `base`. Reads merge-base(base, to)..to with no working tree."},"commit":{"type":"string","description":"One commit/ref against its first parent (root: empty tree). No working tree."},"uncommitted":{"type":"boolean","description":"Only the uncommitted working-tree changes against HEAD (default false)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of diff text (default false)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

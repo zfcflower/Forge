@@ -126,8 +126,8 @@ When `run_code` is active, **all** spec and verification tools (`spec_get`, `spe
 - `spec_graph` — walk `subtree`, `ancestors`, or `neighbors` of one edge kind from an active spec.
 - `spec_search` — `query` (words, or an array of phrasings that are ranked and fused) ranks sections; `pattern` greps bodies (`regex`, `ignoreCase`); narrow either with `type`/`tag`/`parent`/`dependsOn`. Active specs only.
 - `spec_edit` — `create` (frontmatter plus a heading-only stub for its type; always writes a `status` line, default `draft`; fails when the file exists or the id is in use), `update` (frontmatter only: `set`, `remove`, `addList`, `removeList`; changing `id` rewrites every `<old-id>-<n>` citation and link in the workspace's non-ignored text files), `delete` (removes the file and reports rule ids still cited elsewhere). Prose goes through `write`/`edit`. `create` and `update` results carry the verification mode note.
-- `spec_validate` — `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, `missing-status`/`invalid-status`, rule id shape/uniqueness, and `missing-rule-tag`/`invalid-rule-tag`; the result carries the verification mode note.
-- `verify_specs` — the on-demand verification check (`action`: `verify` default runs the audit and the required test layers, `audit` runs the Spec/static/traceability audit only; optional `rules`/`seed` for a targeted run); returns compact JSON with mode, stage, coverage, gaps, diagnostics, manual checklist and layer runs.
+- `spec_validate` — `missing-status`/`invalid-status` on every spec; on `active` specs only: `duplicate-id`, `dangling-parent`, `dangling-link`, `parent-cycle`, rule id shape/uniqueness and `missing-rule-tag`/`invalid-rule-tag`; the result carries the verification mode note.
+- `verify_specs` — the on-demand verification check (`action`: `verify` default runs the audit and the required test layers, `audit` runs the Spec/static/traceability audit only; `rules`/`seed` apply to `verify` and are refused with `audit`); returns compact JSON with `mode`, `passed`, `stage`, `rulesTotal`, `rulesCovered`, `gaps`, `diagnostics`, `manual`, `runs` and `nextStep`.
 
 ## Before finishing
 

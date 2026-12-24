@@ -3,7 +3,11 @@ using Forge.Abstractions;
 
 namespace Forge.Workspace;
 
-/// <summary>Updates the remote-tracking refs and reports the new divergence; it never touches the working tree.</summary>
+/// <summary>
+/// Updates the remote-tracking refs and reports the new divergence; it never touches the working tree. Declared
+/// <see cref="ToolSideEffect.Write"/> even though it writes no file: it reaches the network, creates objects and prunes
+/// remote-tracking refs, so it must not ride a read-only parallel batch or be advertised as read-only.
+/// </summary>
 internal sealed class GitFetchTool(GitCli git, GitToolSettings settings) : GitToolBase(
     git,
     GitTools.FetchName,
@@ -11,7 +15,7 @@ internal sealed class GitFetchTool(GitCli git, GitToolSettings settings) : GitTo
     """
     {"type":"object","properties":{"remote":{"type":"string","description":"Remote name (e.g. origin; default all)."}},"additionalProperties":false}
     """,
-    ToolSideEffect.ReadOnly)
+    ToolSideEffect.Write)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,

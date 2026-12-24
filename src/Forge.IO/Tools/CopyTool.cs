@@ -20,7 +20,8 @@ public sealed class CopyTool() : ToolBase("copy", Description, Schema, ToolSideE
 
     private const string Description =
         "Copy files/directories (`cp -r`; creates parent dirs). Target rule: single plain file -> exact `to` (or inside `to` if existing dir); single plain dir -> exact `to` (merges if `overwrite: true`); multiple sources, globs, or trailing `/` -> inside dir `to`. "
-        + "Existing targets fail unless `overwrite: true`. Skips/counts symlinks and `.git` inside copied dirs; globs skip dot-names unless segment starts with `.`, and empty match errors.";
+        + "Existing targets fail unless `overwrite: true`. Skips/counts symlinks and `.git` inside copied dirs; globs skip dot-names unless segment starts with `.`, and empty match errors. "
+        + "A destination inside the OS temp folder is refused.";
 
     /// <summary>Only the destination is a boundary: copying reads its sources, and reading is open wherever they are.</summary>
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>

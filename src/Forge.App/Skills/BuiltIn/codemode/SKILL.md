@@ -38,7 +38,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
   Never call built-in tools via `CallExternalAsync`. Request names are `PascalCase(tool_name) + "Request"` (`spec_get` → `SpecGetRequest`); constructor parameters follow schema order (required first, optional with defaults after). A schema property the tool does not define fails rather than defaulting. Supported parameter types include `string`/`string?`, `int?`, `bool`/`bool?`, `IReadOnlyList<string>?`, and `StringOrArray` (`string`, `string[]`, or `List<string>`).
 - **MCP & plugin tools — use dynamic calls**:
   `ValueTask<ToolResult> Tools.CallExternalAsync("name", new { arg = 1 })` (omit the second arg for `{}`). Always inspect `Tools.Describe("name")` before assuming argument names or casing.
-- **`ToolResult` has exactly 4 members**:
+- **`ToolResult` has 4 members**:
   `IsSuccess` (`bool`), `Value` (`string?`, null on failure), `Error` (`string?`, non-null on failure), and `ValueOrThrow()` (returns `Value` or throws `ToolCallException`). Tool failures **never throw** from `CallAsync`/`CallExternalAsync` (only cancellation or budget limits throw).
 - **Parallel batches**:
   `await Tools.WhenAll(calls)` (no `Async` suffix) takes `ValueTask<ToolResult>` calls and returns `IReadOnlyList<ToolResult>` aligned 1:1 with the inputs. A failed item stays `IsSuccess == false` without aborting siblings. Start all calls before awaiting; never use `Task.WhenAll` on tool calls and never `await` inside `foreach` for independent calls.
@@ -74,7 +74,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
 | `git_branch` | `GitBranchRequest` | `string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false` |
 | `git_commit` | `GitCommitRequest` | `string subject, string? body = null` |
-| `git_diff` | `GitDiffRequest` | `string? base = null, string? to = null, string? commit = null, bool uncommitted = false, IReadOnlyList<string>? paths = null, bool statOnly = false` |
+| `git_diff` | `GitDiffRequest` | `string? @base = null, string? to = null, string? commit = null, bool uncommitted = false, IReadOnlyList<string>? paths = null, bool statOnly = false` |
 | `git_fetch` | `GitFetchRequest` | `string? remote = null` |
 | `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
 | `git_status` | `GitStatusRequest` | none |

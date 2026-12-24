@@ -52,6 +52,7 @@ public sealed class PatchTool : ToolBase, IToolCallScope, IToolCallRefusal
 
         - You must include a header with your intended action (Add/Delete/Update)
         - You must prefix new lines with `+` even when creating a new file
+        - A file inside the OS temp folder is refused
         """;
 
     private static readonly Regex HeredocPattern = new(

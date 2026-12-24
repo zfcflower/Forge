@@ -20,7 +20,8 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
         """{"type":"object","properties":{"path":{"type":"string","description":"File to edit."},"oldString":{"type":"string","description":"Exact text to match (must be unique unless `replaceAll: true`)."},"newString":{"type":"string","description":"Replacement text (empty string deletes match)."},"replaceAll":{"type":"boolean","description":"Replace all occurrences (default false)."}},"required":["path","oldString","newString"],"additionalProperties":false}""";
 
     private const string Description =
-        "Atomically replace an exact string in a text file. Fails untouched if `oldString` is absent or matches multiple times (unless `replaceAll: true`).";
+        "Atomically replace an exact string in a text file. Fails untouched if `oldString` is absent or matches multiple times (unless `replaceAll: true`). "
+        + "A target inside the OS temp folder is refused.";
 
     private readonly Func<ToolOptions> options;
 

@@ -251,11 +251,11 @@ internal static class GitToolFailure
             "The remote moved. Fetch, then rebase or merge the remote branch and push again; never force without a fresh lease.",
         GitRemoteFailureKind.Conflict =>
             "Read both sides' history with git log -p before resolving; never mechanically take one side. Stage the " +
-            "resolved files, then run git_sync continue (or git_sync abort).",
+            "resolved files (git add through shell), then run git_sync continue (or git_sync abort).",
         GitRemoteFailureKind.RemoteNotFound =>
             "Check the remote name with git_status, and add a missing remote with git remote add.",
         GitRemoteFailureKind.NoUpstream =>
-            "Set an upstream first: git_branch set_upstream, or push with set_upstream true.",
+            "Set an upstream first: git_branch set_upstream, or push with setUpstream: true.",
         GitRemoteFailureKind.DirtyWorkTree => "Commit or stash the tracked changes first.",
         GitRemoteFailureKind.Network =>
             "The host could not be reached. Check the connection, the remote URL and any proxy, then retry.",
