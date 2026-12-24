@@ -907,6 +907,31 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Gives a tab a new id in place: the preview file tab the user started editing becomes a pinned tab without its
+    /// content, editor and language session being torn down and rebuilt. The next snapshot records it as pinned.
+    /// </summary>
+    public void RekeyTab(TabModel tab, string id)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        if (string.Equals(tab.Id, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        tab.Id = id;
+        for (int i = 0; i < Floating.Count; i++)
+        {
+            if (ReferenceEquals(Floating[i].Tab, tab))
+            {
+                Floating[i].Id = id;
+            }
+        }
+
+        OnLayoutChanged();
+    }
+
+    /// <summary>
     /// A click on a tab header: activates the tab and, when it sits in a minimized bottom group, restores that group's body
     /// (also for the already-active tab). Programmatic activation stays <see cref="ActivateTab"/>, which never changes the
     /// minimized state - the sub-agent sync re-opens its tabs all the time.

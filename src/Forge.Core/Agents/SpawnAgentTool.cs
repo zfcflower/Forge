@@ -40,11 +40,11 @@ public sealed class SpawnAgentTool : ITool
         "spawn_agent cannot start a Reviewer on this host: it has no review pipeline, so the reviewer's text would never be parsed into a verdict and its findings would never be recorded. Spawn a Scout for read-only analysis instead.";
 
     /// <summary>
-    /// The refusal of a <c>review</c> object on a host that has a pipeline but not the review arguments: the same reviewer
-    /// still reviews the branch, so the caller can drop the object instead of losing the review entirely.
+    /// The refusal of <c>review.stepId</c> while agent-triggered step reviews are switched off: the scope arguments still
+    /// work, and the plan panel can still run the step review, so the message names both ways out.
     /// </summary>
-    private const string ReviewArgumentsOffText =
-        "spawn_agent cannot take 'review' on this host: step reviews are switched off (agentReviewEnabled). A Reviewer can still review the branch, so drop 'review'; ask the user to enable reviews for step reviews.";
+    private const string StepReviewsOffText =
+        "spawn_agent cannot take 'review.stepId' while agent-triggered step reviews are switched off (agentReviewEnabled): ask the user to enable them or start the review from the plan panel, or review that work by scope with review.steps, review.commit, review.base + review.to or review.uncommitted.";
 
     /// <summary>The refusal of a <c>review</c> object on any kind but the Reviewer: a Worker must never run a review request.</summary>
     private const string ReviewKindOnlyText =
@@ -56,81 +56,92 @@ public sealed class SpawnAgentTool : ITool
     private const string OverrideFields =
         ""","model":{"type":"string","description":"Per-spawn model id from `models` (via `run_code`: `new ModelsRequest()` when `run_code` is active; incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
 
-    private const string ReviewFields =
-        ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\").","properties":{"stepId":{"type":"string","description":"Checklist step id from `todo_list`; omit `paths` so the verdict covers the step's whole change set."},"base":{"type":"string","description":"Base commit/ref for branch review (default: default branch; incompatible with `stepId`)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths (with `stepId`, the step review covers only these paths)."},"focus":{"type":"string","description":"Specific areas to focus on."}},"additionalProperties":false}""";
+    private const string ReviewScopeFields =
+        ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\", when the user asks for a review or a review step applies).","properties":{"base":{"type":"string","description":"Range start: with `to` the commits from their merge-base to `to`; alone the branch plus working tree against it (default: the repository's default branch). One revision, not a range."},"to":{"type":"string","description":"Range end commit/ref; needs `base`. Reads base..to with no working tree; `to` need not be HEAD."},"commit":{"type":"string","description":"One commit/ref against its first parent (no working tree)."},"uncommitted":{"type":"boolean","description":"Review only the uncommitted working-tree changes against HEAD."},"steps":{"type":"array","items":{"type":"string"},"description":"Review the changes of these checklist steps by id (read-only scope review: no step ledger, no completion gate)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict the reviewed change set to these paths."},"focus":{"type":"string","description":"Specific areas to focus on."}""";
+
+    private const string ReviewStepField =
+        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews that step's own change set and records its verdict in the step review ledger."}""";
+
+    private const string ReviewFieldsTail = """},"additionalProperties":false}""";
 
     private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
         "\n\nModel override (this spawn only): `model`/`provider`/`thinking` per `models` (via `run_code`: `new ModelsRequest()` when `run_code` is active); incompatible with `resumeId`.";
 
-    private const string ReviewHelp =
-        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child); without `review` it reviews the branch + uncommitted tree with `task` as intent. "
-        + "`review.stepId` reviews that checklist step (narrowed to `paths` when given) and records its verdict in the step's review ledger; `review.base`/`review.paths`/`review.focus` narrow a branch review. "
-        + "Call this right after you mark a plan step done when that step changed files; a step that changed no files has no change set and the review refuses it. Follow the next action stated in its background report. "
+    private const string ReviewScopeHelp =
+        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child) and returns a verdict plus findings in the review panel. "
+        + "Without `review` it reviews the branch + uncommitted tree against the default branch, with `task` as the intent. "
+        + "`review` names what the user asked to review: `base` + `to` (a commit range; `to` need not be HEAD), `commit` (one commit), `uncommitted` (working tree only), `steps` (the changes of the listed checklist steps), or `base` alone; `paths` narrows any scope and `focus` says what to concentrate on. "
+        + "A scope review never writes a step's review record or gates a step: after an automatic fix, request the same scope review again. "
+        + "Follow the next action stated in its background report. "
         + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
+
+    private const string ReviewStepHelp =
+        "\n\nWhen `agentReviewEnabled` is on and you just finished a plan step that changed files, review that step with `review.stepId` (the verdict is recorded in the step's review ledger and gates the step); a step that changed no files has no change set and the review refuses it.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
     private readonly ReviewRunner? reviewRunner;
     private readonly IReadOnlyList<AgentDefinition> listedKinds;
-    private volatile bool reviewArguments;
+    private volatile bool stepReviews;
     private volatile ToolDefinition definition;
 
     /// <param name="scheduler">Runs the sub-agents, and the pipeline's Reviewer.</param>
     /// <param name="kinds">The agent kinds this host can start; the tool's description lists them.</param>
     /// <param name="spawnModels">Resolves the optional per-spawn model override; null keeps it out of the definition.</param>
     /// <param name="reviewRunner">The review pipeline behind the Reviewer kind; null refuses the kind instead of starting it bare.</param>
-    /// <param name="reviewArguments">
-    /// Whether the <c>review</c> object is offered (the host's review tool setting). False keeps the Reviewer kind for branch
-    /// reviews but leaves the definition byte-identical to a host without step reviews.
+    /// <param name="stepReviews">
+    /// Whether agent-triggered step reviews are offered (the host's <c>agentReviewEnabled</c> setting): the <c>review.stepId</c>
+    /// field, its guidance and the runtime acceptance of <c>stepId</c>. The scope fields are offered whenever there is a review
+    /// pipeline, so a review the user asks for is never blocked by the switch.
     /// </param>
     public SpawnAgentTool(
         SubAgentScheduler scheduler,
         IEnumerable<AgentDefinition> kinds,
         Func<SpawnModelRequest, SpawnModelChoice>? spawnModels,
         ReviewRunner? reviewRunner,
-        bool reviewArguments)
+        bool stepReviews)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
         ArgumentNullException.ThrowIfNull(kinds);
-        if (reviewArguments && reviewRunner is null)
+        if (stepReviews && reviewRunner is null)
         {
-            throw new ArgumentException("Review arguments need a review pipeline.", nameof(reviewArguments));
+            throw new ArgumentException("Step reviews need a review pipeline.", nameof(stepReviews));
         }
 
         this.scheduler = scheduler;
         this.spawnModels = spawnModels;
         this.reviewRunner = reviewRunner;
-        this.reviewArguments = reviewArguments;
+        this.stepReviews = stepReviews;
         listedKinds = [.. kinds.OrderBy(static kind => kind.Name, StringComparer.Ordinal)];
         definition = BuildDefinition();
     }
 
     public ToolDefinition Definition => definition;
 
-    /// <summary>Whether the step-review arguments are currently offered.</summary>
-    public bool OffersReviewArguments => reviewArguments;
+    /// <summary>Whether agent-triggered step reviews are currently offered.</summary>
+    public bool OffersStepReviews => stepReviews;
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
 
     /// <summary>
-    /// Switches the step-review arguments and their guidance in the tool definition while keeping the tool itself registered
-    /// (the host refreshes the published tool surface so the next model request sees the new schema/description).
+    /// Switches the agent-triggered step-review field and its guidance in the tool definition while keeping the tool itself
+    /// registered (the host refreshes the published tool surface so the next model request sees the new schema/description).
     /// </summary>
-    public void SetReviewArguments(bool enabled)
+    public void SetStepReviews(bool enabled)
     {
         if (enabled && reviewRunner is null)
         {
-            throw new InvalidOperationException("Review arguments need a review pipeline.");
+            throw new InvalidOperationException("Step reviews need a review pipeline.");
         }
 
-        if (reviewArguments == enabled)
+        if (stepReviews == enabled)
         {
             return;
         }
 
-        reviewArguments = enabled;
+        stepReviews = enabled;
         definition = BuildDefinition();
     }
 
@@ -138,8 +149,9 @@ public sealed class SpawnAgentTool : ITool
         Name,
         Describe(listedKinds)
             + (spawnModels is null ? string.Empty : OverrideHelp)
-            + (reviewArguments ? ReviewHelp : string.Empty),
-        Schema(spawnModels is not null, reviewArguments));
+            + (reviewRunner is null ? string.Empty : ReviewScopeHelp)
+            + (stepReviews ? ReviewStepHelp : string.Empty),
+        Schema(spawnModels is not null, reviewRunner is not null, stepReviews));
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -249,11 +261,6 @@ public sealed class SpawnAgentTool : ITool
             var review = ReviewArguments.None;
             if (reviewJson is not null)
             {
-                if (!reviewArguments)
-                {
-                    return new ToolResult(ReviewArgumentsOffText, IsError: true);
-                }
-
                 if (!TryReadReview(reviewJson, out review, out var reviewError))
                 {
                     return new ToolResult(reviewError!, IsError: true);
@@ -262,10 +269,15 @@ public sealed class SpawnAgentTool : ITool
 
             if (review.StepId is { } stepId)
             {
-                if (review.Base is not null)
+                if (!stepReviews)
+                {
+                    return new ToolResult(StepReviewsOffText, IsError: true);
+                }
+
+                if (review.HasScopeSelection)
                 {
                     return new ToolResult(
-                        "'review.stepId' and 'review.base' cannot be combined: a step review compares the step's own commit with its parent.",
+                        "'review.stepId' cannot be combined with base, to, commit, uncommitted or steps: a step review covers the step's own change set.",
                         IsError: true);
                 }
 
@@ -302,22 +314,22 @@ public sealed class SpawnAgentTool : ITool
                 };
             }
 
-            var branchRequest = ReviewRunner.BranchReview(
+            var scopeRequest = ReviewRunner.ScopeReview(
                 context,
                 scope.AgentId,
                 scope.Sink,
                 intent: task,
+                scope: review.ToScope(),
                 focus: review.Focus,
-                againstBase: review.Base,
                 paths: review.Paths);
-            var branch = await reviewRunner
-                .RunAsync(branchRequest with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = !fresh }, ct)
+            var scoped = await reviewRunner
+                .RunAsync(scopeRequest with { Model = reviewModel, ResumeId = resumeId, AllowAutoReuse = !fresh }, ct)
                 .ConfigureAwait(false);
-            return branch.Status switch
+            return scoped.Status switch
             {
-                ReviewRunStatus.Started => new ToolResult(reviewRunner.StartText(branch, step: null)),
-                ReviewRunStatus.NothingToReview => new ToolResult(branch.Text),
-                _ => new ToolResult(branch.Text, IsError: true),
+                ReviewRunStatus.Started => new ToolResult(reviewRunner.StartText(scoped, step: null)),
+                ReviewRunStatus.NothingToReview => new ToolResult(scoped.Text),
+                _ => new ToolResult(scoped.Text, IsError: true),
             };
         }
 
@@ -511,58 +523,121 @@ public sealed class SpawnAgentTool : ITool
             {
                 if (!IsKnownReviewProperty(property.Name))
                 {
-                    error = $"spawn_agent 'review' got an unknown property '{property.Name}'; it takes base, focus, paths and stepId.";
+                    error = $"spawn_agent 'review' got an unknown property '{property.Name}'; it takes base, commit, focus, paths, stepId, steps, to and uncommitted.";
                     return false;
                 }
 
-                if (!string.Equals(property.Name, "paths", StringComparison.Ordinal)
-                    && property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                if (property.Value.ValueKind == JsonValueKind.Null)
                 {
-                    error = $"spawn_agent 'review.{property.Name}' must be a string.";
+                    continue;
+                }
+
+                var valid = property.Name switch
+                {
+                    "paths" or "steps" => property.Value.ValueKind == JsonValueKind.Array,
+                    "uncommitted" => property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+                    _ => property.Value.ValueKind == JsonValueKind.String,
+                };
+                if (!valid)
+                {
+                    error = property.Name switch
+                    {
+                        "paths" or "steps" => $"spawn_agent 'review.{property.Name}' must be an array of strings.",
+                        "uncommitted" => "spawn_agent 'review.uncommitted' must be a boolean.",
+                        _ => $"spawn_agent 'review.{property.Name}' must be a string.",
+                    };
                     return false;
                 }
             }
 
-            IReadOnlyList<string> paths = [];
-            if (root.TryGetProperty("paths", out var pathsElement) && pathsElement.ValueKind != JsonValueKind.Null)
+            if (!TryReadStringList(root, "paths", out var paths, out error)
+                || !TryReadStringList(root, "steps", out var steps, out error))
             {
-                if (pathsElement.ValueKind != JsonValueKind.Array)
-                {
-                    error = "spawn_agent 'review.paths' must be an array of strings.";
-                    return false;
-                }
-
-                var list = new List<string>(pathsElement.GetArrayLength());
-                foreach (var element in pathsElement.EnumerateArray())
-                {
-                    if (element.ValueKind != JsonValueKind.String)
-                    {
-                        error = "spawn_agent 'review.paths' must be an array of strings.";
-                        return false;
-                    }
-
-                    var path = element.GetString();
-                    if (!string.IsNullOrWhiteSpace(path))
-                    {
-                        list.Add(path);
-                    }
-                }
-
-                paths = list;
+                return false;
             }
 
-            arguments = new ReviewArguments(
-                Present(JsonArguments.OptionalString(root, "stepId")),
-                Present(JsonArguments.OptionalString(root, "base")),
-                Present(JsonArguments.OptionalString(root, "focus")),
-                paths);
+            var baseRef = Present(JsonArguments.OptionalString(root, "base"));
+            var to = Present(JsonArguments.OptionalString(root, "to"));
+            var commit = Present(JsonArguments.OptionalString(root, "commit"));
+            var stepId = Present(JsonArguments.OptionalString(root, "stepId"));
+            var focus = Present(JsonArguments.OptionalString(root, "focus"));
+            var uncommitted = root.TryGetProperty("uncommitted", out var uncommittedElement)
+                && uncommittedElement.ValueKind == JsonValueKind.True;
+
+            foreach (var (name, value) in new[] { ("base", baseRef), ("to", to), ("commit", commit) })
+            {
+                if (value is not null && value.Contains("..", StringComparison.Ordinal))
+                {
+                    error = $"spawn_agent 'review.{name}' takes one revision, not a range; pass 'base' and 'to' separately.";
+                    return false;
+                }
+            }
+
+            if (to is not null && baseRef is null)
+            {
+                error = "spawn_agent 'review.to' needs 'review.base' (to review one commit, pass 'review.commit').";
+                return false;
+            }
+
+            if (commit is not null && (baseRef is not null || to is not null))
+            {
+                error = "spawn_agent 'review.commit' cannot be combined with 'review.base' or 'review.to'.";
+                return false;
+            }
+
+            if (uncommitted && (baseRef is not null || to is not null || commit is not null || steps.Count > 0))
+            {
+                error = "spawn_agent 'review.uncommitted' cannot be combined with base, to, commit or steps.";
+                return false;
+            }
+
+            if (steps.Count > 0 && (baseRef is not null || to is not null || commit is not null))
+            {
+                error = "spawn_agent 'review.steps' cannot be combined with base, to or commit.";
+                return false;
+            }
+
+            arguments = new ReviewArguments(stepId, baseRef, to, commit, uncommitted, steps, focus, paths);
             return true;
         }
+    }
+
+    private static bool TryReadStringList(JsonElement root, string property, out IReadOnlyList<string> list, out string? error)
+    {
+        list = [];
+        error = null;
+        if (!root.TryGetProperty(property, out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        var read = new List<string>(element.GetArrayLength());
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                error = $"spawn_agent 'review.{property}' must be an array of strings.";
+                return false;
+            }
+
+            var text = item.GetString();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                read.Add(text.Trim());
+            }
+        }
+
+        list = read;
+        return true;
     }
 
     private static bool IsKnownReviewProperty(string name) =>
         string.Equals(name, "stepId", StringComparison.Ordinal)
         || string.Equals(name, "base", StringComparison.Ordinal)
+        || string.Equals(name, "to", StringComparison.Ordinal)
+        || string.Equals(name, "commit", StringComparison.Ordinal)
+        || string.Equals(name, "uncommitted", StringComparison.Ordinal)
+        || string.Equals(name, "steps", StringComparison.Ordinal)
         || string.Equals(name, "paths", StringComparison.Ordinal)
         || string.Equals(name, "focus", StringComparison.Ordinal);
 
@@ -571,12 +646,15 @@ public sealed class SpawnAgentTool : ITool
 
     /// <summary>
     /// The tool's schema: the fixed part, then the per-spawn model override when this host resolves one, then the review
-    /// object when this host offers step reviews. Composed from constants so a host with neither keeps the old bytes.
+    /// object whenever this host has a review pipeline (its scope fields always; <c>stepId</c> only while agent-triggered
+    /// step reviews are on). Composed from constants so a host with neither keeps the old bytes.
     /// </summary>
-    private static string Schema(bool modelOverrides, bool review) =>
+    private static string Schema(bool modelOverrides, bool reviewPipeline, bool stepReviews) =>
         SchemaHead
         + (modelOverrides ? OverrideFields : string.Empty)
-        + (review ? ReviewFields : string.Empty)
+        + (reviewPipeline
+            ? ReviewScopeFields + (stepReviews ? ReviewStepField : string.Empty) + ReviewFieldsTail
+            : string.Empty)
         + SchemaTail;
 
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
@@ -620,8 +698,28 @@ public sealed class SpawnAgentTool : ITool
     };
 
     /// <summary>The review request one <c>review</c> object carries; <see cref="None"/> is a branch review with no narrowing.</summary>
-    private sealed record ReviewArguments(string? StepId, string? Base, string? Focus, IReadOnlyList<string> Paths)
+    private sealed record ReviewArguments(
+        string? StepId,
+        string? Base,
+        string? To,
+        string? Commit,
+        bool Uncommitted,
+        IReadOnlyList<string> Steps,
+        string? Focus,
+        IReadOnlyList<string> Paths)
     {
-        public static ReviewArguments None { get; } = new(null, null, null, []);
+        public static ReviewArguments None { get; } = new(null, null, null, null, false, [], null, []);
+
+        /// <summary>True when any scope selector is set - everything a step review cannot be combined with.</summary>
+        public bool HasScopeSelection =>
+            Base is not null || To is not null || Commit is not null || Uncommitted || Steps.Count > 0;
+
+        /// <summary>The scope the caller named; nothing named is the branch plus working tree against the default branch.</summary>
+        public ReviewScope ToScope() =>
+            Steps.Count > 0 ? new ReviewScope.StepSet(Steps)
+            : Commit is not null ? new ReviewScope.Commit(Commit)
+            : Uncommitted ? new ReviewScope.Uncommitted()
+            : Base is not null && To is not null ? new ReviewScope.CommitRange(Base, To)
+            : new ReviewScope.Branch(Base);
     }
 }

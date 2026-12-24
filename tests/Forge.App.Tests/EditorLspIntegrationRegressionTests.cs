@@ -253,6 +253,8 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
 
             await vmA.LoadAsync(fileA, ct);
             await vmB.LoadAsync(fileB, ct);
+            vmA.StartEditorLsp();
+            vmB.StartEditorLsp();
             await vmA.LspOpening.WaitAsync(HangGuard, ct);
             await vmB.LspOpening.WaitAsync(HangGuard, ct);
 
@@ -306,6 +308,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         {
             vm.Workspace = root;
             await vm.LoadAsync(file, ct);
+            vm.StartEditorLsp();
             await vm.LspOpening.WaitAsync(HangGuard, ct);
             vm.BeginEditorLsp();
 
@@ -358,6 +361,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -539,6 +543,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         {
             vm.Workspace = root;
             await vm.LoadAsync(file, ct);
+            vm.StartEditorLsp();
             await vm.LspOpening.WaitAsync(HangGuard, ct);
             vm.BeginEditorLsp();
 
@@ -606,6 +611,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -710,6 +716,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -788,6 +795,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -858,6 +866,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -933,6 +942,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -1076,6 +1086,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -1146,6 +1157,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -1240,6 +1252,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var view = new FileDocumentView { DataContext = vm };
@@ -1324,6 +1337,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var original = EditorSettings.Current.ShowInlayHints;
@@ -1377,6 +1391,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -1459,6 +1474,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -1557,6 +1573,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -1664,6 +1681,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -1747,6 +1765,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -1812,6 +1831,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -1912,6 +1932,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -2041,6 +2062,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -2154,6 +2176,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         var vm = FileDocumentViewModel.Create(sessions: pool);
         vm.Workspace = root;
         await vm.LoadAsync(file, ct);
+        vm.StartEditorLsp();
         await vm.LspOpening.WaitAsync(HangGuard, ct);
 
         var originalShow = EditorSettings.Current.ShowInlayHints;
@@ -2221,6 +2244,49 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             window.Close();
             EditorSettings.Current.ShowInlayHints = originalShow;
             vm.EndEditorLsp(clearCache: true);
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
+    [Fact]
+    public Task A_preview_tab_shown_in_a_view_starts_no_server_until_the_user_types() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "preview-lazy.cs");
+        await File.WriteAllTextAsync(file, "class C { }\n", ct);
+        using var server = new FlexibleLspServer();
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            SweepInterval = TimeSpan.Zero,
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        vm.IsPreviewTab = true;
+        var pins = 0;
+        vm.PinPreviewTabRequested += (_, _) => pins++;
+        await vm.LoadAsync(file, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+            Assert.Equal(0, pool.SessionCount);
+            Assert.Equal(0, pins);
+
+            vm.EditorMirror!.Document.Insert(0, "// ");
+            await server.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
+            await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+            Assert.Equal(1, pool.SessionCount);
+            Assert.False(vm.IsPreviewTab);
+            Assert.Equal(1, pins);
+        }
+        finally
+        {
+            window.Close();
             await vm.ReleaseDocumentAsync();
         }
     });

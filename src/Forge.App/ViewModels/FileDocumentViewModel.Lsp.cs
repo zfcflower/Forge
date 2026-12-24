@@ -143,12 +143,20 @@ internal sealed partial class FileDocumentViewModel
 
         var cts = new CancellationTokenSource();
         editorLspCts = cts;
+        if (!IsPreviewTab)
+        {
+            // A pinned tab starts its server after a quiet period on screen; a preview tab waits for the user's first edit
+            // or semantic question, and the connection below attaches whenever that start finishes.
+            ScheduleLspStart();
+        }
+
         _ = ConnectEditorLspAsync(doc, editorLspGeneration, cts.Token);
     }
 
     internal void EndEditorLsp(bool clearCache = false)
     {
         StopDiagnosticsPull();
+        CancelLspStartTimer();
         StopSemanticTokens(clearCache);
         StopInlayHints(clearCache);
         editorLspGeneration++;
@@ -299,7 +307,7 @@ internal sealed partial class FileDocumentViewModel
         Func<EditorLspRequest, string?> missingFeature,
         CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent, userAsked: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -444,7 +452,7 @@ internal sealed partial class FileDocumentViewModel
 
     internal async Task<EditorLspHover?> RequestHoverAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: true, userAsked: false, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -699,7 +707,7 @@ internal sealed partial class FileDocumentViewModel
     {
         var start = Math.Min(startOffset, endOffset);
         var end = Math.Max(startOffset, endOffset);
-        if (await PrepareEditorRequestAsync(start, silent: true, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(start, silent: true, userAsked: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -1009,7 +1017,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorLspPrepareRename?> PrepareRenameAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: true, userAsked: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -1060,7 +1068,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorLspRenameResult?> RequestRenameAsync(int offset, string newName, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent: false, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(offset, silent: false, userAsked: true, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -1877,7 +1885,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<IReadOnlyList<Forge.Editor.Folding.FoldingRange>?> RequestFoldingRangesAsync(CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(0, silent: true, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(0, silent: true, userAsked: false, ct).ConfigureAwait(true) is not { } request)
         {
             return null;
         }
@@ -1908,14 +1916,9 @@ internal sealed partial class FileDocumentViewModel
     {
         try
         {
-            try
+            if (lspReady is { } ready)
             {
-                await lspOpening.ConfigureAwait(true);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                AppLogs.File.ZLogWarning($"language server open failed before diagnostics attach: {exception.Message}");
-                ReportEditorLspError(exception, doc, generation);
+                await ready.Task.WaitAsync(ct).ConfigureAwait(true);
             }
 
             if (ct.IsCancellationRequested || generation != editorLspGeneration || !ReferenceEquals(document, doc))
@@ -1966,6 +1969,7 @@ internal sealed partial class FileDocumentViewModel
 
             // Inlay hints ride the diagnostics debounce and the server's own workspace/inlayHint/refresh.
             StartInlayHints(doc, active);
+            EditorLspAttached?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException)
         {
@@ -2013,6 +2017,8 @@ internal sealed partial class FileDocumentViewModel
             fetchedInlayRange = null;
             inlayHintsLoop.Request();
         }
+
+        EditorLspAttached?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnEditorSessionDiagnostics(DiagnosticSnapshot published, LanguageSession active, TextDocument doc, string path, int generation)
@@ -2071,7 +2077,12 @@ internal sealed partial class FileDocumentViewModel
         OnPropertyChanged(nameof(EditorHintCount));
     }
 
-    private async Task<EditorLspRequest?> PrepareEditorRequestAsync(int offset, bool silent, CancellationToken ct)
+    /// <summary>
+    /// The prelude every editor request shares. <paramref name="userAsked"/> marks a request the user asked for: it starts a
+    /// lazily-held session (pinning a preview tab) before waiting. Passive requests (hover, highlights, folding, the light
+    /// bulb refresh) leave the session unstarted.
+    /// </summary>
+    private async Task<EditorLspRequest?> PrepareEditorRequestAsync(int offset, bool silent, bool userAsked, CancellationToken ct)
     {
         if (document is not { } doc || IsEditorFaulted || editorLspCts is not { } own)
         {
@@ -2082,6 +2093,11 @@ internal sealed partial class FileDocumentViewModel
         if ((uint)offset > (uint)snapshot.Length)
         {
             return null;
+        }
+
+        if (userAsked)
+        {
+            StartEditorLspForUserAction();
         }
 
         var generation = editorLspGeneration;

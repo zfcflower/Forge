@@ -33,7 +33,7 @@ public sealed class SpawnReviewerRoutingTests
         var scheduler = Scheduler(reply);
         var conclusions = new Conclusions();
         var runner = new ReviewRunner(scheduler, new ChangeSets(), conclusions: conclusions);
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: true);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: true);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {
@@ -90,7 +90,7 @@ public sealed class SpawnReviewerRoutingTests
         var ct = TestContext.Current.CancellationToken;
         // The kind declares a usable tools list, so the refusal below can only be the missing pipeline - not the tools gate.
         var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, reviewArguments: false);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: null, stepReviews: false);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
@@ -140,7 +140,7 @@ public sealed class SpawnReviewerRoutingTests
                 return SpawnModelChoice.Resolved(picked);
             },
             reviewRunner: new ReviewRunner(scheduler, new ChangeSets()),
-            reviewArguments: true);
+            stepReviews: true);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
@@ -182,14 +182,14 @@ public sealed class SpawnReviewerRoutingTests
         };
 
         var context = new ToolContext(Session, "wd") { AgentId = "main" };
-        var first = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge"), ct);
+        var first = await runner.RunAsync(ReviewRunner.ScopeReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge", scope: new ReviewScope.Branch()), ct);
         Assert.Equal(ReviewRunStatus.Started, first.Status);
         reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
         // The settings page moves the Reviewer to another model: the next review reads it when it starts.
         scheduler.SetCatalog(new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m2"), ToolPermissions.FromAllowList(["read"]))]));
-        var second = await runner.RunAsync(ReviewRunner.BranchReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge"), ct);
+        var second = await runner.RunAsync(ReviewRunner.ScopeReview(context, "main", NoOpAgentEventSink.Instance, intent: "review the badge", scope: new ReviewScope.Branch()), ct);
         Assert.Equal(ReviewRunStatus.Started, second.Status);
         await delivered.WaitAsync(TimeSpan.FromMinutes(1), ct);
 
@@ -216,7 +216,7 @@ public sealed class SpawnReviewerRoutingTests
             new PromptComposer(),
             null,
             new AgentOptions { MaxSubAgentDepth = 2 });
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets()), reviewArguments: true);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets()), stepReviews: true);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
@@ -235,28 +235,36 @@ public sealed class SpawnReviewerRoutingTests
     }
 
     /// <summary>
-    /// The review arguments are a host capability, not a constant: a host whose review arguments are switched off keeps the
-    /// Reviewer kind for branch reviews but must not offer (or accept) a <c>review</c> object. The definition is what a model
-    /// reads, so its schema is the observable answer.
+    /// The scope fields of <c>review</c> are offered whenever the host has a review pipeline, so a review the user asks for is
+    /// never blocked by the switch; <c>stepId</c> (and the runtime acceptance of it) is the one thing
+    /// <c>agentReviewEnabled</c> gates. The definition is what a model reads, so its schema is the observable answer.
     /// </summary>
     [Fact]
-    public async Task Review_arguments_are_offered_only_when_the_host_offers_them()
+    public async Task Review_scope_fields_are_always_offered_and_stepId_only_while_step_reviews_are_on()
     {
         var ct = TestContext.Current.CancellationToken;
         var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
         var runner = new ReviewRunner(scheduler, new ChangeSets());
-        var off = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: false);
-        var on = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: true);
+        var off = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: false);
+        var on = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: true);
 
-        Assert.DoesNotContain("\"review\"", off.Definition.InputSchemaJson, StringComparison.Ordinal);
-        Assert.Contains("\"review\"", on.Definition.InputSchemaJson, StringComparison.Ordinal);
         // The schema is composed from parts, so both shapes must still be valid JSON for every provider that forwards it raw.
         using var offSchema = JsonDocument.Parse(off.Definition.InputSchemaJson);
         using var onSchema = JsonDocument.Parse(on.Definition.InputSchemaJson);
         Assert.Equal(JsonValueKind.Object, offSchema.RootElement.ValueKind);
         Assert.Equal(JsonValueKind.Object, onSchema.RootElement.ValueKind);
-        Assert.True(onSchema.RootElement.GetProperty("properties").TryGetProperty("review", out _));
-        Assert.False(offSchema.RootElement.GetProperty("properties").TryGetProperty("review", out _));
+        var offFields = offSchema.RootElement.GetProperty("properties").GetProperty("review").GetProperty("properties");
+        var onFields = onSchema.RootElement.GetProperty("properties").GetProperty("review").GetProperty("properties");
+        foreach (var field in new[] { "base", "to", "commit", "uncommitted", "steps", "paths", "focus" })
+        {
+            Assert.True(offFields.TryGetProperty(field, out _), field);
+            Assert.True(onFields.TryGetProperty(field, out _), field);
+        }
+
+        Assert.False(offFields.TryGetProperty("stepId", out _));
+        Assert.True(onFields.TryGetProperty("stepId", out _));
+        Assert.DoesNotContain("review.stepId", off.Definition.Description, StringComparison.Ordinal);
+        Assert.Contains("review.stepId", on.Definition.Description, StringComparison.Ordinal);
 
         var pool = new AgentSlotPool(2);
         using var permit = pool.TryAcquire();
@@ -268,7 +276,7 @@ public sealed class SpawnReviewerRoutingTests
             ct);
 
         Assert.True(result.IsError, result.Content);
-        Assert.Contains("step reviews are switched off", result.Content, StringComparison.Ordinal);
+        Assert.Contains("agent-triggered step reviews are switched off", result.Content, StringComparison.Ordinal);
         Assert.Empty(scheduler.Instances);
     }
 
@@ -283,7 +291,7 @@ public sealed class SpawnReviewerRoutingTests
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var runner = new ReviewRunner(scheduler, new ChangeSets());
-        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, reviewArguments: false);
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: false);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler.BackgroundReports = report =>
         {

@@ -51,7 +51,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<EditorSignatureHelp?> RequestSignatureHelpAsync(int offset, string? triggerCharacter, bool retrigger, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request ||
+        if (await PrepareEditorRequestAsync(offset, silent: true, userAsked: true, ct).ConfigureAwait(true) is not { } request ||
             request.Session.Client?.Capabilities is not { SupportsSignatureHelp: true })
         {
             return null;
@@ -103,7 +103,7 @@ internal sealed partial class FileDocumentViewModel
     /// <summary>Every occurrence of the symbol at <paramref name="offset"/>; null (not empty) when the server has no answer.</summary>
     internal async Task<EditorLspHighlights?> RequestDocumentHighlightsAsync(int offset, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(offset, silent: true, ct).ConfigureAwait(true) is not { } request ||
+        if (await PrepareEditorRequestAsync(offset, silent: true, userAsked: false, ct).ConfigureAwait(true) is not { } request ||
             request.Session.Client?.Capabilities is not { SupportsDocumentHighlight: true })
         {
             return null;
@@ -150,7 +150,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task FormatAsync((int Start, int End)? selection, Action<IReadOnlyList<EditorLspEdit>> applyLocal, CancellationToken ct)
     {
-        if (await PrepareEditorRequestAsync(0, silent: false, ct).ConfigureAwait(true) is not { } request)
+        if (await PrepareEditorRequestAsync(0, silent: false, userAsked: true, ct).ConfigureAwait(true) is not { } request)
         {
             return;
         }
@@ -255,6 +255,8 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<IReadOnlyList<EditorLspSymbol>?> RequestWorkspaceSymbolsAsync(string query, CancellationToken ct)
     {
+        // Ctrl+T is a question the user asked: a lazily-held document's server comes up for it as much as for F12.
+        await StartEditorLspForUserActionAsync(ct).ConfigureAwait(true);
         var servers = SymbolSessions();
         if (servers.Count == 0)
         {

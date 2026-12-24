@@ -951,7 +951,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // approval and stores the reviewer's findings as the same rows a person resolves in the review panel. The review's own
         // working directory names the workspace they are filed under, so a session that switched directories still finds them
         // in its panel. A General session gets neither - SessionRuntime.BuildHost clears both with gitToolsOn, like Reviews.
-        var reviewFindings = new ReviewFindingSeam(reviewStore, todos);
+        var reviewFindings = new ReviewFindingSeam(reviewStore, todos, git);
         runtimeServices.ReviewFindings = reviewFindings;
         runtimeServices.ReviewFindingWriter = reviewFindings;
         runtimeServices.ReviewGuideWriter = reviewFindings;
@@ -1369,6 +1369,7 @@ internal sealed class AppComposition : IAsyncDisposable
     /// </summary>
     public void Abort()
     {
+        editor?.Abort();
         pluginTools?.Dispose();
         WaitForShutdown(plugins?.DisposeAsync().AsTask());
         WaitForShutdown(runCode?.DisposeAsync().AsTask());

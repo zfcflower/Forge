@@ -320,6 +320,31 @@ public partial class FileDocumentView
             return;
         }
 
+        _ = OpenSymbolSearchAsync(viewModel);
+    }
+
+    /// <summary>
+    /// Ctrl+T on a lazily-held document brings the server up before the palette checks its capability: workspace symbols
+    /// are a question the user explicitly asked.
+    /// </summary>
+    private async Task OpenSymbolSearchAsync(FileDocumentViewModel viewModel)
+    {
+        var generation = lspGeneration;
+        try
+        {
+            await viewModel.StartEditorLspForUserActionAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ReportLspViewError(viewModel, generation, exception);
+            return;
+        }
+
+        if (!IsLspCurrent(viewModel, generation) || !ReferenceEquals(lspModel, viewModel))
+        {
+            return;
+        }
+
         if (!viewModel.SupportsWorkspaceSymbol)
         {
             viewModel.ReportEditorLspStatus(

@@ -2959,6 +2959,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         if (tab.Content is FileDocumentViewModel file)
         {
             file.PropertyChanged -= OnFileDocumentChanged;
+            file.PinPreviewTabRequested -= OnFileDocumentPinRequested;
             DetachEditorNavigation(file);
             file.DisposeReview();
             _ = file.ReleaseDocumentAsync();
@@ -3201,6 +3202,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             }
 
             open.Workspace = workspace;
+            open.IsPreviewTab = !newTab;
             ConfigureReview(open, reviewOwnerOverride, hasReviewOwnerOverride);
             await open.LoadAsync(resolved, ct, discardEdits: true).ConfigureAwait(true);
             tab.Title = open.TabTitle;
@@ -3210,7 +3212,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
 
         var document = FileDocumentViewModel.Create(composition.Editor?.Grammars, composition.Editor?.Sessions);
         document.Workspace = workspace;
+        document.IsPreviewTab = !newTab;
         document.FindOpenDocument = path => FindFileTab(path)?.Content as FileDocumentViewModel;
+        document.PinPreviewTabRequested += OnFileDocumentPinRequested;
         ConfigureReview(document, reviewOwnerOverride, hasReviewOwnerOverride);
         var opened = false;
         try
@@ -3359,6 +3363,29 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             if (ReferenceEquals(tab.Content, file))
             {
                 tab.Title = file.TabTitle;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A preview file tab the user edited or asked a semantic question in becomes a pinned tab: the same view model, editor
+    /// and language session stay, only the tab id changes, so a later click on another file no longer replaces the edited
+    /// buffer (and the saved layout keeps it as a pinned file).
+    /// </summary>
+    private void OnFileDocumentPinRequested(object? sender, EventArgs e)
+    {
+        if (sender is not FileDocumentViewModel document || string.IsNullOrEmpty(document.Path))
+        {
+            return;
+        }
+
+        var id = WorkbenchIds.PinnedFileTab(Path.GetFullPath(document.Path));
+        foreach (var tab in Workbench.PreviewTabs.Tabs)
+        {
+            if (ReferenceEquals(tab.Content, document))
+            {
+                Workbench.RekeyTab(tab, id);
+                return;
             }
         }
     }

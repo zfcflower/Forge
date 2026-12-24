@@ -112,8 +112,11 @@ public sealed class AgentReviewSettingTests : IDisposable
         var offRequest = Assert.Single(provider.Snapshot());
         Assert.DoesNotContain(BuiltInPrompts.ReviewGuidance, offRequest.SystemPrompt, StringComparison.Ordinal);
         var offTool = Assert.Single(offRequest.Tools, static tool => tool.Name == SpawnAgentTool.Name);
-        Assert.DoesNotContain("\"review\"", offTool.InputSchemaJson, StringComparison.Ordinal);
-        Assert.DoesNotContain("Call this right after you mark a plan step done", offTool.Description, StringComparison.Ordinal);
+        // The scope fields exist without the switch; only stepId (and its guidance) is gated by agentReviewEnabled.
+        Assert.Contains("\"review\"", offTool.InputSchemaJson, StringComparison.Ordinal);
+        Assert.Contains("\"steps\"", offTool.InputSchemaJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"stepId\"", offTool.InputSchemaJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("review.stepId", offTool.Description, StringComparison.Ordinal);
 
         enabled = true;
         runtime.RefreshAgentReview();
@@ -125,7 +128,8 @@ public sealed class AgentReviewSettingTests : IDisposable
         Assert.Contains("This is how agent-triggered plan step reviews work", onRequest.SystemPrompt, StringComparison.Ordinal);
         var onTool = Assert.Single(onRequest.Tools, static tool => tool.Name == SpawnAgentTool.Name);
         Assert.Contains("\"review\"", onTool.InputSchemaJson, StringComparison.Ordinal);
-        Assert.Contains("Call this right after you mark a plan step done", onTool.Description, StringComparison.Ordinal);
+        Assert.Contains("\"stepId\"", onTool.InputSchemaJson, StringComparison.Ordinal);
+        Assert.Contains("review.stepId", onTool.Description, StringComparison.Ordinal);
 
         enabled = false;
         runtime.RefreshAgentReview();
@@ -133,6 +137,7 @@ public sealed class AgentReviewSettingTests : IDisposable
         var offAgain = provider.Snapshot()[^1];
         Assert.DoesNotContain(BuiltInPrompts.ReviewGuidance, offAgain.SystemPrompt, StringComparison.Ordinal);
         var offAgainTool = Assert.Single(offAgain.Tools, static tool => tool.Name == SpawnAgentTool.Name);
-        Assert.DoesNotContain("\"review\"", offAgainTool.InputSchemaJson, StringComparison.Ordinal);
+        Assert.Contains("\"review\"", offAgainTool.InputSchemaJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"stepId\"", offAgainTool.InputSchemaJson, StringComparison.Ordinal);
     }
 }

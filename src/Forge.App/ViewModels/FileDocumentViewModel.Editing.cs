@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Forge.App.Editing;
 using Forge.App.Localization;
 using Forge.App.Notifications;
@@ -27,6 +28,10 @@ internal sealed partial class FileDocumentViewModel
     private int loadVersion;
     private CancellationTokenSource? lspCts;
     private Task lspOpening = Task.CompletedTask;
+    private TaskCompletionSource? lspReady;
+    private DispatcherTimer? lspStartTimer;
+    private bool lspStarted;
+    private int programmaticEdits;
     private bool isEditing;
     private bool wrapLines;
     private bool isSaving;
@@ -54,6 +59,18 @@ internal sealed partial class FileDocumentViewModel
     private RelayCommand? dismissExternalChangeCommand;
 
     public string? Workspace { get; set; }
+
+    /// <summary>
+    /// True for the reusable preview tab: it starts no language server until the user edits the file or asks a semantic
+    /// question, and that first action turns it into a pinned tab.
+    /// </summary>
+    internal bool IsPreviewTab { get; set; }
+
+    /// <summary>Raised when a preview tab's first edit or semantic action turns it into a pinned tab.</summary>
+    internal event EventHandler? PinPreviewTabRequested;
+
+    /// <summary>Raised once the server of the attached document is connected and its diagnostics/semantic/inlay loops are wired.</summary>
+    internal event EventHandler? EditorLspAttached;
 
     /// <summary>The live editor options the view's toolbar and context menu bind to (compiled bindings need a property on the view model).</summary>
     public static EditorSettings EditorSettings => EditorSettings.Current;
@@ -528,6 +545,10 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
     private void CancelLsp()
     {
         StopDiagnosticsPull();
+        CancelLspStartTimer();
+        var ready = lspReady;
+        lspReady = null;
+        ready?.TrySetCanceled();
         var cts = lspCts;
         lspCts = null;
         if (cts is null)
@@ -564,16 +585,104 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         NotifyDirty();
         var pool = sessions;
         var workspace = Workspace;
-        if (pool is null || string.IsNullOrEmpty(workspace))
+        CancelLsp();
+        openWorkspace = string.IsNullOrEmpty(workspace) ? null : workspace;
+        lspStarted = false;
+        lspOpening = Task.CompletedTask;
+        if (pool is not null && openWorkspace is not null)
+        {
+            lspReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        // The session starts on the first need (a pinned tab's activation quiet period, a preview tab's first edit or
+        // semantic action), not when the document attaches: restored and background tabs must not launch a server.
+        UpdateLspBanner(null);
+    }
+
+    /// <summary>
+    /// Starts the language server for the attached document, at most once per document: a preview tab calls this on its
+    /// first edit or semantic action, a pinned tab after its activation quiet period.
+    /// </summary>
+    internal void StartEditorLsp()
+    {
+        if (lspStarted || lspReady is null || document is not { } doc || sessions is not { } pool ||
+            string.IsNullOrEmpty(openWorkspace))
         {
             return;
         }
 
-        openWorkspace = workspace;
-        CancelLsp();
+        lspStarted = true;
+        CancelLspStartTimer();
         var cts = new CancellationTokenSource();
         lspCts = cts;
-        lspOpening = OpenInLspAsync(pool, workspace, doc, cts);
+        lspOpening = OpenInLspAsync(pool, openWorkspace, doc, cts, lspReady);
+    }
+
+    /// <summary>
+    /// The user edited the document or asked an explicit semantic question: a preview tab becomes a pinned tab and the
+    /// server starts now instead of after the activation quiet period.
+    /// </summary>
+    internal void StartEditorLspForUserAction()
+    {
+        PinPreviewTab();
+        StartEditorLsp();
+    }
+
+    /// <summary>The awaited form for a view gesture that checks a capability before its request (F2, workspace symbols).</summary>
+    internal async Task StartEditorLspForUserActionAsync(CancellationToken ct)
+    {
+        StartEditorLspForUserAction();
+        try
+        {
+            await lspOpening.WaitAsync(ct).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void PinPreviewTab()
+    {
+        if (!IsPreviewTab)
+        {
+            return;
+        }
+
+        IsPreviewTab = false;
+        PinPreviewTabRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Quiet period after a pinned tab reaches the screen before its server starts, so switching through tabs starts none of the ones passed through.</summary>
+    private static readonly TimeSpan ActivationStartDelay = TimeSpan.FromMilliseconds(300);
+
+    private void ScheduleLspStart()
+    {
+        CancelLspStartTimer();
+        if (lspStarted || document is null || lspReady is null)
+        {
+            return;
+        }
+
+        var timer = new DispatcherTimer { Interval = ActivationStartDelay };
+        timer.Tick += OnLspStartTimerTick;
+        lspStartTimer = timer;
+        timer.Start();
+    }
+
+    private void OnLspStartTimerTick(object? sender, EventArgs e)
+    {
+        CancelLspStartTimer();
+        StartEditorLsp();
+    }
+
+    private void CancelLspStartTimer()
+    {
+        if (lspStartTimer is { } timer)
+        {
+            lspStartTimer = null;
+            timer.Stop();
+            timer.Tick -= OnLspStartTimerTick;
+        }
     }
 
     /// <summary>Follows the session's state, so a server that gives up after the file was opened updates the banner and the status line too.</summary>
@@ -610,7 +719,12 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
             }
         });
 
-    private async Task OpenInLspAsync(LanguageSessionPool pool, string workspace, TextDocument doc, CancellationTokenSource cts)
+    private async Task OpenInLspAsync(
+        LanguageSessionPool pool,
+        string workspace,
+        TextDocument doc,
+        CancellationTokenSource cts,
+        TaskCompletionSource ready)
     {
         var ct = cts.Token;
         try
@@ -656,6 +770,7 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
             }
 
             cts.Dispose();
+            ready.TrySetResult();
         }
     }
 
@@ -835,7 +950,16 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         return textStart < 0 ? string.Empty : text.Substring(textStart);
     }
 
-    internal void NotifyDocumentEdited() => NotifyDirty();
+    internal void NotifyDocumentEdited()
+    {
+        NotifyDirty();
+        // Text that arrives from outside (a disk reload) runs under programmaticEdits and is no reason to start a server:
+        // a user edit starts it (and turns a preview tab into a pinned one).
+        if (programmaticEdits == 0)
+        {
+            StartEditorLspForUserAction();
+        }
+    }
 
     /// <summary>Stops watching the file on disk (e.g. before trashing/removing its workspace directory on Windows).</summary>
     internal void SuspendExternalWatcher() => StopExternalWatcher();
@@ -962,7 +1086,16 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         var (prefix, removed, inserted) = DiffMinimalRange(oldText, newText);
         if (removed > 0 || inserted.Length > 0)
         {
-            mirror.Document.Replace(prefix, removed, inserted);
+            // A disk reload is not the user editing: it must not start a language server or pin a preview tab.
+            programmaticEdits++;
+            try
+            {
+                mirror.Document.Replace(prefix, removed, inserted);
+            }
+            finally
+            {
+                programmaticEdits--;
+            }
         }
 
         doc.FileFormat = format;

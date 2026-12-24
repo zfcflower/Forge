@@ -158,7 +158,7 @@ internal sealed class TabModel(string id, TabKind kind, object content, string t
     private object content = content;
     private bool isFloating;
 
-    public string Id { get; } = id;
+    public string Id { get; internal set; } = id;
 
     public TabKind Kind { get; } = kind;
 
@@ -224,7 +224,7 @@ internal sealed class FloatingItem : ObservableObject
         this.geometry = geometry;
     }
 
-    public string Id { get; }
+    public string Id { get; internal set; }
 
     public TabModel Tab { get; }
 

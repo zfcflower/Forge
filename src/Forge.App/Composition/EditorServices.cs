@@ -133,6 +133,9 @@ internal sealed class EditorServices : IAsyncDisposable
         await sessions.DisposeAsync().ConfigureAwait(false);
     }
 
+    /// <summary>Kills the running language servers at once without their shutdown handshake: the last-resort process teardown.</summary>
+    public void Abort() => sessions.Abort();
+
     /// <summary>
     /// Loads <paramref name="workspace"/>'s own <c>.forge/languages.json</c> over the global table and appends the servers
     /// discovery found, reporting the errors that only this workspace's file contributed. No caching here: the pool caches

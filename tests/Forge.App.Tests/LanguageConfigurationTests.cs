@@ -173,8 +173,8 @@ public sealed class LanguageConfigurationTests : IDisposable
         model.Workspace = root;
 
         await model.LoadAsync(first, CancellationToken.None);
-        await model.LspOpening;
 
+        // The missing-server banner names the install command without starting anything.
         Assert.True(model.HasLspBanner);
         Assert.Contains("Lua", model.LspBanner);
         Assert.Contains("lua-language-server", model.LspBanner);
@@ -184,7 +184,6 @@ public sealed class LanguageConfigurationTests : IDisposable
 
         // One dismissal quiets the language: the next Lua file opens without the banner.
         await model.LoadAsync(second, CancellationToken.None, discardEdits: true);
-        await model.LspOpening;
         Assert.False(model.HasLspBanner);
         await model.ReleaseDocumentAsync();
     });
@@ -207,11 +206,11 @@ public sealed class LanguageConfigurationTests : IDisposable
             var codeModel = FileDocumentViewModel.Create(sessions: pool);
             codeModel.Workspace = root;
             await codeModel.LoadAsync(code, CancellationToken.None);
+            codeModel.StartEditorLsp();
             await codeModel.LspOpening;
             var notesModel = FileDocumentViewModel.Create(sessions: pool);
             notesModel.Workspace = root;
             await notesModel.LoadAsync(notes, CancellationToken.None);
-            await notesModel.LspOpening;
 
             Assert.True(notesModel.SupportsWorkspaceSymbol);
             var symbols = await notesModel.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
@@ -247,10 +246,12 @@ public sealed class LanguageConfigurationTests : IDisposable
             var scriptModel = FileDocumentViewModel.Create(sessions: pool);
             scriptModel.Workspace = root;
             await scriptModel.LoadAsync(script, CancellationToken.None);
+            scriptModel.StartEditorLsp();
             await scriptModel.LspOpening;
             var rubyModel = FileDocumentViewModel.Create(sessions: pool);
             rubyModel.Workspace = root;
             await rubyModel.LoadAsync(ruby, CancellationToken.None);
+            rubyModel.StartEditorLsp();
             await rubyModel.LspOpening;
 
             var symbols = await scriptModel.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
@@ -282,8 +283,8 @@ public sealed class LanguageConfigurationTests : IDisposable
             var model = FileDocumentViewModel.Create(sessions: pool);
             model.Workspace = root;
             await model.LoadAsync(script, CancellationToken.None);
-            await model.LspOpening;
 
+            // The user asking for workspace symbols brings the server up by itself.
             var symbols = await model.RequestWorkspaceSymbolsAsync("w", CancellationToken.None);
 
             Assert.Null(symbols);
@@ -313,6 +314,7 @@ public sealed class LanguageConfigurationTests : IDisposable
             var model = FileDocumentViewModel.Create(sessions: pool);
             model.Workspace = root;
             await model.LoadAsync(script, CancellationToken.None);
+            model.StartEditorLsp();
             await model.LspOpening;
             Assert.False(model.HasLspBanner);
             Assert.False(model.HasLspStatus);

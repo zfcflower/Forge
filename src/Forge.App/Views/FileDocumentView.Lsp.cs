@@ -146,6 +146,7 @@ public partial class FileDocumentView
         viewModel.InlayHintsChanged += OnInlayHintsChanged;
         viewModel.CodeActionsRefreshRequested += OnCodeActionsRefreshRequested;
         viewModel.RevealRequested += OnEditorRevealRequested;
+        viewModel.EditorLspAttached += OnEditorLspAttached;
 
         inlayHints = new EditorInlayHints(Editor, document);
         inlayHints.SetEnabled(EditorSettings.Current.ShowInlayHints);
@@ -204,6 +205,7 @@ public partial class FileDocumentView
             viewModel.InlayHintsChanged -= OnInlayHintsChanged;
             viewModel.CodeActionsRefreshRequested -= OnCodeActionsRefreshRequested;
             viewModel.RevealRequested -= OnEditorRevealRequested;
+            viewModel.EditorLspAttached -= OnEditorLspAttached;
             viewModel.EndEditorLsp(clearCache: false);
             lspModel = null;
         }
@@ -1985,6 +1987,9 @@ public partial class FileDocumentView
     /// Asks for the actions at the caret/selection after a quiet period, so moving through a file with the arrow keys does not fire one
     /// request per key. A server without <c>codeActionProvider</c> never gets asked and the bulb stays hidden.
     /// </summary>
+    private void OnEditorLspAttached(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(ScheduleCodeActionRefresh);
+
     private void ScheduleCodeActionRefresh()
     {
         if (lspModel is not { SupportsCodeActions: true } || Editor.IsReadOnly)
@@ -2245,13 +2250,6 @@ public partial class FileDocumentView
             return;
         }
 
-        if (!viewModel.SupportsRename)
-        {
-            viewModel.ReportEditorLspStatus(
-                InspectorStrings.FilesEditorLspUnsupportedText(InspectorStrings.FilesEditorLspFeatureRenameText()));
-            return;
-        }
-
         CloseCodeActionMenu();
         CloseHover();
         var generation = lspGeneration;
@@ -2260,6 +2258,21 @@ public partial class FileDocumentView
         EditorLspPrepareRename? preparation;
         try
         {
+            // F2 before the session runs (a preview tab, or the activation quiet period) brings the server up first: the
+            // rename capability is only knowable once it declared itself.
+            await viewModel.StartEditorLspForUserActionAsync(cts.Token).ConfigureAwait(true);
+            if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || Editor.CaretOffset != offset)
+            {
+                return;
+            }
+
+            if (!viewModel.SupportsRename)
+            {
+                viewModel.ReportEditorLspStatus(
+                    InspectorStrings.FilesEditorLspUnsupportedText(InspectorStrings.FilesEditorLspFeatureRenameText()));
+                return;
+            }
+
             preparation = await viewModel.PrepareRenameAsync(offset, cts.Token).ConfigureAwait(true);
             if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || Editor.CaretOffset != offset)
             {

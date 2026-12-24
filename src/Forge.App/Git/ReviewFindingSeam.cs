@@ -22,7 +22,7 @@ namespace Forge.App.Git;
 /// overlays and the resolve tool compare against; it is never guessed from a stored session row, whose original workspace
 /// is not the session's current working directory once the user switched directories.</para>
 /// </summary>
-internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
+internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos, GitCli git) : IReviewFindings, IReviewFindingWriter, IReviewGuideWriter
 {
     /// <summary>
     /// The step's open reviewer findings (draft or sent), mapped onto Core's record. Stale findings (anchor outdated after a
@@ -68,8 +68,10 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
     /// read. A finding whose position can be confirmed there (a real file, a line inside it) is a line comment with a text
     /// anchor; one without a path, without a line, or whose path/line does not exist there is stored as a review-level
     /// comment with the same body. Step-bound findings stay draft unless the review will hand the step back to the worker for
-    /// an automatic fix round; branch-review findings are stored as notes. Returns each finding with the comment id and the
-    /// location actually stored.
+    /// an automatic fix round; scope-review findings follow the auto-fix setting the same way and are stored without a step.
+    /// A scope review whose end commit is not the worktree HEAD verifies positions against that commit's content, and a
+    /// finding that no longer lines up with the worktree is stored review-level with its original location in the body.
+    /// Returns each finding with the comment id and the location actually stored.
     /// </summary>
     public async Task<IReadOnlyList<CoreRecordedFinding>> RecordAsync(
         string sessionId,
@@ -88,13 +90,26 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
             return [];
         }
 
+        // A scope review can end before the worktree HEAD (a commit or a range behind it): anchoring must then check the
+        // finding against that commit's content instead of whatever the working tree holds now. Step reviews keep their
+        // worktree anchoring.
+        string? historicalRevision = null;
+        if (string.IsNullOrWhiteSpace(stepId) && !string.IsNullOrWhiteSpace(reviewedSha))
+        {
+            var head = await git.RevParseAsync(workedDirectory, "HEAD", ct).ConfigureAwait(false);
+            if (!string.Equals(head, reviewedSha, StringComparison.OrdinalIgnoreCase))
+            {
+                historicalRevision = reviewedSha;
+            }
+        }
+
         var origin = string.IsNullOrWhiteSpace(stepId)
             ? null
             : new ReviewFindingOrigin(stepId, reviewedSha ?? string.Empty, sessionId);
         var stored = new List<StoredFinding>(findings.Count);
         foreach (var finding in findings)
         {
-            stored.Add(await ToStoredAsync(workedDirectory, stepId, origin, finding, ct).ConfigureAwait(false));
+            stored.Add(await ToStoredAsync(workedDirectory, stepId, origin, finding, historicalRevision, ct).ConfigureAwait(false));
         }
 
         var rows = await reviews.AddFindingsAsync(workedDirectory, sessionId, stepId, stored, sent, ct).ConfigureAwait(false);
@@ -115,11 +130,12 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
 
     private const long MaxFindingFileBytes = 2 * 1024 * 1024;
 
-    private static async Task<StoredFinding> ToStoredAsync(
+    private async Task<StoredFinding> ToStoredAsync(
         string workspace,
         string? stepId,
         ReviewFindingOrigin? origin,
         CoreFinding finding,
+        string? historicalRevision,
         CancellationToken ct)
     {
         var severity = SeverityToStore(finding.Severity);
@@ -128,7 +144,7 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
         var path = NormalizePath(finding.Path ?? string.Empty);
         if (path.Length > 0 && finding.StartLine is { } startLine)
         {
-            var located = await LocateAsync(workspace, path, startLine, finding.EndLine, ct).ConfigureAwait(false);
+            var located = await LocateAsync(workspace, path, startLine, finding.EndLine, historicalRevision, ct).ConfigureAwait(false);
             if (located is { } location)
             {
                 return new StoredFinding
@@ -151,7 +167,9 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
             FilePath = string.Empty,
             NewLineStart = 0,
             NewLineEnd = 0,
-            Body = finding.Body,
+            // A historical finding that cannot anchor in the worktree keeps its original location in the body, so the panel
+            // still tells the reader where in the reviewed revision the reviewer saw it.
+            Body = HistoricalMarker(path, finding, historicalRevision) + finding.Body,
             Severity = severity,
             StepId = stepId,
             Kind = ReviewCommentKind.Review,
@@ -159,14 +177,39 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
         };
     }
 
+    private static string HistoricalMarker(string path, CoreFinding finding, string? historicalRevision)
+    {
+        if (historicalRevision is null || path.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var shortSha = historicalRevision.Length <= 7 ? historicalRevision : historicalRevision[..7];
+        if (finding.StartLine is not { } start)
+        {
+            return $"[{path} @ {shortSha}] ";
+        }
+
+        var span = finding.EndLine is { } end && end != start ? $"{start}-{end}" : start.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return $"[{path}:{span} @ {shortSha}] ";
+    }
+
     private sealed record LocatedFinding(int Start, int End, DiffAnchor Anchor);
 
     /// <summary>
-    /// Confirms a finding's position in the worktree and builds its text anchor: null when the file cannot be read or the line
-    /// is past its end, which makes the caller store a review-level comment instead. Never throws for a missing or unreadable
-    /// path - that is an ordinary answer, not a failure.
+    /// Confirms a finding's position and builds its text anchor: null when the file cannot be read or the line is past its end,
+    /// which makes the caller store a review-level comment instead. With <paramref name="historicalRevision"/> the position is
+    /// read from that commit's content, and the anchor is only produced when the worktree holds the same lines now - a text
+    /// anchor that disagrees with the worktree would point the reader at unrelated code. Never throws for a missing or
+    /// unreadable path - that is an ordinary answer, not a failure.
     /// </summary>
-    private static async Task<LocatedFinding?> LocateAsync(string workspace, string path, int startLine, int? endLine, CancellationToken ct)
+    private async Task<LocatedFinding?> LocateAsync(
+        string workspace,
+        string path,
+        int startLine,
+        int? endLine,
+        string? historicalRevision,
+        CancellationToken ct)
     {
         try
         {
@@ -180,12 +223,27 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
             }
 
             var info = new FileInfo(full);
-            if (!info.Exists || info.Length > MaxFindingFileBytes)
+            var worktreeReadable = info.Exists && info.Length <= MaxFindingFileBytes;
+            string? text;
+            if (historicalRevision is null)
+            {
+                if (!worktreeReadable)
+                {
+                    return null;
+                }
+
+                text = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                text = await git.GetFileAtRevisionAsync(workspace, historicalRevision, path, ct).ConfigureAwait(false);
+            }
+
+            if (text is null)
             {
                 return null;
             }
 
-            var text = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false);
             var lines = SplitLines(text);
             if (startLine > lines.Length)
             {
@@ -193,10 +251,26 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos) :
             }
 
             var end = Math.Clamp(endLine ?? startLine, startLine, lines.Length);
+            if (historicalRevision is not null)
+            {
+                if (!worktreeReadable)
+                {
+                    return null;
+                }
+
+                var current = SplitLines(await File.ReadAllTextAsync(full, ct).ConfigureAwait(false));
+                var length = end - startLine + 1;
+                if (current.Length < end
+                    || !lines.AsSpan(startLine - 1, length).SequenceEqual(current.AsSpan(startLine - 1, length)))
+                {
+                    return null;
+                }
+            }
+
             var anchor = ReviewTextAnchors.Create(path, lines[(startLine - 1)..end], startLine);
             return new LocatedFinding(startLine, end, anchor);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException or GitException)
         {
             // The path cannot be read as a text file: the caller records the finding as review-level instead of failing the review.
             _ = exception;

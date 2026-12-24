@@ -51,10 +51,10 @@ internal sealed partial class FileDocumentViewModel
             key = "missing:" + hint.LanguageId;
             banner = InspectorStrings.FilesLspBannerMissingText(LocText.Literal(hint.DisplayName), LocText.Literal(hint.Install));
         }
-        else if (language?.Server is { } configured)
+        else if (opened is { State: LanguageSessionState.Unavailable } && language?.Server is { } configured)
         {
             // A server is named for this file and it did not come up (session unavailable, or none could be created).
-            var reason = opened?.LastError is { Length: > 0 } error ? FirstLine(error) : System.IO.Path.GetFileName(configured.Command);
+            var reason = opened.LastError is { Length: > 0 } error ? FirstLine(error) : System.IO.Path.GetFileName(configured.Command);
             key = "stopped:" + language.Id;
             banner = InspectorStrings.FilesLspBannerStoppedText(LocText.Literal(language.DisplayName ?? language.Id), LocText.Literal(reason));
         }

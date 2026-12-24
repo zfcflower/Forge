@@ -66,6 +66,10 @@ public sealed class SubAgentResumeOrderTests : IDisposable
             Pump();
             var replayed = Assert.Single(agent.Transcript.Rounds);
 
+            // A replayed page names no open turn: its last card is closed, so the transcript must not offer it as the
+            // current one for the next run's content to join.
+            Assert.Null(agent.Transcript.Current);
+
             // The parent hands that child its next task, and the run answers it.
             session.OnAgentEvent(new AgentSubAgentStarted("root", "Worker-9", "Worker", "second task", "test-model", child.Id, At));
             Pump();
@@ -76,13 +80,22 @@ public sealed class SubAgentResumeOrderTests : IDisposable
             var rounds = agent.Transcript.Rounds;
             Assert.Equal(2, rounds.Count);
             Assert.Same(replayed, rounds[0]);
-            Assert.IsType<TurnDividerViewModel>(replayed.Rows[^1]);
-            Assert.DoesNotContain(replayed.Rows, static row => row is TurnTextViewModel text && text.CopyText.Contains("answer two", StringComparison.Ordinal));
 
-            var resumed = rounds[1];
-            Assert.Equal("second task", Assert.IsType<UserMessageViewModel>(resumed.Rows[0]).Text);
-            Assert.IsType<TurnBarViewModel>(resumed.Rows[2]);
-            Assert.Equal("answer two", Assert.IsType<TurnTextViewModel>(resumed.Rows[3]).CopyText);
+            // The replayed round folds to its task row and its round-end row when the resumed run opens its own turn, and
+            // keeps nothing the resumed run produced: its closed card is no longer where new blocks land.
+            Assert.Equal(2, replayed.Rows.Count);
+            Assert.Equal("first task", Assert.IsType<UserMessageViewModel>(replayed.Rows[0]).Text);
+            Assert.IsType<TurnDividerViewModel>(replayed.Rows[1]);
+
+            // The resumed run's stage bar and reply sit in the round its task bubble opened, below that bubble.
+            var rows = rounds[1].Rows.ToList();
+            Assert.Equal("second task", Assert.IsType<UserMessageViewModel>(rows[0]).Text);
+            var bar = Assert.Single(rows.OfType<TurnBarViewModel>());
+            var answer = Assert.Single(rows.OfType<TurnTextViewModel>());
+            Assert.Equal("answer two", answer.CopyText);
+            Assert.True(rows.IndexOf(bar) > 0, "the resumed stage bar must follow the task bubble");
+            Assert.True(rows.IndexOf(answer) > rows.IndexOf(bar), "the resumed reply must follow its stage bar");
+            Assert.Same(rounds[1].Card, agent.Transcript.Current);
         }
         finally
         {
