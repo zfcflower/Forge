@@ -27,8 +27,9 @@ internal interface INotifications
     /// in the background the action is dropped with the toast.
     /// </param>
     /// <param name="sound">
-    /// Also plays the notification sound (see <see cref="INotificationSound"/>). Only the notifications that call for it ask
-    /// for one; the sound plays whether the app shows a toast in the window or a desktop notification in the background.
+    /// Plays the notification sound (see <see cref="INotificationSound"/>) for the toast shown in the window: only the
+    /// notifications the user has to act on (a finished turn, a question, an approval) ask for it. A desktop notification in
+    /// the background plays it anyway - the platform's own sound is muted there, so Forge's is the alert.
     /// </param>
     /// <param name="ct">Cancels the desktop notification; a cancelled call shows nothing.</param>
     Task NotifyAsync(

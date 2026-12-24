@@ -148,63 +148,85 @@ public sealed class NotificationCenterTests
     }
 
     [Fact]
-    public async Task Only_notifications_that_ask_for_sound_play_it_once_and_never_when_notifications_are_off()
+    public async Task A_toast_in_the_window_plays_the_sound_only_when_the_notification_asked_for_it()
     {
         var clock = new FakeClock();
         var sound = new RecordingSound();
-        using (var center = NewCenter(clock, sound))
-        {
-            await center.NotifyAsync(
-                    NotificationLevel.Success,
-                    LocText.Literal("Git"),
-                    LocText.Literal("committed"),
-                    key: "git-commit:repo",
-                    ct: TestContext.Current.CancellationToken)
-                .ConfigureAwait(true);
-            Assert.Equal(0, sound.Plays);
+        using var center = NewCenter(clock, sound);
 
-            // Asked for, in the window: one play.
-            await center.NotifyAsync(
-                    NotificationLevel.Success,
-                    LocText.Literal("Turn done"),
-                    LocText.Literal("session"),
-                    key: "turn-done:s1",
-                    sound: true,
-                    ct: TestContext.Current.CancellationToken)
-                .ConfigureAwait(true);
-            Assert.Equal(1, sound.Plays);
+        await center.NotifyAsync(
+                NotificationLevel.Success,
+                LocText.Literal("Git"),
+                LocText.Literal("committed"),
+                key: "git-commit:repo",
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Assert.Equal(0, sound.Plays);
 
-            // A folded repeat only bumps the visible toast's count; it does not replay the sound.
-            await center.NotifyAsync(
-                    NotificationLevel.Success,
-                    LocText.Literal("Turn done"),
-                    LocText.Literal("session"),
-                    key: "turn-done:s1",
-                    sound: true,
-                    ct: TestContext.Current.CancellationToken)
-                .ConfigureAwait(true);
-            Assert.Equal(1, sound.Plays);
+        // Asked for, in the window: one play.
+        await center.NotifyAsync(
+                NotificationLevel.Success,
+                LocText.Literal("Turn done"),
+                LocText.Literal("session"),
+                key: "turn-done:s1",
+                sound: true,
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Assert.Equal(1, sound.Plays);
 
-            // In the background the desktop notification replaces the toast but the sound still plays.
-            center.IsBackground = true;
-            await center.NotifyAsync(
-                    NotificationLevel.Success,
-                    LocText.Literal("Turn done"),
-                    LocText.Literal("session"),
-                    key: "turn-done:s2",
-                    sound: true,
-                    ct: TestContext.Current.CancellationToken)
-                .ConfigureAwait(true);
-            Assert.Equal(2, sound.Plays);
-        }
+        // A folded repeat only bumps the visible toast's count; it does not replay the sound.
+        await center.NotifyAsync(
+                NotificationLevel.Success,
+                LocText.Literal("Turn done"),
+                LocText.Literal("session"),
+                key: "turn-done:s1",
+                sound: true,
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Assert.Equal(1, sound.Plays);
+    }
 
-        // Notifications switched off: neither the toast nor its sound is raised.
+    [Fact]
+    public async Task A_desktop_notification_plays_forges_sound_even_when_it_did_not_ask_for_it()
+    {
+        var clock = new FakeClock();
+        var sound = new RecordingSound();
+        using var center = NewCenter(clock, sound);
+        center.IsBackground = true;
+
+        // The platform's own toast is silent (see SystemNotifier), so Forge's sound is the alert of every desktop
+        // notification: a question or an automation alert would otherwise reach the user with no sound at all.
+        await center.NotifyAsync(
+                NotificationLevel.Warning,
+                LocText.Literal("Question"),
+                LocText.Literal("which branch?"),
+                key: "question:s1",
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Assert.Equal(1, sound.Plays);
+
+        await center.NotifyAsync(
+                NotificationLevel.Success,
+                LocText.Literal("Turn done"),
+                LocText.Literal("session"),
+                key: "turn-done:s2",
+                sound: true,
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Assert.Equal(2, sound.Plays);
+    }
+
+    [Fact]
+    public async Task Notifications_switched_off_play_no_sound_in_the_window_or_on_the_desktop()
+    {
+        var sound = new RecordingSound();
         using var muted = new NotificationCenter(
             enabled: static () => false,
             notifier: new NoDesktopNotifications(),
             post: static action => action(),
-            time: clock,
+            time: new FakeClock(),
             soundPlayer: sound);
+
         await muted.NotifyAsync(
                 NotificationLevel.Success,
                 LocText.Literal("Turn done"),
@@ -213,7 +235,15 @@ public sealed class NotificationCenterTests
                 sound: true,
                 ct: TestContext.Current.CancellationToken)
             .ConfigureAwait(true);
-        Assert.Equal(2, sound.Plays);
+        muted.IsBackground = true;
+        await muted.NotifyAsync(
+                NotificationLevel.Warning,
+                LocText.Literal("Question"),
+                LocText.Literal("which branch?"),
+                key: "question:s4",
+                ct: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        Assert.Equal(0, sound.Plays);
     }
 
     private static NotificationCenter NewCenter(FakeClock clock, INotificationSound? sound = null) =>

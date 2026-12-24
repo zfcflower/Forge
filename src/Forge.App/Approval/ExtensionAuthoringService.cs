@@ -243,7 +243,8 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
                 NotificationLevel.Warning,
                 NotificationsStrings.NotificationsTitleApprovalText(),
                 NotificationsStrings.NotificationsBodyApprovalText(sessions.TitleOf(context.SessionId), pluginId),
-                "approval:" + card.Id);
+                "approval:" + card.Id,
+                sound: true);
             try
             {
                 var outcome = await card.Decision.WaitAsync(ct).ConfigureAwait(false);
@@ -407,7 +408,8 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             NotificationLevel.Warning,
             NotificationsStrings.NotificationsTitleApprovalText(),
             NotificationsStrings.NotificationsBodyApprovalRestoredText(staged.PluginId),
-            "approval:" + card.Id);
+            "approval:" + card.Id,
+            sound: true);
         _ = CompleteQueuedCardAsync(card);
     }
 
@@ -513,7 +515,8 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
             NotificationLevel.Warning,
             NotificationsStrings.NotificationsTitleApprovalText(),
             NotificationsStrings.NotificationsBodyApprovalRestoredText(staged.PluginId),
-            "approval:" + card.Id);
+            "approval:" + card.Id,
+            sound: true);
         _ = CompleteQueuedCardAsync(card);
         return true;
     }

@@ -190,7 +190,8 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
             NotificationLevel.Warning,
             NotificationsStrings.NotificationsTitleApprovalText(),
             NotificationsStrings.NotificationsBodyApprovalText(cardTitle, request.ToolName),
-            "approval:" + card.Id);
+            "approval:" + card.Id,
+            sound: true);
         try
         {
             var outcome = await card.Decision.WaitAsync(ct).ConfigureAwait(false);

@@ -14,10 +14,12 @@ namespace Forge.App.Notifications;
 /// <list type="bullet">
 /// <item>switched off in the settings: nothing at all;</item>
 /// <item>the app in the background (minimized, or no Forge window is the active one): one desktop notification through
-/// <see cref="ISystemNotifier"/>, unchanged text;</item>
+/// <see cref="ISystemNotifier"/>, unchanged text, with Forge's own sound - the desktop toast is silent, so the sound is the
+/// alert and plays for every notification, asked for or not;</item>
 /// <item>otherwise a toast in the window: newest on top, at most <see cref="MaxItems"/> of them, each with its own timer,
 /// repeats of the same notification collapsed into one item that counts them (<c>×N</c>) and restarts its timer; an
-/// <see cref="NotificationLevel.Error"/> has no timer and waits for the × on its card.</item>
+/// <see cref="NotificationLevel.Error"/> has no timer and waits for the × on its card; only the notifications that ask for
+/// sound play it there.</item>
 /// </list>
 /// <para>Threading: <see cref="NotifyAsync"/> is callable from any thread; the toast list and every timer callback are
 /// marshalled onto the UI thread through <c>post</c> (the app passes <see cref="UiThreadDispatcher.Instance"/>), so the
@@ -143,12 +145,10 @@ internal sealed class NotificationCenter : INotifications, IDisposable
 
         if (background)
         {
-            // A desktop notification has no toast entry to de-duplicate against: the sound goes out with every call.
-            if (sound)
-            {
-                soundPlayer?.Play();
-            }
-
+            // A desktop notification has no toast entry to de-duplicate against: the sound goes out with every call. It is
+            // Forge's own in every case, asked for or not, because the platform toast plays no sound of its own (see
+            // SystemNotifier) - an alert the user would otherwise never hear.
+            soundPlayer?.Play();
             return NotifyDesktopAsync(title, body, ct);
         }
 

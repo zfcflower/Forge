@@ -80,7 +80,8 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
             NotificationLevel.Warning,
             QuestionsStrings.QuestionsNotifyTitleText(),
             QuestionsStrings.QuestionsNotifyBodyText(cardTitle, request.Questions.Count > 0 ? request.Questions[0].Question : string.Empty),
-            "question:" + card.Id);
+            "question:" + card.Id,
+            sound: true);
         try
         {
             var outcome = await card.Decision.WaitAsync(ct).ConfigureAwait(false);
