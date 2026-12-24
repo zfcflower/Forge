@@ -48,7 +48,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
 
 ## Landmines
 
-- **Argument errors print the structure**: a rejected argument answers with the request type and a `Correct structure: GrepRequest(…)` line (left out for a request with no parameters) — copy that signature, and the `did you mean` in the sentence names the parameter actually meant. A `new <Tool>Request(…)` the compiler rejects (wrong positional type, unknown named parameter, wrong argument count) gets the same `Correct structure:` line appended to the compile error.
+- **Argument errors print the structure**: a rejected argument answers with the request type and a `Correct structure: GrepRequest(…)` line (left out for a request with no parameters) — copy that signature, and the `did you mean` in the sentence names the parameter actually meant. A `new <Tool>Request(…)` the compiler rejects (wrong positional type, unknown named parameter, wrong argument count, missing required parameter) gets the same `Correct structure:` line appended to the compile error, left out the same way for a request with no parameters.
 - **Parenthesize `await` before `.ValueOrThrow()` or `.Value`**: write `(await Tools.CallAsync(...)).ValueOrThrow()`, never `await Tools.CallAsync(...).ValueOrThrow()` (compile error). Same for `CallExternalAsync`.
 - **Exception scope**: `.ValueOrThrow()` and `Tools.Describe()` throw `ToolCallException`, aborting the entire script (prior `Log` output still returns). For fault-tolerant batches, await `Tools.WhenAll(...)` and check each `r.IsSuccess`.
 - **No filesystem APIs**: only pure `System.IO.Path` string helpers are available (`File`, `Directory`, `Path.GetFullPath` fail at compile time).

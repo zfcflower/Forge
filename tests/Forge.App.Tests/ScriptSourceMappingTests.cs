@@ -14,8 +14,8 @@ namespace Forge.App.Tests;
 /// </summary>
 public sealed class ScriptSourceMappingTests
 {
-    private static async Task<ScriptCompilation> CompileAsync(string code) =>
-        await new ScriptCodeCompiler().CompileAsync(code, new CodeExecutionOptions(), CancellationToken.None);
+    private static async Task<ScriptCompilation> CompileAsync(string code, CodeExecutionOptions? options = null) =>
+        await new ScriptCodeCompiler().CompileAsync(code, options ?? new CodeExecutionOptions(), CancellationToken.None);
 
     [Fact]
     public async Task A_using_declaration_on_the_first_line_stays_a_statement()
@@ -305,6 +305,107 @@ public sealed class ScriptSourceMappingTests
 
         Assert.False(compilation.Ok);
         Assert.Contains("CS1503", compilation.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A call- or creation-valued argument is credited to the call that rejected it, not to the expression written for it:
+    /// the receiving request's structure is printed for the wrong type, and an inner request's row is never substituted.
+    /// </summary>
+    [Fact]
+    public async Task A_wrong_type_argument_that_is_a_call_reports_the_receiving_requests_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new SkillRequest(int.Parse("1")));
+            return r.ValueOrThrow();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS1503", compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith("\nCorrect structure: SkillRequest(string name)", compilation.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_wrong_type_argument_that_is_another_request_reports_only_the_receiving_requests_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new SkillRequest(new ReadRequest("x")));
+            return r.ValueOrThrow();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS1503", compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith("\nCorrect structure: SkillRequest(string name)", compilation.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correct structure: ReadRequest", compilation.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A request without parameters has nothing to copy: the runtime argument error leaves its structure line out, and the
+    /// compile error does the same.
+    /// </summary>
+    [Fact]
+    public async Task A_zero_parameter_request_gets_no_structure_line()
+    {
+        var compilation = await CompileAsync(
+            """
+            var request = new SpecValidateRequest(1);
+            return request.GetHashCode();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS1729", compilation.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A long diagnostic list cannot crowd the structure out of the bounded text: the hint bytes are reserved before the
+    /// diagnostics are formatted, so the structure line still ends the error even after they were truncated.
+    /// </summary>
+    [Fact]
+    public async Task A_long_diagnostic_list_truncates_diagnostics_but_keeps_the_structure_line()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new GrepRequest("\\.forge/specs", null, null, null, 20, null, null, null, null, null));
+            return r.ValueOrThrow();
+            """,
+            new CodeExecutionOptions { MaxDiagnosticBytes = 700 });
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("diagnostics truncated", compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "\nCorrect structure: GrepRequest(\n"
+            + "    string pattern,\n"
+            + "    string? path = null,\n"
+            + "    string? glob = null,\n"
+            + "    bool regex = false,\n"
+            + "    bool? caseSensitive = null,\n"
+            + "    int? context = null,\n"
+            + "    int? limit = null,\n"
+            + "    bool filesOnly = false,\n"
+            + "    int? totalBytes = null,\n"
+            + "    bool includeIgnored = false)",
+            compilation.Error,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A missing-argument error on a nested method call inside a request's argument list is that call's own error: the
+    /// enclosing request was called correctly and gets no structure line.
+    /// </summary>
+    [Fact]
+    public async Task A_nested_call_missing_its_argument_reports_no_request_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new SkillRequest(Tools.Describe()));
+            return r.ValueOrThrow();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS7036", compilation.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
     }
 }

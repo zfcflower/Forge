@@ -275,37 +275,20 @@ public sealed class ScriptCodeCompiler
 
         if (total > 0 || !emit.Success)
         {
+            var semanticModel = compilation.GetSemanticModel(tree);
+            var hasSyncHelperHint = NeedsSyncHelperHint(tree, semanticModel, emit.Diagnostics, ct);
+            var hints = Hints(tree, semanticModel, emit.Diagnostics, hasMissingReference, hasSyncHelperHint, ct);
+            // The hints are reserved out of the diagnostic budget so a long diagnostic list cannot push the structure out of
+            // the bounded text; when the hints alone would not fit, the diagnostics keep the whole budget instead.
+            var hintBytes = Encoding.UTF8.GetByteCount(hints);
+            var reserve = hintBytes > 0 && hintBytes < options.MaxDiagnosticBytes;
             var message = DiagnosticText.Format(
                 string.Create(CultureInfo.InvariantCulture, $"{CompileHeadline} ({total} error(s)):"),
                 errors,
                 options.MaxDiagnosticCount,
-                options.MaxDiagnosticBytes,
+                reserve ? options.MaxDiagnosticBytes - hintBytes : options.MaxDiagnosticBytes,
                 total);
-            var semanticModel = compilation.GetSemanticModel(tree);
-            var hasSyncHelperHint = NeedsSyncHelperHint(tree, semanticModel, emit.Diagnostics, ct);
-            var requestStructures = RequestStructures(tree, semanticModel, emit.Diagnostics, ct);
-            if (hasMissingReference || hasSyncHelperHint || requestStructures.Count > 0)
-            {
-                var withHints = new StringBuilder(message);
-                if (hasMissingReference)
-                {
-                    withHints.Append('\n').Append(MissingReferenceHint);
-                }
-
-                if (hasSyncHelperHint)
-                {
-                    withHints.Append('\n').Append(SyncHelperHint);
-                }
-
-                foreach (var structure in requestStructures)
-                {
-                    withHints.Append('\n').Append(ToolArgumentError.StructureLine(structure));
-                }
-
-                message = TextBounds.Truncate(withHints.ToString(), options.MaxDiagnosticBytes, "diagnostics");
-            }
-
-            return Failed(message);
+            return Failed(reserve ? message + hints : message);
         }
 
         var model = compilation.GetSemanticModel(tree);
@@ -334,16 +317,53 @@ public sealed class ScriptCodeCompiler
         id is "CS0234" or "CS0246" or "CS0012" or "CS1069";
 
     private static bool IsRequestConstructorDiagnostic(string id) =>
-        id is "CS1503" or "CS1501" or "CS1729" or "CS1739" or "CS7036";
+        id is "CS1503" or "CS1729" or "CS1739" or "CS7036";
+
+    /// <summary>
+    /// The note block appended below the diagnostics: the missing-reference and sync-helper notes, then one
+    /// <c>Correct structure:</c> line per mis-called request type. Empty when none applies.
+    /// </summary>
+    private static string Hints(
+        SyntaxTree tree,
+        SemanticModel model,
+        ImmutableArray<Diagnostic> diagnostics,
+        bool hasMissingReference,
+        bool hasSyncHelperHint,
+        CancellationToken ct)
+    {
+        var requestStructures = RequestStructures(tree, model, diagnostics, ct);
+        if (!hasMissingReference && !hasSyncHelperHint && requestStructures.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var hints = new StringBuilder(256);
+        if (hasMissingReference)
+        {
+            hints.Append('\n').Append(MissingReferenceHint);
+        }
+
+        if (hasSyncHelperHint)
+        {
+            hints.Append('\n').Append(SyncHelperHint);
+        }
+
+        foreach (var structure in requestStructures)
+        {
+            hints.Append('\n').Append(ToolArgumentError.StructureLine(structure));
+        }
+
+        return hints.ToString();
+    }
 
     /// <summary>
     /// The `Correct structure:` rows of every built-in request type whose constructor a reported error rejects: a positional
     /// argument of the wrong type, an unknown named parameter, a wrong argument count or a missing required one. A model that
     /// mis-called <c>new GrepRequest(…)</c> reads the same line a runtime argument error prints, without a second lookup.
-    /// The call the diagnostic sits in must be the creation itself (an error in a nested call belongs to that call), and the
-    /// created type must come from <see cref="ScriptToolRequestNamespace"/> (a script's own type of the same name gets no
-    /// hint). Distinct types stay in first-error order. Runs on the failed-compile branch only, so a compiled script pays
-    /// nothing for it.
+    /// The call the diagnostic belongs to must be the creation itself (see <see cref="OwnerOf"/>), the created type must
+    /// come from <see cref="ScriptToolRequestNamespace"/> (a script's own type of the same name gets no hint), and a request
+    /// without parameters gets none — the runtime error leaves its line out too. Distinct types stay in first-error order.
+    /// Runs on the failed-compile branch only, so a compiled script pays nothing for it.
     /// </summary>
     private static List<string> RequestStructures(
         SyntaxTree tree,
@@ -366,22 +386,11 @@ public sealed class ScriptCodeCompiler
 
             root ??= tree.GetRoot(ct);
             var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
-            // The first call the diagnostic sits in decides the owner: an error inside a nested call's own arguments (or on
-            // the nested call itself) is not the request creation's error, however the expression is nested.
-            SyntaxNode? owner = node;
-            while (owner is not null and not BaseObjectCreationExpressionSyntax and not InvocationExpressionSyntax)
-            {
-                owner = owner.Parent;
-            }
-
-            if (owner is not BaseObjectCreationExpressionSyntax { ArgumentList: not null } creation)
-            {
-                continue;
-            }
-
-            if (model.GetTypeInfo(creation, ct).Type is not INamedTypeSymbol named ||
+            if (OwnerOf(node, diagnostic.Id) is not { } creation ||
+                model.GetTypeInfo(creation, ct).Type is not INamedTypeSymbol named ||
                 named.ContainingNamespace?.ToDisplayString() != ScriptToolRequestNamespace ||
-                ToolStructures.OfRequestType(named.Name) is not { } structure)
+                ToolStructures.OfRequestType(named.Name) is not { } structure ||
+                structure.EndsWith("()", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -394,6 +403,47 @@ public sealed class ScriptCodeCompiler
         }
 
         return structures ?? [];
+    }
+
+    /// <summary>
+    /// The creation a constructor diagnostic is about, if any. CS1729 (no constructor takes that many arguments) and CS7036
+    /// (no argument for a required parameter) belong to the innermost call around the node, which must be a creation — the
+    /// same error on a nested method or delegate call stays with that call. CS1503 (argument cannot convert) and CS1739 (no
+    /// parameter of that name) are about one argument: the call whose argument list holds the innermost argument covering
+    /// the node owns them — so an error inside a nested call's own argument stays with that call, and a call- or
+    /// creation-valued argument is credited to the call that rejected it rather than to the expression written for it.
+    /// </summary>
+    private static BaseObjectCreationExpressionSyntax? OwnerOf(SyntaxNode node, string diagnosticId)
+    {
+        if (diagnosticId is "CS1729" or "CS7036")
+        {
+            for (var current = node; current is not null; current = current.Parent)
+            {
+                if (current is InvocationExpressionSyntax)
+                {
+                    return null;
+                }
+
+                if (current is BaseObjectCreationExpressionSyntax creation)
+                {
+                    return creation;
+                }
+            }
+
+            return null;
+        }
+
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (current is ArgumentSyntax argument)
+            {
+                return argument.Parent is ArgumentListSyntax { Parent: BaseObjectCreationExpressionSyntax owner }
+                    ? owner
+                    : null;
+            }
+        }
+
+        return null;
     }
 
     private static bool NeedsSyncHelperHint(
