@@ -1,7 +1,7 @@
 ---
 name: reviewing-a-pr
 workflow: true
-allowed-tools: git_diff git_log git_status shell read write patch grep find ls file_symbols find_symbol symbol_info find_definition find_references spec_get spec_graph todo_list run_code
+allowed-tools: git_diff git_log git_status shell read write patch grep find ls file_symbols find_symbol symbol_info find_definition find_references spec_get spec_graph todo_list run_code spawn_agent review_comments
 description: >-
   Use to review someone else's PR against its claimed intent and produce a review brief. Not for tending your own PR or
   reviewing your own uncommitted work.
@@ -126,4 +126,4 @@ Posting is the user's decision, not the review's: a review delivered as the brie
 - Never try to write to the pull request - no comment, no review, no label, no merge: no tool here does it and `shell`
   refuses. Present the brief; the user posts it.
 - Never soften a blocking finding to keep the tone pleasant, and never inflate a minor one to look thorough.
-- Never review your own uncommitted work: that is what `git_diff` and a step review (`spawn_agent` Reviewer with `review.stepId`) are for.
+- Never review your own uncommitted work: that is what `git_diff`, `/review`, and `spawn_agent` with `kind: "Reviewer"` are for (`review.uncommitted`, the branch scope, `review.commit`, `review.base` + `to` or `review.steps`; `review.stepId` when step reviews are enabled).

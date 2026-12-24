@@ -33,7 +33,7 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         var file = Path.Combine(root, "preview.js");
         await File.WriteAllTextAsync(file, "let a;", ct);
         var registry = await JavaScriptRegistryAsync(ct);
-        await using var pool = CreatePool(registry, new ScriptedProcess(new ScriptedServer()));
+        await using var pool = CreatePool(registry);
 
         var pinned = FileDocumentViewModel.Create(sessions: pool);
         pinned.Workspace = root;
@@ -78,7 +78,7 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         var file = Path.Combine(root, "symbols.js");
         await File.WriteAllTextAsync(file, "let a;", ct);
         var registry = await JavaScriptRegistryAsync(ct);
-        await using var pool = CreatePool(registry, new ScriptedProcess(new ScriptedServer()));
+        await using var pool = CreatePool(registry);
 
         var preview = FileDocumentViewModel.Create(sessions: pool);
         preview.Workspace = root;
@@ -103,7 +103,7 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         var file = Path.Combine(root, "external.js");
         await File.WriteAllTextAsync(file, "let a;", ct);
         var registry = await JavaScriptRegistryAsync(ct);
-        await using var pool = CreatePool(registry, new ScriptedProcess(new ScriptedServer()));
+        await using var pool = CreatePool(registry);
 
         var preview = FileDocumentViewModel.Create(sessions: pool);
         preview.Workspace = root;
@@ -339,11 +339,11 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         Assert.Same(second, Assert.Single(session.OpenDocuments));
     }
 
-    private static LanguageSessionPool CreatePool(LanguageRegistry registry, ScriptedProcess process) =>
+    private static LanguageSessionPool CreatePool(LanguageRegistry registry) =>
         new(registry, new LanguageSessionPoolOptions
         {
             SweepInterval = TimeSpan.Zero,
-            ProcessFactory = (_, _) => process,
+            ProcessFactory = (_, _) => new ScriptedProcess(new ScriptedServer()),
         });
 
     private async Task<LanguageRegistry> JavaScriptRegistryAsync(CancellationToken ct)

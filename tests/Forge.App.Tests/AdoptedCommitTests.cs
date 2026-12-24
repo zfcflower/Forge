@@ -209,6 +209,49 @@ public sealed class AdoptedCommitTests : IDisposable
         Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, id)?.Verdict);
     }
 
+    [Fact]
+    public async Task Review_steps_resolves_an_adopted_commit_id_to_its_commit_set()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await InitRepoAsync(ct);
+        var loose = await CommitAsync("loose.ts", "export const loose = 1;\n", "feat: loose work", ct);
+        await using var todos = new SqliteTodoStore(Path.Combine(root, "todos-review-steps"));
+        var source = new AdoptedCommitSource(git, todos);
+        var requests = new List<ReviewChangeSetRequest>();
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = new SubAgentScheduler(
+            new AgentCatalog(BuiltInAgents.All),
+            new PromptLayers("sys", null, null),
+            new PromptComposer(),
+            store: null,
+            new AgentOptions { MaxSubAgentDepth = 2 });
+        scheduler.Runner = (instance, message, sink, token) =>
+        {
+            instance.Add(message, 1);
+            const string reply = "```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```";
+            instance.Add(ChatMessage.Assistant(reply), 2);
+            return Task.FromResult(new AgentRunResult(reply, TokenUsage.Empty, StopReason.EndTurn));
+        };
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var runner = new ReviewRunner(scheduler, new RecordingChangeSets(requests), todos, adoptedCommits: source);
+        var id = AdoptedCommitItem.IdPrefix + loose;
+
+        var run = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, Repo), "main", NoOpAgentEventSink.Instance, "Review the loose commit", new ReviewScope.StepSet([id])),
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Started, run.Status);
+        var request = Assert.Single(requests);
+        Assert.Equal([loose], Assert.IsType<ReviewScope.CommitSet>(request.Scope).Revisions);
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
+        Assert.Contains(loose[..7], delivery.Report, StringComparison.Ordinal);
+    }
+
     private sealed class RecordingChangeSets(List<ReviewChangeSetRequest> requests) : IReviewChangeSetSource
     {
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)

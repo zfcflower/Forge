@@ -109,15 +109,15 @@ public sealed record AgentHostOptions
     /// <remarks>
     /// This is the whole review pipeline, not only the agent's way in: the host's <see cref="IReviewStarter"/> (the panel's
     /// "review this step") and <c>spawn_agent</c>'s Reviewer kind read it too, so a host whose agent is not offered
-    /// the review arguments still reviews a step when a person asks for it. Whether the model gets the review arguments is
-    /// <see cref="AgentReview"/>.
+    /// agent-triggered step reviews still reviews a step when a person asks for it, and the agent can still review any scope
+    /// with the <c>review</c> object's scope fields. Whether the model gets <c>review.stepId</c> is <see cref="AgentReview"/>.
     /// </remarks>
     public IReviewChangeSetSource? Reviews { get; init; }
 
     /// <summary>
-    /// Initial value of whether the agent is offered the step-review arguments of <c>spawn_agent</c>
-    /// (<c>preferences.agentReviewEnabled</c>). Null means on for Core hosts; the app supplies the setting and updates it live
-    /// through <see cref="AgentHost.SetAgentReview"/>.
+    /// Initial value of whether the agent is offered <c>review.stepId</c> - agent-triggered step reviews - on
+    /// <c>spawn_agent</c> (<c>preferences.agentReviewEnabled</c>). Null means on for Core hosts; the app supplies the setting
+    /// and updates it live through <see cref="AgentHost.SetAgentReview"/>.
     /// </summary>
     public Func<bool>? AgentReview { get; init; }
 
@@ -254,8 +254,8 @@ public sealed class AgentHost : IDisposable
 
     /// <summary>
     /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer the Reviewer kind
-    /// starts, without an agent turn. Null when the host has no review change set source, which is also when it has no
-    /// review arguments at all.
+    /// starts, without an agent turn. Null when the host has no review change set source, which is also when
+    /// <c>spawn_agent</c> offers no <c>review</c> object at all.
     /// </summary>
     private readonly ReviewStarter? reviewStarter;
     private readonly Func<ReviewFixPolicy>? reviewFix;
@@ -326,8 +326,8 @@ public sealed class AgentHost : IDisposable
         }
 
         StepReviewLedger? stepReviews = null;
-        // Whether the agent is offered the review arguments, read once: the tool definition is bytes of the cached prefix. A host
-        // without the pipeline has no tool either, whatever the preference says.
+        // Whether the agent is offered agent-triggered step reviews, read once: the tool definition is bytes of the cached
+        // prefix. A host without the pipeline has no tool either, whatever the preference says.
         var agentReview = options.Reviews is not null && (options.AgentReview?.Invoke() ?? true);
         if (options.Todos is { } todos)
         {
@@ -390,9 +390,9 @@ public sealed class AgentHost : IDisposable
             reviewStarter = new ReviewStarter(runner, scheduler);
         }
 
-        // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare. The
-        // review arguments (step reviews) are a second, independent capability: with them off the Reviewer still
-        // reviews the branch, and the tool definition keeps the bytes of a host that never had them.
+        // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare.
+        // Agent-triggered step reviews (<c>review.stepId</c>) are a second, independent capability: with them off the Reviewer
+        // still reviews any scope the user asks for, and the definition keeps the bytes of a host that never had step reviews.
         hasReviewPipeline = runner is not null;
         spawnAgentTool = new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, stepReviews: agentReview);
         builtIns.Add(spawnAgentTool);
@@ -1012,7 +1012,8 @@ public sealed class AgentHost : IDisposable
     }
 
     /// <summary>
-    /// Enables or disables the step-review arguments and description of <c>spawn_agent</c> on a live host. The tool surface
+    /// Enables or disables the step-review field (<c>review.stepId</c>) and its description on <c>spawn_agent</c> on a live
+    /// host. The tool surface
     /// is republished only when the effective value changes, so the next model request receives the updated definition (and
     /// the prompt fingerprint moves). A host without a review pipeline stays off.
     /// </summary>

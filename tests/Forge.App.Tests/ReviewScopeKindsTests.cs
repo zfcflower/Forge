@@ -37,11 +37,19 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.True(result.Success, $"git {string.Join(' ', args)} failed: {result.StandardError}");
     }
 
-    private string Commit(string name, string content, string message)
+    private string Commit(string name, string content, string message, string? date = null)
     {
         File.WriteAllText(Path.Combine(repo, name), content);
         Run("add", name);
-        Run("commit", "-q", "-m", message);
+        if (date is null)
+        {
+            Run("commit", "-q", "-m", message);
+        }
+        else
+        {
+            Run("commit", "-q", "-m", message, "--date=" + date);
+        }
+
         return Head();
     }
 
@@ -205,6 +213,44 @@ public sealed class ReviewScopeKindsTests : IDisposable
 
         Assert.False(result.IsError, result.Error);
         Assert.Equal(["b.txt"], result.ChangeSet!.Files.Select(static file => file.Path));
+    }
+
+    [Fact]
+    public async Task A_commit_set_orders_its_commits_oldest_first_however_they_are_listed()
+    {
+        var root = Head();
+        var first = Commit("b.txt", "b1\n", "b", "2024-01-01T00:00:01Z");
+        var second = Commit("c.txt", "c1\n", "c", "2024-01-01T00:00:02Z");
+        var third = Commit("d.txt", "d1\n", "d", "2024-01-01T00:00:03Z");
+
+        // A whole parent chain is one span from the oldest commit's parent to the newest, whatever order the caller lists.
+        foreach (var revisions in new[] { new[] { third, second, first }, [second, third, first] })
+        {
+            var chain = await BuildAsync(new ReviewScope.CommitSet(revisions));
+
+            Assert.True(chain.SingleSpan);
+            Assert.Equal(third, chain.HeadCommit);
+            Assert.Equal(root, chain.Base);
+            Assert.Equal([third, second, first], chain.Commits.Select(static commit => commit.Sha));
+            Assert.Equal(
+                ["b.txt", "c.txt", "d.txt"],
+                chain.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
+            Assert.Contains("+b1", chain.DiffText, StringComparison.Ordinal);
+            Assert.Contains("+c1", chain.DiffText, StringComparison.Ordinal);
+            Assert.Contains("+d1", chain.DiffText, StringComparison.Ordinal);
+        }
+
+        // An unrelated commit between two listed commits splits the read; the newest named commit is still the head.
+        Commit("x.txt", "x\n", "interleaved", "2024-01-01T00:00:04Z");
+        var last = Commit("e.txt", "e1\n", "e", "2024-01-01T00:00:05Z");
+        var split = await BuildAsync(new ReviewScope.CommitSet([last, first]));
+
+        Assert.False(split.SingleSpan);
+        Assert.Equal(last, split.HeadCommit);
+        Assert.Equal(root, split.Base);
+        Assert.Equal([last, first], split.Commits.Select(static commit => commit.Sha));
+        Assert.Equal(["b.txt", "e.txt"], split.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("x.txt", split.Files.Select(static file => file.Path), StringComparer.Ordinal);
     }
 
     private sealed class OwnScopes(string worktree, IReadOnlyList<string> paths) : ISessionCommitScopeSource

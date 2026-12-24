@@ -26,7 +26,7 @@ internal sealed partial class WorkbenchHost : Panel
     private readonly int[] dockedRoles = new int[3];
     private readonly SwapDropOverlay dropOverlay = new();
     private readonly Border drawerSurface = new() { IsVisible = false };
-    private readonly Dictionary<string, FloatingPanelWindow> windows = new(StringComparer.Ordinal);
+    private readonly Dictionary<FloatingItem, FloatingPanelWindow> windows = [];
     private TopLevel? keyHost;
     private RegionRole? raisedRole;
     private RegionRole? swapSource;
@@ -881,7 +881,7 @@ internal sealed partial class WorkbenchHost : Panel
 
         if (windows.Count > 0)
         {
-            List<string>? stale = null;
+            List<FloatingItem>? stale = null;
             foreach (var pair in windows)
             {
                 if (!ContainsFloating(layout, pair.Key))
@@ -907,14 +907,14 @@ internal sealed partial class WorkbenchHost : Panel
         for (var i = 0; i < layout.Floating.Count; i++)
         {
             var item = layout.Floating[i];
-            if (windows.ContainsKey(item.Id))
+            if (windows.ContainsKey(item))
             {
                 continue;
             }
 
             var window = new FloatingPanelWindow(layout, item);
             window.Closed += OnFloatingWindowClosed;
-            windows[item.Id] = window;
+            windows[item] = window;
             if (TopLevel.GetTopLevel(this) is Window owner)
             {
                 window.Show(owner);
@@ -926,11 +926,11 @@ internal sealed partial class WorkbenchHost : Panel
         }
     }
 
-    private static bool ContainsFloating(WorkbenchLayout layout, string id)
+    private static bool ContainsFloating(WorkbenchLayout layout, FloatingItem item)
     {
         for (var i = 0; i < layout.Floating.Count; i++)
         {
-            if (string.Equals(layout.Floating[i].Id, id, StringComparison.Ordinal))
+            if (ReferenceEquals(layout.Floating[i], item))
             {
                 return true;
             }
@@ -947,7 +947,7 @@ internal sealed partial class WorkbenchHost : Panel
         }
 
         window.Closed -= OnFloatingWindowClosed;
-        List<string>? stale = null;
+        List<FloatingItem>? stale = null;
         foreach (var pair in windows)
         {
             if (ReferenceEquals(pair.Value, window))
@@ -972,18 +972,18 @@ internal sealed partial class WorkbenchHost : Panel
             return;
         }
 
-        List<string>? keys = null;
+        List<FloatingItem>? items = null;
         foreach (var pair in windows)
         {
-            (keys ??= []).Add(pair.Key);
+            (items ??= []).Add(pair.Key);
         }
 
-        if (keys is not null)
+        if (items is not null)
         {
-            for (var i = 0; i < keys.Count; i++)
+            for (var i = 0; i < items.Count; i++)
             {
-                var window = windows[keys[i]];
-                windows.Remove(keys[i]);
+                var window = windows[items[i]];
+                windows.Remove(items[i]);
                 if (!window.IsClosingSelf)
                 {
                     window.CloseWithoutDocking();

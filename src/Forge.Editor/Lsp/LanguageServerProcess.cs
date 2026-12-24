@@ -287,6 +287,10 @@ public class LanguageServerProcess : IAsyncDisposable
         {
             TryKill(process);
         }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // Kill() released the process while this stop was waiting on it: it is already terminated and released.
+        }
         finally
         {
             if (pump is not null)
@@ -300,9 +304,11 @@ public class LanguageServerProcess : IAsyncDisposable
                 }
             }
 
+            bool owned;
             lock (_gate)
             {
-                if (ReferenceEquals(_process, process))
+                owned = ReferenceEquals(_process, process);
+                if (owned)
                 {
                     _process = null;
                 }
@@ -310,7 +316,12 @@ public class LanguageServerProcess : IAsyncDisposable
                 _stderrPump = null;
             }
 
-            Release(process);
+            // Kill() takes the process out of _process before releasing it: a stop whose process was already killed must not
+            // release the disposed Process a second time.
+            if (owned)
+            {
+                Release(process);
+            }
         }
     }
 
@@ -462,9 +473,11 @@ public class LanguageServerProcess : IAsyncDisposable
                 process.Kill(entireProcessTree: true);
             }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or IOException or AggregateException)
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or System.ComponentModel.Win32Exception
+                                      or NotSupportedException or IOException or AggregateException)
         {
-            // The server died between the check and the kill; the wait below is the outcome either way.
+            // The server died — or another teardown already released it — between the check and the kill; the wait below is
+            // the outcome either way, and the remaining sessions in the loop still get their kill attempt.
         }
     }
 

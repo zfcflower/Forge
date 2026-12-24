@@ -1718,10 +1718,14 @@ public readonly record struct TodoWriteItemRequest(string title, string? status 
 public readonly record struct TodoWriteGroupRequest(string title, IReadOnlyList<TodoWriteItemRequest> todos);
 
 public readonly record struct SpawnReviewRequest(
-    string? stepId = null,
     string? @base = null,
+    string? to = null,
+    string? commit = null,
+    bool uncommitted = false,
+    IReadOnlyList<string>? steps = null,
     IReadOnlyList<string>? paths = null,
-    string? focus = null);
+    string? focus = null,
+    string? stepId = null);
 
 public readonly record struct TodoUpdateRequest(
     string id,
@@ -2140,14 +2144,35 @@ public readonly record struct SpawnAgentRequest(
         if (review is { } r)
         {
             writer.WriteStartObject("review"u8);
-            if (r.stepId is not null)
-            {
-                writer.WriteString("stepId"u8, r.stepId);
-            }
-
             if (r.@base is not null)
             {
                 writer.WriteString("base"u8, r.@base);
+            }
+
+            if (r.to is not null)
+            {
+                writer.WriteString("to"u8, r.to);
+            }
+
+            if (r.commit is not null)
+            {
+                writer.WriteString("commit"u8, r.commit);
+            }
+
+            if (r.uncommitted)
+            {
+                writer.WriteBoolean("uncommitted"u8, true);
+            }
+
+            if (r.steps is not null)
+            {
+                writer.WriteStartArray("steps"u8);
+                for (var i = 0; i < r.steps.Count; i++)
+                {
+                    writer.WriteStringValue(r.steps[i]);
+                }
+
+                writer.WriteEndArray();
             }
 
             if (r.paths is not null)
@@ -2164,6 +2189,11 @@ public readonly record struct SpawnAgentRequest(
             if (r.focus is not null)
             {
                 writer.WriteString("focus"u8, r.focus);
+            }
+
+            if (r.stepId is not null)
+            {
+                writer.WriteString("stepId"u8, r.stepId);
             }
 
             writer.WriteEndObject();

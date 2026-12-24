@@ -49,13 +49,13 @@
     <value>Agent-triggered review</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents can review completed steps themselves and see the step-review guidance in their system prompt. Off (default): the step-review arguments and guidance are not offered; the Review panel still reviews a step and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
+    <value>On: agents can review completed steps themselves and see the step-review guidance in their system prompt. Off (default): the step-review field (review.stepId) and its guidance are not offered; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), the Review panel still reviews a step and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
   </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>Fix review findings automatically</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves or the round limit is reached. Off (default): the agent only reports the findings to you and waits, changing nothing on its own. The review itself never gates marking a step done. Applies at once.</value>
+    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves (a step review also stops at the round limit below). Off (default): the agent only reports the findings to you and waits, changing nothing on its own. The review itself never gates marking a step done. Applies at once.</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>Auto-fix round limit</value>

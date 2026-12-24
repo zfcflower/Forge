@@ -239,14 +239,30 @@ public sealed class LanguageSession : IAsyncDisposable
     /// </summary>
     internal async ValueTask<bool> TryLeaseAsync(CancellationToken ct = default)
     {
-        while (Volatile.Read(ref _suspended) != 0)
+        while (Volatile.Read(ref _disposed) == 0)
         {
+            if (TryLease())
+            {
+                return true;
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return false;
+            }
+
+            if (Volatile.Read(ref _suspended) == 0)
+            {
+                // TryLease saw a recycle window that has already closed: try again rather than report a live session as gone.
+                continue;
+            }
+
             Task resumed;
             lock (_gate)
             {
                 if (Volatile.Read(ref _suspended) == 0)
                 {
-                    break;
+                    continue;
                 }
 
                 _resumed ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -256,7 +272,7 @@ public sealed class LanguageSession : IAsyncDisposable
             await resumed.WaitAsync(ct).ConfigureAwait(false);
         }
 
-        return TryLease();
+        return false;
     }
 
     public void ReleaseLease()
@@ -1766,22 +1782,8 @@ public sealed class LanguageSession : IAsyncDisposable
             return document.Snapshot;
         }
 
-        var client = Client;
-        if (client is not { IsAlive: true })
-        {
-            if (State is LanguageSessionState.Unavailable or LanguageSessionState.Disposed ||
-                (State == LanguageSessionState.Stopped && !_crashed))
-            {
-                return document.Snapshot;
-            }
-
-            client = await EnsureClientAsync(ct).ConfigureAwait(false);
-            if (client is not { IsAlive: true })
-            {
-                return document.Snapshot;
-            }
-        }
-
+        // The lease comes first: it is what keeps a recycle from swapping the client out from under the client read and
+        // the crash recovery below.
         if (!leaseHeld && !await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return document.Snapshot;
@@ -1789,16 +1791,35 @@ public sealed class LanguageSession : IAsyncDisposable
 
         try
         {
-            return await SendPendingAsync(document, pending, client, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is LspProtocolException or IOException or InvalidOperationException)
-        {
-            _options.Log?.Invoke($"Language server sync failed: {ex.Message}");
-            return document.Snapshot;
+            var client = Client;
+            if (client is not { IsAlive: true })
+            {
+                if (State is LanguageSessionState.Unavailable or LanguageSessionState.Disposed ||
+                    (State == LanguageSessionState.Stopped && !_crashed))
+                {
+                    return document.Snapshot;
+                }
+
+                client = await EnsureClientAsync(ct).ConfigureAwait(false);
+                if (client is not { IsAlive: true })
+                {
+                    return document.Snapshot;
+                }
+            }
+
+            try
+            {
+                return await SendPendingAsync(document, pending, client, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is LspProtocolException or IOException or InvalidOperationException)
+            {
+                _options.Log?.Invoke($"Language server sync failed: {ex.Message}");
+                return document.Snapshot;
+            }
         }
         finally
         {

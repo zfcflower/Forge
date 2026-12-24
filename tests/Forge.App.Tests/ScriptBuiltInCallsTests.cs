@@ -821,7 +821,11 @@ public sealed class ScriptBuiltInCallsTests
                 await Tools.CallAsync(new SessionReadRequest(sessionID: "s1", messageID: "m1", direction: "before", limit: 10, full: true)),
                 await Tools.CallAsync(new SessionSearchRequest(query: "foo", scope: "all", sessionID: "s1", directory: "src", subagents: true, limit: 5, offset: 0)),
                 await Tools.CallAsync(new SkillRequest("todos")),
-                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check", model: "m", provider: "p", thinking: "high", review: new SpawnReviewRequest(stepId: "t_1", @base: "main", paths: ["src/A.cs"], focus: "bugs"))),
+                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check", model: "m", provider: "p", thinking: "high", review: new SpawnReviewRequest(@base: "main", to: "HEAD", paths: ["src/A.cs"], focus: "bugs"))),
+                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check commit", review: new SpawnReviewRequest(commit: "abc1234"))),
+                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check worktree", review: new SpawnReviewRequest(uncommitted: true))),
+                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check steps", review: new SpawnReviewRequest(steps: ["s1", "s2"]))),
+                await Tools.CallAsync(new SpawnAgentRequest("Reviewer", "check step", review: new SpawnReviewRequest(stepId: "t_1"))),
                 await Tools.CallAsync(new SubagentRequest("list")),
                 await Tools.CallAsync(new MessageSessionRequest("main-2", "hello")),
                 await Tools.CallAsync(new CancelRequest([" job-1 "])),
@@ -852,7 +856,7 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal(
-            "[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True|True|True\nFalse|False|False|False|False|False|False|False|False|False|False|False",
+            "[--- result ---]\nTrue|True|True|True|True|True|True|True|True|True|True|True|True|True|True|True\nFalse|False|False|False|False|False|False|False|False|False|False|False",
             result.Content);
         Assert.Equal(
             [
@@ -864,7 +868,11 @@ public sealed class ScriptBuiltInCallsTests
                 ("session_read", """{"sessionID":"s1","messageID":"m1","direction":"before","limit":10,"full":true}"""),
                 ("session_search", """{"query":"foo","scope":"all","sessionID":"s1","directory":"src","subagents":true,"limit":5,"offset":0}"""),
                 ("skill", """{"name":"todos"}"""),
-                ("spawn_agent", """{"kind":"Reviewer","task":"check","model":"m","provider":"p","thinking":"high","review":{"stepId":"t_1","base":"main","paths":["src/A.cs"],"focus":"bugs"}}"""),
+                ("spawn_agent", """{"kind":"Reviewer","task":"check","model":"m","provider":"p","thinking":"high","review":{"base":"main","to":"HEAD","paths":["src/A.cs"],"focus":"bugs"}}"""),
+                ("spawn_agent", """{"kind":"Reviewer","task":"check commit","review":{"commit":"abc1234"}}"""),
+                ("spawn_agent", """{"kind":"Reviewer","task":"check worktree","review":{"uncommitted":true}}"""),
+                ("spawn_agent", """{"kind":"Reviewer","task":"check steps","review":{"steps":["s1","s2"]}}"""),
+                ("spawn_agent", """{"kind":"Reviewer","task":"check step","review":{"stepId":"t_1"}}"""),
                 ("subagent", """{"action":"list"}"""),
                 ("message_session", """{"target":"main-2","message":"hello"}"""),
                 ("cancel", """{"ids":["job-1"]}"""),

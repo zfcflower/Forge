@@ -114,7 +114,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `web_search` | `WebSearchRequest` | `string query, int? limit = null` |
 | `write` | `WriteRequest` | `string path, string content, bool append = false` |
 
-Helper structs: `TodoWriteGroupRequest(string title, IReadOnlyList<TodoWriteItemRequest> todos)`, `TodoWriteItemRequest(string title, string? status = null, string? note = null)`, `SpawnReviewRequest(string? stepId = null, string? @base = null, IReadOnlyList<string>? paths = null, string? focus = null)` (in C#, write `@base` when naming the `base` parameter).
+Helper structs: `TodoWriteGroupRequest(string title, IReadOnlyList<TodoWriteItemRequest> todos)`, `TodoWriteItemRequest(string title, string? status = null, string? note = null)`, `SpawnReviewRequest(string? @base = null, string? to = null, string? commit = null, bool uncommitted = false, IReadOnlyList<string>? steps = null, IReadOnlyList<string>? paths = null, string? focus = null, string? stepId = null)` (in C#, write `@base` when naming the `base` parameter).
 
 ## Recipes
 

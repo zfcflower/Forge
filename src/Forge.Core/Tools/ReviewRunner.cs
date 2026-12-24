@@ -344,7 +344,11 @@ public sealed class ReviewRunner
         {
             builder.Append(changeSet.Files.Count == 1 ? "1 file" : changeSet.Files.Count + " files")
                 .Append(" at ").Append(ReviewPackageText.ShortSha(changeSet.HeadCommit));
-            if (!string.IsNullOrWhiteSpace(changeSet.Base))
+            // Base == HEAD is the uncommitted or commitless branch diff, and a split commit set was read per commit: in
+            // neither case is there one base this review ran against.
+            if (!string.IsNullOrWhiteSpace(changeSet.Base)
+                && changeSet.SingleSpan
+                && !string.Equals(changeSet.Base, changeSet.HeadCommit, StringComparison.Ordinal))
             {
                 builder.Append(" against ").Append(ReviewPackageText.ShortSha(changeSet.Base));
             }
@@ -480,7 +484,9 @@ public sealed class ReviewRunner
                 return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
-            if (changeSet.Files.Count == 0 && changeSet.Commits.Count == 0 && changeSet.DiffText.Length == 0)
+            // An empty change set is no change set at all: git can still list commits (an empty commit, a net-zero
+            // range, a path filter that removed every change), so the files and diff decide, not the commit list.
+            if (changeSet.Files.Count == 0 && changeSet.DiffText.Length == 0)
             {
                 // A step with no change set is not reviewable (ThinkRail refuses it rather than recording a verdict). A delta
                 // review that found no new changes is the exception: its earlier verdict stands and nothing new is recorded.
@@ -607,8 +613,8 @@ public sealed class ReviewRunner
     /// Resolves a <see cref="ReviewScope.StepSet"/> against the session's checklist: the commits of the named steps as one
     /// <see cref="ReviewScope.CommitSet"/>, or, when no step has a commit, their changed paths in the working tree as a branch
     /// scope narrowed to those paths. Each resolved step is described for the reviewer (title, commits, summary, verification
-    /// claim) so the package states what the range covers. A step that cannot be found, or steps with no changes at all, fail
-    /// with words the caller can act on.
+    /// claim) so the package states what the range covers. A step that cannot be found, steps with no changes at all, and a
+    /// set that mixes committed and uncommitted steps (no one scope covers both) fail with words the caller can act on.
     /// </summary>
     private async ValueTask<(ReviewChangeSetRequest Request, IReadOnlyList<ReviewCoveredStep> Covered, string? Error)> ResolveStepSetAsync(
         string sessionId,
@@ -617,7 +623,9 @@ public sealed class ReviewRunner
         CancellationToken ct)
     {
         var commits = new List<string>();
+        var committedSteps = new List<string>();
         var paths = new List<string>();
+        var uncommittedSteps = new List<string>();
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
         var covered = new List<ReviewCoveredStep>(set.StepIds.Count);
         foreach (var id in set.StepIds)
@@ -632,6 +640,7 @@ public sealed class ReviewRunner
             var stepCommits = step.AllCommitIds();
             if (stepCommits.Count > 0)
             {
+                committedSteps.Add(step.Id);
                 foreach (var sha in stepCommits)
                 {
                     if (!commits.Contains(sha, StringComparer.Ordinal))
@@ -640,14 +649,23 @@ public sealed class ReviewRunner
                     }
                 }
             }
-
-            foreach (var artifact in step.Artifacts ?? [])
+            else
             {
-                if (artifact.Kind == TodoArtifactKind.Change
-                    && !string.IsNullOrWhiteSpace(artifact.Value)
-                    && seenPaths.Add(artifact.Value.Trim()))
+                var added = false;
+                foreach (var artifact in step.Artifacts ?? [])
                 {
-                    paths.Add(artifact.Value.Trim());
+                    if (artifact.Kind == TodoArtifactKind.Change
+                        && !string.IsNullOrWhiteSpace(artifact.Value)
+                        && seenPaths.Add(artifact.Value.Trim()))
+                    {
+                        paths.Add(artifact.Value.Trim());
+                        added = true;
+                    }
+                }
+
+                if (added)
+                {
+                    uncommittedSteps.Add(step.Id);
                 }
             }
 
@@ -661,12 +679,22 @@ public sealed class ReviewRunner
                 step.Verification));
         }
 
+        if (commits.Count > 0 && paths.Count > 0)
+        {
+            // Commits are read with no working tree and uncommitted steps only in the worktree: one scope cannot cover
+            // both, and returning only the commits would list the uncommitted steps as covered while reading none of them.
+            return (changeSet, covered,
+                "'review.steps' mixes committed steps (" + string.Join(", ", committedSteps)
+                + ") with uncommitted steps (" + string.Join(", ", uncommittedSteps)
+                + "); review them as two requests - 'review.steps' with the committed steps, and 'review.uncommitted' with 'paths' for the rest - or review the branch.");
+        }
+
         if (commits.Count > 0)
         {
             return (changeSet with { Scope = new ReviewScope.CommitSet(commits), NarrowToSession = false }, covered, null);
         }
 
-        if (paths.Count == 0 && changeSet.Paths.Count == 0)
+        if (paths.Count == 0)
         {
             return (changeSet, covered, "The steps named in 'review.steps' have no changes to review.");
         }
@@ -1061,7 +1089,9 @@ public sealed class ReviewRunner
             {
                 builder.Append("reviewed: ").Append(ReviewPackageText.ShortSha(changeSet.HeadCommit))
                     .Append(" · ").Append(changeSet.Files.Count == 1 ? "1 file" : changeSet.Files.Count + " files");
-                if (!string.IsNullOrWhiteSpace(changeSet.Base))
+                if (!string.IsNullOrWhiteSpace(changeSet.Base)
+                    && changeSet.SingleSpan
+                    && !string.Equals(changeSet.Base, changeSet.HeadCommit, StringComparison.Ordinal))
                 {
                     builder.Append(" · base ").Append(ReviewPackageText.ShortSha(changeSet.Base));
                 }
@@ -1332,20 +1362,34 @@ public sealed class ReviewRunner
     /// Why there was nothing to review, worded for the scope that came back empty so the caller cannot mistake it for a
     /// review that ran and found nothing wrong.
     /// </summary>
-    private static string DescribeEmpty(ReviewChangeSet changeSet) => changeSet.Scope switch
+    private static string DescribeEmpty(ReviewChangeSet changeSet)
     {
-        ReviewScope.Uncommitted =>
-            $"the working tree has no uncommitted changes against HEAD ({ReviewPackageText.ShortSha(changeSet.HeadCommit)})",
-        ReviewScope.Commit =>
-            $"commit {ReviewPackageText.ShortSha(changeSet.HeadCommit)} changes nothing against its parent",
-        ReviewScope.CommitRange =>
-            $"commits {ReviewPackageText.ShortSha(changeSet.Base)}..{ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes",
-        ReviewScope.CommitSet =>
-            $"the step commits {ReviewPackageText.ShortSha(changeSet.Base)}..{ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes",
-        _ => string.IsNullOrWhiteSpace(changeSet.Base)
-            ? "the branch and the uncommitted tree contain no change"
-            : $"the branch and the uncommitted tree against {ReviewPackageText.ShortSha(changeSet.Base)} contain no change",
-    };
+        var narrowed = changeSet.Paths.Count > 0 ? " in the narrowed paths" : string.Empty;
+        return changeSet.Scope switch
+        {
+            ReviewScope.Uncommitted =>
+                $"the working tree has no uncommitted changes against HEAD ({ReviewPackageText.ShortSha(changeSet.HeadCommit)}){narrowed}",
+            ReviewScope.Commit when string.IsNullOrWhiteSpace(changeSet.Base) =>
+                $"commit {ReviewPackageText.ShortSha(changeSet.HeadCommit)} is a root commit with no changes{narrowed}",
+            ReviewScope.Commit =>
+                $"commit {ReviewPackageText.ShortSha(changeSet.HeadCommit)} changes nothing against its parent{narrowed}",
+            ReviewScope.CommitRange =>
+                $"commits {ReviewPackageText.ShortSha(changeSet.Base)}..{ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes{narrowed}",
+            ReviewScope.CommitSet when !changeSet.SingleSpan =>
+                $"the {CommitCount(changeSet.Commits.Count)} contain no net file changes{narrowed}",
+            ReviewScope.CommitSet when string.IsNullOrWhiteSpace(changeSet.Base) =>
+                $"the step commits up to {ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes{narrowed}",
+            ReviewScope.CommitSet =>
+                $"the step commits {ReviewPackageText.ShortSha(changeSet.Base)}..{ReviewPackageText.ShortSha(changeSet.HeadCommit)} contain no net file changes{narrowed}",
+            _ => string.IsNullOrWhiteSpace(changeSet.Base)
+                || string.Equals(changeSet.Base, changeSet.HeadCommit, StringComparison.Ordinal)
+                ? $"the branch and the uncommitted tree contain no change{narrowed}"
+                : $"the branch and the uncommitted tree against {ReviewPackageText.ShortSha(changeSet.Base)} contain no change{narrowed}",
+        };
+    }
+
+    private static string CommitCount(int count) =>
+        count == 1 ? "1 commit" : count.ToString(CultureInfo.InvariantCulture) + " commits";
 
     /// <summary>
     /// The way out of an empty scope review: name the range differently instead of leaving the caller stuck on "nothing to

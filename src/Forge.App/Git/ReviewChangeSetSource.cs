@@ -252,6 +252,118 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
     }
 
     /// <summary>
+    /// The resolved commits oldest first. A <see cref="ReviewScope.CommitSet"/> names commits in whatever order its caller
+    /// listed them (the steps of a set, a delta list, the panel's pick), so they are put on their parent chain before Base,
+    /// HeadCommit and the newest-first package list are taken from them. Commits that are not one chain keep every parent
+    /// before its children, then go by author date, with the caller's order breaking an exact tie.
+    /// </summary>
+    private static List<GitCommitInfo> ChronologicalOrder(IReadOnlyList<GitCommitInfo> resolved)
+    {
+        if (resolved.Count <= 1)
+        {
+            return [.. resolved];
+        }
+
+        var indexBySha = new Dictionary<string, int>(resolved.Count, StringComparer.Ordinal);
+        for (var index = 0; index < resolved.Count; index++)
+        {
+            indexBySha[resolved[index].Sha] = index;
+        }
+
+        var parentIndex = new int[resolved.Count];
+        Array.Fill(parentIndex, -1);
+        var children = new List<int>?[resolved.Count];
+        for (var index = 0; index < resolved.Count; index++)
+        {
+            var parents = resolved[index].ParentShas;
+            if (parents.Count > 0
+                && indexBySha.TryGetValue(parents[0], out var parent)
+                && parent != index)
+            {
+                parentIndex[index] = parent;
+                (children[parent] ??= []).Add(index);
+            }
+        }
+
+        // A whole parent chain is walked from its oldest commit, whatever order the caller named it in.
+        var starts = 0;
+        var start = -1;
+        for (var index = 0; index < resolved.Count; index++)
+        {
+            if (parentIndex[index] < 0)
+            {
+                starts++;
+                start = index;
+            }
+        }
+
+        if (starts == 1)
+        {
+            var chain = new List<GitCommitInfo>(resolved.Count);
+            var visited = new bool[resolved.Count];
+            for (var current = start; current >= 0 && !visited[current];)
+            {
+                visited[current] = true;
+                chain.Add(resolved[current]);
+                var next = children[current];
+                current = next is { Count: 1 } && !visited[next[0]] ? next[0] : -1;
+            }
+
+            if (chain.Count == resolved.Count)
+            {
+                return chain;
+            }
+        }
+
+        // Not one chain: every parent still precedes its children; unrelated commits go by author date (input order on a tie).
+        var ordered = new List<GitCommitInfo>(resolved.Count);
+        var emitted = new bool[resolved.Count];
+        var ready = new List<int>(resolved.Count);
+        for (var index = 0; index < resolved.Count; index++)
+        {
+            if (parentIndex[index] < 0)
+            {
+                ready.Add(index);
+            }
+        }
+
+        while (ready.Count > 0)
+        {
+            var pick = 0;
+            for (var candidate = 1; candidate < ready.Count; candidate++)
+            {
+                var left = resolved[ready[candidate]];
+                var right = resolved[ready[pick]];
+                if (left.AuthorDate < right.AuthorDate
+                    || (left.AuthorDate == right.AuthorDate && ready[candidate] < ready[pick]))
+                {
+                    pick = candidate;
+                }
+            }
+
+            var taken = ready[pick];
+            ready.RemoveAt(pick);
+            emitted[taken] = true;
+            ordered.Add(resolved[taken]);
+            if (children[taken] is { } takenChildren)
+            {
+                ready.AddRange(takenChildren);
+            }
+        }
+
+        // Acyclic git history reaches every commit; keep any leftover listed rather than dropping it.
+        for (var index = 0; index < resolved.Count; index++)
+        {
+            if (!emitted[index])
+            {
+                ordered.Add(resolved[index]);
+            }
+        }
+
+        return ordered;
+    }
+
+    /// <summary>
     /// One list of commits: a single one against its first parent (a root commit against the empty tree), or a step's
     /// commits as one span against the oldest commit's first parent. Commits that are not a parent chain are read one by
     /// one against their own parents so interleaved unrelated commits never leak into the review.
@@ -279,6 +391,8 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
             resolved.Add(info[0]);
         }
+
+        resolved = ChronologicalOrder(resolved);
 
         if (resolved.Count == 1)
         {

@@ -77,7 +77,7 @@ A CI failure or a review finding is never answered on the pull request: Forge ha
 
 For each comment — a pull request thread read with `shell` (`gh pr view <n> --comments`), or a local comment from `review_comments` — read the code it points at and its context, then decide:
 
-- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`spawn_agent` with `kind: "Reviewer"`, passing `review.stepId` when step review is available) and mark it done, which commits it. Publish with `git_sync`.
+- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`spawn_agent` with `kind: "Reviewer"` and `review.stepId` when step reviews are enabled — the `review` object offers `stepId`; otherwise review the change by scope with `review.base` + `to`, `commit`, `uncommitted` or `steps`, or let the user start the step review from the plan panel) and mark it done, which commits it. Publish with `git_sync`.
 - **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. The reason is the code, the requirement, or the test that shows it.
 - **clarify**: you cannot judge without more information. There is nothing to change yet; the question belongs to the user, who posts it.
 

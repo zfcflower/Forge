@@ -114,7 +114,7 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public IStepCommitter? StepCommitter { get; set; }
 
-    /// <summary>The git side of the review pipeline (handed to <c>AgentHostOptions.Reviews</c>, which offers the review arguments). Null without the composition root: the session then has no review at all.</summary>
+    /// <summary>The git side of the review pipeline (handed to <c>AgentHostOptions.Reviews</c>, which offers the review object). Null without the composition root: the session then has no review at all.</summary>
     public IReviewChangeSetSource? Reviews { get; set; }
 
     /// <summary>The working tree's changed files (handed to <c>AgentHostOptions.WorkingTree</c>), read around every call that
@@ -2850,7 +2850,7 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
 
     /// <summary>
     /// Re-applies the user's tool switches. Whether the model may start a child is the permission policy's call
-    /// (<c>spawn_agent</c>) and the depth limit's, nothing else; the review arguments follow their own entry. Publishes a new tool set only when a
+    /// (<c>spawn_agent</c>) and the depth limit's, nothing else; the agent-triggered step-review offering follows its own entry. Publishes a new tool set only when a
     /// switch moved; a host with something running keeps its set until the next turn start, which calls this again.
     /// </summary>
     private void ApplyDisabledTools(AgentHost target)
@@ -3671,8 +3671,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 // A General session has no git tools and its repository is shared by every General session, so a review there
                 // would diff other sessions' changes.
                 Reviews = gitToolsOn ? services.Reviews : null,
-                // Whether the agent gets the review arguments is a separate decision from the review pipeline: with them off the
-                // panel can still review a step, and the Reviewer kind still reviews the branch. The live switch refreshes it.
+                // Whether the agent gets agent-triggered step reviews (review.stepId) is a separate decision from the review
+                // pipeline: with them off the panel can still review a step, and the Reviewer still reviews any scope (branch,
+                // commit, range, steps, uncommitted) the user asks for. The live switch refreshes it.
                 AgentReview = () => agentReview,
                 WorkingTree = services.WorkingTreeChanges,
                 SessionWrites = services.SessionWrites,

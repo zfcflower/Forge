@@ -722,6 +722,44 @@ public sealed class SpawnReviewerRoutingTests
         Assert.DoesNotContain("against bbbbbbb", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_split_commit_set_names_no_base_in_its_start_or_result_line()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string baseSha = "2222222222222222222222222222222222222222";
+        const string headSha = "1111111111111111111111111111111111111111";
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+        var runner = new ReviewRunner(scheduler, new SplitChangeSets(baseSha, headSha));
+
+        var run = await runner.RunAsync(
+            ReviewRunner.ScopeReview(
+                new ToolContext(Session, "wd"),
+                "main",
+                NoOpAgentEventSink.Instance,
+                "Review the two commits",
+                new ReviewScope.CommitSet([headSha, baseSha])),
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Started, run.Status);
+        var startedText = runner.StartText(run, null);
+        Assert.Contains("is reading 1 file at 1111111. It runs in the background", startedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("against 2222222", startedText, StringComparison.Ordinal);
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
+        Assert.StartsWith("verdict: approve", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("reviewed: 1111111 · 1 file", delivery.Report, StringComparison.Ordinal);
+        Assert.DoesNotContain("· base 2222222", delivery.Report, StringComparison.Ordinal);
+    }
+
     private sealed class EmptyChangeSets : IReviewChangeSetSource
     {
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
@@ -754,6 +792,25 @@ public sealed class SpawnReviewerRoutingTests
                 DiffText = string.Empty,
             }));
         }
+    }
+
+    /// <summary>A change set whose commits were read one by one because they are not one parent chain.</summary>
+    private sealed class SplitChangeSets(string baseSha, string headSha) : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Branch = "main",
+                Scope = request.Scope,
+                Base = baseSha,
+                HeadCommit = headSha,
+                WorktreeHead = headSha,
+                SingleSpan = false,
+                Files = [new ReviewChangedFile("src/A.cs", "modified", false)],
+                Commits = [new ReviewCommit(headSha, "newer"), new ReviewCommit(baseSha, "older")],
+                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+changed\n",
+            }));
     }
 
     /// <summary>A change set Core would get from the app's git layer: one file against a base.</summary>

@@ -97,7 +97,9 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos, G
         if (string.IsNullOrWhiteSpace(stepId) && !string.IsNullOrWhiteSpace(reviewedSha))
         {
             var head = await git.RevParseAsync(workedDirectory, "HEAD", ct).ConfigureAwait(false);
-            if (head is not null && !string.Equals(head, reviewedSha, StringComparison.OrdinalIgnoreCase))
+            // An unreadable HEAD (not a repository, or one that broke after the review) cannot confirm the worktree still
+            // matches the reviewed commit, so verification falls back to that commit's content like any older revision.
+            if (!string.Equals(head, reviewedSha, StringComparison.OrdinalIgnoreCase))
             {
                 historicalRevision = reviewedSha;
             }

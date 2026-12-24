@@ -12,9 +12,10 @@ namespace Forge.Core.Agents;
 /// One kind is not a spawn at all: <c>Reviewer</c> is the review pipeline's own child, so a call that names it runs
 /// <see cref="ReviewRunner"/> and never starts a bare read-only child whose text nobody would parse into a verdict,
 /// findings or a ledger entry. With a <c>review.stepId</c> it reviews that checklist step and binds the verdict to the
-/// worktree fingerprint the completion gate reads; without one it reviews the branch. A host without a review pipeline
-/// (<see cref="ReviewRunner"/> null) refuses the kind outright, and a host whose review arguments are switched off still
-/// reviews the branch but refuses the <c>review</c> object.
+/// worktree fingerprint the completion gate reads; without one it reviews the scope the <c>review</c> object names (branch
+/// by default, or a commit, range, steps or the uncommitted tree). A host without a review pipeline
+/// (<see cref="ReviewRunner"/> null) refuses the kind outright; while agent-triggered step reviews are switched off the scope
+/// fields stay offered and <c>review.stepId</c> is refused.
 /// </para>
 /// <para>
 /// The optional <c>model</c>/<c>provider</c>/<c>thinking</c> arguments apply to this one spawn only. They are
@@ -553,6 +554,16 @@ public sealed class SpawnAgentTool : ITool
             if (!TryReadStringList(root, "paths", out var paths, out error)
                 || !TryReadStringList(root, "steps", out var steps, out error))
             {
+                return false;
+            }
+
+            // An explicit but empty list must be refused rather than read as "no scope named": that would fall back to a
+            // branch review the caller never asked for.
+            if (root.TryGetProperty("steps", out var stepsElement)
+                && stepsElement.ValueKind != JsonValueKind.Null
+                && steps.Count == 0)
+            {
+                error = "spawn_agent 'review.steps' must name at least one checklist step id.";
                 return false;
             }
 

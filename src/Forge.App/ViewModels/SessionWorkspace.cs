@@ -2816,10 +2816,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             }
 
             agent.Instruments.SeedHistory(replay.Usage, replay.ContextTokens);
-            if (agent.Transcript.Current is { ModelName: { Length: > 0 } storedModel } last)
-            {
-                agent.SeedStoredModel(last.ProviderName, storedModel);
-            }
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or ArgumentException)
         {
@@ -7070,6 +7066,15 @@ internal sealed class SubAgentViewModel : NotifyingObject, IDisposable
         HasOlderHistory = load.Page.HasMore && historyPagesLoaded < SessionWorkspaceViewModel.HistoryPageLimit;
         Transcript.MessageSource ??= TranscriptMessageSource.Create(store, ChildSessionId);
         var usage = TranscriptReplay.Apply(Transcript, load.Page.Messages, load.Metrics, load.Compactions, load.LatestCompletedCompactionSeq);
+        // The page's last card still names the model the child ran with, and then leaves the transcript: a child's
+        // transcript isolates its turns, so the run resumed under this tab opens a card of its own in the new task's round
+        // instead of continuing the closed card above it.
+        if (Transcript.Current is { ModelName: { Length: > 0 } storedModel } last)
+        {
+            SeedStoredModel(last.ProviderName, storedModel);
+        }
+
+        Transcript.ForgetClosedTurn();
         return (usage, TranscriptReplay.LastMeasuredContextTokens(load.Page.Messages, load.Compactions));
     }
 

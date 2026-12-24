@@ -306,9 +306,10 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         {
             started = await session.TryStartAsync(ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch
         {
-            // The caller gave up while the server was starting: the session was never stored, so release its process.
+            // The session was never stored: every exceptional exit (cancellation or a process that could not be started at all)
+            // releases it so its gate, lifetime and process subscriptions do not survive the request.
             await session.DisposeAsync().ConfigureAwait(false);
             throw;
         }
