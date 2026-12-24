@@ -70,6 +70,16 @@ public sealed class LanguageSession : IAsyncDisposable
 
     private const int MaxIncrementalBatch = 32;
 
+    /// <summary>How long disposal waits for in-flight requests to release their lease before tearing the server down anyway.</summary>
+    internal static readonly TimeSpan LeaseDrainTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long the graceful LSP shutdown request may take during disposal before the process is stopped forcibly.</summary>
+    internal static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(2);
+
+    private static readonly TimeSpan StartFailureInitialDelay = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan StartFailureMaxDelay = TimeSpan.FromMinutes(5);
+
     private LspClient? _client;
     private LspClient? _staleClient;
     private WorkspaceWatcher? _watcher;
@@ -80,7 +90,11 @@ public sealed class LanguageSession : IAsyncDisposable
     private int _restartCount;
     private int _disposed;
     private int _leases;
+    private int _suspended;
+    private int _startFailures;
+    private long _retryAfterTicks;
     private long _lastUsedTicks;
+    private TaskCompletionSource? _leasesDrained;
 
     public LanguageSession(LanguageServerLaunch launch, LanguageSessionOptions? options = null)
     {
@@ -203,13 +217,13 @@ public sealed class LanguageSession : IAsyncDisposable
     /// <summary>Starts a unit of work that keeps the session out of the idle sweep; pair with <see cref="ReleaseLease"/>.</summary>
     public bool TryLease()
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _suspended) != 0)
         {
             return false;
         }
 
         Interlocked.Increment(ref _leases);
-        if (Volatile.Read(ref _disposed) == 0)
+        if (Volatile.Read(ref _disposed) == 0 && Volatile.Read(ref _suspended) == 0)
         {
             return true;
         }
@@ -218,9 +232,77 @@ public sealed class LanguageSession : IAsyncDisposable
         return false;
     }
 
-    public void ReleaseLease() => Interlocked.Decrement(ref _leases);
+    public void ReleaseLease()
+    {
+        if (Interlocked.Decrement(ref _leases) == 0)
+        {
+            TaskCompletionSource? drained;
+            lock (_gate)
+            {
+                drained = _leasesDrained;
+                _leasesDrained = null;
+            }
+
+            drained?.TrySetResult();
+        }
+    }
 
     public void Touch() => Volatile.Write(ref _lastUsedTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+    /// <summary>
+    /// Waits until every request lease is released, or the bound passes: false means work is still running and the caller
+    /// (an opportunistic recycle) must leave the session alone.
+    /// </summary>
+    private async Task<bool> WaitForLeaseDrainAsync(TimeSpan bound, CancellationToken ct)
+    {
+        Task drained;
+        lock (_gate)
+        {
+            if (Volatile.Read(ref _leases) <= 0)
+            {
+                return true;
+            }
+
+            _leasesDrained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            drained = _leasesDrained.Task;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(bound);
+        try
+        {
+            await drained.WaitAsync(timeout.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Marks the session unusable and starts its retry backoff: a failed start is not attempted again on every request, which
+    /// is what made a missing or crashing server block each call for the full start cost.
+    /// </summary>
+    private void MarkUnavailable(string reason)
+    {
+        LastError = reason;
+        _crashed = true;
+        var failures = Interlocked.Increment(ref _startFailures);
+        var delay = StartFailureDelay(failures);
+        Volatile.Write(ref _retryAfterTicks, DateTimeOffset.UtcNow.UtcTicks + delay.Ticks);
+        SetState(LanguageSessionState.Unavailable);
+    }
+
+    private bool InStartBackoff() =>
+        State == LanguageSessionState.Unavailable &&
+        DateTimeOffset.UtcNow.UtcTicks < Volatile.Read(ref _retryAfterTicks);
+
+    private static TimeSpan StartFailureDelay(int failures)
+    {
+        var milliseconds = StartFailureInitialDelay.TotalMilliseconds * Math.Pow(2, Math.Min(failures - 1, 16));
+        return TimeSpan.FromMilliseconds(Math.Min(StartFailureMaxDelay.TotalMilliseconds, milliseconds));
+    }
 
     /// <summary>Starts the server if needed; false means LSP is unavailable and the editor keeps the lexer layer only.</summary>
     public async Task<bool> TryStartAsync(CancellationToken ct = default)
@@ -590,38 +672,52 @@ public sealed class LanguageSession : IAsyncDisposable
     /// </summary>
     internal async Task<bool> RecycleAsync(CancellationToken ct = default)
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _suspended, 1) != 0)
         {
             return false;
         }
 
-        // The recycle itself counts as activity: a server that comes back still above the high water (a threshold set below what
-        // the server needs, a workspace no fresh process can carry) waits a full quiet period again instead of being replaced on
-        // every sweep.
-        Touch();
-
-        // The connection and the process go down inside the start gate. Outside it, a request arriving between the two would find
-        // the old process still running and take the crash-recovery path — a backoff delay and a counted crash — for what is a
-        // deliberate recycle.
-        await _startGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var client = Client;
-            if (client is not null)
+            // The recycle itself counts as activity: a server that comes back still above the high water (a threshold set below what
+            // the server needs, a workspace no fresh process can carry) waits a full quiet period again instead of being replaced on
+            // every sweep.
+            Touch();
+
+            // No request may be inside the old connection while it is replaced: wait for the running leases to end, and give
+            // this round up (the next sweep retries) when one is still going instead of cutting it off.
+            if (!await WaitForLeaseDrainAsync(LeaseDrainTimeout, ct).ConfigureAwait(false))
             {
-                await client.DisposeAsync().ConfigureAwait(false);
-                Volatile.Write(ref _client, null);
+                return false;
             }
 
-            await _process.StopAsync(ct).ConfigureAwait(false);
+            // The connection and the process go down inside the start gate. Outside it, a request arriving between the two would find
+            // the old process still running and take the crash-recovery path — a backoff delay and a counted crash — for what is a
+            // deliberate recycle.
+            await _startGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var client = Client;
+                if (client is not null)
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                    Volatile.Write(ref _client, null);
+                }
+
+                await _process.StopAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _startGate.Release();
+            }
+
+            var fresh = await EnsureClientAsync(ct).ConfigureAwait(false);
+            return fresh is { IsAlive: true };
         }
         finally
         {
-            _startGate.Release();
+            Volatile.Write(ref _suspended, 0);
         }
-
-        var fresh = await EnsureClientAsync(ct).ConfigureAwait(false);
-        return fresh is { IsAlive: true };
     }
 
     public async Task<SemanticTokensResult?> RequestSemanticTokensAsync(TextDocument document, CancellationToken ct = default) =>
@@ -960,12 +1056,16 @@ public sealed class LanguageSession : IAsyncDisposable
         SetState(LanguageSessionState.Disposed);
         _syncQueue.Writer.TryComplete();
 
+        // Requests already holding a lease get the drain bound to finish before the connection and process go down under them.
+        await WaitForLeaseDrainAsync(LeaseDrainTimeout, CancellationToken.None).ConfigureAwait(false);
+
         var client = Client;
         if (client is not null)
         {
             try
             {
-                await client.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                using var shutdown = new CancellationTokenSource(ShutdownTimeout);
+                await client.ShutdownAsync(shutdown.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
             {
@@ -1021,6 +1121,21 @@ public sealed class LanguageSession : IAsyncDisposable
         _process.Stderr.LineAdded -= OnServerStderr;
         _startGate.Dispose();
         _lifetime.Dispose();
+    }
+
+    /// <summary>
+    /// Kills the server process at once without the shutdown handshake: the last-resort teardown when the host process itself
+    /// is going away and nothing can wait for the server's exit.
+    /// </summary>
+    public void Abort()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _syncQueue.Writer.TryComplete();
+        _process.Kill();
     }
 
     private async Task<T?> InvokeNullableAsync<T>(TextDocument document, Func<LspClient, Task<T?>> action, CancellationToken ct)
@@ -1123,7 +1238,7 @@ public sealed class LanguageSession : IAsyncDisposable
             return existing;
         }
 
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || InStartBackoff())
         {
             return null;
         }
@@ -1135,6 +1250,11 @@ public sealed class LanguageSession : IAsyncDisposable
             if (existing is { IsAlive: true })
             {
                 return existing;
+            }
+
+            if (InStartBackoff())
+            {
+                return null;
             }
 
             if (existing is not null)
@@ -1160,16 +1280,14 @@ public sealed class LanguageSession : IAsyncDisposable
             }
             catch (LanguageServerNotFoundException ex)
             {
-                LastError = ex.Message;
                 _options.Log?.Invoke(ex.Message);
-                SetState(LanguageSessionState.Unavailable);
+                MarkUnavailable(ex.Message);
                 return null;
             }
             catch (LanguageServerCrashedException ex)
             {
-                LastError = ex.Message;
                 _options.Log?.Invoke(ex.Message);
-                SetState(LanguageSessionState.Unavailable);
+                MarkUnavailable(ex.Message);
                 return null;
             }
             catch (InvalidOperationException ex)
@@ -1218,16 +1336,19 @@ public sealed class LanguageSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException or LanguageServerCrashedException)
         {
-            LastError = ex.Message;
             _options.Log?.Invoke($"Language server '{Launch.Command}' failed to initialize: {ex.Message}");
-            SetState(LanguageSessionState.Unavailable);
-            _crashed = true;
+            // The handshake gave up while the process may still be running: stop it so nothing lingers behind an
+            // unavailable session until the next retry.
+            await _process.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            MarkUnavailable(ex.Message);
             return null;
         }
 
         Volatile.Write(ref _handshakeCompleted, 1);
         _crashed = false;
         LastError = null;
+        Interlocked.Exchange(ref _startFailures, 0);
+        Volatile.Write(ref _retryAfterTicks, 0);
         client.Diagnostics.Changed += OnClientDiagnostics;
         client.RefreshRequested += OnClientRefreshRequested;
         client.BusyChanged += OnClientBusyChanged;
@@ -1701,9 +1822,9 @@ public sealed class LanguageSession : IAsyncDisposable
         _crashed = true;
         if (Volatile.Read(ref _handshakeCompleted) == 0)
         {
-            _options.Log?.Invoke(
-                $"Language server '{Launch.Command}' failed to initialize: the server exited with code {e.ExitCode} before the initialize handshake completed.");
-            SetState(LanguageSessionState.Unavailable);
+            var reason = $"the server exited with code {e.ExitCode} before the initialize handshake completed";
+            _options.Log?.Invoke($"Language server '{Launch.Command}' failed to initialize: {reason}");
+            MarkUnavailable(reason);
             return;
         }
 

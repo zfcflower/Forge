@@ -5,6 +5,7 @@ using Forge.App.Localization;
 using Forge.App.Workbench;
 using Forge.App.Logging;
 using Forge.Editor.Lsp;
+using Forge.IO;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -189,14 +190,14 @@ internal sealed partial class MainWindowViewModel
         }
 
         if (activeSession is { WorkDir: { Length: > 0 } activeDirectory } active &&
-            string.Equals(activeDirectory, workspace, StringComparison.OrdinalIgnoreCase))
+            WorkspacePath.SamePath(activeDirectory, workspace))
         {
             return new Review.ReviewOwner(active.WorkDir, active.SessionId);
         }
 
         foreach (var open in sessions.Values)
         {
-            if (string.Equals(open.WorkDir, workspace, StringComparison.OrdinalIgnoreCase))
+            if (open.WorkDir is { Length: > 0 } directory && WorkspacePath.SamePath(directory, workspace))
             {
                 return new Review.ReviewOwner(open.WorkDir, open.SessionId);
             }

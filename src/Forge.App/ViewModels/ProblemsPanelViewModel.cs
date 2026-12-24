@@ -2,6 +2,7 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
+using Forge.IO;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -288,7 +289,7 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task RefreshAsync(CancellationToken ct)
     {
-        if (source is null || workspace is null || disposed)
+        if (source is null || workspace is null || workspace.Length == 0 || disposed)
         {
             rowsByKey = [];
             Items = [];
@@ -387,6 +388,8 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
     {
         var byKey = new Dictionary<ProblemRowKey, ProblemRowViewModel>(previous.Count);
         var rows = new List<ProblemRowViewModel>(Math.Min(diagnostics.Count, MaxRows));
+        var wantedWorkspace = WorkspacePath.ResolveRealPath(workspace);
+        var resolvedWorkspaces = new Dictionary<string, string>(StringComparer.Ordinal);
         var errors = 0;
         var warnings = 0;
         var information = 0;
@@ -394,7 +397,13 @@ internal sealed class ProblemsPanelViewModel : ObservableObject, IDisposable
         var truncated = false;
         foreach (var diagnostic in diagnostics)
         {
-            if (!string.Equals(diagnostic.Workspace, workspace, StringComparison.OrdinalIgnoreCase))
+            if (!resolvedWorkspaces.TryGetValue(diagnostic.Workspace, out var diagnosticWorkspace))
+            {
+                diagnosticWorkspace = diagnostic.Workspace.Length == 0 ? string.Empty : WorkspacePath.ResolveRealPath(diagnostic.Workspace);
+                resolvedWorkspaces[diagnostic.Workspace] = diagnosticWorkspace;
+            }
+
+            if (!string.Equals(diagnosticWorkspace, wantedWorkspace, WorkspacePath.Comparison))
             {
                 continue;
             }

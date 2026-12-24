@@ -95,6 +95,10 @@ internal sealed partial class MainWindowViewModel
         var outcome = await Task.Run(() => flow.RemoveSessionAsync(current, CancellationToken.None), CancellationToken.None)
             .ConfigureAwait(true);
         ReleaseRemovedSessions(outcome.RemovedSessionIds);
+        var workspace = snapshot.WorkingDirectory is { Length: > 0 } working ? working
+            : snapshot.WorktreePath is { Length: > 0 } worktree ? worktree
+            : snapshot.WorkspacePath;
+        await ReleaseWorkspaceServerIfUnusedAsync(workspace).ConfigureAwait(true);
         if (outcome.Warning is { } warning)
         {
             await dialogs.NotifyAsync(title, warning).ConfigureAwait(true);
@@ -209,10 +213,13 @@ internal sealed partial class MainWindowViewModel
             if (!plan.Missing)
             {
                 ReleaseBeforeTrash(target.Directory);
-                if (composition.Editor is { } editor)
-                {
-                    await editor.Sessions.CloseWorkspaceAsync(target.Directory).ConfigureAwait(true);
-                }
+            }
+
+            // The server is stopped for a missing directory too: nothing under it can be opened any more, and a session kept
+            // for it would hold its last state until the idle sweep found it again.
+            if (composition.Editor is { } editor)
+            {
+                await editor.Sessions.CloseWorkspaceAsync(target.Directory).ConfigureAwait(true);
             }
 
             outcome = await Task.Run(() => flow.ExecuteWorkspaceRemovalAsync(plan, choice.DeleteBranch, CancellationToken.None), CancellationToken.None)

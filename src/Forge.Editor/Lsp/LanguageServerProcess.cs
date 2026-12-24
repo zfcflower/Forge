@@ -314,6 +314,24 @@ public class LanguageServerProcess : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Terminates the current process (and its tree) at once without asking it to exit: the last-resort teardown when the host
+    /// process itself is going away and nothing can wait for a graceful stop.
+    /// </summary>
+    public void Kill()
+    {
+        lock (_gate)
+        {
+            if (_process is { } process)
+            {
+                _process = null;
+                _stopping = true;
+                TryKill(process);
+                Release(process);
+            }
+        }
+    }
+
     /// <summary>Stops the current process and starts a fresh one after the backoff delay; throws when attempts are exhausted.</summary>
     public virtual async Task<ProcessStreams> RestartAsync(CancellationToken ct = default)
     {

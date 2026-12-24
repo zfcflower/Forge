@@ -1,12 +1,13 @@
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
+using Forge.IO;
 
 namespace Forge.Editor.Languages;
 
 public sealed record LanguageSessionPoolOptions
 {
     /// <summary>A session with no open documents, no active work and no activity for this long is shut down by the background sweep.</summary>
-    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(4);
 
     /// <summary>
     /// A server holding more private memory than this is replaced by a fresh process while it is quiet (see
@@ -46,7 +47,8 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
     private readonly object _gate = new();
     private readonly Dictionary<SessionKey, SessionSlot> _sessions = [];
-    private readonly Dictionary<string, LanguageRegistry> _workspaceRegistries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<SessionKey, StartFailure> _startFailures = [];
+    private readonly Dictionary<string, LanguageRegistry> _workspaceRegistries = new(WorkspacePath.Comparer);
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LanguageSessionPoolOptions _options;
@@ -188,6 +190,11 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             return existing;
         }
 
+        if (InStartBackoff(key))
+        {
+            return null;
+        }
+
         LanguageSession? created = null;
         ServerFallbackEventArgs? fellBack = null;
         await _startGate.WaitAsync(ct).ConfigureAwait(false);
@@ -202,6 +209,11 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             if (existing is not null)
             {
                 return existing;
+            }
+
+            if (InStartBackoff(key))
+            {
+                return null;
             }
 
             var session = await StartAsync(language, key.Workspace, ct).ConfigureAwait(false);
@@ -219,6 +231,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
 
             if (session is null)
             {
+                RecordStartFailure(key);
                 return null;
             }
 
@@ -228,6 +241,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 if (_disposed == 0)
                 {
                     _sessions[key] = new SessionSlot(session);
+                    _startFailures.Remove(key);
                     kept = true;
                 }
             }
@@ -372,6 +386,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         {
             lock (_gate)
             {
+                _startFailures.Remove(key);
                 if (!_sessions.Remove(key, out var slot))
                 {
                     return;
@@ -406,10 +421,27 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             lock (_gate)
             {
                 _workspaceRegistries.Remove(workspace);
+                List<SessionKey>? failedKeys = null;
+                foreach (var failedKey in _startFailures.Keys)
+                {
+                    if (string.Equals(failedKey.Workspace, workspace, WorkspacePath.Comparison))
+                    {
+                        (failedKeys ??= []).Add(failedKey);
+                    }
+                }
+
+                if (failedKeys is not null)
+                {
+                    foreach (var failedKey in failedKeys)
+                    {
+                        _startFailures.Remove(failedKey);
+                    }
+                }
+
                 List<SessionKey>? keys = null;
                 foreach (var (key, slot) in _sessions)
                 {
-                    if (key.Workspace != workspace)
+                    if (!string.Equals(key.Workspace, workspace, WorkspacePath.Comparison))
                     {
                         continue;
                     }
@@ -469,17 +501,44 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             }
 
             _sessions.Clear();
+            _startFailures.Clear();
             _workspaceRegistries.Clear();
         }
 
         foreach (var session in sessions)
         {
             SessionClosed?.Invoke(this, session);
-            await session.DisposeAsync().ConfigureAwait(false);
         }
+
+        await Task.WhenAll(sessions.Select(static session => session.DisposeAsync().AsTask())).ConfigureAwait(false);
 
         _startGate.Dispose();
         _lifetime.Dispose();
+    }
+
+    /// <summary>
+    /// Kills every running server at once without the LSP shutdown handshake: the last-resort teardown for a process that is
+    /// already going away and cannot wait for a graceful exit.
+    /// </summary>
+    public void Abort()
+    {
+        List<LanguageSession> sessions;
+        lock (_gate)
+        {
+            sessions = [.. _sessions.Values.Select(static slot => slot.Session)];
+            foreach (var slot in _sessions.Values)
+            {
+                slot.Retired = true;
+            }
+
+            _sessions.Clear();
+        }
+
+        foreach (var session in sessions)
+        {
+            SessionClosed?.Invoke(this, session);
+            session.Abort();
+        }
     }
 
     private async Task SweepAsync(CancellationToken ct)
@@ -605,7 +664,14 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 }
 
                 var session = slot.Session;
-                if (session.HasActiveWork || session.LastUsedAt > cutoff || session.EditorOpenDocumentCount > 0)
+                if (session.HasActiveWork || session.EditorOpenDocumentCount > 0)
+                {
+                    continue;
+                }
+
+                // A server that gave up cannot answer again until a request retries it: with no document holding it open there
+                // is nothing to keep, so it leaves at once instead of outliving the idle grace.
+                if (session.LastUsedAt > cutoff && session.State != LanguageSessionState.Unavailable)
                 {
                     continue;
                 }
@@ -663,10 +729,38 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         }
     }
 
+    private bool InStartBackoff(SessionKey key)
+    {
+        lock (_gate)
+        {
+            return _startFailures.TryGetValue(key, out var failure) && DateTimeOffset.UtcNow.UtcTicks < failure.NextAttemptTicks;
+        }
+    }
+
+    private void RecordStartFailure(SessionKey key)
+    {
+        lock (_gate)
+        {
+            var count = _startFailures.TryGetValue(key, out var existing) ? existing.Count + 1 : 1;
+            var delay = StartFailureDelay(count);
+            _startFailures[key] = new StartFailure(count, DateTimeOffset.UtcNow.UtcTicks + delay.Ticks);
+        }
+    }
+
+    private static readonly TimeSpan StartFailureInitialDelay = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan StartFailureMaxDelay = TimeSpan.FromMinutes(5);
+
+    private static TimeSpan StartFailureDelay(int count)
+    {
+        var milliseconds = StartFailureInitialDelay.TotalMilliseconds * Math.Pow(2, Math.Min(count - 1, 16));
+        return TimeSpan.FromMilliseconds(Math.Min(StartFailureMaxDelay.TotalMilliseconds, milliseconds));
+    }
+
     private static string NormalizeWorkspace(string workspacePath) =>
-        string.IsNullOrWhiteSpace(workspacePath)
+        WorkspacePath.ResolveRealPath(string.IsNullOrWhiteSpace(workspacePath)
             ? Directory.GetCurrentDirectory()
-            : System.IO.Path.GetFullPath(workspacePath);
+            : workspacePath);
 
     private sealed class SessionSlot(LanguageSession session)
     {
@@ -675,14 +769,16 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         public bool Retired { get; set; }
     }
 
+    private readonly record struct StartFailure(int Count, long NextAttemptTicks);
+
     private readonly record struct SessionKey(string Workspace, string LanguageId)
     {
         public bool Equals(SessionKey other) =>
-            string.Equals(Workspace, other.Workspace, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Workspace, other.Workspace, WorkspacePath.Comparison) &&
             string.Equals(LanguageId, other.LanguageId, StringComparison.OrdinalIgnoreCase);
 
         public override int GetHashCode() => HashCode.Combine(
-            StringComparer.OrdinalIgnoreCase.GetHashCode(Workspace),
+            WorkspacePath.Comparer.GetHashCode(Workspace),
             StringComparer.OrdinalIgnoreCase.GetHashCode(LanguageId));
     }
 }

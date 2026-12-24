@@ -3,6 +3,7 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.Editor.Lsp;
 using Forge.Editor.Text;
+using Forge.IO;
 using ZLogger;
 
 namespace Forge.App.ViewModels;
@@ -34,7 +35,7 @@ internal sealed partial class FileDocumentViewModel
 
         foreach (var candidate in pool.Sessions)
         {
-            if (string.Equals(candidate.Options.WorkspacePath, workspace, StringComparison.OrdinalIgnoreCase) &&
+            if (WorkspacePath.SamePath(candidate.Options.WorkspacePath, workspace) &&
                 candidate.Client?.Capabilities is { SupportsWorkspaceSymbol: true })
             {
                 found.Add(candidate);

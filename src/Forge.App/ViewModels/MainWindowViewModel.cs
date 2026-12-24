@@ -19,6 +19,7 @@ using Forge.App.Lifecycle;
 using Forge.Core.Agents;
 using Forge.Core.Storage;
 using Forge.Editor.Lsp;
+using Forge.IO;
 using Forge.Workspace;
 using Forge.App.Logging;
 using ZLogger;
@@ -2478,6 +2479,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// <summary>An archived session leaves the tree together with its tab.</summary>
     private void OnSessionArchived(string sessionId)
     {
+        var workspace = sessions.TryGetValue(sessionId, out var archived) ? archived.WorkDir : null;
         OnMessageTargetClosed(sessionId);
         terminals.OnSessionArchived(sessionId);
         CloseSessionTab(sessionId);
@@ -2497,6 +2499,46 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
         turnDone.Clear(sessionId);
         deferredReleases.Clear(sessionId);
         composition.Runtimes.Release(sessionId);
+        _ = ReleaseWorkspaceServerIfUnusedAsync(workspace);
+    }
+
+    /// <summary>
+    /// Releases the language server of a workspace no session tab and no open file tab uses any more: a session leaving the
+    /// tree is not the workspace closing, and cutting the server while another session of the same directory is open would
+    /// make its next edit pay a cold start.
+    /// </summary>
+    private async Task ReleaseWorkspaceServerIfUnusedAsync(string? workspace)
+    {
+        if (string.IsNullOrEmpty(workspace) || composition.Editor is not { } editor)
+        {
+            return;
+        }
+
+        foreach (var open in sessions.Values)
+        {
+            if (open.WorkDir is { Length: > 0 } directory && WorkspacePath.SamePath(directory, workspace))
+            {
+                return;
+            }
+        }
+
+        foreach (var tab in Workbench.PreviewTabs.Tabs)
+        {
+            if (tab.Content is FileDocumentViewModel { Workspace: { Length: > 0 } tabWorkspace } &&
+                WorkspacePath.SamePath(tabWorkspace, workspace))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            await editor.Sessions.CloseWorkspaceAsync(workspace).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            AppLogs.Editor.ZLogWarning($"releasing the language server of '{workspace}' failed: {exception.Message}");
+        }
     }
     private async Task RefreshAfterTurnAsync(SessionWorkspaceViewModel session)
     {
