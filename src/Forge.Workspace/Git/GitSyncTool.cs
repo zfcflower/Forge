@@ -27,7 +27,8 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
         var directory = context.WorkingDirectory;
         if (GitToolJson.String(arguments, "tag") is not null && operation != "push")
         {
-            return new ToolResult("'tag' applies to the push operation only.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Definition.Name, "'tag' applies to the push operation only."), IsError: true);
         }
 
         switch (operation)
@@ -50,7 +51,9 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
 
             default:
                 return new ToolResult(
-                    $"Unknown operation '{operation}'; use pull, push, rebase, merge, continue or abort.",
+                    ToolArgumentError.Refusal(
+                        Definition.Name,
+                        $"Unknown operation '{operation}'; use pull, push, rebase, merge, continue or abort."),
                     IsError: true);
         }
     }

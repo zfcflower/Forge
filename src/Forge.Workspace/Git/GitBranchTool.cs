@@ -66,7 +66,9 @@ internal sealed class GitBranchTool(GitCli git) : GitToolBase(
 
             default:
                 return new ToolResult(
-                    $"Unknown operation '{operation}'; use create, switch, set_upstream or delete.",
+                    ToolArgumentError.Refusal(
+                        Definition.Name,
+                        $"Unknown operation '{operation}'; use create, switch, set_upstream or delete."),
                     IsError: true);
         }
     }

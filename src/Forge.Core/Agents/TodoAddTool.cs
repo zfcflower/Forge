@@ -50,14 +50,14 @@ public sealed class TodoAddTool : ITool
         string? note;
         try
         {
-            title = TodoToolSupport.RequireNonEmptyString(root, "title");
-            group = TodoToolSupport.OptionalText(root, "group");
-            after = TodoToolSupport.OptionalText(root, "after");
-            note = TodoToolSupport.OptionalString(root, "note");
+            title = TodoToolSupport.RequireNonEmptyString(root, Name, "title");
+            group = TodoToolSupport.OptionalText(root, Name, "group");
+            after = TodoToolSupport.OptionalText(root, Name, "after");
+            note = TodoToolSupport.OptionalString(root, Name, "note");
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try

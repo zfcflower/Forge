@@ -66,24 +66,39 @@ internal sealed class SkillTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return ValueTask.FromResult(new ToolResult($"{Name} arguments must be a JSON object.", IsError: true));
+                return ValueTask.FromResult(new ToolResult(
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)),
+                    IsError: true));
             }
 
-            if (!root.TryGetProperty("name", out var element) || element.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("name", out var element))
             {
-                return ValueTask.FromResult(new ToolResult($"{Name} requires a 'name' string.", IsError: true));
+                return ValueTask.FromResult(new ToolResult(
+                    ToolArgumentError.RequiredArgument(Name, "name"),
+                    IsError: true));
+            }
+
+            if (element.ValueKind != JsonValueKind.String)
+            {
+                return ValueTask.FromResult(new ToolResult(
+                    ToolArgumentError.WrongType(Name, "name", ToolArgumentError.KindOf(element.ValueKind)),
+                    IsError: true));
             }
 
             name = element.GetString()!.Trim();
         }
         catch (JsonException exception)
         {
-            return ValueTask.FromResult(new ToolResult($"{Name} arguments are invalid: {exception.Message}", IsError: true));
+            return ValueTask.FromResult(new ToolResult(
+                ToolArgumentError.NotJson(Name, exception.Message),
+                IsError: true));
         }
 
         if (name.Length == 0)
         {
-            return ValueTask.FromResult(new ToolResult($"{Name} requires a 'name' string.", IsError: true));
+            return ValueTask.FromResult(new ToolResult(
+                ToolArgumentError.RequiredArgument(Name, "name"),
+                IsError: true));
         }
 
         ct.ThrowIfCancellationRequested();

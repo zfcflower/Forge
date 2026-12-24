@@ -48,13 +48,13 @@ public sealed class McpToolSearchTool : ITool
         var (query, limit, argumentError) = ReadArguments(call.ArgumentsJson);
         if (argumentError is { } problem)
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} failed: {problem}", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult(problem, IsError: true));
         }
 
         if (query.Length == 0)
         {
             return new ValueTask<ToolResult>(new ToolResult(
-                $"{Name} failed: \"query\" is required.",
+                ToolArgumentError.RequiredArgument(Name, "query"),
                 IsError: true));
         }
 
@@ -114,7 +114,8 @@ public sealed class McpToolSearchTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return (string.Empty, new ToolNumber(DefaultLimit, null), "the arguments must be a JSON object.");
+                return (string.Empty, new ToolNumber(DefaultLimit, null),
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)));
             }
 
             var query = root.TryGetProperty("query", out var queryElement) && queryElement.ValueKind == JsonValueKind.String
@@ -127,7 +128,8 @@ public sealed class McpToolSearchTool : ITool
             {
                 if (requested < 1)
                 {
-                    return (string.Empty, limit, $"'limit' is {requested}; it must be at least 1.");
+                    return (string.Empty, limit,
+                        ToolArgumentError.Refusal(Name, $"'limit' is {requested}; it must be at least 1."));
                 }
 
                 limit = ToolNumber.Capped("limit", requested, MaxResults);
@@ -135,9 +137,9 @@ public sealed class McpToolSearchTool : ITool
 
             return (query, limit, null);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            return (string.Empty, new ToolNumber(DefaultLimit, null), "the arguments are not valid JSON.");
+            return (string.Empty, new ToolNumber(DefaultLimit, null), ToolArgumentError.NotJson(Name, exception.Message));
         }
     }
 

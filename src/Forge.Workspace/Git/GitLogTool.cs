@@ -32,7 +32,8 @@ internal sealed class GitLogTool(GitCli git) : GitToolBase(
         var requested = GitToolJson.Integer(arguments, "limit", DefaultLimit);
         if (requested < 1)
         {
-            return new ToolResult($"{GitTools.LogName}: 'limit' must be at least 1, got {requested}.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Definition.Name, $"'limit' must be at least 1, got {requested}."), IsError: true);
         }
 
         var limit = ToolNumber.Capped("limit", (int)Math.Min(requested, int.MaxValue), MaxLimit);

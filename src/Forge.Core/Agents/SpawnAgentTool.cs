@@ -49,7 +49,7 @@ public sealed class SpawnAgentTool : ITool
 
     /// <summary>The refusal of a <c>review</c> object on any kind but the Reviewer: a Worker must never run a review request.</summary>
     private const string ReviewKindOnlyText =
-        "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
+        "the 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
         """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task when starting a child; the delta only when continuing or resuming one."},"resumeId":{"type":"string","description":"The child's agentId from spawn_agent or its sessionID from the <background-result> report: resumes that finished same-kind child, even after the 1h auto-reuse window."},"fresh":{"type":"boolean","description":"Force a new child instead of continuing an idle one (incompatible with resumeId)."}""";
@@ -175,25 +175,17 @@ public sealed class SpawnAgentTool : ITool
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("kind", out var kindElement) || kindElement.ValueKind != JsonValueKind.String)
-            {
-                return new ToolResult("spawn_agent requires a 'kind' string.", IsError: true);
-            }
-
-            if (!root.TryGetProperty("task", out var taskElement) || taskElement.ValueKind != JsonValueKind.String)
-            {
-                return new ToolResult("spawn_agent requires a 'task' string.", IsError: true);
-            }
-
-            kind = kindElement.GetString()!;
-            task = taskElement.GetString()!;
+            kind = RequiredString(root, "kind");
+            task = RequiredString(root, "task");
             // Trimmed like the other optional strings: an id copied with whitespace around it still names its child.
             resumeId = JsonArguments.OptionalText(root, "resumeId")?.Trim();
             if (root.TryGetProperty("fresh", out var freshElement) && freshElement.ValueKind != JsonValueKind.Null)
             {
                 if (freshElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 {
-                    return new ToolResult("spawn_agent 'fresh' must be a boolean.", IsError: true);
+                    return new ToolResult(
+                        ToolArgumentError.WrongType(Name, "fresh", ToolArgumentError.KindOf(freshElement.ValueKind)),
+                        IsError: true);
                 }
 
                 fresh = freshElement.GetBoolean();
@@ -207,19 +199,30 @@ public sealed class SpawnAgentTool : ITool
                 ? reviewElement.GetRawText()
                 : null;
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (JsonException exception)
         {
-            return new ToolResult($"spawn_agent arguments are invalid: {exception.Message}", IsError: true);
+            return new ToolResult(ToolArgumentError.NotJson(Name, exception.Message), IsError: true);
+        }
+        catch (ArgumentException exception)
+        {
+            return new ToolResult(exception.Message, IsError: true);
         }
 
-        if (string.IsNullOrWhiteSpace(kind) || string.IsNullOrWhiteSpace(task))
+        if (string.IsNullOrWhiteSpace(kind))
         {
-            return new ToolResult("spawn_agent requires a non-empty 'kind' and 'task'.", IsError: true);
+            return new ToolResult(ToolArgumentError.RequiredArgument(Name, "kind"), IsError: true);
+        }
+
+        if (string.IsNullOrWhiteSpace(task))
+        {
+            return new ToolResult(ToolArgumentError.RequiredArgument(Name, "task"), IsError: true);
         }
 
         if (fresh && resumeId is not null)
         {
-            return new ToolResult("spawn_agent cannot combine 'fresh' with 'resumeId'.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Name, "cannot combine 'fresh' with 'resumeId'"),
+                IsError: true);
         }
 
         model = model?.Trim();
@@ -227,7 +230,9 @@ public sealed class SpawnAgentTool : ITool
         thinking = thinking?.Trim();
         if (model is { Length: 0 } || provider is { Length: 0 } || thinking is { Length: 0 })
         {
-            return new ToolResult("spawn_agent's 'model', 'provider' and 'thinking' must not be empty when given.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Name, "'model', 'provider' and 'thinking' must not be empty when given"),
+                IsError: true);
         }
 
         // The reviewer kind is the review pipeline's own child, not a spawn: its text has to be parsed into a verdict, its
@@ -278,7 +283,9 @@ public sealed class SpawnAgentTool : ITool
                 if (review.HasScopeSelection)
                 {
                     return new ToolResult(
-                        "'review.stepId' cannot be combined with base, to, commit, uncommitted or steps: a step review covers the step's own change set.",
+                        ToolArgumentError.Refusal(
+                            Name,
+                            "'review.stepId' cannot be combined with base, to, commit, uncommitted or steps: a step review covers the step's own change set"),
                         IsError: true);
                 }
 
@@ -338,7 +345,7 @@ public sealed class SpawnAgentTool : ITool
         // turn reviewing, and silently dropping the object would report a delegation the caller never asked for.
         if (reviewJson is not null)
         {
-            return new ToolResult(ReviewKindOnlyText, IsError: true);
+            return new ToolResult(ToolArgumentError.Refusal(Name, ReviewKindOnlyText), IsError: true);
         }
 
         ModelSettings? resolved = null;
@@ -450,14 +457,18 @@ public sealed class SpawnAgentTool : ITool
 
         if (spawnModels is null)
         {
-            error = new ToolResult("spawn_agent on this host cannot resolve a model override; drop 'model', 'provider' and 'thinking'.", IsError: true);
+            error = new ToolResult(
+                ToolArgumentError.Refusal(Name, "this host cannot resolve a model override; drop 'model', 'provider' and 'thinking'"),
+                IsError: true);
             return false;
         }
 
         if (resumeId is not null)
         {
             error = new ToolResult(
-                "spawn_agent cannot combine 'model', 'provider' or 'thinking' with 'resumeId': a resumed sub-agent keeps the model it started with. Start a new spawn instead.",
+                ToolArgumentError.Refusal(
+                    Name,
+                    "cannot combine 'model', 'provider' or 'thinking' with 'resumeId': a resumed sub-agent keeps the model it started with. Start a new spawn instead"),
                 IsError: true);
             return false;
         }
@@ -475,7 +486,7 @@ public sealed class SpawnAgentTool : ITool
             context.Tools is { } tools && tools.TryGet("models", out _)));
         if (choice.Error is { } refusal)
         {
-            error = new ToolResult(refusal, IsError: true);
+            error = new ToolResult(ToolArgumentError.Refusal(Name, refusal), IsError: true);
             return false;
         }
 
@@ -507,7 +518,7 @@ public sealed class SpawnAgentTool : ITool
         }
         catch (JsonException exception)
         {
-            error = $"spawn_agent 'review' is invalid: {exception.Message}";
+            error = ToolArgumentError.Refusal(Name, $"'review' is invalid: {exception.Message}");
             return false;
         }
 
@@ -516,7 +527,7 @@ public sealed class SpawnAgentTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                error = "spawn_agent 'review' must be a JSON object.";
+                error = ToolArgumentError.Refusal(Name, "'review' must be a JSON object");
                 return false;
             }
 
@@ -524,7 +535,9 @@ public sealed class SpawnAgentTool : ITool
             {
                 if (!IsKnownReviewProperty(property.Name))
                 {
-                    error = $"spawn_agent 'review' got an unknown property '{property.Name}'; it takes base, commit, focus, paths, stepId, steps, to and uncommitted.";
+                    error = ToolArgumentError.Refusal(
+                        Name,
+                        $"'review' got an unknown property '{property.Name}'; it takes base, commit, focus, paths, stepId, steps, to and uncommitted");
                     return false;
                 }
 
@@ -541,12 +554,14 @@ public sealed class SpawnAgentTool : ITool
                 };
                 if (!valid)
                 {
-                    error = property.Name switch
-                    {
-                        "paths" or "steps" => $"spawn_agent 'review.{property.Name}' must be an array of strings.",
-                        "uncommitted" => "spawn_agent 'review.uncommitted' must be a boolean.",
-                        _ => $"spawn_agent 'review.{property.Name}' must be a string.",
-                    };
+                    error = ToolArgumentError.Refusal(
+                        Name,
+                        property.Name switch
+                        {
+                            "paths" or "steps" => $"'review.{property.Name}' must be an array of strings",
+                            "uncommitted" => "'review.uncommitted' must be a boolean",
+                            _ => $"'review.{property.Name}' must be a string",
+                        });
                     return false;
                 }
             }
@@ -563,7 +578,7 @@ public sealed class SpawnAgentTool : ITool
                 && stepsElement.ValueKind != JsonValueKind.Null
                 && steps.Count == 0)
             {
-                error = "spawn_agent 'review.steps' must name at least one checklist step id.";
+                error = ToolArgumentError.Refusal(Name, "'review.steps' must name at least one checklist step id");
                 return false;
             }
 
@@ -579,32 +594,36 @@ public sealed class SpawnAgentTool : ITool
             {
                 if (value is not null && value.Contains("..", StringComparison.Ordinal))
                 {
-                    error = $"spawn_agent 'review.{name}' takes one revision, not a range; pass 'base' and 'to' separately.";
+                    error = ToolArgumentError.Refusal(
+                        Name,
+                        $"'review.{name}' takes one revision, not a range; pass 'base' and 'to' separately");
                     return false;
                 }
             }
 
             if (to is not null && baseRef is null)
             {
-                error = "spawn_agent 'review.to' needs 'review.base' (to review one commit, pass 'review.commit').";
+                error = ToolArgumentError.Refusal(
+                    Name,
+                    "'review.to' needs 'review.base' (to review one commit, pass 'review.commit')");
                 return false;
             }
 
             if (commit is not null && (baseRef is not null || to is not null))
             {
-                error = "spawn_agent 'review.commit' cannot be combined with 'review.base' or 'review.to'.";
+                error = ToolArgumentError.Refusal(Name, "'review.commit' cannot be combined with 'review.base' or 'review.to'");
                 return false;
             }
 
             if (uncommitted && (baseRef is not null || to is not null || commit is not null || steps.Count > 0))
             {
-                error = "spawn_agent 'review.uncommitted' cannot be combined with base, to, commit or steps.";
+                error = ToolArgumentError.Refusal(Name, "'review.uncommitted' cannot be combined with base, to, commit or steps");
                 return false;
             }
 
             if (steps.Count > 0 && (baseRef is not null || to is not null || commit is not null))
             {
-                error = "spawn_agent 'review.steps' cannot be combined with base, to or commit.";
+                error = ToolArgumentError.Refusal(Name, "'review.steps' cannot be combined with base, to or commit");
                 return false;
             }
 
@@ -627,7 +646,7 @@ public sealed class SpawnAgentTool : ITool
         {
             if (item.ValueKind != JsonValueKind.String)
             {
-                error = $"spawn_agent 'review.{property}' must be an array of strings.";
+                error = ToolArgumentError.Refusal(Name, $"'review.{property}' must be an array of strings");
                 return false;
             }
 
@@ -682,20 +701,28 @@ public sealed class SpawnAgentTool : ITool
         return builder.ToString().TrimEnd();
     }
 
-    private static string? StringArgument(JsonElement root, string name)
+    /// <summary>An argument that has to carry a string: absent is the required parameter left out, a non-string is a type fault.</summary>
+    private static string RequiredString(JsonElement root, string name)
     {
         if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
         {
-            return null;
+            throw new ArgumentException(ToolArgumentError.RequiredArgument(Name, name));
         }
 
         if (value.ValueKind != JsonValueKind.String)
         {
-            throw new InvalidOperationException($"'{name}' must be a string.");
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(value.ValueKind)));
         }
 
-        return value.GetString();
+        return value.GetString()!;
     }
+
+    /// <summary>The same read for an optional argument: absent or JSON null is "not given".</summary>
+    private static string? StringArgument(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null
+            ? RequiredString(root, name)
+            : null;
 
     internal static string ThinkingName(ThinkingEffort effort) => effort switch
     {

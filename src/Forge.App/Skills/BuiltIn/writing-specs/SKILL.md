@@ -94,7 +94,7 @@ Delete anything that falls into these categories — never write them into a spe
 
 ## AGENTS.md: project spec rule and sub-module conventions
 
-Spec discipline is a project rule, not a global one: the system prompt carries no spec rule (only the sub-agent prompts point at `spec_get`), so a project that keeps none is not bound to them. When the first spec in a project is created, write these into the workspace's `AGENTS.md` (create the file when absent; add only what is missing — never rewrite what the user put there):
+Spec discipline is a project rule, not a global one: the system prompt carries no spec rule (only the sub-agent prompts point at `spec_get`), so a project that keeps none is not bound to them. Before writing or creating a spec, check whether the workspace's `AGENTS.md` already carries these lines; when the block is missing (the project's first spec, or an older project without it), append them to the workspace's `AGENTS.md` first — create the file when absent, add only what is missing, never rewrite what the user put there — and only then write the spec:
 
 - Specs are ground truth: read the owning spec before changing code (`spec_get {"path": "<file>"}` names it).
 - When a documented contract, boundary, or invariant changes, update the spec's normative rules in the same change.

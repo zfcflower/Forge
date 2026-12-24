@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Tools;
 
 namespace Forge.Workspace;
 
@@ -11,8 +12,8 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer one sent local review comment of this session (`apply` resolves after fixing; `push_back` with `note` disputes until user decides; `clarify` with `note` asks the user and stays open). " +
-    "Refuses drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. " +
+    "Answer one local review comment of this session, sent or a reviewer finding still in draft (`apply` resolves after fixing; `push_back` with `note` disputes until user decides; `clarify` with `note` asks the user and stays open). " +
+    "Refuses user-written drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. " +
     "Call directly for one comment, or batch multiple via `run_code` (`Tools.WhenAll`).",
     """
     {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id: the number in `[#N]` from the review report, or an id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of fix, disagreement reason, or question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
@@ -32,21 +33,29 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         var verdictText = GitToolJson.RequiredString(arguments, "verdict");
         if (!TryParseVerdict(verdictText, out var verdict))
         {
-            return new ToolResult($"Unknown verdict '{verdictText}'; use apply, push_back or clarify.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(
+                    Definition.Name,
+                    $"Unknown verdict '{verdictText}'; use apply, push_back or clarify."),
+                IsError: true);
         }
 
         var note = GitToolJson.String(arguments, "note")?.Trim();
         if (verdict == ReviewVerdict.PushBack && string.IsNullOrEmpty(note))
         {
             return new ToolResult(
-                "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
+                ToolArgumentError.Refusal(
+                    Definition.Name,
+                    "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding."),
                 IsError: true);
         }
 
         if (verdict == ReviewVerdict.Clarify && string.IsNullOrEmpty(note))
         {
             return new ToolResult(
-                "clarify needs 'note' with your question: the reviewer reads it in the review panel, and without it there is nothing to answer.",
+                ToolArgumentError.Refusal(
+                    Definition.Name,
+                    "clarify needs 'note' with your question: the reviewer reads it in the review panel, and without it there is nothing to answer."),
                 IsError: true);
         }
 
@@ -84,7 +93,9 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
                     IsError: true);
         }
 
-        if (comment.Status != ReviewCommentStatus.Sent)
+        // A step review with auto-fix off stores its findings as drafts that still gate the step's approval, so a reviewer
+        // draft is answerable; only a draft the user wrote in the panel is theirs to send or dismiss.
+        if (comment.Status == ReviewCommentStatus.Draft && comment.Author == ReviewAuthor.User)
         {
             return new ToolResult(
                 $"Review comment {idText} is still a draft: it was never sent to the reviewer, so there is no answer to give " +
@@ -174,7 +185,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
             || !value.TryGetInt64(out var id)
             || id <= 0)
         {
-            throw new ArgumentException("'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).");
+            throw new ToolArgumentException("'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).");
         }
 
         return id;

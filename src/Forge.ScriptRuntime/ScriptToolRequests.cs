@@ -21,12 +21,16 @@ public readonly struct ToolResult
 
     internal readonly int CallNumber;
 
-    private ToolResult(bool isSuccess, string? payload, string? toolName, int callNumber)
+    /// <summary>The payload is the bare refusal sentence; the request type and its structure are added when the text is read.</summary>
+    private readonly bool argumentFault;
+
+    private ToolResult(bool isSuccess, string? payload, string? toolName, int callNumber, bool argumentFault = false)
     {
         IsSuccess = isSuccess;
         this.payload = payload;
         ToolName = toolName;
         CallNumber = callNumber;
+        this.argumentFault = argumentFault;
     }
 
     [MemberNotNullWhen(true, nameof(Value))]
@@ -37,13 +41,27 @@ public readonly struct ToolResult
     public string? Value => IsSuccess ? payload : null;
 
     /// <summary>The failure reason; never null when <see cref="IsSuccess"/> is false.</summary>
-    public string? Error => IsSuccess ? null : (payload ?? DefaultFailure);
+    public string? Error => IsSuccess ? null : Compose(payload ?? DefaultFailure);
+
+    /// <summary>
+    /// Composed on read rather than when the result is built: an argument refusal of a typed call is checked on the run's
+    /// synchronous fast path, which allocates nothing, so the two-line text waits until someone actually reads it.
+    /// </summary>
+    private string Compose(string sentence) =>
+        argumentFault ? Forge.Abstractions.ToolArgumentError.Refusal(ToolName ?? string.Empty, sentence) : sentence;
 
     internal static ToolResult Ok(string value, string? toolName = null, int callNumber = 0) =>
         new(true, value, toolName, callNumber);
 
     internal static ToolResult Fail(string error, string? toolName = null, int callNumber = 0) =>
         new(false, error, toolName, callNumber);
+
+    /// <summary>
+    /// A refusal of the request's own validation: it reads as the request type and its structure in front of
+    /// <paramref name="sentence"/>, composed when the text is read so the validation stays allocation-free.
+    /// </summary>
+    internal static ToolResult FailArgument(string sentence, string toolName) =>
+        new(false, sentence, toolName, 0, argumentFault: true);
 
     /// <summary>Returns <see cref="Value"/> on success, or throws <see cref="ToolCallException"/> on failure.</summary>
     public string ValueOrThrow() =>

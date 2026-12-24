@@ -47,25 +47,28 @@ public sealed class TodoWriteTool : ITool
         var groups = new List<TodoWriteGroup>();
         try
         {
-            var groupsElement = TodoToolSupport.RequireArray(document.RootElement, "groups");
+            var groupsElement = TodoToolSupport.RequireArray(document.RootElement, Name, "groups");
             var groupIndex = 0;
             foreach (var groupElement in groupsElement.EnumerateArray())
             {
                 groupIndex++;
                 if (groupElement.ValueKind != JsonValueKind.Object)
                 {
-                    throw new ArgumentException($"group {groupIndex} must be an object.");
+                    throw new ArgumentException(
+                        ToolArgumentError.Refusal(Name, $"group {groupIndex} must be an object"));
                 }
 
                 var groupTitle = RequiredTitle(groupElement, $"group {groupIndex}");
                 if (!groupElement.TryGetProperty("todos", out var todosElement) || todosElement.ValueKind == JsonValueKind.Null)
                 {
-                    throw new ArgumentException($"group {groupIndex} requires a 'todos' array.");
+                    throw new ArgumentException(
+                        ToolArgumentError.Refusal(Name, $"group {groupIndex} requires a 'todos' array"));
                 }
 
                 if (todosElement.ValueKind != JsonValueKind.Array)
                 {
-                    throw new ArgumentException($"group {groupIndex} 'todos' must be an array.");
+                    throw new ArgumentException(
+                        ToolArgumentError.Refusal(Name, $"group {groupIndex} 'todos' must be an array"));
                 }
 
                 var todos = new List<TodoWriteItem>();
@@ -75,12 +78,13 @@ public sealed class TodoWriteTool : ITool
                     itemIndex++;
                     if (itemElement.ValueKind != JsonValueKind.Object)
                     {
-                        throw new ArgumentException($"group {groupIndex} item {itemIndex} must be an object.");
+                        throw new ArgumentException(
+                            ToolArgumentError.Refusal(Name, $"group {groupIndex} item {itemIndex} must be an object"));
                     }
 
                     var title = RequiredTitle(itemElement, $"group {groupIndex} item {itemIndex}");
-                    var status = TodoToolSupport.OptionalStatus(itemElement, "status");
-                    var note = TodoToolSupport.OptionalString(itemElement, "note");
+                    var status = TodoToolSupport.OptionalStatus(itemElement, Name, "status");
+                    var note = TodoToolSupport.OptionalString(itemElement, Name, "note");
                     todos.Add(new TodoWriteItem(title, status, note));
                 }
 
@@ -89,7 +93,7 @@ public sealed class TodoWriteTool : ITool
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try
@@ -120,13 +124,13 @@ public sealed class TodoWriteTool : ITool
     {
         if (!element.TryGetProperty("title", out var titleElement) || titleElement.ValueKind != JsonValueKind.String)
         {
-            throw new ArgumentException($"{location} requires a non-empty 'title'.");
+            throw new ArgumentException(ToolArgumentError.Refusal(Name, $"{location} requires a non-empty 'title'"));
         }
 
         var title = titleElement.GetString()!;
         if (string.IsNullOrWhiteSpace(title))
         {
-            throw new ArgumentException($"{location} requires a non-empty 'title'.");
+            throw new ArgumentException(ToolArgumentError.Refusal(Name, $"{location} requires a non-empty 'title'"));
         }
 
         return title;

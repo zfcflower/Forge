@@ -4,9 +4,36 @@ using Forge.Abstractions;
 
 namespace Forge.IO.Tools;
 
-/// <summary>An argument the model sent is missing, of the wrong type, or out of range; the message is shown to the model.</summary>
-public sealed class ToolArgumentException(string message) : Exception(message)
+/// <summary>What kind of argument fault the call made: the sentence the model reads is built from it, so a missing parameter
+/// and a misspelled one do not arrive in the same words.</summary>
+public enum ToolArgumentFault
 {
+    /// <summary>The argument was read and refused: out of range, empty, or a value the tool does not accept.</summary>
+    Refusal,
+
+    /// <summary>A required parameter the call left out.</summary>
+    Missing,
+
+    /// <summary>An argument whose JSON value is not of the parameter's type.</summary>
+    WrongType,
+}
+
+/// <summary>An argument the model sent is missing, of the wrong type, or out of range; the message is shown to the model.</summary>
+public sealed class ToolArgumentException(string message, ToolArgumentFault fault = ToolArgumentFault.Refusal, string? parameter = null, string? received = null) : Exception(message)
+{
+    public ToolArgumentFault Fault { get; } = fault;
+
+    public string? Parameter { get; } = parameter;
+
+    public string? Received { get; } = received;
+
+    /// <summary>A required parameter the call left out.</summary>
+    public static ToolArgumentException Missing(string parameter) =>
+        new($"'{parameter}' is required.", ToolArgumentFault.Missing, parameter);
+
+    /// <summary>An argument whose JSON value cannot be read as the parameter's type; <paramref name="received"/> names what arrived.</summary>
+    public static ToolArgumentException WrongType(string parameter, string received) =>
+        new($"'{parameter}' must be of the parameter's type.", ToolArgumentFault.WrongType, parameter, received);
 }
 
 /// <summary>
@@ -35,7 +62,7 @@ public abstract class ToolBase(string name, string description, string schema, T
         }
         catch (JsonException exception)
         {
-            return new ToolResult($"{Definition.Name} arguments are not valid JSON: {exception.Message}", IsError: true);
+            return new ToolResult(ToolArgumentError.NotJson(Definition.Name, exception.Message), IsError: true);
         }
 
         using (document)
@@ -44,19 +71,27 @@ public abstract class ToolBase(string name, string description, string schema, T
             {
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                 {
-                    return new ToolResult($"{Definition.Name} arguments must be a JSON object.", IsError: true);
+                    return new ToolResult(
+                        ToolArgumentError.NotAnObject(Definition.Name, ToolArgumentError.KindOf(document.RootElement.ValueKind)),
+                        IsError: true);
                 }
 
-                if (declared.UnknownProperty(document.RootElement) is { } unknown)
+                if (declared.UnknownProperty(document.RootElement, Definition.Name) is { } unknown)
                 {
-                    return new ToolResult($"{Definition.Name}: {unknown}", IsError: true);
+                    return new ToolResult(unknown, IsError: true);
                 }
 
                 return await InvokeCoreAsync(document.RootElement, context with { CallId = call.Id }, ct).ConfigureAwait(false);
             }
             catch (ToolArgumentException exception)
             {
-                return new ToolResult($"{Definition.Name}: {exception.Message}", IsError: true);
+                var text = exception.Fault switch
+                {
+                    ToolArgumentFault.Missing => ToolArgumentError.RequiredArgument(Definition.Name, exception.Parameter!),
+                    ToolArgumentFault.WrongType => ToolArgumentError.WrongType(Definition.Name, exception.Parameter!, exception.Received!),
+                    _ => ToolArgumentError.Refusal(Definition.Name, exception.Message),
+                };
+                return new ToolResult(text, IsError: true);
             }
             catch (WorkspacePathException exception)
             {
@@ -91,7 +126,7 @@ public static class ToolJson
         var value = OptionalString(arguments, name);
         if (string.IsNullOrEmpty(value))
         {
-            throw new ToolArgumentException($"'{name}' is required.");
+            throw ToolArgumentException.Missing(name);
         }
 
         return value;
@@ -102,7 +137,7 @@ public static class ToolJson
     {
         if (!arguments.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
         {
-            throw new ToolArgumentException($"'{name}' is required.");
+            throw ToolArgumentException.Missing(name);
         }
 
         var list = new List<string>();
@@ -116,7 +151,7 @@ public static class ToolJson
             {
                 if (item.ValueKind != JsonValueKind.String)
                 {
-                    throw new ToolArgumentException($"'{name}' must be a string or an array of strings.");
+                    throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(item.ValueKind));
                 }
 
                 list.Add(item.GetString() ?? string.Empty);
@@ -124,7 +159,7 @@ public static class ToolJson
         }
         else
         {
-            throw new ToolArgumentException($"'{name}' must be a string or an array of strings.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         if (list.Count == 0 || list.Any(string.IsNullOrWhiteSpace))
@@ -154,7 +189,7 @@ public static class ToolJson
 
         if (value.ValueKind != JsonValueKind.Array)
         {
-            throw new ToolArgumentException($"'{name}' must be a string or an array of strings.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         var list = new List<string>();
@@ -162,7 +197,7 @@ public static class ToolJson
         {
             if (item.ValueKind != JsonValueKind.String)
             {
-                throw new ToolArgumentException($"'{name}' must be a string or an array of strings.");
+                throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
             }
 
             var text = item.GetString() ?? string.Empty;
@@ -188,7 +223,7 @@ public static class ToolJson
 
         if (value.ValueKind != JsonValueKind.String)
         {
-            throw new ToolArgumentException($"'{name}' must be a string.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         return value.GetString();
@@ -212,7 +247,7 @@ public static class ToolJson
 
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
         {
-            throw new ToolArgumentException($"'{name}' must be an integer.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         if (number < minimum || number > maximum)
@@ -236,7 +271,7 @@ public static class ToolJson
 
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var number))
         {
-            throw new ToolArgumentException($"'{name}' must be an integer.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         if (number < minimum || number > maximum)
@@ -260,7 +295,7 @@ public static class ToolJson
         {
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            _ => throw new ToolArgumentException($"'{name}' must be true or false."),
+            _ => throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind)),
         };
     }
 }

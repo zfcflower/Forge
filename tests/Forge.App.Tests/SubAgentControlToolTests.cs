@@ -86,7 +86,10 @@ public sealed class SubAgentControlToolTests
             context,
             ct);
         Assert.True(missing.IsError);
-        Assert.Contains("requires a non-empty 'instruction'", missing.Content);
+        Assert.Contains(
+            "SubagentRequest: there is no argument given that corresponds to the required parameter 'instruction'",
+            missing.Content,
+            StringComparison.Ordinal);
         Assert.Equal(3, control.Calls.Count);
 
         var unknown = await tool.InvokeAsync(
@@ -177,14 +180,20 @@ public sealed class SubAgentControlToolTests
             context,
             ct);
         Assert.True(missingAction.IsError);
-        Assert.Contains("requires an 'action'", missingAction.Content);
+        Assert.Contains(
+            "SubagentRequest: there is no argument given that corresponds to the required parameter 'action'",
+            missingAction.Content,
+            StringComparison.Ordinal);
 
         var missingId = await tool.InvokeAsync(
             new ToolCall("c2", SubAgentControlTool.Name, """{"action":"stop"}"""),
             context,
             ct);
         Assert.True(missingId.IsError);
-        Assert.Contains("requires an 'agentId'", missingId.Content);
+        Assert.Contains(
+            "SubagentRequest: there is no argument given that corresponds to the required parameter 'agentId'",
+            missingId.Content,
+            StringComparison.Ordinal);
 
         var stopWithoutReason = await tool.InvokeAsync(
             new ToolCall("c3", SubAgentControlTool.Name, """{"action":"stop","agentId":"Worker-1"}"""),

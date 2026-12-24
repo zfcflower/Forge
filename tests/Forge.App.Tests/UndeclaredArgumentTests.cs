@@ -38,9 +38,37 @@ public sealed class UndeclaredArgumentTests : IDisposable
         var declared = await CallAsync(read, """{"path":"a.cs","offset":2}""");
 
         Assert.True(refused.IsError, refused.Content);
-        Assert.Equal("read: Unknown property 'offest'; allowed properties: path, offset, limit, column.", refused.Content);
+        Assert.Equal(
+            "ReadRequest: 'ReadRequest' does not have a parameter named 'offest'; did you mean 'offset'?\nCorrect structure: ReadRequest(string path, int? offset = null, int? limit = null, int? column = null)",
+            refused.Content);
         Assert.False(declared.IsError, declared.Content);
         Assert.Equal("line2", declared.Content);
+    }
+
+    [Fact]
+    public async Task A_read_call_names_the_argument_fault_and_the_structure_it_broke()
+    {
+        var read = new ReadTool();
+        var structure = $"Correct structure: {ToolStructures.Of("read")}";
+
+        var missing = await CallAsync(read, "{}");
+        var wrongType = await CallAsync(read, """{"path": 5}""");
+        var property = await CallAsync(read, """{"Path":"a.cs"}""");
+
+        Assert.True(missing.IsError, missing.Content);
+        Assert.Equal(
+            $"ReadRequest: there is no argument given that corresponds to the required parameter 'path'\n{structure}",
+            missing.Content);
+        Assert.True(wrongType.IsError, wrongType.Content);
+        Assert.Equal(
+            $"ReadRequest: cannot convert argument 'path' from 'a number' to 'string'\n{structure}",
+            wrongType.Content);
+        // The PascalCase spelling of a parameter is what a model reaches for when it writes an object initializer, and it is
+        // told which parameter it meant rather than that the name is unknown.
+        Assert.True(property.IsError, property.Content);
+        Assert.Equal(
+            $"ReadRequest: 'Path' is a property, not a constructor parameter; did you mean 'path'?\n{structure}",
+            property.Content);
     }
 
     [Fact]
@@ -53,7 +81,7 @@ public sealed class UndeclaredArgumentTests : IDisposable
         var refused = await CallAsync(outline, """{"path":"a.cs","bogus":1}""");
 
         Assert.True(refused.IsError, refused.Content);
-        Assert.Equal($"{CodeToolNames.FileSymbols}: Unknown property 'bogus'; allowed properties: path.", refused.Content);
+        Assert.Equal($"FileSymbolsRequest: 'FileSymbolsRequest' does not have a parameter named 'bogus'\nCorrect structure: FileSymbolsRequest(string path)", refused.Content);
     }
 
     [Fact]
@@ -69,11 +97,13 @@ public sealed class UndeclaredArgumentTests : IDisposable
         var declared = await CallAsync(validateTool, "{}");
 
         Assert.True(get.IsError, get.Content);
-        Assert.Equal("spec_get: Unknown property 'bogus'; allowed properties: id, path, section.", get.Content);
+        Assert.Equal(
+            "SpecGetRequest: 'SpecGetRequest' does not have a parameter named 'bogus'\nCorrect structure: SpecGetRequest(string? id = null, string? path = null, string? section = null)",
+            get.Content);
         Assert.True(validate.IsError, validate.Content);
-        Assert.Equal("spec_validate: Unknown property 'bogus'; this tool takes no arguments.", validate.Content);
+        Assert.Equal("SpecValidateRequest: 'SpecValidateRequest' has no parameters; it takes no arguments", validate.Content);
         Assert.True(notAnObject.IsError, notAnObject.Content);
-        Assert.Equal("spec_validate arguments must be a JSON object.", notAnObject.Content);
+        Assert.Equal("SpecValidateRequest: the arguments are not a JSON object (got an array)", notAnObject.Content);
         Assert.False(declared.IsError, declared.Content);
     }
 
@@ -86,9 +116,11 @@ public sealed class UndeclaredArgumentTests : IDisposable
         var status = await CallAsync(git.Status, """{"bogus":1}""");
 
         Assert.True(log.IsError, log.Content);
-        Assert.Equal("git_log failed: Unknown property 'bogus'; allowed properties: revision, paths, patch, limit.", log.Content);
+        Assert.Equal(
+            "GitLogRequest: 'GitLogRequest' does not have a parameter named 'bogus'\nCorrect structure: GitLogRequest(string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null)",
+            log.Content);
         Assert.True(status.IsError, status.Content);
-        Assert.Equal("git_status failed: Unknown property 'bogus'; this tool takes no arguments.", status.Content);
+        Assert.Equal("GitStatusRequest: 'GitStatusRequest' has no parameters; it takes no arguments", status.Content);
     }
 
     [Fact]
@@ -105,13 +137,21 @@ public sealed class UndeclaredArgumentTests : IDisposable
         var declared = await CallAsync(search, """{"query":"forge"}""");
 
         Assert.True(fetched.IsError, fetched.Content);
-        Assert.Equal("web_fetch failed: Unknown property 'bogus'; allowed properties: url, maxBytes.", fetched.Content);
+        Assert.Equal(
+            "WebFetchRequest: 'WebFetchRequest' does not have a parameter named 'bogus'\nCorrect structure: WebFetchRequest(string url, int? maxBytes = null)",
+            fetched.Content);
         Assert.True(searched.IsError, searched.Content);
-        Assert.Equal("web_search failed: Unknown property 'bogus'; allowed properties: query, limit.", searched.Content);
+        Assert.Equal(
+            "WebSearchRequest: 'WebSearchRequest' does not have a parameter named 'bogus'\nCorrect structure: WebSearchRequest(string query, int? limit = null)",
+            searched.Content);
         Assert.True(fetchNotAnObject.IsError, fetchNotAnObject.Content);
-        Assert.Equal("web_fetch failed: the arguments must be a JSON object.", fetchNotAnObject.Content);
+        Assert.Equal(
+            "WebFetchRequest: the arguments are not a JSON object (got an array)\nCorrect structure: WebFetchRequest(string url, int? maxBytes = null)",
+            fetchNotAnObject.Content);
         Assert.True(searchNotAnObject.IsError, searchNotAnObject.Content);
-        Assert.Equal("web_search failed: the arguments must be a JSON object.", searchNotAnObject.Content);
+        Assert.Equal(
+            "WebSearchRequest: the arguments are not a JSON object (got an array)\nCorrect structure: WebSearchRequest(string query, int? limit = null)",
+            searchNotAnObject.Content);
         // The declared call passes the argument check and ends on the tool's own answer: no search backend is configured here.
         Assert.Equal($"web_search failed: {WebSearchTool.NotConfiguredMessage}", declared.Content);
     }
@@ -125,6 +165,8 @@ public sealed class UndeclaredArgumentTests : IDisposable
         var verified = await CallAsync(verify, """{"bogus":1}""");
 
         Assert.True(verified.IsError, verified.Content);
-        Assert.Equal("verify_specs: Unknown property 'bogus'; allowed properties: action, rules, seed.", verified.Content);
+        Assert.Equal(
+            "VerifySpecsRequest: 'VerifySpecsRequest' does not have a parameter named 'bogus'\nCorrect structure: VerifySpecsRequest(string? action = null, IReadOnlyList<string>? rules = null, string? seed = null)",
+            verified.Content);
     }
 }

@@ -47,11 +47,11 @@ public sealed class TodoRemoveTool : ITool
         string id;
         try
         {
-            id = TodoToolSupport.RequireString(document.RootElement, "id");
+            id = TodoToolSupport.RequireString(document.RootElement, Name, "id");
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try

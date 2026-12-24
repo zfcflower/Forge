@@ -132,7 +132,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         var command = ToolJson.RequiredString(arguments, "command");
         if (string.IsNullOrWhiteSpace(command))
         {
-            throw new ToolArgumentException("'command' is required.");
+            throw ToolArgumentException.Missing("command");
         }
 
         var background = ToolJson.OptionalBool(arguments, "background", false);

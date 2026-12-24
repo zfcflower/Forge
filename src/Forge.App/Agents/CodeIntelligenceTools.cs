@@ -307,19 +307,21 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         }
         catch (JsonException exception)
         {
-            return new ToolResult($"{Definition.Name} arguments are not valid JSON: {exception.Message}", IsError: true);
+            return new ToolResult(ToolArgumentError.NotJson(Definition.Name, exception.Message), IsError: true);
         }
 
         using (document)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return new ToolResult($"{Definition.Name} arguments must be a JSON object.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.NotAnObject(Definition.Name, ToolArgumentError.KindOf(document.RootElement.ValueKind)),
+                    IsError: true);
             }
 
-            if (declared.UnknownProperty(document.RootElement) is { } unknown)
+            if (declared.UnknownProperty(document.RootElement, Definition.Name) is { } unknown)
             {
-                return new ToolResult($"{Definition.Name}: {unknown}", IsError: true);
+                return new ToolResult(unknown, IsError: true);
             }
 
             try
@@ -328,7 +330,13 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
             }
             catch (ToolArgumentException exception)
             {
-                return new ToolResult($"{Definition.Name}: {exception.Message}", IsError: true);
+                var text = exception.Fault switch
+                {
+                    ToolArgumentFault.Missing => ToolArgumentError.RequiredArgument(Definition.Name, exception.Parameter!),
+                    ToolArgumentFault.WrongType => ToolArgumentError.WrongType(Definition.Name, exception.Parameter!, exception.Received!),
+                    _ => ToolArgumentError.Refusal(Definition.Name, exception.Message),
+                };
+                return new ToolResult(text, IsError: true);
             }
             catch (WorkspacePathException exception)
             {
@@ -689,7 +697,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         // a place the model never named.
         if (!arguments.TryGetProperty("line", out _))
         {
-            throw new ToolArgumentException("'line' is required.");
+            throw ToolArgumentException.Missing("line");
         }
 
         return (ResolveFile(arguments, context),
@@ -1200,7 +1208,7 @@ internal sealed class FindDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
             {
                 if (session.Client?.Capabilities is { SupportsDefinition: false })
                 {
-                    failure = Unsupported(session, "textDocument/definition", $"say where '{symbol}' is defined");
+                    failure = $"find_definition: {Unsupported(session, "textDocument/definition", $"say where '{symbol}' is defined")}";
                     return [];
                 }
 
@@ -1210,7 +1218,7 @@ internal sealed class FindDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
                 }
                 catch (ToolArgumentException exception)
                 {
-                    failure = exception.Message;
+                    failure = ToolArgumentError.Refusal(Definition.Name, exception.Message);
                     return [];
                 }
 
@@ -1220,7 +1228,7 @@ internal sealed class FindDefinitionTool(LanguageSessionPool pool, Func<ToolOpti
 
         if (failure is not null)
         {
-            return new ToolResult($"find_definition: {failure}", IsError: true);
+            return new ToolResult(failure, IsError: true);
         }
 
         if (locations is null)
@@ -1273,7 +1281,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
             {
                 if (session.Client?.Capabilities is { SupportsReferences: false })
                 {
-                    failure = Unsupported(session, "textDocument/references", $"list what uses '{symbol}'");
+                    failure = $"find_references: {Unsupported(session, "textDocument/references", $"list what uses '{symbol}'")}";
                     return [];
                 }
 
@@ -1287,7 +1295,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
                 }
                 catch (ToolArgumentException exception)
                 {
-                    failure = exception.Message;
+                    failure = ToolArgumentError.Refusal(Definition.Name, exception.Message);
                     return [];
                 }
 
@@ -1297,7 +1305,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
 
         if (failure is not null)
         {
-            return new ToolResult($"find_references: {failure}", IsError: true);
+            return new ToolResult(failure, IsError: true);
         }
 
         if (references is null)
@@ -1366,7 +1374,7 @@ internal sealed class SymbolInfoTool(LanguageSessionPool pool, Func<ToolOptions>
             {
                 if (session.Client?.Capabilities is { SupportsHover: false })
                 {
-                    failure = Unsupported(session, "textDocument/hover", $"say what '{symbol}' is");
+                    failure = $"symbol_info: {Unsupported(session, "textDocument/hover", $"say what '{symbol}' is")}";
                     return null;
                 }
 
@@ -1376,7 +1384,7 @@ internal sealed class SymbolInfoTool(LanguageSessionPool pool, Func<ToolOptions>
                 }
                 catch (ToolArgumentException exception)
                 {
-                    failure = exception.Message;
+                    failure = ToolArgumentError.Refusal(Definition.Name, exception.Message);
                     return null;
                 }
 
@@ -1386,7 +1394,7 @@ internal sealed class SymbolInfoTool(LanguageSessionPool pool, Func<ToolOptions>
 
         if (failure is not null)
         {
-            return new ToolResult($"symbol_info: {failure}", IsError: true);
+            return new ToolResult(failure, IsError: true);
         }
 
         if (hover is null && reason is not null)

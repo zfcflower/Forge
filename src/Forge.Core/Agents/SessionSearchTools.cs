@@ -65,28 +65,29 @@ public sealed class SessionSearchTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return Error($"{Name} arguments must be a JSON object.");
+                return Error(ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)));
             }
 
-            if (!OptionalString(root, "query", out query)
-                || !OptionalString(root, "scope", out scope)
-                || !OptionalString(root, "sessionID", out sessionId)
-                || !OptionalString(root, "directory", out directory)
-                || !OptionalBool(root, "subagents", out subagents)
-                || !OptionalInt(root, "limit", out limit)
-                || !OptionalInt(root, "offset", out offset))
-            {
-                return Error($"{Name} arguments are invalid.");
-            }
+            query = OptionalString(root, "query");
+            scope = OptionalString(root, "scope");
+            sessionId = OptionalString(root, "sessionID");
+            directory = OptionalString(root, "directory");
+            subagents = OptionalBool(root, "subagents");
+            limit = OptionalInt(root, "limit");
+            offset = OptionalInt(root, "offset");
 
             if (scope is not null && scope is not ("project" or "all"))
             {
-                return Error($"{Name} takes scope \"project\" or \"all\".");
+                return Error(ToolArgumentError.Refusal(Name, "takes scope \"project\" or \"all\""));
             }
         }
-        catch (Exception exception) when (exception is JsonException or OverflowException or InvalidOperationException)
+        catch (JsonException exception)
         {
-            return Error($"{Name} arguments are invalid: {exception.Message}");
+            return Error(ToolArgumentError.NotJson(Name, exception.Message));
+        }
+        catch (ArgumentException exception)
+        {
+            return Error(exception.Message);
         }
 
         string? projectId = null;
@@ -202,56 +203,53 @@ public sealed class SessionSearchTool : ITool
     internal static string FormatTime(DateTimeOffset time) =>
         time.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
-    private static bool OptionalString(JsonElement root, string name, out string? value)
+    private static string? OptionalString(JsonElement root, string name)
     {
-        value = null;
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            return true;
+            return null;
         }
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            return false;
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
-        value = element.GetString();
-        return true;
+        return element.GetString();
     }
 
-    private static bool OptionalBool(JsonElement root, string name, out bool? value)
+    private static bool? OptionalBool(JsonElement root, string name)
     {
-        value = null;
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            return true;
+            return null;
         }
 
         if (element.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
         {
-            return false;
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
-        value = element.GetBoolean();
-        return true;
+        return element.GetBoolean();
     }
 
-    private static bool OptionalInt(JsonElement root, string name, out int? value)
+    private static int? OptionalInt(JsonElement root, string name)
     {
-        value = null;
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            return true;
+            return null;
         }
 
         if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt64(out var number)
             || number is < int.MinValue or > int.MaxValue)
         {
-            return false;
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
-        value = (int)number;
-        return true;
+        return (int)number;
     }
 
     private static ToolResult Error(string message) => new(message, IsError: true);
@@ -309,26 +307,27 @@ public sealed class SessionReadTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return Error($"{Name} arguments must be a JSON object.");
+                return Error(ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)));
             }
 
-            if (!OptionalString(root, "sessionID", out sessionId)
-                || !OptionalString(root, "messageID", out messageId)
-                || !OptionalString(root, "direction", out direction)
-                || !OptionalInt(root, "limit", out limit)
-                || !OptionalBool(root, "full", out full))
-            {
-                return Error($"{Name} arguments are invalid.");
-            }
+            sessionId = OptionalString(root, "sessionID");
+            messageId = OptionalString(root, "messageID");
+            direction = OptionalString(root, "direction");
+            limit = OptionalInt(root, "limit");
+            full = OptionalBool(root, "full");
 
             if (direction is not null && direction is not ("around" or "before" or "after"))
             {
-                return Error($"{Name} takes direction \"around\", \"before\" or \"after\".");
+                return Error(ToolArgumentError.Refusal(Name, "takes direction \"around\", \"before\" or \"after\""));
             }
         }
-        catch (Exception exception) when (exception is JsonException or OverflowException or InvalidOperationException)
+        catch (JsonException exception)
         {
-            return Error($"{Name} arguments are invalid: {exception.Message}");
+            return Error(ToolArgumentError.NotJson(Name, exception.Message));
+        }
+        catch (ArgumentException exception)
+        {
+            return Error(exception.Message);
         }
 
         var target = string.IsNullOrWhiteSpace(sessionId) ? context.SessionId : sessionId;
@@ -583,56 +582,53 @@ public sealed class SessionReadTool : ITool
         return string.Concat(text.AsSpan(0, max), "… [", (text.Length - max).ToString(System.Globalization.CultureInfo.InvariantCulture), " more chars]");
     }
 
-    private static bool OptionalString(JsonElement root, string name, out string? value)
+    private static string? OptionalString(JsonElement root, string name)
     {
-        value = null;
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            return true;
+            return null;
         }
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            return false;
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
-        value = element.GetString();
-        return true;
+        return element.GetString();
     }
 
-    private static bool OptionalBool(JsonElement root, string name, out bool? value)
+    private static bool? OptionalBool(JsonElement root, string name)
     {
-        value = null;
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            return true;
+            return null;
         }
 
         if (element.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
         {
-            return false;
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
-        value = element.GetBoolean();
-        return true;
+        return element.GetBoolean();
     }
 
-    private static bool OptionalInt(JsonElement root, string name, out int? value)
+    private static int? OptionalInt(JsonElement root, string name)
     {
-        value = null;
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            return true;
+            return null;
         }
 
         if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt64(out var number)
             || number is < int.MinValue or > int.MaxValue)
         {
-            return false;
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
-        value = (int)number;
-        return true;
+        return (int)number;
     }
 
     private static ToolResult Error(string message) => new(message, IsError: true);

@@ -1043,27 +1043,28 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
     {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(context);
-        string? target;
-        string? message;
+        string target;
+        string message;
         try
         {
             using var document = JsonDocument.Parse(call.ArgumentsJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return new ToolResult("message_session takes an object with 'target' and 'message'.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(document.RootElement.ValueKind)),
+                    IsError: true);
             }
 
-            target = String(document.RootElement, "target");
-            message = String(document.RootElement, "message");
+            target = RequiredString(document.RootElement, "target");
+            message = RequiredString(document.RootElement, "message");
         }
         catch (JsonException exception)
         {
-            return new ToolResult($"message_session could not read its arguments: {exception.Message}", IsError: true);
+            return new ToolResult(ToolArgumentError.NotJson(Name, exception.Message), IsError: true);
         }
-
-        if (target is null || message is null)
+        catch (ArgumentException exception)
         {
-            return new ToolResult("message_session needs both 'target' and 'message', as strings.", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         if (context.ReceiptTurn)
@@ -1076,6 +1077,23 @@ public sealed class MessageSessionTool : ITool, ITurnRepeatableTool
         }
 
         return await messenger.SendAsync(context, target, message, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>An argument that has to carry a string: absent is the required parameter left out, a non-string is a type fault.</summary>
+    private static string RequiredString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            throw new ArgumentException(ToolArgumentError.RequiredArgument(Name, name));
+        }
+
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(Name, name, ToolArgumentError.KindOf(value.ValueKind)));
+        }
+
+        return value.GetString()!;
     }
 
     private static string? String(JsonElement element, string name) =>

@@ -279,6 +279,8 @@ public sealed class ReadToolOutputTests : IDisposable
         // The other half of the rule: a floor is what the call means, not how much it may carry, so it is refused rather
         // than raised to one line.
         Assert.True(result.IsError);
-        Assert.Equal("read: 'limit' is 0; it must be at least 1.", result.Content);
+        Assert.Equal(
+            $"ReadRequest: 'limit' is 0; it must be at least 1\nCorrect structure: {ToolStructures.Of("read")}",
+            result.Content);
     }
 }

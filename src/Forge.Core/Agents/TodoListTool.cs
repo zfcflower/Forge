@@ -57,12 +57,14 @@ public sealed class TodoListTool : ITool
         var offset = 0;
         try
         {
-            statusText = TodoToolSupport.OptionalString(root, "status");
+            statusText = TodoToolSupport.OptionalString(root, Name, "status");
             if (statusText is not null)
             {
                 if (!TodoToolSupport.TryParseStatus(statusText, out var parsed))
                 {
-                    return new ToolResult($"{Name} 'status' must be one of pending, in_progress or done.", IsError: true);
+                    return new ToolResult(
+                        ToolArgumentError.Refusal(Name, "'status' must be one of pending, in_progress or done"),
+                        IsError: true);
                 }
 
                 status = parsed;
@@ -70,17 +72,24 @@ public sealed class TodoListTool : ITool
 
             if (root.TryGetProperty("offset", out var offsetElement) && offsetElement.ValueKind != JsonValueKind.Null)
             {
-                if (offsetElement.ValueKind != JsonValueKind.Number
-                    || !offsetElement.TryGetInt32(out offset)
-                    || offset < 0)
+                if (offsetElement.ValueKind != JsonValueKind.Number || !offsetElement.TryGetInt32(out offset))
                 {
-                    return new ToolResult("Use a nonnegative integer offset.", IsError: true);
+                    return new ToolResult(
+                        ToolArgumentError.WrongType(Name, "offset", ToolArgumentError.KindOf(offsetElement.ValueKind)),
+                        IsError: true);
+                }
+
+                if (offset < 0)
+                {
+                    return new ToolResult(
+                        ToolArgumentError.Refusal(Name, "Use a nonnegative integer offset"),
+                        IsError: true);
                 }
             }
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try

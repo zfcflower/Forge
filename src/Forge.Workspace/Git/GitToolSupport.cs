@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Tools;
 
 namespace Forge.Workspace;
 
@@ -40,24 +41,36 @@ internal abstract class GitToolBase : ITool
         }
         catch (JsonException exception)
         {
-            return new ToolResult($"{Definition.Name} arguments are not valid JSON: {exception.Message}", IsError: true);
+            return new ToolResult(ToolArgumentError.NotJson(Definition.Name, exception.Message), IsError: true);
         }
 
         using (document)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return new ToolResult($"{Definition.Name} failed: Arguments must be a JSON object.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.NotAnObject(Definition.Name, ToolArgumentError.KindOf(document.RootElement.ValueKind)),
+                    IsError: true);
             }
 
-            if (declared.UnknownProperty(document.RootElement) is { } unknown)
+            if (declared.UnknownProperty(document.RootElement, Definition.Name) is { } unknown)
             {
-                return new ToolResult($"{Definition.Name} failed: {unknown}", IsError: true);
+                return new ToolResult(unknown, IsError: true);
             }
 
             try
             {
                 return await InvokeCoreAsync(document.RootElement, context, ct).ConfigureAwait(false);
+            }
+            catch (ToolArgumentException exception)
+            {
+                var text = exception.Fault switch
+                {
+                    ToolArgumentFault.Missing => ToolArgumentError.RequiredArgument(Definition.Name, exception.Parameter!),
+                    ToolArgumentFault.WrongType => ToolArgumentError.WrongType(Definition.Name, exception.Parameter!, exception.Received!),
+                    _ => ToolArgumentError.Refusal(Definition.Name, exception.Message),
+                };
+                return new ToolResult(text, IsError: true);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -127,13 +140,13 @@ internal static class GitToolJson
 
         return value.ValueKind == JsonValueKind.String
             ? value.GetString()
-            : throw new ArgumentException($"'{name}' must be a string.");
+            : throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
     }
 
     public static string RequiredString(JsonElement root, string name) =>
         String(root, name) is { Length: > 0 } text
             ? text
-            : throw new ArgumentException($"'{name}' must be a non-empty string.");
+            : throw ToolArgumentException.Missing(name);
 
     public static bool Boolean(JsonElement root, string name, bool fallback)
     {
@@ -146,7 +159,7 @@ internal static class GitToolJson
         {
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            _ => throw new ArgumentException($"'{name}' must be a boolean."),
+            _ => throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind)),
         };
     }
 
@@ -159,7 +172,7 @@ internal static class GitToolJson
 
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
         {
-            throw new ArgumentException($"'{name}' must be an integer.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         return number;
@@ -174,7 +187,7 @@ internal static class GitToolJson
 
         if (value.ValueKind != JsonValueKind.Array)
         {
-            throw new ArgumentException($"'{name}' must be an array of strings.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         var items = new List<string>(value.GetArrayLength());
@@ -182,7 +195,7 @@ internal static class GitToolJson
         {
             if (item.ValueKind != JsonValueKind.String)
             {
-                throw new ArgumentException($"'{name}' must be an array of strings.");
+                throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(item.ValueKind));
             }
 
             items.Add(item.GetString()!);

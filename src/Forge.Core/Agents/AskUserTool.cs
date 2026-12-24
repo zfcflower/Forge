@@ -138,6 +138,9 @@ public sealed class AskUserTool : ITool
 
     private static TimeSpan NonNegative(TimeSpan elapsed) => elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
 
+    /// <summary>An argument refusal in the shared wording: the tool's name, the sentence, and the structure it answers with.</summary>
+    private static string Problem(string sentence) => ToolArgumentError.Refusal(Name, sentence);
+
     /// <summary>Validates the arguments; returns the error text, or null with the questions filled in.</summary>
     internal static string? Parse(string argumentsJson, out IReadOnlyList<UserQuestion> questions)
     {
@@ -148,18 +151,25 @@ public sealed class AskUserTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return "Error: arguments must be a JSON object";
+                return ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind));
             }
 
-            if (!root.TryGetProperty("questions", out var array) || array.ValueKind != JsonValueKind.Array)
+            if (!root.TryGetProperty("questions", out var array) || array.ValueKind == JsonValueKind.Null)
             {
-                return "Error: At least one question is required";
+                return ToolArgumentError.RequiredArgument(Name, "questions");
+            }
+
+            if (array.ValueKind != JsonValueKind.Array)
+            {
+                // Refusal rather than WrongType: this tool has no request struct in ToolStructures, so the shared
+                // "cannot convert ... to <declared type>" sentence has no type to name here.
+                return Problem("'questions' must be an array");
             }
 
             var count = array.GetArrayLength();
             if (count == 0)
             {
-                return "Error: At least one question is required";
+                return Problem("At least one question is required");
             }
 
             var list = new List<UserQuestion>(count);
@@ -176,7 +186,7 @@ public sealed class AskUserTool : ITool
 
                 if (!seenQuestions.Add(question!.Question))
                 {
-                    return "Error: Question text must be unique within a call";
+                    return Problem("Question text must be unique within a call");
                 }
 
                 list.Add(question);
@@ -205,50 +215,50 @@ public sealed class AskUserTool : ITool
         }
         catch (JsonException exception)
         {
-            return $"Error: arguments are invalid: {exception.Message}";
+            return ToolArgumentError.NotJson(Name, exception.Message);
         }
     }
 
     private static string? ParseQuestion(JsonElement item, int index, out UserQuestion? question)
     {
         question = null;
-        var at = $"Error: question {index}: ";
+        var at = $"question {index}: ";
         if (item.ValueKind != JsonValueKind.Object)
         {
-            return at + "must be an object";
+            return Problem(at + "must be an object");
         }
 
         if (!TryGetString(item, "question", required: true, out var prompt) || prompt is null)
         {
-            return at + "requires a 'question' string";
+            return Problem(at + "requires a 'question' string");
         }
 
         if (!TryGetString(item, "header", required: true, out var header) || header is null)
         {
-            return at + "requires a 'header' string";
+            return Problem(at + "requires a 'header' string");
         }
 
         if (!TryGetString(item, "preview", required: false, out var preview)
             || !TryGetString(item, "previewFile", required: false, out var previewFile)
             || !TryGetString(item, "previewBefore", required: false, out var previewBefore))
         {
-            return at + "'preview', 'previewFile' and 'previewBefore' must be strings";
+            return Problem(at + "'preview', 'previewFile' and 'previewBefore' must be strings");
         }
 
         if (!item.TryGetProperty("options", out var optionsElement) || optionsElement.ValueKind != JsonValueKind.Array)
         {
-            return at + "requires an 'options' array";
+            return Problem(at + "requires an 'options' array");
         }
 
         var optionCount = optionsElement.GetArrayLength();
         if (optionCount < MinOptions)
         {
-            return $"Error: Each question requires at least {MinOptions} option";
+            return Problem($"Each question requires at least {MinOptions} option");
         }
 
         if (optionCount > MaxOptions)
         {
-            return $"Error: Each question accepts at most {MaxOptions} options";
+            return Problem($"Each question accepts at most {MaxOptions} options");
         }
 
         var options = new List<UserQuestionOption>(optionCount);
@@ -258,27 +268,27 @@ public sealed class AskUserTool : ITool
         {
             if (option.ValueKind != JsonValueKind.Object)
             {
-                return at + "each option must be an object";
+                return Problem(at + "each option must be an object");
             }
 
             if (!TryGetString(option, "label", required: true, out var label) || label is null)
             {
-                return at + "each option requires a 'label' string";
+                return Problem(at + "each option requires a 'label' string");
             }
 
             if (reserved.Contains(label))
             {
-                return $"Error: Option label is reserved ({string.Join(", ", ReservedLabels)})";
+                return Problem($"Option label is reserved ({string.Join(", ", ReservedLabels)})");
             }
 
             if (!labels.Add(label))
             {
-                return "Error: Option labels must be unique within a question";
+                return Problem("Option labels must be unique within a question");
             }
 
             if (!TryGetString(option, "description", required: true, out var description) || description is null)
             {
-                return at + "each option requires a 'description' string";
+                return Problem(at + "each option requires a 'description' string");
             }
 
             if (!TryGetString(option, "preview", required: false, out var optionPreview)
@@ -286,7 +296,7 @@ public sealed class AskUserTool : ITool
                 || !TryGetString(option, "previewBefore", required: false, out var optionPreviewBefore)
                 || !TryGetString(option, "recommendedReason", required: false, out var recommendedReason))
             {
-                return at + "option preview fields and 'recommendedReason' must be strings";
+                return Problem(at + "option preview fields and 'recommendedReason' must be strings");
             }
 
             options.Add(new UserQuestionOption(label, description, optionPreview, optionPreviewFile, optionPreviewBefore, recommendedReason));
@@ -295,7 +305,7 @@ public sealed class AskUserTool : ITool
         var hasMultiSelect = item.TryGetProperty("multiSelect", out var multiElement) && multiElement.ValueKind != JsonValueKind.Null;
         if (hasMultiSelect && multiElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
         {
-            return at + "'multiSelect' must be a boolean";
+            return Problem(at + "'multiSelect' must be a boolean");
         }
 
         var multiSelect = hasMultiSelect && multiElement.GetBoolean();
@@ -324,12 +334,12 @@ public sealed class AskUserTool : ITool
     {
         if (previewBefore is not null && previewFile is null)
         {
-            return $"Error: {location}.previewBefore needs previewFile (the after file)";
+            return Problem($"{location}.previewBefore needs previewFile (the after file)");
         }
 
         if (preview is not null && previewFile is not null)
         {
-            return $"Error: set either preview or previewFile on {location}, not both";
+            return Problem($"set either preview or previewFile on {location}, not both");
         }
 
         return null;
@@ -379,7 +389,7 @@ public sealed class AskUserTool : ITool
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                return $"Error: cannot show {location} ({path}): {exception.Message}. Write the file first, then ask again.";
+                return Problem($"cannot show {location} ({path}): {exception.Message}. Write the file first, then ask again");
             }
         }
 

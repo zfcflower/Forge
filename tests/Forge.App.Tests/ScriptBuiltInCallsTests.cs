@@ -523,11 +523,11 @@ public sealed class ScriptBuiltInCallsTests
                 "\n",
                 "[--- result ---]",
                 "True|True|True|True",
-                "False|todo_list 'status' must be one of pending, in_progress or done.",
-                "False|Use a nonnegative integer offset.",
-                "False|todo_add requires a non-empty 'title'.",
-                "False|todo_promote requires the 'id' string.",
-                "False|todo_remove requires the 'id' string."),
+                Refused("todo_list", "todo_list 'status' must be one of pending, in_progress or done."),
+                Refused("todo_list", "Use a nonnegative integer offset."),
+                Refused("todo_add", "todo_add requires a non-empty 'title'."),
+                Refused("todo_promote", "todo_promote requires the 'id' string."),
+                Refused("todo_remove", "todo_remove requires the 'id' string.")),
             result.Content);
     }
 
@@ -563,18 +563,22 @@ public sealed class ScriptBuiltInCallsTests
             string.Join(
                 "\n",
                 "[--- result ---]",
-                "False|Unknown operation 'bogus'; use create, switch, set_upstream or delete.",
-                "False|'name' must be a non-empty string.",
-                "False|'upstream' must be a non-empty string.",
-                "False|Unknown operation 'bogus'; use pull, push, rebase, merge, continue or abort.",
-                "False|verify_specs: 'action' must be verify or audit.",
-                "False|verify_specs: 'rules' must contain non-empty strings.",
-                "False|'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).",
-                "False|Unknown verdict 'bogus'; use apply, push_back or clarify.",
-                "False|push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
-                "False|mcp_resource: 'action' must be 'list' or 'read'.",
-                "False|mcp_resource: 'server' is required when action is 'read'.",
-                "False|mcp_resource: 'uri' is required when action is 'read'."),
+                Refused("git_branch", "Unknown operation 'bogus'; use create, switch, set_upstream or delete."),
+                Refused("git_branch", "'name' must be a non-empty string."),
+                Refused("git_branch", "'upstream' must be a non-empty string."),
+                Refused("git_sync", "Unknown operation 'bogus'; use pull, push, rebase, merge, continue or abort."),
+                Refused("verify_specs", "verify_specs: 'action' must be verify or audit."),
+                Refused("verify_specs", "verify_specs: 'rules' must contain non-empty strings."),
+                Refused(
+                    "review_comment_resolve",
+                    "'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments)."),
+                Refused("review_comment_resolve", "Unknown verdict 'bogus'; use apply, push_back or clarify."),
+                Refused(
+                    "review_comment_resolve",
+                    "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding."),
+                Refused("mcp_resource", "mcp_resource: 'action' must be 'list' or 'read'."),
+                Refused("mcp_resource", "mcp_resource: 'server' is required when action is 'read'."),
+                Refused("mcp_resource", "mcp_resource: 'uri' is required when action is 'read'.")),
             result.Content);
     }
 
@@ -611,16 +615,28 @@ public sealed class ScriptBuiltInCallsTests
 
         Assert.False(result.IsError, result.Content);
         Assert.Empty(host.Calls);
-        Assert.Contains("False|'offset' must be at least 1.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|'limit' must be at least 1.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|'url' must be an absolute http or https URL.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|spec_get needs exactly one of 'id' or 'path'.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|'line' must be at least 1.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|spec_search needs exactly one of 'query' or 'pattern'.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|'regex', 'ignoreCase' and 'offset' apply to 'pattern', not to 'query'.", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|'query' must not be empty.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|ReadRequest: 'offset' must be at least 1", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|ReadRequest: 'limit' must be at least 1", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|WebFetchRequest: 'url' must be an absolute http or https URL", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|SpecGetRequest: spec_get needs exactly one of 'id' or 'path'", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|SymbolInfoRequest: 'line' must be at least 1", result.Content, StringComparison.Ordinal);
+        Assert.Contains(
+            "False|SpecSearchRequest: spec_search needs exactly one of 'query' or 'pattern'",
+            result.Content,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "False|SpecSearchRequest: 'regex', 'ignoreCase' and 'offset' apply to 'pattern', not to 'query'",
+            result.Content,
+            StringComparison.Ordinal);
+        Assert.Contains("False|SpecSearchRequest: 'query' must not be empty", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|Tool 'read' is not available to this agent. Available here: echo.", result.Content, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// One failed script call as the script prints it: the call's own success flag, then the argument error the shared
+    /// builder composes for <paramref name="tool"/> — its request type over <paramref name="sentence"/>, then the structure.
+    /// </summary>
+    private static string Refused(string tool, string sentence) => "False|" + ToolArgumentError.Refusal(tool, sentence);
 
     [Fact]
     public async Task Tools_WhenAll_and_dynamic_CallExternalAsync_preserve_surviving_results_on_partial_failure()

@@ -62,10 +62,11 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
         var scope = ModelResolver.MatchProviders(providers, filter);
         if (scope.Count == 0)
         {
-            return Refused(
+            return Refused(ToolArgumentError.Refusal(
+                Name,
                 $"unknown provider '{filter!}'; connected: "
                 + string.Join(", ", providers.Select(static p => p.ProviderId + " (" + p.DisplayName + ")"))
-                + ".");
+                + "."));
         }
 
         // The model argument is a lookup, not a second list: it runs through the same matcher spawn_agent uses, so whatever
@@ -101,9 +102,10 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
 
         if (query is not null && total == 0)
         {
-            return Refused(
+            return Refused(ToolArgumentError.Refusal(
+                Name,
                 $"no model matching '{query}'" + (filter is null ? string.Empty : $" in '{filter}'") +
-                "; call models with provider=<id> or without 'model' to see what is served.");
+                "; call models with provider=<id> or without 'model' to see what is served."));
         }
 
         var builder = new StringBuilder(1024);

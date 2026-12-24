@@ -46,11 +46,11 @@ public sealed class TodoPlanSummaryTool : ITool
         string summary;
         try
         {
-            summary = TodoToolSupport.RequireString(document.RootElement, "summary");
+            summary = TodoToolSupport.RequireString(document.RootElement, Name, "summary");
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try

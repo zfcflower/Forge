@@ -289,7 +289,9 @@ public sealed class ShellOutputTests : IDisposable
 
         // Zero seconds is not a shorter run, it is no command at all, so it is refused instead of being raised to one second.
         Assert.True(result.IsError);
-        Assert.Equal("shell: 'timeoutSeconds' is 0; it must be at least 1.", result.Content);
+        Assert.Equal(
+            $"ShellRequest: 'timeoutSeconds' is 0; it must be at least 1\nCorrect structure: {ToolStructures.Of("shell")}",
+            result.Content);
         Assert.Empty(runner.Requests);
     }
     [Fact]

@@ -62,7 +62,7 @@ public sealed class ToolArguments
     /// The refusal for the first argument <paramref name="arguments"/> carries that this schema does not declare, or null
     /// when every argument is declared (or the arguments are not a JSON object, which is the caller's own check).
     /// </summary>
-    public string? UnknownProperty(JsonElement arguments)
+    public string? UnknownProperty(JsonElement arguments, string toolName)
     {
         if (arguments.ValueKind != JsonValueKind.Object)
         {
@@ -73,9 +73,7 @@ public sealed class ToolArguments
         {
             if (!IsDeclared(property))
             {
-                return names.Length == 0
-                    ? $"Unknown property '{property.Name}'; this tool takes no arguments."
-                    : $"Unknown property '{property.Name}'; allowed properties: {string.Join(", ", names)}.";
+                return ToolArgumentError.UnknownArgument(toolName, property.Name, names);
             }
         }
 

@@ -68,12 +68,23 @@ public sealed class SubAgentControlTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{Name} arguments must be a JSON object.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)),
+                    IsError: true));
             }
 
-            if (!root.TryGetProperty("action", out var actionElement) || actionElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("action", out var actionElement) || actionElement.ValueKind == JsonValueKind.Null)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'action' string (list, steer, follow_up or stop).", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.RequiredArgument(Name, "action"),
+                    IsError: true));
+            }
+
+            if (actionElement.ValueKind != JsonValueKind.String)
+            {
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.WrongType(Name, "action", ToolArgumentError.KindOf(actionElement.ValueKind)),
+                    IsError: true));
             }
 
             action = actionElement.GetString()!.Trim().ToLowerInvariant();
@@ -81,7 +92,9 @@ public sealed class SubAgentControlTool : ITool
             {
                 if (idElement.ValueKind != JsonValueKind.String)
                 {
-                    return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'agentId' string.", IsError: true));
+                    return new ValueTask<ToolResult>(new ToolResult(
+                        ToolArgumentError.WrongType(Name, "agentId", ToolArgumentError.KindOf(idElement.ValueKind)),
+                        IsError: true));
                 }
 
                 id = idElement.GetString();
@@ -90,9 +103,11 @@ public sealed class SubAgentControlTool : ITool
             instruction = JsonArguments.OptionalString(root, "instruction");
             reason = JsonArguments.OptionalString(root, "reason");
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        catch (JsonException exception)
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} arguments are invalid: {exception.Message}", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult(
+                ToolArgumentError.NotJson(Name, exception.Message),
+                IsError: true));
         }
 
         if (action == ListAction)
@@ -100,22 +115,20 @@ public sealed class SubAgentControlTool : ITool
             return new ValueTask<ToolResult>(ListResultAsync(ct));
         }
 
-        if (id is null)
-        {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} requires an 'agentId' string.", IsError: true));
-        }
-
         if (string.IsNullOrWhiteSpace(id))
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} requires a non-empty 'agentId'.", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult(
+                ToolArgumentError.RequiredArgument(Name, "agentId"),
+                IsError: true));
         }
 
         if (action is SteerAction or FollowUpAction)
         {
             if (string.IsNullOrWhiteSpace(instruction))
             {
-                return new ValueTask<ToolResult>(
-                    new ToolResult($"{Name} requires a non-empty 'instruction' for action '{action}'.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.RequiredArgument(Name, "instruction"),
+                    IsError: true));
             }
 
             var result = action == SteerAction ? control.Steer(id, instruction) : control.FollowUp(id, instruction);
@@ -131,8 +144,9 @@ public sealed class SubAgentControlTool : ITool
                 Report(control.Stop(id, reason), id, "it stops and its partial output is returned to you"));
         }
 
-        return new ValueTask<ToolResult>(
-            new ToolResult($"{Name} 'action' must be \"list\", \"steer\", \"follow_up\" or \"stop\", not '{action}'.", IsError: true));
+        return new ValueTask<ToolResult>(new ToolResult(
+            ToolArgumentError.Refusal(Name, $"'action' must be \"list\", \"steer\", \"follow_up\" or \"stop\", not '{action}'"),
+            IsError: true));
     }
 
     private async Task<ToolResult> ListResultAsync(CancellationToken ct)

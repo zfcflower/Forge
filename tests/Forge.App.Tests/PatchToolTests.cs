@@ -290,7 +290,9 @@ public sealed class PatchToolTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(refused.IsError);
-        Assert.Equal("patch: Failed to delete folder: path is a directory", refused.Text);
+        Assert.Equal(
+            $"PatchRequest: Failed to delete folder: path is a directory\nCorrect structure: {ToolStructures.Of("patch")}",
+            refused.Text);
         Assert.True(Directory.Exists(Path.Combine(directory, "folder")));
     }
 

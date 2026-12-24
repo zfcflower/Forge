@@ -325,7 +325,10 @@ public sealed class ToolsFacade
     {
         if (request.Validate() is { } validationError)
         {
-            return ValueTask.FromResult(ToolResult.Fail(validationError, TRequest.ToolName));
+            // The request's own refusal is still an argument error the model has to fix: it reads as the same two lines a
+            // direct call gets (the request type, then the structure to copy), composed when the text is read so this
+            // validation stays allocation-free.
+            return ValueTask.FromResult(ToolResult.FailArgument(validationError, TRequest.ToolName));
         }
 
         var toolName = TRequest.ToolName;

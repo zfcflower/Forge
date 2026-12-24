@@ -18,10 +18,10 @@ public sealed class SpecGraphToolTests : IDisposable
     public void Dispose() => TempDirectories.Delete(root);
 
     [Theory]
-    [InlineData("""{"id":"absent","depth":0}""", "'depth' is 0; it must be at least 1.")]
-    [InlineData("""{"id":"absent","depth":-2}""", "'depth' is -2; it must be at least 1.")]
-    [InlineData("""{"id":"absent","depth":"2"}""", "'depth' must be an integer.")]
-    [InlineData("""{"id":"absent","depth":2.5}""", "'depth' must be an integer.")]
+    [InlineData("""{"id":"absent","depth":0}""", "'depth' is 0; it must be at least 1")]
+    [InlineData("""{"id":"absent","depth":-2}""", "'depth' is -2; it must be at least 1")]
+    [InlineData("""{"id":"absent","depth":"2"}""", "cannot convert argument 'depth' from 'a string' to 'int?'")]
+    [InlineData("""{"id":"absent","depth":2.5}""", "cannot convert argument 'depth' from 'a number' to 'int?'")]
     public async Task A_depth_under_the_floor_or_not_an_integer_is_an_argument_error(string arguments, string expected)
     {
         var result = await tool.InvokeAsync(
@@ -30,7 +30,9 @@ public sealed class SpecGraphToolTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Contains(expected, result.Content, StringComparison.Ordinal);
+        Assert.Equal(
+            $"SpecGraphRequest: {expected}\nCorrect structure: {ToolStructures.Of("spec_graph")}",
+            result.Content);
     }
 
     [Fact]
@@ -61,6 +63,8 @@ public sealed class SpecGraphToolTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("spec_graph failed: Unknown edge 'covers'.", result.Content);
+        Assert.Equal(
+            $"SpecGraphRequest: Unknown edge 'covers'\nCorrect structure: {ToolStructures.Of("spec_graph")}",
+            result.Content);
     }
 }

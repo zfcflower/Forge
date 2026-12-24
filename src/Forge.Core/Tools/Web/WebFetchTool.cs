@@ -84,12 +84,14 @@ public sealed class WebFetchTool : ITool
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return Error("the arguments must be a JSON object.");
+                return new ToolResult(
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(doc.RootElement.ValueKind)),
+                    IsError: true);
             }
 
-            if (DeclaredArguments.UnknownProperty(doc.RootElement) is { } unknown)
+            if (DeclaredArguments.UnknownProperty(doc.RootElement, Name) is { } unknown)
             {
-                return Error(unknown);
+                return new ToolResult(unknown, IsError: true);
             }
 
             urlText = doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
@@ -98,20 +100,24 @@ public sealed class WebFetchTool : ITool
                 // Below zero is a malformed call, not "the whole page": the schema's floor is 0.
                 if (mc < 0)
                 {
-                    return Error($"maxBytes is {mc}; it must be at least 0 (0 or omitted means the whole page).");
+                    return new ToolResult(
+                        ToolArgumentError.Refusal(Name, $"maxBytes is {mc}; it must be at least 0 (0 or omitted means the whole page)"),
+                        IsError: true);
                 }
 
                 maxBytes = mc;
             }
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            return Error("the arguments are not valid JSON.");
+            return new ToolResult(ToolArgumentError.NotJson(Name, exception.Message), IsError: true);
         }
 
         if (!Uri.TryCreate(urlText, UriKind.Absolute, out var uri))
         {
-            return Error("url must be an absolute http or https URL.");
+            return new ToolResult(
+                ToolArgumentError.Refusal(Name, "url must be an absolute http or https URL"),
+                IsError: true);
         }
 
         using var timeout = new CancellationTokenSource(options.Timeout);

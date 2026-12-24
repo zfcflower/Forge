@@ -66,7 +66,7 @@ public sealed class EditTool : ToolBase, IToolCallScope, IToolCallRefusal
 
         if (ToolJson.OptionalString(arguments, "newString") is not { } newString)
         {
-            throw new ToolArgumentException("'newString' is required.");
+            throw ToolArgumentException.Missing("newString");
         }
 
         var oldString = LineEndings.Normalize(oldText);

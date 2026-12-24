@@ -40,7 +40,7 @@ public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSid
         var requested = ToolJson.RequiredString(arguments, "path");
         if (ToolJson.OptionalString(arguments, "content") is not { } content)
         {
-            throw new ToolArgumentException("'content' is required.");
+            throw ToolArgumentException.Missing("content");
         }
 
         var append = ToolJson.OptionalBool(arguments, "append", false);

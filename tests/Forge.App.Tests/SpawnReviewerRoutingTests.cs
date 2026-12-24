@@ -230,7 +230,9 @@ public sealed class SpawnReviewerRoutingTests
 
         Assert.True(result.IsError, result.Content);
         Assert.Equal(
-            "spawn_agent's 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.",
+            ToolArgumentError.Refusal(
+                "spawn_agent",
+                "the 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set."),
             result.Content);
         Assert.Empty(scheduler.Instances);
     }
@@ -392,13 +394,13 @@ public sealed class SpawnReviewerRoutingTests
     }
 
     [Theory]
-    [InlineData("""{"base":"main..HEAD"}""", "spawn_agent 'review.base' takes one revision, not a range; pass 'base' and 'to' separately.")]
-    [InlineData("""{"to":"HEAD"}""", "spawn_agent 'review.to' needs 'review.base' (to review one commit, pass 'review.commit').")]
-    [InlineData("""{"base":"main","commit":"HEAD"}""", "spawn_agent 'review.commit' cannot be combined with 'review.base' or 'review.to'.")]
-    [InlineData("""{"uncommitted":true,"base":"main"}""", "spawn_agent 'review.uncommitted' cannot be combined with base, to, commit or steps.")]
-    [InlineData("""{"steps":["s1"],"base":"main"}""", "spawn_agent 'review.steps' cannot be combined with base, to or commit.")]
-    [InlineData("""{"steps":[]}""", "spawn_agent 'review.steps' must name at least one checklist step id.")]
-    [InlineData("""{"steps":["","  "]}""", "spawn_agent 'review.steps' must name at least one checklist step id.")]
+    [InlineData("""{"base":"main..HEAD"}""", "'review.base' takes one revision, not a range; pass 'base' and 'to' separately")]
+    [InlineData("""{"to":"HEAD"}""", "'review.to' needs 'review.base' (to review one commit, pass 'review.commit')")]
+    [InlineData("""{"base":"main","commit":"HEAD"}""", "'review.commit' cannot be combined with 'review.base' or 'review.to'")]
+    [InlineData("""{"uncommitted":true,"base":"main"}""", "'review.uncommitted' cannot be combined with base, to, commit or steps")]
+    [InlineData("""{"steps":["s1"],"base":"main"}""", "'review.steps' cannot be combined with base, to or commit")]
+    [InlineData("""{"steps":[]}""", "'review.steps' must name at least one checklist step id")]
+    [InlineData("""{"steps":["","  "]}""", "'review.steps' must name at least one checklist step id")]
     public async Task Review_scope_arguments_are_validated_before_any_review_starts(string review, string expectedError)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -415,7 +417,7 @@ public sealed class SpawnReviewerRoutingTests
             ct);
 
         Assert.True(result.IsError, result.Content);
-        Assert.Equal(expectedError, result.Content);
+        Assert.Equal(ToolArgumentError.Refusal("spawn_agent", expectedError), result.Content);
         Assert.Empty(scheduler.Instances);
     }
 
@@ -437,7 +439,9 @@ public sealed class SpawnReviewerRoutingTests
 
         Assert.True(result.IsError, result.Content);
         Assert.Equal(
-            "'review.stepId' cannot be combined with base, to, commit, uncommitted or steps: a step review covers the step's own change set.",
+            ToolArgumentError.Refusal(
+                "spawn_agent",
+                "'review.stepId' cannot be combined with base, to, commit, uncommitted or steps: a step review covers the step's own change set."),
             result.Content);
         Assert.Empty(scheduler.Instances);
     }

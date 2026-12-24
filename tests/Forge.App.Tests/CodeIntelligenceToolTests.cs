@@ -94,6 +94,14 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
     private static ToolContext Context(string workspace) => new("session", workspace);
 
+    /// <summary>
+    /// The argument error a code-intelligence tool answers with: the request type over <paramref name="sentence"/>, then the
+    /// request's structure from <see cref="ToolStructures"/> — short enough for all five to sit on one line. The sentence
+    /// carries no closing period, the way Roslyn's own diagnostics have none.
+    /// </summary>
+    private static string ArgumentError(string tool, string sentence) =>
+        $"{ToolArgumentError.Request(tool)}: {sentence}\nCorrect structure: {ToolStructures.Of(tool)}";
+
     [Fact]
     public async Task Goto_definition_asks_about_the_column_the_identifier_occupies()
     {
@@ -140,7 +148,9 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("find_definition: 'Compute' is not on line 2 of 'caller.cs': {", result.Content);
+        Assert.Equal(
+            ArgumentError("find_definition", "'Compute' is not on line 2 of 'caller.cs': {"),
+            result.Content);
         // Nothing was asked: a position far from the identifier would be a different question.
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
     }
@@ -168,7 +178,11 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.True(ambiguous.IsError);
-        Assert.Equal("find_definition: 'Compute' is not on line 2 of 'ambiguous.cs' (found nearby on lines 3, 4); pass the exact line.", ambiguous.Content);
+        Assert.Equal(
+            ArgumentError(
+                "find_definition",
+                "'Compute' is not on line 2 of 'ambiguous.cs' (found nearby on lines 3, 4); pass the exact line"),
+            ambiguous.Content);
         Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/definition"));
 
         Make("boundary.cs", "class C\n{\n    // Identity only\n}\n");
@@ -177,14 +191,20 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.True(substring.IsError);
-        Assert.Equal("find_definition: 'Id' is not on line 2 of 'boundary.cs': {", substring.Content);
+        Assert.Equal(
+            ArgumentError("find_definition", "'Id' is not on line 2 of 'boundary.cs': {"),
+            substring.Content);
 
         var withColumn = await Tool(tools, "find_definition").InvokeAsync(
             new ToolCall("call4", "find_definition", """{"path":"snap.cs","line":1,"symbol":"Compute","column":24}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.True(withColumn.IsError);
-        Assert.Equal("find_definition: 'Compute' is not on line 1 of 'snap.cs' (found nearby on line 3); pass the exact line.", withColumn.Content);
+        Assert.Equal(
+            ArgumentError(
+                "find_definition",
+                "'Compute' is not on line 1 of 'snap.cs' (found nearby on line 3); pass the exact line"),
+            withColumn.Content);
         Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/definition"));
     }
 
@@ -202,7 +222,9 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("find_definition: line 99 is past the end of 'caller.cs' (4 lines).", result.Content);
+        Assert.Equal(
+            ArgumentError("find_definition", "line 99 is past the end of 'caller.cs' (4 lines)"),
+            result.Content);
     }
 
     [Fact]
@@ -598,8 +620,10 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         Assert.True(result.IsError);
         Assert.Equal(
-            "find_symbol: 'cobol' is not a language with a server in this workspace; the ids that have one are "
-            + "csharp, typescript. Omit 'language' to ask the first of them.",
+            ArgumentError(
+                "find_symbol",
+                "'cobol' is not a language with a server in this workspace; the ids that have one are "
+                + "csharp, typescript. Omit 'language' to ask the first of them"),
             result.Content);
         Assert.DoesNotContain(csharp.Requests, request => request.Method == "initialize");
         Assert.DoesNotContain(typeScript.Requests, request => request.Method == "initialize");
@@ -1034,7 +1058,9 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal("find_definition: 'Compute' does not occur at column 5 on line 3 of 'caller.cs'.", result.Content);
+        Assert.Equal(
+            ArgumentError("find_definition", "'Compute' does not occur at column 5 on line 3 of 'caller.cs'"),
+            result.Content);
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
     }
 

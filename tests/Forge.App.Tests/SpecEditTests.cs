@@ -57,17 +57,15 @@ public sealed class SpecEditTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"action":"create","path":"/tmp/App.md","id":"a","type":"module-design","title":"A"}""", "spec_edit: '/tmp/App.md' must be workspace-relative, not absolute.")]
-    [InlineData("""{"action":"create","path":"src/App.txt","id":"a","type":"module-design","title":"A"}""", "spec_edit: 'src/App.txt' must end in '.md'.")]
-    [InlineData("""{"action":"create","path":"../App.md","id":"a","type":"module-design","title":"A"}""", "spec_edit: '../App.md' must stay inside the workspace '{root}'.")]
-    [InlineData("""{"action":"create","path":"node_modules/App.md","id":"a","type":"module-design","title":"A"}""", "spec_edit: 'node_modules/App.md' is ignored by the workspace's ignore rules, so the spec would not be indexed.")]
-    [InlineData("""{"action":"create","path":"src/App.md","id":"a","type":"module-design","title":"A","status":"stale"}""", "spec_edit: 'status' is 'stale'; expected draft, active or deprecated.")]
-    [InlineData("""{"action":"rename","id":"a"}""", "spec_edit: 'action' must be create, update or delete.")]
+    [InlineData("""{"action":"create","path":"/tmp/App.md","id":"a","type":"module-design","title":"A"}""", "'/tmp/App.md' must be workspace-relative, not absolute")]
+    [InlineData("""{"action":"create","path":"src/App.txt","id":"a","type":"module-design","title":"A"}""", "'src/App.txt' must end in '.md'")]
+    [InlineData("""{"action":"create","path":"../App.md","id":"a","type":"module-design","title":"A"}""", "'../App.md' must stay inside the workspace '{root}'")]
+    [InlineData("""{"action":"create","path":"node_modules/App.md","id":"a","type":"module-design","title":"A"}""", "'node_modules/App.md' is ignored by the workspace's ignore rules, so the spec would not be indexed")]
+    [InlineData("""{"action":"create","path":"src/App.md","id":"a","type":"module-design","title":"A","status":"stale"}""", "'status' is 'stale'; expected draft, active or deprecated")]
+    [InlineData("""{"action":"rename","id":"a"}""", "'action' must be create, update or delete")]
     public async Task Create_refuses_a_path_or_status_the_index_cannot_use(string arguments, string expected)
     {
-        Assert.Equal(
-            expected.Replace("{root}", root, StringComparison.Ordinal),
-            await CallAsync(arguments, isError: true));
+        Assert.Equal(Refusal(expected), await CallAsync(arguments, isError: true));
     }
 
     [Fact]
@@ -90,29 +88,38 @@ public sealed class SpecEditTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"action":"update","id":"billing"}""", "spec_edit: 'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'.")]
-    [InlineData("""{"action":"update","id":"billing","set":{"tags":"ui"}}""", "spec_edit: 'tags' is a list field; edit it with 'addList' or 'removeList'.")]
-    [InlineData("""{"action":"update","id":"billing","remove":["id"]}""", "spec_edit: 'id' cannot be removed; a spec needs its id and type.")]
-    [InlineData("""{"action":"update","id":"billing","addList":{"title":["x"]}}""", "spec_edit: 'title' is not a list field; set it with 'set'.")]
-    [InlineData("""{"action":"update","id":"missing","set":{"title":"X"}}""", "No spec with id 'missing' exists in '{root}'.")]
+    [InlineData("""{"action":"update","id":"billing"}""", "'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'")]
+    [InlineData("""{"action":"update","id":"billing","set":{"tags":"ui"}}""", "'tags' is a list field; edit it with 'addList' or 'removeList'")]
+    [InlineData("""{"action":"update","id":"billing","remove":["id"]}""", "'id' cannot be removed; a spec needs its id and type")]
+    [InlineData("""{"action":"update","id":"billing","addList":{"title":["x"]}}""", "'title' is not a list field; set it with 'set'")]
     public async Task Update_refuses_an_edit_the_frontmatter_cannot_take(string arguments, string expected)
     {
         Write("src/Billing/SPEC.md", "---\nid: billing\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Notes\n");
 
-        Assert.Equal(expected.Replace("{root}", root, StringComparison.Ordinal), await CallAsync(arguments, isError: true));
+        Assert.Equal(Refusal(expected), await CallAsync(arguments, isError: true));
+    }
+
+    [Fact]
+    public async Task Update_reports_an_id_no_spec_carries()
+    {
+        Write("src/Billing/SPEC.md", "---\nid: billing\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Notes\n");
+
+        Assert.Equal(
+            $"No spec with id 'missing' exists in '{root}'.",
+            await CallAsync("""{"action":"update","id":"missing","set":{"title":"X"}}""", isError: true));
     }
 
     [Theory]
-    [InlineData("""{"action":"update","id":"billing","set":{"status":"stale"}}""", "spec_edit: 'status' is 'stale'; expected draft, active or deprecated.")]
-    [InlineData("""{"action":"update","id":"billing","set":{"type":"  "}}""", "spec_edit: 'type' must not be empty.")]
-    [InlineData("""{"action":"update","id":"billing","set":{"title":" "}}""", "spec_edit: 'title' must not be empty.")]
-    [InlineData("""{"action":"update","id":"billing","set":{"id":"  "}}""", "spec_edit: 'id' must not be empty.")]
+    [InlineData("""{"action":"update","id":"billing","set":{"status":"stale"}}""", "'status' is 'stale'; expected draft, active or deprecated")]
+    [InlineData("""{"action":"update","id":"billing","set":{"type":"  "}}""", "'type' must not be empty")]
+    [InlineData("""{"action":"update","id":"billing","set":{"title":" "}}""", "'title' must not be empty")]
+    [InlineData("""{"action":"update","id":"billing","set":{"id":"  "}}""", "'id' must not be empty")]
     public async Task Update_refuses_a_set_value_create_would_refuse(string arguments, string expected)
     {
         const string text = "---\nid: billing\ntype: module-design\ntitle: Billing\nstatus: active\n---\n\n## Notes\n";
         Write("src/Billing/SPEC.md", text);
 
-        Assert.Equal(expected, await CallAsync(arguments, isError: true));
+        Assert.Equal(Refusal(expected), await CallAsync(arguments, isError: true));
         Assert.Equal(
             text,
             await File.ReadAllTextAsync(Path.Combine(root, "src/Billing/SPEC.md"), TestContext.Current.CancellationToken));
@@ -238,6 +245,13 @@ public sealed class SpecEditTests : IDisposable
         Assert.Equal(isError, result.IsError);
         return result.Content;
     }
+
+    /// <summary>
+    /// The refusal text the shared argument builder prints for <paramref name="sentence"/>: the request type over the
+    /// sentence, then <c>SpecEditRequest</c>'s structure folded one parameter per line — it is fifteen parameters long.
+    /// </summary>
+    private string Refusal(string sentence) =>
+        ToolArgumentError.Refusal("spec_edit", sentence.Replace("{root}", root, StringComparison.Ordinal));
 
     private async Task<JsonDocument> AnswerAsync(string arguments)
     {

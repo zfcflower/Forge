@@ -497,12 +497,14 @@ public sealed class WebSearchTool : ITool
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return Error("the arguments must be a JSON object.");
+                return new ToolResult(
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(doc.RootElement.ValueKind)),
+                    IsError: true);
             }
 
-            if (DeclaredArguments.UnknownProperty(doc.RootElement) is { } unknown)
+            if (DeclaredArguments.UnknownProperty(doc.RootElement, Name) is { } unknown)
             {
-                return Error(unknown);
+                return new ToolResult(unknown, IsError: true);
             }
 
             query = doc.RootElement.TryGetProperty("query", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() : null;
@@ -510,20 +512,22 @@ public sealed class WebSearchTool : ITool
             {
                 if (n < 1)
                 {
-                    return Error($"limit is {n}; it must be at least 1.");
+                    return new ToolResult(
+                        ToolArgumentError.Refusal(Name, $"limit is {n}; it must be at least 1"),
+                        IsError: true);
                 }
 
                 count = ToolNumber.Capped("limit", n, 10);
             }
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            return Error("the arguments are not valid JSON.");
+            return new ToolResult(ToolArgumentError.NotJson(Name, exception.Message), IsError: true);
         }
 
         if (string.IsNullOrWhiteSpace(query))
         {
-            return Error("query must not be empty.");
+            return new ToolResult(ToolArgumentError.Refusal(Name, "query must not be empty"), IsError: true);
         }
 
         if (backend() is not { } current)

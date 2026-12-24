@@ -106,10 +106,18 @@ public sealed class GitDiffToolTests : IDisposable
             return result.Content;
         }
 
-        Assert.Equal("'base' takes one revision, not a range; pass base and to separately.", await Error("""{"base":"main..HEAD"}"""));
-        Assert.Equal("to needs base (to read one commit, use commit).", await Error("""{"to":"HEAD"}"""));
-        Assert.Equal("commit cannot be combined with base or to.", await Error("""{"commit":"HEAD","base":"main"}"""));
-        Assert.Equal("uncommitted cannot be combined with base, to or commit.", await Error("""{"uncommitted":true,"commit":"HEAD"}"""));
+        Assert.Equal(
+            ToolArgumentError.Refusal("git_diff", "'base' takes one revision, not a range; pass base and to separately."),
+            await Error("""{"base":"main..HEAD"}"""));
+        Assert.Equal(
+            ToolArgumentError.Refusal("git_diff", "to needs base (to read one commit, use commit)."),
+            await Error("""{"to":"HEAD"}"""));
+        Assert.Equal(
+            ToolArgumentError.Refusal("git_diff", "commit cannot be combined with base or to."),
+            await Error("""{"commit":"HEAD","base":"main"}"""));
+        Assert.Equal(
+            ToolArgumentError.Refusal("git_diff", "uncommitted cannot be combined with base, to or commit."),
+            await Error("""{"uncommitted":true,"commit":"HEAD"}"""));
         Assert.Equal("Commit 'no-such-commit' does not exist in this repository.", await Error("""{"commit":"no-such-commit"}"""));
     }
 

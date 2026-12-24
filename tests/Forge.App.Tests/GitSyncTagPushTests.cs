@@ -237,7 +237,9 @@ public sealed class GitSyncTagPushTests : IDisposable
         var result = await PushAsync("""{"operation":"pull","tag":"v1"}""");
 
         Assert.True(result.IsError);
-        Assert.Equal("'tag' applies to the push operation only.", result.Content);
+        Assert.Equal(
+            ToolArgumentError.Refusal("git_sync", "'tag' applies to the push operation only."),
+            result.Content);
     }
 
     [Fact]

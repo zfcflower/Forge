@@ -138,8 +138,9 @@ internal static class TodoToolSupport
             var document = JsonDocument.Parse(call.ArgumentsJson);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
+                var received = ToolArgumentError.KindOf(document.RootElement.ValueKind);
                 document.Dispose();
-                error = new ToolResult($"{toolName} arguments must be a JSON object.", IsError: true);
+                error = new ToolResult(ToolArgumentError.NotAnObject(toolName, received), IsError: true);
                 return null;
             }
 
@@ -147,63 +148,57 @@ internal static class TodoToolSupport
         }
         catch (JsonException exception)
         {
-            error = new ToolResult($"{toolName} arguments are invalid: {exception.Message}", IsError: true);
+            error = new ToolResult(ToolArgumentError.NotJson(toolName, exception.Message), IsError: true);
             return null;
         }
     }
 
-    public static string RequireString(JsonElement root, string name)
+    public static string RequireString(JsonElement root, string toolName, string name)
     {
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            throw new ArgumentException($"requires the '{name}' string.");
+            throw new ArgumentException(ToolArgumentError.RequiredArgument(toolName, name));
         }
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            throw new ArgumentException($"'{name}' must be a string.");
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(toolName, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
         return element.GetString()!;
     }
 
-    public static string RequireNonEmptyString(JsonElement root, string name)
+    public static string RequireNonEmptyString(JsonElement root, string toolName, string name)
     {
-        if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
-        {
-            throw new ArgumentException($"requires a non-empty '{name}'.");
-        }
-
-        if (element.ValueKind != JsonValueKind.String)
-        {
-            throw new ArgumentException($"'{name}' must be a string.");
-        }
-
-        var value = element.GetString()!;
+        var value = RequireString(root, toolName, name);
         if (string.IsNullOrWhiteSpace(value))
         {
-            throw new ArgumentException($"requires a non-empty '{name}'.");
+            // A blank required string is the argument left out, not a value to accept - the same reading
+            // ToolJson.RequiredString gives an empty one.
+            throw new ArgumentException(ToolArgumentError.RequiredArgument(toolName, name));
         }
 
         return value;
     }
 
-    public static JsonElement RequireArray(JsonElement root, string name)
+    public static JsonElement RequireArray(JsonElement root, string toolName, string name)
     {
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
-            throw new ArgumentException($"requires a '{name}' array.");
+            throw new ArgumentException(ToolArgumentError.RequiredArgument(toolName, name));
         }
 
         if (element.ValueKind != JsonValueKind.Array)
         {
-            throw new ArgumentException($"'{name}' must be an array.");
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(toolName, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
         return element;
     }
 
-    public static string? OptionalString(JsonElement root, string name)
+    public static string? OptionalString(JsonElement root, string toolName, string name)
     {
         if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
@@ -212,22 +207,23 @@ internal static class TodoToolSupport
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            throw new ArgumentException($"'{name}' must be a string.");
+            throw new ArgumentException(
+                ToolArgumentError.WrongType(toolName, name, ToolArgumentError.KindOf(element.ValueKind)));
         }
 
         return element.GetString();
     }
 
     /// <summary>An optional string whose blank form means "not given" (Forge's blank-optional convention).</summary>
-    public static string? OptionalText(JsonElement root, string name)
+    public static string? OptionalText(JsonElement root, string toolName, string name)
     {
-        var value = OptionalString(root, name);
+        var value = OptionalString(root, toolName, name);
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
-    public static TodoStatus? OptionalStatus(JsonElement root, string name)
+    public static TodoStatus? OptionalStatus(JsonElement root, string toolName, string name)
     {
-        var value = OptionalString(root, name);
+        var value = OptionalString(root, toolName, name);
         if (value is null)
         {
             return null;
@@ -238,7 +234,8 @@ internal static class TodoToolSupport
             return status;
         }
 
-        throw new ArgumentException($"'{name}' must be one of pending, in_progress or done.");
+        throw new ArgumentException(
+            ToolArgumentError.Refusal(toolName, $"'{name}' must be one of pending, in_progress or done"));
     }
 }
 

@@ -65,17 +65,17 @@ public sealed class TodoUpdateTool : ITool
         string? commitSubject;
         try
         {
-            id = TodoToolSupport.RequireString(root, "id");
-            status = TodoToolSupport.OptionalStatus(root, "status");
-            title = TodoToolSupport.OptionalText(root, "title");
-            note = TodoToolSupport.OptionalString(root, "note");
-            summary = TodoToolSupport.OptionalString(root, "summary");
-            verification = TodoToolSupport.OptionalString(root, "verification");
-            commitSubject = TodoToolSupport.OptionalString(root, "commitSubject");
+            id = TodoToolSupport.RequireString(root, Name, "id");
+            status = TodoToolSupport.OptionalStatus(root, Name, "status");
+            title = TodoToolSupport.OptionalText(root, Name, "title");
+            note = TodoToolSupport.OptionalString(root, Name, "note");
+            summary = TodoToolSupport.OptionalString(root, Name, "summary");
+            verification = TodoToolSupport.OptionalString(root, Name, "verification");
+            commitSubject = TodoToolSupport.OptionalString(root, Name, "commitSubject");
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try

@@ -95,7 +95,7 @@ public sealed class QuestionCardTests
             CancellationToken.None);
 
         Assert.True(result.IsError);
-        Assert.Equal("Error: Option label is reserved (Other, Type something., Chat about this, Discuss this…, Next →)", result.Content);
+        Assert.Equal("ask_user_question: Option label is reserved (Other, Type something., Chat about this, Discuss this…, Next →)", result.Content);
         Assert.Equal(0, handler.Calls);
     }
 
@@ -116,8 +116,8 @@ public sealed class QuestionCardTests
                 CancellationToken.None);
 
             Assert.True(result.IsError);
-            Assert.Contains("Error: cannot show questions[0].previewFile (missing.html)", result.Content, StringComparison.Ordinal);
-            Assert.EndsWith("Write the file first, then ask again.", result.Content, StringComparison.Ordinal);
+            Assert.Contains("ask_user_question: cannot show questions[0].previewFile (missing.html)", result.Content, StringComparison.Ordinal);
+            Assert.EndsWith("Write the file first, then ask again", result.Content, StringComparison.Ordinal);
             Assert.Equal(0, handler.Calls);
         }
         finally
@@ -264,7 +264,7 @@ public sealed class QuestionCardTests
 
             Assert.True(result.IsError);
             Assert.Equal(
-                "Error: cannot show questions[0].previewFile (../outside.md): path is outside the workspace. Write the file first, then ask again.",
+                "ask_user_question: cannot show questions[0].previewFile (../outside.md): path is outside the workspace. Write the file first, then ask again",
                 result.Content);
             Assert.Equal(0, handler.Calls);
         }
@@ -277,10 +277,10 @@ public sealed class QuestionCardTests
     [Theory]
     [InlineData(
         """{"questions":[{"header":"Design","question":"Which look?","preview":"x","previewFile":"a.md","options":[{"label":"A","description":"first"}]}]}""",
-        "Error: set either preview or previewFile on questions[0], not both")]
+        "ask_user_question: set either preview or previewFile on questions[0], not both")]
     [InlineData(
         """{"questions":[{"header":"Design","question":"Which look?","previewBefore":"before.md","options":[{"label":"A","description":"first"}]}]}""",
-        "Error: questions[0].previewBefore needs previewFile (the after file)")]
+        "ask_user_question: questions[0].previewBefore needs previewFile (the after file)")]
     public void Preview_arguments_keep_their_mutual_exclusion_errors(string arguments, string expected)
     {
         var problem = AskUserTool.Parse(arguments, out _);

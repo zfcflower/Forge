@@ -47,23 +47,31 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
         {
             if (value is not null && value.Contains("..", StringComparison.Ordinal))
             {
-                return new ToolResult($"'{name}' takes one revision, not a range; pass base and to separately.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.Refusal(
+                        Definition.Name,
+                        $"'{name}' takes one revision, not a range; pass base and to separately."),
+                    IsError: true);
             }
         }
 
         if (uncommittedOnly && (requestedBase is not null || requestedTo is not null || requestedCommit is not null))
         {
-            return new ToolResult("uncommitted cannot be combined with base, to or commit.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Definition.Name, "uncommitted cannot be combined with base, to or commit."),
+                IsError: true);
         }
 
         if (requestedCommit is not null && (requestedBase is not null || requestedTo is not null))
         {
-            return new ToolResult("commit cannot be combined with base or to.", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Definition.Name, "commit cannot be combined with base or to."), IsError: true);
         }
 
         if (requestedTo is not null && requestedBase is null)
         {
-            return new ToolResult("to needs base (to read one commit, use commit).", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Definition.Name, "to needs base (to read one commit, use commit)."), IsError: true);
         }
 
         var head = await Git.RevParseAsync(directory, "HEAD", ct).ConfigureAwait(false);
@@ -135,7 +143,9 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
 
         if (baseName[0] == '-')
         {
-            return ErrorPlan($"Base '{baseName}' is not a revision: a leading '-' would be read as a git option.");
+            return ErrorPlan(ToolArgumentError.Refusal(
+                Definition.Name,
+                $"Base '{baseName}' is not a revision: a leading '-' would be read as a git option."));
         }
 
         if (await Git.RevParseAsync(directory, baseName, ct).ConfigureAwait(false) is null)

@@ -41,7 +41,7 @@ public sealed class McpResourceTool : ITool
         var (action, server, uri, error) = ReadArguments(call.ArgumentsJson);
         if (error is not null)
         {
-            return new ToolResult($"{Name} failed: {error}", IsError: true);
+            return new ToolResult(error, IsError: true);
         }
 
         try
@@ -50,7 +50,8 @@ public sealed class McpResourceTool : ITool
             {
                 "list" => await ListAsync(server, ct).ConfigureAwait(false),
                 "read" => await ReadAsync(server, uri, ct).ConfigureAwait(false),
-                _ => new ToolResult($"{Name} failed: \"action\" must be \"list\" or \"read\".", IsError: true),
+                _ => new ToolResult(
+                    ToolArgumentError.Refusal(Name, "\"action\" must be \"list\" or \"read\"."), IsError: true),
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -132,12 +133,14 @@ public sealed class McpResourceTool : ITool
     {
         if (string.IsNullOrWhiteSpace(serverName))
         {
-            return new ToolResult($"{Name} failed: \"server\" is required when action is \"read\".", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Name, "\"server\" is required when action is \"read\"."), IsError: true);
         }
 
         if (string.IsNullOrWhiteSpace(uri))
         {
-            return new ToolResult($"{Name} failed: \"uri\" is required when action is \"read\".", IsError: true);
+            return new ToolResult(
+                ToolArgumentError.Refusal(Name, "\"uri\" is required when action is \"read\"."), IsError: true);
         }
 
         var result = await manager.ReadResourceAsync(serverName, uri, ct).ConfigureAwait(false);
@@ -170,7 +173,7 @@ public sealed class McpResourceTool : ITool
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return (null, null, null, "\"action\" is required.");
+            return (null, null, null, ToolArgumentError.RequiredArgument(Name, "action"));
         }
 
         try
@@ -179,20 +182,20 @@ public sealed class McpResourceTool : ITool
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return (null, null, null, "the arguments must be a JSON object.");
+                return (null, null, null, ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)));
             }
 
             var action = ReadString(root, "action");
             if (string.IsNullOrEmpty(action))
             {
-                return (null, null, null, "\"action\" is required.");
+                return (null, null, null, ToolArgumentError.RequiredArgument(Name, "action"));
             }
 
             return (action, ReadString(root, "server"), ReadString(root, "uri"), null);
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            return (null, null, null, "the arguments are not valid JSON.");
+            return (null, null, null, ToolArgumentError.NotJson(Name, exception.Message));
         }
     }
 

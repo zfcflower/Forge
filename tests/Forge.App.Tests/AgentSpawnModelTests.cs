@@ -140,7 +140,7 @@ public sealed class AgentSpawnModelTests
         Assert.Empty(events.OfType<AgentSubAgentStarted>());
         var result = Assert.Single(events.OfType<AgentToolFinished>()).Result;
         Assert.True(result.IsError);
-        Assert.Equal("unknown model 'gpt-9'; call models.", result.Text);
+        Assert.Equal(ToolArgumentError.Refusal("spawn_agent", "unknown model 'gpt-9'; call models."), result.Text);
     }
 
     [Fact]

@@ -47,7 +47,7 @@ internal sealed class VerifySpecsTool : ITool
         }
         catch (JsonException exception)
         {
-            return Error($"verify_specs arguments are not valid JSON: {exception.Message}");
+            return Error(ToolArgumentError.NotJson(Definition.Name, exception.Message));
         }
 
         using (document)
@@ -55,24 +55,24 @@ internal sealed class VerifySpecsTool : ITool
             var arguments = document.RootElement;
             if (arguments.ValueKind != JsonValueKind.Object)
             {
-                return Error("verify_specs arguments must be a JSON object.");
+                return Error(ToolArgumentError.NotAnObject(Definition.Name, ToolArgumentError.KindOf(arguments.ValueKind)));
             }
 
-            if (declared.UnknownProperty(arguments) is { } unknown)
+            if (declared.UnknownProperty(arguments, "verify_specs") is { } unknown)
             {
-                return Error($"verify_specs: {unknown}");
+                return Error(unknown);
             }
 
             var action = StringValue(arguments, "action")?.Trim().ToLowerInvariant() ?? "verify";
             if (action is not ("verify" or "audit"))
             {
-                return Error("verify_specs: 'action' must be verify or audit.");
+                return Error(ToolArgumentError.Refusal(Definition.Name, "'action' must be verify or audit."));
             }
 
             var rules = StringArray(arguments, "rules", out var rulesError);
             if (rulesError is not null)
             {
-                return Error("verify_specs: " + rulesError);
+                return Error(ToolArgumentError.Refusal(Definition.Name, rulesError));
             }
 
             var seed = StringValue(arguments, "seed");

@@ -48,12 +48,12 @@ public sealed class TodoPromoteTool : ITool
         string? title;
         try
         {
-            id = TodoToolSupport.RequireString(root, "id");
-            title = TodoToolSupport.OptionalString(root, "title");
+            id = TodoToolSupport.RequireString(root, Name, "id");
+            title = TodoToolSupport.OptionalString(root, Name, "title");
         }
         catch (ArgumentException exception)
         {
-            return new ToolResult($"{Name} {exception.Message}", IsError: true);
+            return new ToolResult(exception.Message, IsError: true);
         }
 
         try

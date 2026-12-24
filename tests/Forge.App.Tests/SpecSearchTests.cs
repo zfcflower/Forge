@@ -173,10 +173,10 @@ public sealed class SpecSearchTests : IDisposable
     [Theory]
     [InlineData("""{}""", "spec_search needs exactly one of 'query' or 'pattern'.")]
     [InlineData("""{"query":"session","pattern":"session"}""", "spec_search needs exactly one of 'query' or 'pattern'.")]
-    [InlineData("""{"query":"session","regex":true}""", "spec_search: 'regex' applies to 'pattern', not to 'query'.")]
-    [InlineData("""{"query":"   "}""", "spec_search failed: 'query' must not be empty.")]
-    [InlineData("""{"pattern":"session","limit":0}""", "spec_search: 'limit' is 0; it must be at least 1.")]
-    [InlineData("""{"pattern":"session","offset":-1}""", "spec_search: 'offset' is -1; it must be at least 0.")]
+    [InlineData("""{"query":"session","regex":true}""", "'regex' applies to 'pattern', not to 'query'.")]
+    [InlineData("""{"query":"   "}""", "'query' must not be empty.")]
+    [InlineData("""{"pattern":"session","limit":0}""", "'limit' is 0; it must be at least 1.")]
+    [InlineData("""{"pattern":"session","offset":-1}""", "'offset' is -1; it must be at least 0.")]
     public async Task A_malformed_call_is_refused_with_the_reason(string arguments, string expected)
     {
         var result = await tool.InvokeAsync(
@@ -185,7 +185,8 @@ public sealed class SpecSearchTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
-        Assert.Equal(expected, result.Content);
+        // Ten parameters: the shared builder folds the structure one parameter per line, so the expectation is its own text.
+        Assert.Equal(ToolArgumentError.Refusal("spec_search", expected), result.Content);
     }
 
     private static string?[] Ids(JsonDocument answer) =>

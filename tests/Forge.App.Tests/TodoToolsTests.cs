@@ -128,35 +128,50 @@ public sealed class TodoToolsTests : IDisposable
 
         var missingTitle = await InvokeAsync(add, "{}", ct);
         Assert.True(missingTitle.IsError);
-        Assert.Equal("todo_add requires a non-empty 'title'.", missingTitle.Content);
+        Assert.Equal(
+            $"TodoAddRequest: there is no argument given that corresponds to the required parameter 'title'\nCorrect structure: {ToolStructures.Of("todo_add")}",
+            missingTitle.Content);
 
         var missingId = await InvokeAsync(update, "{}", ct);
         Assert.True(missingId.IsError);
-        Assert.Equal("todo_update requires the 'id' string.", missingId.Content);
+        Assert.Equal(ToolArgumentError.RequiredArgument("todo_update", "id"), missingId.Content);
 
         var badStatus = await InvokeAsync(update, """{"id":"x","status":"bogus"}""", ct);
         Assert.True(badStatus.IsError);
-        Assert.Equal("todo_update 'status' must be one of pending, in_progress or done.", badStatus.Content);
+        Assert.Equal(
+            ToolArgumentError.Refusal("todo_update", "'status' must be one of pending, in_progress or done"),
+            badStatus.Content);
 
         var missingGroups = await InvokeAsync(write, "{}", ct);
         Assert.True(missingGroups.IsError);
-        Assert.Equal("todo_write requires a 'groups' array.", missingGroups.Content);
+        Assert.Equal(
+            $"TodoWriteRequest: there is no argument given that corresponds to the required parameter 'groups'\nCorrect structure: {ToolStructures.Of("todo_write")}",
+            missingGroups.Content);
 
         var missingTodos = await InvokeAsync(write, """{"groups":[{"title":"Plan"}]}""", ct);
         Assert.True(missingTodos.IsError);
-        Assert.Equal("todo_write group 1 requires a 'todos' array.", missingTodos.Content);
+        Assert.Equal(
+            $"TodoWriteRequest: group 1 requires a 'todos' array\nCorrect structure: {ToolStructures.Of("todo_write")}",
+            missingTodos.Content);
 
         var missingSummary = await InvokeAsync(planSummary, "{}", ct);
         Assert.True(missingSummary.IsError);
-        Assert.Equal("todo_plan_summary requires the 'summary' string.", missingSummary.Content);
+        Assert.Equal(
+            $"TodoPlanSummaryRequest: there is no argument given that corresponds to the required parameter 'summary'\nCorrect structure: {ToolStructures.Of("todo_plan_summary")}",
+            missingSummary.Content);
 
         var notObject = await list.InvokeAsync(new ToolCall("c", TodoListTool.Name, "[]"), new ToolContext(Session, Workspace), ct);
         Assert.True(notObject.IsError);
-        Assert.Equal("todo_list arguments must be a JSON object.", notObject.Content);
+        Assert.Equal(
+            $"TodoListRequest: the arguments are not a JSON object (got an array)\nCorrect structure: {ToolStructures.Of("todo_list")}",
+            notObject.Content);
 
         var invalidJson = await list.InvokeAsync(new ToolCall("c", TodoListTool.Name, "{"), new ToolContext(Session, Workspace), ct);
         Assert.True(invalidJson.IsError);
-        Assert.Contains("todo_list arguments are invalid:", invalidJson.Content, StringComparison.Ordinal);
+        Assert.Contains(
+            "TodoListRequest: the arguments are not valid JSON: ",
+            invalidJson.Content,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -216,11 +231,16 @@ public sealed class TodoToolsTests : IDisposable
         var pastEnd = await InvokeAsync(tool, """{"offset":99}""", ct);
         Assert.Equal("No more plan lines. Restart at offset: 0 if the plan changed.", pastEnd.Content);
 
-        foreach (var bad in new[] { """{"offset":-1}""", """{"offset":1.5}""", """{"offset":"1"}""" })
+        foreach (var (bad, expected) in new[]
+        {
+            ("""{"offset":-1}""", "TodoListRequest: Use a nonnegative integer offset"),
+            ("""{"offset":1.5}""", "TodoListRequest: cannot convert argument 'offset' from 'a number' to 'int?'"),
+            ("""{"offset":"1"}""", "TodoListRequest: cannot convert argument 'offset' from 'a string' to 'int?'"),
+        })
         {
             var rejected = await InvokeAsync(tool, bad, ct);
             Assert.True(rejected.IsError, bad);
-            Assert.Equal("Use a nonnegative integer offset.", rejected.Content);
+            Assert.Equal($"{expected}\nCorrect structure: {ToolStructures.Of("todo_list")}", rejected.Content);
         }
     }
 

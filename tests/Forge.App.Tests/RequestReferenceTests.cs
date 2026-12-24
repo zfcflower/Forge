@@ -1,4 +1,5 @@
 using System.Reflection;
+using Forge.Abstractions;
 using Forge.App.Skills;
 using Forge.Scripting.Tools;
 using Xunit;
@@ -98,6 +99,64 @@ public sealed class RequestReferenceTests
         Assert.Equal(built, initialized);
     }
 
+    /// <summary>
+    /// The structure an argument error prints (<see cref="ToolStructures"/>) against the compiled request structs: the
+    /// error text is composed in the main program, which holds no reference to the script runtime, so the table is a copy —
+    /// and this is what keeps a renamed, added or removed parameter from leaving it behind.
+    /// </summary>
+    [Fact]
+    public void Every_tool_structure_is_its_compiled_request_constructor()
+    {
+        var nullability = new NullabilityInfoContext();
+        var compiled = typeof(IScriptToolRequest).Assembly
+            .GetTypes()
+            .Where(static type => type.IsValueType && typeof(IScriptToolRequest).IsAssignableFrom(type))
+            .OrderBy(static type => type.Name, StringComparer.Ordinal)
+            .Select(static type => (Tool: (string)type.GetProperty(nameof(IScriptToolRequest.ToolName))!.GetValue(null)!, Type: type))
+            .ToList();
+        var mismatches = new List<string>();
+
+        Assert.NotEmpty(compiled);
+        foreach (var (tool, type) in compiled)
+        {
+            var expected = Structure(type, nullability);
+            var actual = ToolStructures.Of(tool);
+            // `@base` is how C# names the parameter at a call site; reflection reports the bare name.
+            if (actual is null || actual.Replace("@", string.Empty, StringComparison.Ordinal) != expected.Replace("@", string.Empty, StringComparison.Ordinal))
+            {
+                mismatches.Add($"{tool}: table [{actual ?? "missing"}] vs compiled [{expected}]");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
+
+    /// <summary>The constructor as an argument error spells it: <c>StringOrArray</c> reads <c>string | string[]</c>.</summary>
+    private static string Structure(Type type, NullabilityInfoContext nullability)
+    {
+        var constructor = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance).SingleOrDefault();
+        ParameterInfo[] declared = constructor is null ? [] : constructor.GetParameters();
+        var parameters = declared.Select(parameter =>
+        {
+            var name = StructureTypeName(parameter.ParameterType, nullability.Create(parameter));
+            return parameter.HasDefaultValue
+                ? $"{name} {parameter.Name} = {Literal(parameter.DefaultValue)}"
+                : $"{name} {parameter.Name}";
+        });
+        return $"{type.Name}({string.Join(", ", parameters)})";
+    }
+
+    private static string StructureTypeName(Type type, NullabilityInfo info)
+    {
+        var underlying = Nullable.GetUnderlyingType(type);
+        if ((underlying ?? type) == typeof(StringOrArray))
+        {
+            var nullable = underlying is not null || info.ReadState == NullabilityState.Nullable;
+            return nullable ? "string? | string[]?" : "string | string[]";
+        }
+
+        return TypeName(type, info);
+    }
     [Fact]
     public void The_request_table_says_patch_and_edit_write_are_model_alternative()
     {

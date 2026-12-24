@@ -44,12 +44,12 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
 
     public ToolSideEffect Resolve(ToolCall call) =>
-        string.Equals(ActionOf(call.ArgumentsJson), ListAction, StringComparison.Ordinal)
+        string.Equals(ActionOf(call.ArgumentsJson, out _), ListAction, StringComparison.Ordinal)
             ? ToolSideEffect.ReadOnly
             : ToolSideEffect.Write;
 
     public bool RequiresConfirmation(ToolCall call) =>
-        string.Equals(ActionOf(call.ArgumentsJson), DeleteAction, StringComparison.Ordinal);
+        string.Equals(ActionOf(call.ArgumentsJson, out _), DeleteAction, StringComparison.Ordinal);
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -61,10 +61,10 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
             return refusal;
         }
 
-        var action = ActionOf(call.ArgumentsJson);
+        var action = ActionOf(call.ArgumentsJson, out var problem);
         if (action is null)
         {
-            return new ToolResult($"{Name}: arguments are not valid JSON.", IsError: true);
+            return new ToolResult(problem!, IsError: true);
         }
 
         return action switch
@@ -73,8 +73,9 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
             StageAction => await StageAsync(call, context, ct).ConfigureAwait(false),
             DisableAction => await ManageAsync(action, call, ct).ConfigureAwait(false),
             DeleteAction => await ManageAsync(action, call, ct).ConfigureAwait(false),
-            "" => new ToolResult($"{Name} requires an 'action' string (list, stage, disable or delete).", IsError: true),
-            _ => new ToolResult($"{Name}: 'action' must be \"list\", \"stage\", \"disable\" or \"delete\", not '{action}'.", IsError: true),
+            _ => new ToolResult(
+                ToolArgumentError.Refusal(Name, $"'action' must be \"list\", \"stage\", \"disable\" or \"delete\", not '{action}'"),
+                IsError: true),
         };
     }
 
@@ -162,25 +163,42 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
         }
     }
 
-    private static string? ActionOf(string argumentsJson)
+    /// <summary>
+    /// The <c>action</c> the call names, or null with <paramref name="problem"/> set to the shared argument-error text when
+    /// the arguments cannot be read or name no action at all.
+    /// </summary>
+    private static string? ActionOf(string argumentsJson, out string? problem)
     {
+        problem = null;
         try
         {
             using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
+                problem = ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind));
                 return null;
             }
 
-            return root.TryGetProperty("action", out var action)
-                && action.ValueKind == JsonValueKind.String
-                && action.GetString() is { } text
-                    ? text.Trim().ToLowerInvariant()
-                    : string.Empty;
+            if (!root.TryGetProperty("action", out var action) || action.ValueKind == JsonValueKind.Null)
+            {
+                problem = ToolArgumentError.RequiredArgument(Name, "action");
+                return null;
+            }
+
+            if (action.ValueKind != JsonValueKind.String)
+            {
+                // Refusal rather than WrongType: this tool has no request struct in ToolStructures, so the shared
+                // "cannot convert ... to <declared type>" sentence has no type to name here.
+                problem = ToolArgumentError.Refusal(Name, "'action' must be a string");
+                return null;
+            }
+
+            return action.GetString()!.Trim().ToLowerInvariant();
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
+            problem = ToolArgumentError.NotJson(Name, exception.Message);
             return null;
         }
     }

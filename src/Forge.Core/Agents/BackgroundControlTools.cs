@@ -43,12 +43,33 @@ public sealed class CancelTool : ITool
         {
             using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(call.ArgumentsJson) ? "{}" : call.ArgumentsJson);
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("ids", out var list)
-                || list.ValueKind != JsonValueKind.Array
-                || list.GetArrayLength() == 0)
+            if (root.ValueKind != JsonValueKind.Object)
             {
-                return new ValueTask<ToolResult>(new ToolResult($"{Name} requires a non-empty 'ids' array.", IsError: true));
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.NotAnObject(Name, ToolArgumentError.KindOf(root.ValueKind)),
+                    IsError: true));
+            }
+
+            if (!root.TryGetProperty("ids", out var list) || list.ValueKind == JsonValueKind.Null)
+            {
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.RequiredArgument(Name, "ids"),
+                    IsError: true));
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.WrongType(Name, "ids", ToolArgumentError.KindOf(list.ValueKind)),
+                    IsError: true));
+            }
+
+            if (list.GetArrayLength() == 0)
+            {
+                // An empty list is a value that was refused, not an omission - ToolJson.RequiredStrings reads it the same way.
+                return new ValueTask<ToolResult>(new ToolResult(
+                    ToolArgumentError.Refusal(Name, "'ids' must name at least one id"),
+                    IsError: true));
             }
 
             ids = new List<string>(list.GetArrayLength());
@@ -57,7 +78,9 @@ public sealed class CancelTool : ITool
             {
                 if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
                 {
-                    return new ValueTask<ToolResult>(new ToolResult($"{Name} 'ids' entries must be non-empty strings.", IsError: true));
+                    return new ValueTask<ToolResult>(new ToolResult(
+                        ToolArgumentError.Refusal(Name, "'ids' entries must be non-empty strings"),
+                        IsError: true));
                 }
 
                 var id = item.GetString()!.Trim();
@@ -69,7 +92,9 @@ public sealed class CancelTool : ITool
         }
         catch (JsonException exception)
         {
-            return new ValueTask<ToolResult>(new ToolResult($"{Name} arguments are invalid: {exception.Message}", IsError: true));
+            return new ValueTask<ToolResult>(new ToolResult(
+                ToolArgumentError.NotJson(Name, exception.Message),
+                IsError: true));
         }
 
         var lines = new StringBuilder();

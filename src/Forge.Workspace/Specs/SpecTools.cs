@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.IO.Tools;
 
 namespace Forge.Workspace;
 
@@ -151,24 +152,36 @@ public sealed class SpecTools
             }
             catch (JsonException exception)
             {
-                return new ToolResult($"{Definition.Name} arguments are not valid JSON: {exception.Message}", IsError: true);
+                return new ToolResult(ToolArgumentError.NotJson(Definition.Name, exception.Message), IsError: true);
             }
 
             using (document)
             {
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                 {
-                    return new ToolResult($"{Definition.Name} arguments must be a JSON object.", IsError: true);
+                    return new ToolResult(
+                        ToolArgumentError.NotAnObject(Definition.Name, ToolArgumentError.KindOf(document.RootElement.ValueKind)),
+                        IsError: true);
                 }
 
-                if (declared.UnknownProperty(document.RootElement) is { } unknown)
+                if (declared.UnknownProperty(document.RootElement, Definition.Name) is { } unknown)
                 {
-                    return new ToolResult($"{Definition.Name}: {unknown}", IsError: true);
+                    return new ToolResult(unknown, IsError: true);
                 }
 
                 try
                 {
                     return await InvokeCoreAsync(document.RootElement, resolve(context.WorkingDirectory), ct).ConfigureAwait(false);
+                }
+                catch (ToolArgumentException exception)
+                {
+                    var text = exception.Fault switch
+                    {
+                        ToolArgumentFault.Missing => ToolArgumentError.RequiredArgument(Definition.Name, exception.Parameter!),
+                        ToolArgumentFault.WrongType => ToolArgumentError.WrongType(Definition.Name, exception.Parameter!, exception.Received!),
+                        _ => ToolArgumentError.Refusal(Definition.Name, exception.Message),
+                    };
+                    return new ToolResult(text, IsError: true);
                 }
                 catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
                 {
@@ -213,7 +226,9 @@ public sealed class SpecTools
             var path = SpecToolJson.String(arguments, "path");
             if ((id is null) == (path is null))
             {
-                return new ToolResult("spec_get needs exactly one of 'id' or 'path'.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.Refusal(Definition.Name, "spec_get needs exactly one of 'id' or 'path'."),
+                    IsError: true);
             }
 
             await RefreshAsync(graph, ct).ConfigureAwait(false);
@@ -293,24 +308,16 @@ public sealed class SpecTools
                 null or "subtree" => SpecGraphDirection.Subtree,
                 "ancestors" => SpecGraphDirection.Ancestors,
                 "neighbors" => SpecGraphDirection.Neighbors,
-                var other => throw new ArgumentException($"Unknown direction '{other}'; expected subtree, ancestors or neighbors."),
+                var other => throw new ToolArgumentException($"Unknown direction '{other}'; expected subtree, ancestors or neighbors."),
             };
             var edge = SpecToolJson.ParseEdge(SpecToolJson.String(arguments, "edge")) ?? SpecEdgeKind.DependsOn;
             // Below 1 is a malformed call (the general numeric rule); above the ceiling is a budget, clamped and reported.
-            int requestedDepth;
-            try
-            {
-                requestedDepth = SpecToolJson.Integer(arguments, "depth", 1);
-            }
-            catch (ArgumentException exception)
-            {
-                return new ToolResult($"{Definition.Name}: {exception.Message}", IsError: true);
-            }
-
+            var requestedDepth = SpecToolJson.Integer(arguments, "depth", 1);
             if (requestedDepth < 1)
             {
                 return new ToolResult(
-                    $"{Definition.Name}: 'depth' is {requestedDepth}; it must be at least 1.", IsError: true);
+                    ToolArgumentError.Refusal(Definition.Name, $"'depth' is {requestedDepth}; it must be at least 1."),
+                    IsError: true);
             }
 
             var depth = ToolNumber.Capped("depth", requestedDepth, SpecGraph.MaxDepth);
@@ -389,7 +396,9 @@ public sealed class SpecTools
             var pattern = SpecToolJson.String(arguments, "pattern");
             if ((texts is null) == (pattern is null))
             {
-                return new ToolResult("spec_search needs exactly one of 'query' or 'pattern'.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.Refusal(Definition.Name, "spec_search needs exactly one of 'query' or 'pattern'."),
+                    IsError: true);
             }
 
             if (texts is not null)
@@ -398,7 +407,9 @@ public sealed class SpecTools
                 {
                     if (SpecToolJson.Has(arguments, name))
                     {
-                        return new ToolResult($"spec_search: '{name}' applies to 'pattern', not to 'query'.", IsError: true);
+                        return new ToolResult(
+                            ToolArgumentError.Refusal(Definition.Name, $"'{name}' applies to 'pattern', not to 'query'."),
+                            IsError: true);
                     }
                 }
             }
@@ -426,7 +437,8 @@ public sealed class SpecTools
             var requested = SpecToolJson.Integer(arguments, "limit", DefaultSearchLimit);
             if (requested < 1)
             {
-                return new ToolResult($"{Definition.Name}: 'limit' is {requested}; it must be at least 1.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.Refusal(Definition.Name, $"'limit' is {requested}; it must be at least 1."), IsError: true);
             }
 
             var limit = ToolNumber.Capped("limit", requested, MaxSearchLimit);
@@ -469,13 +481,15 @@ public sealed class SpecTools
             var offset = SpecToolJson.Integer(arguments, "offset", 0);
             if (offset < 0)
             {
-                return new ToolResult($"{Definition.Name}: 'offset' is {offset}; it must be at least 0.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.Refusal(Definition.Name, $"'offset' is {offset}; it must be at least 0."), IsError: true);
             }
 
             var requested = SpecToolJson.Integer(arguments, "limit", DefaultGrepLimit);
             if (requested < 1)
             {
-                return new ToolResult($"{Definition.Name}: 'limit' is {requested}; it must be at least 1.", IsError: true);
+                return new ToolResult(
+                    ToolArgumentError.Refusal(Definition.Name, $"'limit' is {requested}; it must be at least 1."), IsError: true);
             }
 
             var limit = ToolNumber.Capped("limit", requested, MaxGrepLimit);
@@ -539,7 +553,8 @@ public sealed class SpecTools
                 ActionCreate => await CreateAsync(arguments, graph, ct).ConfigureAwait(false),
                 ActionUpdate => await UpdateAsync(arguments, graph, ct).ConfigureAwait(false),
                 ActionDelete => await DeleteAsync(arguments, graph, ct).ConfigureAwait(false),
-                _ => new ToolResult($"{Definition.Name}: 'action' must be create, update or delete.", IsError: true),
+                _ => new ToolResult(
+                    ToolArgumentError.Refusal(Definition.Name, "'action' must be create, update or delete."), IsError: true),
             };
         }
 
@@ -552,12 +567,12 @@ public sealed class SpecTools
             var status = SpecToolJson.String(arguments, "status") ?? "draft";
             if (StatusError(status) is { } statusError)
             {
-                return new ToolResult($"{Definition.Name}: {statusError}", IsError: true);
+                return new ToolResult(ToolArgumentError.Refusal(Definition.Name, statusError), IsError: true);
             }
 
             if (!TryResolveNewSpecPath(graph, path, out var relative, out var full, out var pathError))
             {
-                return new ToolResult($"{Definition.Name}: {pathError}", IsError: true);
+                return new ToolResult(ToolArgumentError.Refusal(Definition.Name, pathError), IsError: true);
             }
 
             if (File.Exists(full) || Directory.Exists(full))
@@ -621,7 +636,10 @@ public sealed class SpecTools
             if (set.Count == 0 && remove.Length == 0 && addList.Count == 0 && removeList.Count == 0)
             {
                 return new ToolResult(
-                    $"{Definition.Name}: 'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'.", IsError: true);
+                    ToolArgumentError.Refusal(
+                        Definition.Name,
+                        "'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'."),
+                    IsError: true);
             }
 
             foreach (var name in remove)
@@ -629,7 +647,8 @@ public sealed class SpecTools
                 if (name is SpecFrontmatter.IdField or SpecFrontmatter.TypeField)
                 {
                     return new ToolResult(
-                        $"{Definition.Name}: '{name}' cannot be removed; a spec needs its id and type.", IsError: true);
+                        ToolArgumentError.Refusal(Definition.Name, $"'{name}' cannot be removed; a spec needs its id and type."),
+                        IsError: true);
                 }
             }
 
@@ -638,7 +657,10 @@ public sealed class SpecTools
                 if (SpecFrontmatter.IsListField(name))
                 {
                     return new ToolResult(
-                        $"{Definition.Name}: '{name}' is a list field; edit it with 'addList' or 'removeList'.", IsError: true);
+                        ToolArgumentError.Refusal(
+                            Definition.Name,
+                            $"'{name}' is a list field; edit it with 'addList' or 'removeList'."),
+                        IsError: true);
                 }
             }
 
@@ -646,13 +668,15 @@ public sealed class SpecTools
             {
                 if (!SpecFrontmatter.IsListField(name))
                 {
-                    return new ToolResult($"{Definition.Name}: '{name}' is not a list field; set it with 'set'.", IsError: true);
+                    return new ToolResult(
+                        ToolArgumentError.Refusal(Definition.Name, $"'{name}' is not a list field; set it with 'set'."),
+                        IsError: true);
                 }
             }
 
             if (NormalizeSet(set) is { } setError)
             {
-                return new ToolResult($"{Definition.Name}: {setError}", IsError: true);
+                return new ToolResult(ToolArgumentError.Refusal(Definition.Name, setError), IsError: true);
             }
 
             await RefreshAsync(graph, ct).ConfigureAwait(false);
@@ -1002,16 +1026,8 @@ internal static class SpecToolJson
         return value.GetString() is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
     }
 
-    public static string? RequiredString(JsonElement root, string name)
-    {
-        var value = String(root, name);
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            throw new ArgumentException($"'{name}' must be a non-empty string.");
-        }
-
-        return value;
-    }
+    public static string RequiredString(JsonElement root, string name) =>
+        String(root, name) is { } value ? value : throw ToolArgumentException.Missing(name);
 
     /// <summary>True when the argument is present and not null, so a caller can refuse an argument that does not apply.</summary>
     public static bool Has(JsonElement root, string name) =>
@@ -1037,13 +1053,13 @@ internal static class SpecToolJson
             JsonValueKind.Array => value.EnumerateArray()
                 .Select(item => item.ValueKind == JsonValueKind.String
                     ? item.GetString() ?? string.Empty
-                    : throw new ArgumentException($"'{name}' must be a string or an array of strings."))
+                    : throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(item.ValueKind)))
                 .ToArray(),
-            _ => throw new ArgumentException($"'{name}' must be a string or an array of strings."),
+            _ => throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind)),
         };
         if (texts.All(static text => string.IsNullOrWhiteSpace(text)))
         {
-            throw new ArgumentException($"'{name}' must not be empty.");
+            throw new ToolArgumentException($"'{name}' must not be empty.");
         }
 
         return texts;
@@ -1060,13 +1076,13 @@ internal static class SpecToolJson
         var value = root.GetProperty(name);
         if (value.ValueKind != JsonValueKind.Array)
         {
-            throw new ArgumentException($"'{name}' must be an array of strings.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         return value.EnumerateArray()
             .Select(item => item.ValueKind == JsonValueKind.String
                 ? item.GetString() ?? string.Empty
-                : throw new ArgumentException($"'{name}' must be an array of strings."))
+                : throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(item.ValueKind)))
             .Where(static text => !string.IsNullOrWhiteSpace(text))
             .ToArray();
     }
@@ -1079,7 +1095,7 @@ internal static class SpecToolJson
         {
             if (property.Value.ValueKind != JsonValueKind.String)
             {
-                throw new ArgumentException($"'{name}.{property.Name}' must be a string.");
+                throw new ToolArgumentException($"'{name}.{property.Name}' must be a string.");
             }
 
             map[NormalizeName(property.Name)] = property.Value.GetString() ?? string.Empty;
@@ -1096,13 +1112,13 @@ internal static class SpecToolJson
         {
             if (property.Value.ValueKind != JsonValueKind.Array)
             {
-                throw new ArgumentException($"'{name}.{property.Name}' must be an array of strings.");
+                throw new ToolArgumentException($"'{name}.{property.Name}' must be an array of strings.");
             }
 
             map[NormalizeName(property.Name)] = property.Value.EnumerateArray()
                 .Select(item => item.ValueKind == JsonValueKind.String
                     ? item.GetString() ?? string.Empty
-                    : throw new ArgumentException($"'{name}.{property.Name}' must be an array of strings."))
+                    : throw new ToolArgumentException($"'{name}.{property.Name}' must be an array of strings."))
                 .Where(static text => !string.IsNullOrWhiteSpace(text))
                 .ToArray();
         }
@@ -1120,7 +1136,7 @@ internal static class SpecToolJson
         var value = root.GetProperty(name);
         if (value.ValueKind != JsonValueKind.Object)
         {
-            throw new ArgumentException($"'{name}' must be {expected}.");
+            throw new ToolArgumentException($"'{name}' must be {expected}.");
         }
 
         foreach (var property in value.EnumerateObject())
@@ -1147,7 +1163,7 @@ internal static class SpecToolJson
 
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
         {
-            throw new ArgumentException($"'{name}' must be an integer.");
+            throw ToolArgumentException.WrongType(name, ToolArgumentError.KindOf(value.ValueKind));
         }
 
         return number;
@@ -1160,7 +1176,7 @@ internal static class SpecToolJson
         "depends-on" or "depends_on" => SpecEdgeKind.DependsOn,
         "references" => SpecEdgeKind.References,
         "implements" => SpecEdgeKind.Implements,
-        _ => throw new ArgumentException($"Unknown edge '{name}'."),
+        _ => throw new ToolArgumentException($"Unknown edge '{name}'."),
     };
 
     public static string EdgeName(SpecEdgeKind kind) => kind switch
