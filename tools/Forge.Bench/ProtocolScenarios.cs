@@ -246,10 +246,18 @@ internal static class ProtocolScenarios
                 Iterations = 40,
                 Note = $"the second session's update arrives after a {BurstFrames}-frame burst of the first",
                 Run = ct => DispatchAsync(payload, 2, ct),
-                Check = comparison => new Verdict(
-                    $"a session's update behind a {BurstFrames}-frame burst of another session on the same connection waits less than {BurstBudgetMs:F0} ms (p50)",
-                    $"{comparison.Implementation.P50Ms.ToString("F2", CultureInfo.InvariantCulture)} ms for {BurstFrames + 1} frames",
-                    comparison.Implementation.P50Ms <= BurstBudgetMs),
+                Check = comparison =>
+                {
+                    // Every frame, including the trailing one of the second session, has to have been routed and mapped: a
+                    // regression that dropped frames would make the dispatch faster and pass a latency-only check.
+                    var allFramesMapped = comparison.Implementation.ItemsPerOp == BurstFrames + 1
+                        && comparison.Implementation.Signature > 0;
+                    return new Verdict(
+                        $"a session's update behind a {BurstFrames}-frame burst of another session on the same connection waits less than {BurstBudgetMs:F0} ms (p50), all {BurstFrames + 1} frames mapped",
+                        $"{comparison.Implementation.P50Ms.ToString("F2", CultureInfo.InvariantCulture)} ms for "
+                        + $"{comparison.Implementation.ItemsPerOp} frames, {comparison.Implementation.Signature} chars",
+                        comparison.Implementation.P50Ms <= BurstBudgetMs && allFramesMapped);
+                },
             }));
     }
 
