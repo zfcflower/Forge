@@ -109,7 +109,11 @@ public static class ReviewPackageText
 
         builder.Append("The change set:\nworktree ").Append(changeSet.WorkingDirectory).Append('\n');
         builder.Append(string.IsNullOrWhiteSpace(changeSet.Branch) ? "HEAD is detached" : "branch " + changeSet.Branch).Append('\n');
-        if (string.IsNullOrWhiteSpace(changeSet.Base))
+        // A split commit set (or an uncommitted change set, whose base is HEAD) is not one base..head range: name the
+        // reviewed commit alone rather than printing a range that does not describe it.
+        if (string.IsNullOrWhiteSpace(changeSet.Base)
+            || !changeSet.SingleSpan
+            || string.Equals(changeSet.Base, changeSet.HeadCommit, StringComparison.Ordinal))
         {
             builder.Append("head ").Append(ShortSha(changeSet.HeadCommit)).Append('\n');
         }
@@ -274,6 +278,8 @@ public static class ReviewPackageText
         ReviewScope.Commit => $"it covers commit {ShortSha(changeSet.HeadCommit)} against its first parent"
             + (string.IsNullOrWhiteSpace(changeSet.Base) ? " (the empty tree: a root commit)." : $" ({ShortSha(changeSet.Base)})."),
         ReviewScope.CommitRange => $"it covers the commits after {ShortSha(changeSet.Base)} up to {ShortSha(changeSet.HeadCommit)}, with no working tree.",
+        ReviewScope.CommitSet when changeSet.SingleSpan && string.IsNullOrWhiteSpace(changeSet.Base) =>
+            $"it covers the step commits up to {ShortSha(changeSet.HeadCommit)} from the empty tree, with no working tree.",
         ReviewScope.CommitSet => changeSet.SingleSpan
             ? $"it covers the step commits after {ShortSha(changeSet.Base)} up to {ShortSha(changeSet.HeadCommit)}, with no working tree."
             : $"it covers {Count(changeSet.Commits.Count, "commit")} read one by one against their own parents, with no working tree.",
@@ -308,14 +314,29 @@ public static class ReviewPackageText
 
             case ReviewScope.CommitSet when changeSet.SingleSpan && baseSha is not null && headSha is not null:
                 AppendGitDiffCall(builder, BaseAndTo(baseSha, headSha), statOnly);
+                if (!statOnly)
+                {
+                    builder.Append(", adding paths to narrow it or \"statOnly\": true for the file list alone");
+                }
+
                 return;
 
             case ReviewScope.CommitSet when changeSet.SingleSpan && headSha is not null && changeSet.Commits.Count == 1:
                 AppendGitDiffCall(builder, "\"commit\": \"" + JsonEncodedText.Encode(headSha).Value + "\"", statOnly);
+                if (!statOnly)
+                {
+                    builder.Append(", adding paths to narrow it or \"statOnly\": true for the file list alone");
+                }
+
                 return;
 
             case ReviewScope.CommitSet:
-                builder.Append("git_diff {\"commit\": \"<sha>\"} for each commit listed above - these commits are not one span, so one range cannot reproduce them");
+                builder.Append(statOnly
+                        ? "git_diff {\"commit\": \"<sha>\", \"statOnly\": true} for each commit listed above - "
+                        : "git_diff {\"commit\": \"<sha>\"} for each commit listed above - ")
+                    .Append(changeSet.SingleSpan
+                        ? "the chain starts at a root commit, so no base revision can reproduce it"
+                        : "these commits are not one span, so one range cannot reproduce them");
                 return;
 
             default:

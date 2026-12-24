@@ -338,6 +338,8 @@ public sealed class ReviewScopeKindsTests : IDisposable
             ],
         };
         var splitRendered = Render(split, limits: new ReviewPackageLimits { FileLines = 1, DiffChars = 100_000 });
+        Assert.Contains("head bbbbbbb\n", splitRendered.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("base aaaaaaa .. bbbbbbb", splitRendered.Text, StringComparison.Ordinal);
         Assert.Contains(
             "git_diff {\"commit\": \"<sha>\", \"statOnly\": true} for each commit listed above - these commits are not one span, so one range cannot reproduce them",
             splitRendered.Text,
