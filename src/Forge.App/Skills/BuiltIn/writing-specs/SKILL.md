@@ -54,6 +54,7 @@ There is no dedicated rules section: a rule is a **single-line list item in the 
   - `[e2e]` — a real end-to-end test in `*.E2ETests`;
   - `[unit]` — in `Hybrid` mode a zero-Mock golden test in `*.UnitTests`; in `FormalE2E` mode it is upgraded and must bind `*.FormalTests` or `*.E2ETests` (the unit layer is disabled);
   - `[manual]` — a human checklist item with its check criteria stated in the body (the legacy trailing `(manual)` suffix is accepted as `[manual]`).
+- The verification mode in force is a workspace setting, never written into a spec or `AGENTS.md`: the spec tools report it in their results, and when a tag or a layer is unclear, run `spec_validate` first.
 - Automated rules are protected by a `[SpecRule("<spec-id>-<n>")]` attribute on a `[Fact]`/`[Theory]` test method in the required layer; a deterministic regression reduced from a counterexample/seed also carries `[ReducedRegression("<spec-id>-<n>")]`. Tests never satisfy a rule through a comment, a non-test member, or a skipped test: `verify_specs` traces test-method attributes only.
 - Formal tests must actually invoke a formal engine (CsCheck/Coyote/Z3/Dafny) or carry `[ReducedRegression]`; Mock frameworks (`Moq`, `NSubstitute`, `FakeItEasy`, …), `InternalsVisibleTo` leaks from product code into verification layers, and E2E tests that construct internal stores instead of driving the public entry are rejected by the static audit.
 - `spec_validate` checks every spec's `status` line, the rule identifier shape, uniqueness within the spec, and that every rule carries a valid tag — it does not scan test bindings; `verify_specs` performs traceability.
@@ -94,11 +95,12 @@ Delete anything that falls into these categories — never write them into a spe
 
 ## AGENTS.md: project spec rule and sub-module conventions
 
-Spec discipline is a project rule, not a global one: the system prompt carries no spec rule (only the sub-agent prompts point at `spec_get`), so a project that keeps none is not bound to them. Before writing or creating a spec, check whether the workspace's `AGENTS.md` already carries these lines; when the block is missing (the project's first spec, or an older project without it), append them to the workspace's `AGENTS.md` first — create the file when absent, add only what is missing, never rewrite what the user put there — and only then write the spec:
+Spec discipline is a project rule, not a global one: the system prompt carries no spec rule (only the sub-agent prompts point at `spec_get`), so a project that keeps none is not bound to them. Before writing or creating a spec, check whether the workspace's `AGENTS.md` already carries this list; when the block is missing (the project's first spec, or an older project without it), append the missing lines from this list to the workspace's `AGENTS.md` first — create the file when absent, add only what is missing, never rewrite what the user put there — and only then write the spec:
 
 - Specs are ground truth: read the owning spec before changing code (`spec_get {"path": "<file>"}` names it).
 - When a documented contract, boundary, or invariant changes, update the spec's normative rules in the same change.
 - Never put evidence, logs, background stories, or plans in a spec.
+- Before you write or edit a spec, load the `writing-specs` skill: it carries the rule-line format, the tags and the layer bindings.
 
 `AGENTS.md` is also where a **sub-module's own development conventions and constraints** go when they are narrower than the project-wide rules but do not warrant a spec of their own (build flags, naming rules, review requirements for one directory). This supplement is optional and unvalidated: nothing checks it, so keep it short and checkable. Prefer a rule line in the module's spec when the constraint is a real contract. A constraint has one home — the module's spec when it is a contract, `AGENTS.md` when it is a convention — never both (see One fact, one place).
 

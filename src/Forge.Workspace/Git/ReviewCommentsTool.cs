@@ -18,9 +18,9 @@ internal sealed class ReviewCommentsTool(
     git,
     ReviewCommentsTool.Name,
     "List this session's local review comments (user comments + step-reviewer findings; isolated per session). " +
-    "Shows id, location, author, severity, state, sent/draft, and `stale` (ignore `draft` unless asked). " +
-    "Open non-stale step-bound reviewer findings gate step approval until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; stale/branch-wide findings do not gate). " +
-    "Judge all open non-stale comments before editing, then resolve each with `review_comment_resolve` (batch via `run_code` when resolving many).",
+    "Shows id, location, author, severity, state, sent/draft, and `stale` (a reviewer finding counts sent or draft; a user draft is the user's to send or dismiss). " +
+    "Open non-stale step-bound reviewer findings block step approval whether sent or draft until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; stale/branch-wide findings do not gate). " +
+    "Judge all open non-stale comments before editing, then resolve each with `review_comment_resolve`; a reviewer finding, draft or sent, is closed by answering it with `apply` (batch via `run_code` when resolving many).",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Include resolved and dismissed comments (default false: open only)."}},"additionalProperties":false}
     """,

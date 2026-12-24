@@ -83,7 +83,7 @@ For each comment — a pull request thread read with `shell` (`gh pr view <n> --
 
 List the threads first, group them by file, and judge all of them before changing anything. Then make the changes through the steps they belong to and publish once. Report the verdict for every thread to the user: they post the answers, and a thread nobody answered is the one failure mode left, so name it instead of leaving it out.
 
-For a local comment the three judgements above are recorded with `review_comment_resolve` (`apply` / `push_back` / `clarify`). Only a sent comment can be answered — a draft has nobody to answer it — and a comment belongs to the session that wrote it: one worktree can host more than one session (the root and its agent sessions), and you see and answer only your own.
+For a local comment the three judgements above are recorded with `review_comment_resolve` (`apply` / `push_back` / `clarify`). A reviewer finding can be answered whether sent or still a draft, while a draft the user wrote in the panel cannot be answered by the agent (the user sends or dismisses it) — and a comment belongs to the session that wrote it: one worktree can host more than one session (the root and its agent sessions), and you see and answer only your own.
 
 After publishing, watch the checks again: changes made for a review can break CI.
 
