@@ -85,7 +85,7 @@ public sealed record GitRemoteRef(GitRemoteResult Result, string? Commit);
 
 public sealed record GitPushOptions
 {
-    /// <summary>Remote to push to; null means the branch's configured push remote, else <c>origin</c>.</summary>
+    /// <summary>Remote to push to; null means the branch's configured push remote (a tag push has none), else <c>origin</c>.</summary>
     public string? Remote { get; init; }
 
     /// <summary>Local branch to push; null means the current branch. Ignored when <see cref="Tag"/> is set.</summary>
@@ -97,18 +97,19 @@ public sealed record GitPushOptions
     /// </summary>
     public string? Tag { get; init; }
 
-    /// <summary>Pass <c>-u</c> so the pushed branch becomes the upstream (first push).</summary>
+    /// <summary>Pass <c>-u</c> so the pushed branch becomes the upstream (first push). A tag push has no upstream.</summary>
     public bool SetUpstream { get; init; }
 
     /// <summary>
-    /// Rewrites the remote branch only if it still points at <see cref="ExpectedRemoteCommit"/>
-    /// (<c>--force-with-lease=&lt;ref&gt;:&lt;sha&gt;</c>). Without an expected commit the push is a plain push;
-    /// a lease is never taken against a cached remote-tracking ref.
+    /// Rewrites the remote ref (branch, or tag with <see cref="Tag"/>) only if it still points at
+    /// <see cref="ExpectedRemoteCommit"/> (<c>--force-with-lease=&lt;ref&gt;:&lt;sha&gt;</c>). Without an expected commit the
+    /// push is a plain push; a lease is never taken against a cached remote-tracking ref.
     /// </summary>
     public bool ForceWithLease { get; init; }
 
     /// <summary>
-    /// The remote branch tip the caller observed just now via <see cref="GitCli.LsRemoteAsync"/>; empty string means the
+    /// The remote tip the caller observed just now via <see cref="GitCli.LsRemoteAsync"/> (a branch) or
+    /// <see cref="GitCli.LsRemoteTagAsync"/> (a tag; for an annotated tag this is the tag object's id); empty string means the
     /// ref must not exist yet. A lease that no longer matches – including this case – is reported as
     /// <see cref="GitRemoteFailureKind.NonFastForward"/>: the remote moved and nothing was pushed.
     /// </summary>

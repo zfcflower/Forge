@@ -78,7 +78,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `git_fetch` | `GitFetchRequest` | `string? remote = null` |
 | `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
 | `git_status` | `GitStatusRequest` | none |
-| `git_sync` | `GitSyncRequest` | `string operation, string? onto = null, string? remote = null, bool? setUpstream = null, bool forceWithLease = false` |
+| `git_sync` | `GitSyncRequest` | `string operation, string? onto = null, string? remote = null, bool? setUpstream = null, bool forceWithLease = false, string? tag = null` |
 | `grep` | `GrepRequest` | `string pattern, string? path = null, string? glob = null, bool regex = false, bool? caseSensitive = null, int? context = null, int? limit = null, bool filesOnly = false, int? totalBytes = null, bool includeIgnored = false` |
 | `ls` | `LsRequest` | `string? path = null, int? totalBytes = null, bool includeIgnored = false` |
 | `mcp_resource` | `McpResourceRequest` | `string action, string? server = null, string? uri = null` |

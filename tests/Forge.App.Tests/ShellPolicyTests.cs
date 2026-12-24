@@ -139,6 +139,8 @@ public sealed class ShellPolicyTests : IDisposable
     [InlineData("gh release view v0.06")]
     [InlineData("gh release list")]
     [InlineData("glab release view v0.06")]
+    [InlineData("gh alias list")]
+    [InlineData("glab alias list")]
     [InlineData("git fetch origin")]
     [InlineData("git branch --contains abc123")]
     [InlineData("git branch -vv")]
@@ -164,8 +166,14 @@ public sealed class ShellPolicyTests : IDisposable
     [InlineData("gh -R o/r pr merge 12")]
     [InlineData("gh release create v0.06 dist/Forge-0.06-win-x64.zip")]
     [InlineData("gh release upload v0.06 dist/a.zip --clobber")]
+    [InlineData("gh release edit v0.06 --notes x")]
     [InlineData("gh -R o/r release delete v0.06")]
+    [InlineData("gh alias set rel 'release create'")]
+    [InlineData("gh api repos/o/r/releases -ftag_name=v1")]
+    [InlineData("gh api --input=body.json repos/o/r/releases")]
     [InlineData("glab release create v0.06 dist/a.zip")]
+    [InlineData("glab alias set rel 'release create'")]
+    [InlineData("glab api -ftag_name=v1 projects/1/releases")]
     [InlineData("glab mr merge 12")]
     [InlineData("glab api projects/1/merge_requests/2/merge -X POST")]
     [InlineData("glab api projects/1/merge_requests/2/merge -XPOST")]
@@ -369,7 +377,7 @@ public sealed class ShellPolicyTests : IDisposable
     }
 
     [Fact]
-    public async Task Changing_a_release_through_gh_is_refused_even_though_a_root_session_can_push_tags()
+    public async Task Changing_a_release_through_gh_is_refused_and_names_the_tag_push_route()
     {
         var (create, createRunner) = await RunAsync("gh release create v0.06 dist/a.zip", RootTools);
         var (view, viewRunner) = await RunAsync("gh release view v0.06", RootTools);
@@ -377,6 +385,7 @@ public sealed class ShellPolicyTests : IDisposable
         // The release is the workflow's, triggered by the tag `git_sync` pushes; gh release would publish beside it.
         Assert.True(create.IsError);
         Assert.Empty(createRunner.Requests);
+        Assert.Contains("the workflow a tag push triggers", create.Content, StringComparison.Ordinal);
         Assert.Contains("gh release view/list", create.Content, StringComparison.Ordinal);
         Assert.False(view.IsError, view.Content);
         Assert.Single(viewRunner.Requests);

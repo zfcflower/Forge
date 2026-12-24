@@ -88,6 +88,18 @@ public sealed partial class GitCli
         return result.Success && result.StandardOutput.Trim().Length > 0;
     }
 
+    /// <summary>True when <paramref name="name"/> is a valid tag name (<c>git check-ref-format refs/tags/&lt;name&gt;</c>).</summary>
+    public async Task<bool> IsValidTagNameAsync(string workingDirectory, string name, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name[0] == '-')
+        {
+            return false;
+        }
+
+        var result = await RunAsync(workingDirectory, Args("check-ref-format", "refs/tags/" + name), ct).ConfigureAwait(false);
+        return result.Success && result.StandardOutput.Trim().Length > 0;
+    }
+
     /// <summary>
     /// Creates <paramref name="name"/> at <paramref name="startPoint"/> (HEAD when null), optionally switching to it.
     /// A blank or invalid name, or one that already exists, is a failure result with
@@ -412,7 +424,7 @@ public sealed partial class GitCli
             {
                 return new GitRemoteResult(
                     GitRemoteFailureKind.Other,
-                    $"ExpectedRemoteCommit '{observed}' is not a commit hash; read the remote tip with ls-remote first.",
+                    $"ExpectedRemoteCommit '{observed}' is not a full hash (40 hex digits); read the remote tip with ls-remote first.",
                     string.Empty);
             }
 
@@ -511,6 +523,14 @@ public sealed partial class GitCli
             return invalidTag;
         }
 
+        if (!await IsValidTagNameAsync(workingDirectory, tag, ct).ConfigureAwait(false))
+        {
+            return new GitRemoteResult(
+                GitRemoteFailureKind.Other,
+                $"'{tag}' is not a valid tag name; see git check-ref-format.",
+                string.Empty);
+        }
+
         if (push.SetUpstream)
         {
             return new GitRemoteResult(
@@ -550,7 +570,7 @@ public sealed partial class GitCli
             {
                 return new GitRemoteResult(
                     GitRemoteFailureKind.Other,
-                    $"ExpectedRemoteCommit '{observed}' is not a commit hash; read the remote tip with ls-remote first.",
+                    $"ExpectedRemoteCommit '{observed}' is not a full hash (40 hex digits); read the remote tip with ls-remote first.",
                     string.Empty);
             }
 
@@ -587,10 +607,8 @@ public sealed partial class GitCli
                     result.StandardError.Trim());
             }
 
-            if (expected is null)
-            {
-                return GitRemoteResult.Ok($"Tag {tag} on {remote} is already at {Shorten(local)}; nothing was pushed.");
-            }
+            // Nothing moved: with a lease that held or without one, the remote already carries this tag.
+            return GitRemoteResult.Ok($"Tag {tag} on {remote} is already at {Shorten(local)}; nothing was pushed.");
         }
 
         var details = new List<string>(2);

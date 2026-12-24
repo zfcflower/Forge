@@ -79,7 +79,97 @@ public sealed class GitSyncTagPushTests : IDisposable
 
         Assert.True(result.IsError);
         Assert.StartsWith("NonFastForward: Could not push tag v1 to origin.", result.Content, StringComparison.Ordinal);
+        Assert.Contains("Next: The remote tag exists at another commit", result.Content, StringComparison.Ordinal);
         Assert.Equal(published, GitOutput(remote, "rev-parse", "refs/tags/v1"));
+    }
+
+    [Fact]
+    public async Task An_annotated_tag_is_pushed_as_its_tag_object()
+    {
+        Git(repo, "tag", "-a", "v3", "-m", "release 0.06");
+
+        var result = await PushAsync("""{"operation":"push","tag":"v3"}""");
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("Pushed tag v3 to origin (new tag).", result.Content);
+        var localTag = GitOutput(repo, "rev-parse", "refs/tags/v3");
+        Assert.Equal(localTag, GitOutput(remote, "rev-parse", "refs/tags/v3"));
+        Assert.Equal(GitOutput(repo, "rev-parse", "HEAD"), GitOutput(remote, "rev-parse", "refs/tags/v3^{commit}"));
+    }
+
+    [Fact]
+    public async Task A_lease_on_a_tag_the_remote_never_had_pushes_it_and_says_the_tag_must_not_exist()
+    {
+        Git(repo, "tag", "v1");
+
+        var result = await PushAsync("""{"operation":"push","tag":"v1","forceWithLease":true}""");
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("Pushed tag v1 to origin (new tag, lease: the tag must not exist).", result.Content);
+        Assert.Equal(GitOutput(repo, "rev-parse", "refs/tags/v1"), GitOutput(remote, "rev-parse", "refs/tags/v1"));
+    }
+
+    [Fact]
+    public async Task A_leased_repush_of_the_same_tag_also_reports_that_nothing_was_pushed()
+    {
+        Git(repo, "tag", "v1");
+        var first = await PushAsync("""{"operation":"push","tag":"v1"}""");
+        Assert.False(first.IsError, first.Content);
+
+        var result = await PushAsync("""{"operation":"push","tag":"v1","forceWithLease":true}""");
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            $"Tag v1 on origin is already at {GitOutput(repo, "rev-parse", "refs/tags/v1")[..7]}; nothing was pushed.",
+            result.Content);
+    }
+
+    [Fact]
+    public async Task A_stale_lease_refuses_the_move_and_names_the_failure()
+    {
+        Git(repo, "tag", "v1");
+        var first = await PushAsync("""{"operation":"push","tag":"v1"}""");
+        Assert.False(first.IsError, first.Content);
+
+        Commit("a.txt", "two\n", "second");
+        Git(repo, "tag", "-f", "v1");
+
+        var result = await new GitCli().PushAsync(
+            repo,
+            new GitPushOptions
+            {
+                Tag = "v1",
+                ForceWithLease = true,
+                ExpectedRemoteCommit = new string('a', 40),
+            },
+            ct: CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(GitRemoteFailureKind.NonFastForward, result.Failure);
+        Assert.Equal("Could not push tag v1 to origin.", result.Message);
+    }
+
+    [Fact]
+    public async Task SourceCommit_is_refused_with_a_tag_because_only_a_branch_is_pinned_to_one()
+    {
+        Git(repo, "tag", "v1");
+
+        var result = await new GitCli().PushAsync(
+            repo,
+            new GitPushOptions { Tag = "v1", SourceCommit = GitOutput(repo, "rev-parse", "HEAD") },
+            ct: CancellationToken.None);
+
+        Assert.Equal(GitRemoteFailureKind.Other, result.Failure);
+        Assert.Equal("SourceCommit applies to a branch push, not a tag.", result.Message);
+    }
+
+    [Fact]
+    public async Task A_name_that_is_not_a_valid_ref_is_refused_before_git_touches_the_remote()
+    {
+        var result = await PushAsync("""{"operation":"push","tag":"v1:main"}""");
+
+        Assert.True(result.IsError);
+        Assert.Equal("Other: 'v1:main' is not a valid tag name; see git check-ref-format.", result.Content);
     }
 
     [Fact]
