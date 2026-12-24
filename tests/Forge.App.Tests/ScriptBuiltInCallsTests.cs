@@ -371,8 +371,8 @@ public sealed class ScriptBuiltInCallsTests
                     gaps.Add($"{name}: type name {requestType.Name} is not {expectedName}");
                 }
 
-                var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
-                var ctorParams = ctor.GetParameters().Select(static parameter => parameter.Name!).ToArray();
+                var ctor = requestType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).SingleOrDefault();
+                string[] ctorParams = ctor is null ? [] : [.. ctor.GetParameters().Select(static parameter => parameter.Name!)];
                 if (!ctorParams.SequenceEqual(properties, StringComparer.Ordinal))
                 {
                     gaps.Add($"{requestType.Name}: ctor [{string.Join(", ", ctorParams)}] vs schema [{string.Join(", ", properties)}]");

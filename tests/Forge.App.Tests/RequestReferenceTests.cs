@@ -25,6 +25,79 @@ public sealed class RequestReferenceTests
         Assert.Equal(compiled, listed);
     }
 
+    /// <summary>
+    /// A request is a C# type: every property is PascalCase (so <c>request.Pattern</c> exists and an object initializer
+    /// reads like the rest of the language) while every constructor and method parameter is camelCase, keeping the schema
+    /// name (so <c>new GrepRequest(pattern: "x")</c> stays the documented call). Positional record parameters are both at
+    /// once, which is how the properties came to be camelCase and <c>new GrepRequest { Pattern = "x" }</c> became CS0117.
+    /// </summary>
+    [Fact]
+    public void Every_request_property_is_PascalCase_and_every_parameter_is_camelCase()
+    {
+        var requests = typeof(IScriptToolRequest).Assembly
+            .GetTypes()
+            .Where(static type => type.IsValueType && type.Name.EndsWith("Request", StringComparison.Ordinal))
+            .OrderBy(static type => type.Name, StringComparer.Ordinal)
+            .ToList();
+        var offenders = new List<string>();
+
+        Assert.NotEmpty(requests);
+        foreach (var type in requests)
+        {
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                if (!char.IsUpper(property.Name[0]))
+                {
+                    offenders.Add($"{type.Name}.{property.Name} (property)");
+                }
+            }
+
+            foreach (var constructor in type.GetConstructors(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                Collect(offenders, type, type.Name, constructor.GetParameters());
+            }
+
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                if (!method.IsSpecialName)
+                {
+                    Collect(offenders, type, method.Name, method.GetParameters());
+                }
+            }
+        }
+
+        Assert.Empty(offenders);
+
+        static void Collect(List<string> offenders, Type type, string member, ParameterInfo[] parameters)
+        {
+            foreach (var parameter in parameters)
+            {
+                if (parameter.Name is not { Length: > 0 } name || !char.IsLower(name[0]))
+                {
+                    offenders.Add($"{type.Name}.{member}({parameter.Name}) (parameter)");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The shape the reported failure turned on: a request is built either by its constructor (camelCase named
+    /// arguments, the schema names) or by an object initializer (PascalCase properties). Both must produce the same
+    /// value, and the record equality over those properties must still hold.
+    /// </summary>
+    [Fact]
+    public void A_request_is_built_by_its_constructor_or_by_an_object_initializer()
+    {
+        var built = new GrepRequest("retryPolicy", path: "src", regex: true, context: 2);
+        var initialized = new GrepRequest { Pattern = "retryPolicy", Path = "src", Regex = true, Context = 2 };
+
+        Assert.Equal("retryPolicy", initialized.Pattern);
+        Assert.Equal("src", initialized.Path);
+        Assert.True(initialized.Regex);
+        Assert.Equal(2, initialized.Context);
+        Assert.Equal(built, initialized);
+    }
+
     [Fact]
     public void The_request_table_says_patch_and_edit_write_are_model_alternative()
     {
@@ -68,8 +141,11 @@ public sealed class RequestReferenceTests
             .OrderBy(static entry => entry.Tool, StringComparer.Ordinal)
             .Select(entry =>
             {
-                var constructor = entry.Type.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single();
-                var parameters = constructor.GetParameters().Select(parameter =>
+                // A request with no parameters declares no constructor of its own: a struct keeps its implicit
+                // parameterless one, and the row reads "none" exactly as the empty parameter list did.
+                var constructor = entry.Type.GetConstructors(BindingFlags.Public | BindingFlags.Instance).SingleOrDefault();
+                ParameterInfo[] declared = constructor is null ? [] : constructor.GetParameters();
+                var parameters = declared.Select(parameter =>
                 {
                     var name = TypeName(parameter.ParameterType, nullability.Create(parameter));
                     return parameter.HasDefaultValue

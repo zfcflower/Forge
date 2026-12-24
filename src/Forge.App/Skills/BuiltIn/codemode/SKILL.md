@@ -35,7 +35,7 @@ A tool is callable inside `run_code` **only if your agent holds it AND it is on 
 
 - **Built-in tools — MUST use typed request structs**:
   `ValueTask<ToolResult> Tools.CallAsync(new <PascalCase>Request(...))`
-  Never call built-in tools via `CallExternalAsync`. Request names are `PascalCase(tool_name) + "Request"` (`spec_get` → `SpecGetRequest`); constructor parameters follow schema order (required first, optional with defaults after). Unknown properties fail rather than defaulting. Supported parameter types include `string`/`string?`, `int?`, `bool`/`bool?`, `IReadOnlyList<string>?`, and `StringOrArray` (`string`, `string[]`, or `List<string>`).
+  Never call built-in tools via `CallExternalAsync`. Request names are `PascalCase(tool_name) + "Request"` (`spec_get` → `SpecGetRequest`); constructor parameters follow schema order (required first, optional with defaults after). A schema property the tool does not define fails rather than defaulting. Supported parameter types include `string`/`string?`, `int?`, `bool`/`bool?`, `IReadOnlyList<string>?`, and `StringOrArray` (`string`, `string[]`, or `List<string>`).
 - **MCP & plugin tools — use dynamic calls**:
   `ValueTask<ToolResult> Tools.CallExternalAsync("name", new { arg = 1 })` (omit the second arg for `{}`). Always inspect `Tools.Describe("name")` before assuming argument names or casing.
 - **`ToolResult` has exactly 4 members**:
