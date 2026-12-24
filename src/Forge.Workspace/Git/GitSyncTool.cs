@@ -3,16 +3,17 @@ using Forge.Abstractions;
 
 namespace Forge.Workspace;
 
-/// <summary>Pulls, pushes, rebases and merges, and finishes or abandons the operation a conflict left behind.</summary>
+/// <summary>Pulls, pushes a branch or a tag, rebases and merges, and finishes or abandons the operation a conflict left behind.</summary>
 internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToolBase(
     git,
     GitTools.SyncName,
-    "Sync branch with remote. `pull` uses configured strategy (fast-forward only by default). " +
+    "Sync branch or tag with remote. `pull` uses configured strategy (fast-forward only by default). " +
     "`push` checks remote tip via `ls-remote` immediately first (`forceWithLease` leases that fresh sha; no plain force; `setUpstream` defaults true when absent). " +
+    "`push` with `tag` pushes that local tag (`refs/tags/<tag>`) instead of the branch — create it with `git tag` via shell, and the remote tag is leased the same way. " +
     "`rebase`/`merge` never fetch (`onto` defaults to upstream, else last-fetched `origin/<default>`). " +
     "On conflicts, inspect both sides via `git_log` (`patch: true`, `paths: [<file>]`), resolve combining both intents, stage (`git add` via `shell`), then `continue` (or `abort`).",
     """
-    {"type":"object","properties":{"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"],"description":"Sync action."},"onto":{"type":"string","description":"Target ref for rebase/merge (default: upstream or last-fetched `origin/<default>`)."},"remote":{"type":"string","description":"Push remote (default: branch push remote or `origin`)."},"setUpstream":{"type":"boolean","description":"Push with `-u` (default true if no upstream)."},"forceWithLease":{"type":"boolean","description":"Push with `--force-with-lease=<ref>:<live sha>` (default false)."}},"required":["operation"],"additionalProperties":false}
+    {"type":"object","properties":{"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"],"description":"Sync action."},"onto":{"type":"string","description":"Target ref for rebase/merge (default: upstream or last-fetched `origin/<default>`)."},"remote":{"type":"string","description":"Push remote (default: branch push remote or `origin`)."},"setUpstream":{"type":"boolean","description":"Push with `-u` (default true if no upstream)."},"forceWithLease":{"type":"boolean","description":"Push with `--force-with-lease=<ref>:<live sha>` (default false)."},"tag":{"type":"string","description":"Push this local tag (refs/tags/<tag>) instead of the branch; create it with `git tag` first. Not with setUpstream."}},"required":["operation"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
@@ -63,6 +64,12 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
 
     private async Task<ToolResult> PushAsync(string directory, JsonElement arguments, CancellationToken ct)
     {
+        var tag = GitToolJson.String(arguments, "tag");
+        if (!string.IsNullOrWhiteSpace(tag))
+        {
+            return await PushTagAsync(directory, tag, arguments, ct).ConfigureAwait(false);
+        }
+
         var status = await Git.GetBranchStatusAsync(directory, ct).ConfigureAwait(false);
         if (status.Branch is null)
         {
@@ -103,6 +110,43 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
 
         var after = await Git.GetBranchStatusAsync(directory, ct).ConfigureAwait(false);
         return new ToolResult(result.Message + "\n" + BranchLine(after));
+    }
+
+    /// <summary>
+    /// Pushes one local tag. No branch is involved, so a detached HEAD is fine; the remote is the one the push of the
+    /// current branch would use, else <c>origin</c>.
+    /// </summary>
+    private async Task<ToolResult> PushTagAsync(string directory, string tag, JsonElement arguments, CancellationToken ct)
+    {
+        var branch = await Git.GetCurrentBranchAsync(directory, ct).ConfigureAwait(false);
+        var remote = await Git.ResolvePushRemoteAsync(
+            directory,
+            branch,
+            GitToolJson.String(arguments, "remote"),
+            ct).ConfigureAwait(false);
+
+        // Observed, never assumed: the lease is the tip read here, not a remote-tracking ref.
+        var observed = await Git.LsRemoteTagAsync(directory, remote, tag, NetworkOptions(settings), ct).ConfigureAwait(false);
+        if (!observed.Result.Success)
+        {
+            return GitToolFailure.ToToolResult(observed.Result);
+        }
+
+        var lease = GitToolJson.Boolean(arguments, "forceWithLease", false);
+        var result = await Git.PushAsync(
+            directory,
+            new GitPushOptions
+            {
+                Remote = remote,
+                Tag = tag,
+                SetUpstream = GitToolJson.Boolean(arguments, "setUpstream", false),
+                ForceWithLease = lease,
+                ExpectedRemoteCommit = lease ? observed.Commit ?? string.Empty : null,
+            },
+            NetworkOptions(settings),
+            ct).ConfigureAwait(false);
+
+        return result.Success ? new ToolResult(result.Message) : GitToolFailure.ToToolResult(result);
     }
 
     private async Task<ToolResult> IntegrateAsync(

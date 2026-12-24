@@ -88,8 +88,14 @@ public sealed record GitPushOptions
     /// <summary>Remote to push to; null means the branch's configured push remote, else <c>origin</c>.</summary>
     public string? Remote { get; init; }
 
-    /// <summary>Local branch to push; null means the current branch.</summary>
+    /// <summary>Local branch to push; null means the current branch. Ignored when <see cref="Tag"/> is set.</summary>
     public string? Branch { get; init; }
+
+    /// <summary>
+    /// Tag to push instead of a branch (<c>refs/tags/&lt;tag&gt;:refs/tags/&lt;tag&gt;</c>); it must already exist locally.
+    /// <see cref="SetUpstream"/> and <see cref="SourceCommit"/> describe a branch push and are rejected with it.
+    /// </summary>
+    public string? Tag { get; init; }
 
     /// <summary>Pass <c>-u</c> so the pushed branch becomes the upstream (first push).</summary>
     public bool SetUpstream { get; init; }

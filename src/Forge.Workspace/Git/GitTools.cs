@@ -22,8 +22,8 @@ public sealed record GitToolSettings
 /// <summary>
 /// The agent's branch and remote tools. Every call works in <see cref="ToolContext.WorkingDirectory"/> (the session's
 /// worktree). Read-only: <c>git_status</c>, <c>git_log</c>, <c>git_diff</c>, <c>git_fetch</c> (updates remote-tracking
-/// refs only). Write: <c>git_branch</c> (create, switch, set upstream, delete) and <c>git_sync</c> (pull, push, rebase,
-/// merge, continue, abort). Split by side effect instead of resolving it per call, so the approval policy sees a fixed
+/// refs only). Write: <c>git_branch</c> (create, switch, set upstream, delete) and <c>git_sync</c> (pull, push a branch or
+/// a tag, rebase, merge, continue, abort). Split by side effect instead of resolving it per call, so the approval policy sees a fixed
 /// side effect per tool name. Results are compact text the model can read; failures are tool errors that name the
 /// <see cref="GitRemoteFailureKind"/> and the next step to take.
 /// </summary>
@@ -91,14 +91,17 @@ public sealed class GitTools
 
     /// <summary>
     /// <c>{"operation": "pull"|"push"|"rebase"|"merge"|"continue"|"abort", "onto"?: string, "remote"?: string,
-    /// "setUpstream"?: bool, "forceWithLease"?: bool}</c>. Pull only fast-forwards when the strategy is ff-only,
+    /// "setUpstream"?: bool, "forceWithLease"?: bool, "tag"?: string}</c>. Pull only fast-forwards when the strategy is ff-only,
     /// rebase or merge otherwise, per <see cref="GitToolSettings.PullStrategy"/>; the strategy is never taken from this
     /// call's arguments – the user owns it in settings. Push always re-reads the remote tip with ls-remote immediately
     /// before pushing and uses it as the lease; <c>set_upstream</c> defaults to true when the branch has no upstream.
-    /// Rebase/merge do <b>not</b> fetch: they rebase onto <c>onto</c>, which defaults to the current branch's upstream and
-    /// otherwise to <c>origin/&lt;default branch&gt;</c> as it was last fetched, so a fetch is the caller's explicit step
-    /// (rationale: never rebase onto something you did not just look at). On conflicts the result lists the conflicted
-    /// files and tells the agent to read both sides' history (<c>git log -p</c>) before resolving, then <c>continue</c>.
+    /// Push with <c>tag</c> pushes that local tag (<c>refs/tags/&lt;tag&gt;</c>) instead of the branch, leased against the
+    /// remote tag the same way; the tag itself is created through shell (<c>git tag</c>), which owns the repository commands
+    /// no tool covers. Rebase/merge do <b>not</b> fetch: they rebase onto <c>onto</c>, which defaults to the current branch's
+    /// upstream and otherwise to <c>origin/&lt;default branch&gt;</c> as it was last fetched, so a fetch is the caller's
+    /// explicit step (rationale: never rebase onto something you did not just look at). On conflicts the result lists the
+    /// conflicted files and tells the agent to read both sides' history (<c>git log -p</c>) before resolving, then
+    /// <c>continue</c>.
     /// </summary>
     public ITool Sync { get; }
 

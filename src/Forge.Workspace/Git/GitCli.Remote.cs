@@ -365,10 +365,10 @@ public sealed partial class GitCli
     }
 
     /// <summary>
-    /// Pushes a branch. A force push is only ever a lease against a commit the caller just read with
-    /// <see cref="LsRemoteAsync"/>; there is no plain <c>--force</c>. With <see cref="GitPushOptions.SourceCommit"/> the
-    /// refspec names that commit instead of the local branch, so the pushed content cannot drift from what the caller
-    /// checked.
+    /// Pushes a branch, or a local tag when <see cref="GitPushOptions.Tag"/> is set. A force push is only ever a lease
+    /// against a commit the caller just read with <see cref="LsRemoteAsync"/> (or <see cref="LsRemoteTagAsync"/> for a tag);
+    /// there is no plain <c>--force</c>. With <see cref="GitPushOptions.SourceCommit"/> the refspec names that commit instead
+    /// of the local branch, so the pushed content cannot drift from what the caller checked.
     /// </summary>
     public async Task<GitRemoteResult> PushAsync(
         string workingDirectory,
@@ -377,6 +377,11 @@ public sealed partial class GitCli
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(push);
+
+        if (push.Tag is { } tag)
+        {
+            return await PushTagAsync(workingDirectory, tag, push, options, ct).ConfigureAwait(false);
+        }
 
         var branch = string.IsNullOrWhiteSpace(push.Branch)
             ? await GetCurrentBranchAsync(workingDirectory, ct).ConfigureAwait(false)
@@ -454,7 +459,7 @@ public sealed partial class GitCli
         var report = result.StandardError + result.StandardOutput;
         if (expected is not null
             && report.Contains("Everything up-to-date", StringComparison.OrdinalIgnoreCase)
-            && !await LeaseHoldsAsync(workingDirectory, remote, branch, expected, ct).ConfigureAwait(false))
+            && !await LeaseHoldsAsync(workingDirectory, remote, "refs/heads/" + branch, expected, ct).ConfigureAwait(false))
         {
             // git skips the lease when there is nothing to update, so the lease has to be checked here.
             return new GitRemoteResult(
@@ -487,6 +492,121 @@ public sealed partial class GitCli
         return GitRemoteResult.Ok(details.Count == 0
             ? $"Pushed {branch} to {remote}."
             : $"Pushed {branch} to {remote} ({string.Join(", ", details)}).");
+    }
+
+    /// <summary>
+    /// Pushes the local tag <paramref name="tag"/> to <c>refs/tags/&lt;tag&gt;</c> on the push remote. The tag is published
+    /// as it exists locally, so HEAD being detached is no obstacle; a remote tag at another commit is refused unless
+    /// <see cref="GitPushOptions.ForceWithLease"/> leases the tip the caller just read.
+    /// </summary>
+    private async Task<GitRemoteResult> PushTagAsync(
+        string workingDirectory,
+        string tag,
+        GitPushOptions push,
+        GitNetworkOptions? options,
+        CancellationToken ct)
+    {
+        if (RejectOptionLike(tag, "tag name") is { } invalidTag)
+        {
+            return invalidTag;
+        }
+
+        if (push.SetUpstream)
+        {
+            return new GitRemoteResult(
+                GitRemoteFailureKind.Other,
+                "setUpstream applies to a branch push, not a tag.",
+                string.Empty);
+        }
+
+        if (push.SourceCommit is not null)
+        {
+            return new GitRemoteResult(
+                GitRemoteFailureKind.Other,
+                "SourceCommit applies to a branch push, not a tag.",
+                string.Empty);
+        }
+
+        var local = await RevParseAsync(workingDirectory, "refs/tags/" + tag, ct).ConfigureAwait(false);
+        if (local is null)
+        {
+            return new GitRemoteResult(
+                GitRemoteFailureKind.Other,
+                $"Tag {tag} does not exist locally; create it with git tag {tag} first.",
+                string.Empty);
+        }
+
+        var branch = await GetCurrentBranchAsync(workingDirectory, ct).ConfigureAwait(false);
+        var remote = await ResolvePushRemoteAsync(workingDirectory, branch, push.Remote, ct).ConfigureAwait(false);
+        if (RejectOptionLike(remote, "remote name") is { } invalidRemote)
+        {
+            return invalidRemote;
+        }
+
+        string? expected = null;
+        if (push.ForceWithLease && push.ExpectedRemoteCommit is { } observed)
+        {
+            if (observed.Length > 0 && !IsCommitHash(observed))
+            {
+                return new GitRemoteResult(
+                    GitRemoteFailureKind.Other,
+                    $"ExpectedRemoteCommit '{observed}' is not a commit hash; read the remote tip with ls-remote first.",
+                    string.Empty);
+            }
+
+            expected = observed;
+        }
+
+        var reference = "refs/tags/" + tag;
+        var arguments = Args("push");
+        if (expected is not null)
+        {
+            arguments.Add("--force-with-lease=" + reference + ":" + expected);
+        }
+
+        arguments.Add(remote);
+        arguments.Add(reference + ":" + reference);
+
+        var result = await RunNetworkAsync(workingDirectory, arguments, options, ct).ConfigureAwait(false);
+        if (!result.Success)
+        {
+            return ToRemoteFailure(result, $"Could not push tag {tag} to {remote}.");
+        }
+
+        var report = result.StandardError + result.StandardOutput;
+        if (report.Contains("Everything up-to-date", StringComparison.OrdinalIgnoreCase))
+        {
+            if (expected is not null
+                && !await LeaseHoldsAsync(workingDirectory, remote, reference, expected, ct).ConfigureAwait(false))
+            {
+                // git skips the lease when there is nothing to update, so the lease has to be checked here.
+                return new GitRemoteResult(
+                    GitRemoteFailureKind.NonFastForward,
+                    $"Nothing was pushed, but the lease on {remote}/{tag} no longer holds; read the remote tip with " +
+                    "ls-remote and retry.",
+                    result.StandardError.Trim());
+            }
+
+            if (expected is null)
+            {
+                return GitRemoteResult.Ok($"Tag {tag} on {remote} is already at {Shorten(local)}; nothing was pushed.");
+            }
+        }
+
+        var details = new List<string>(2);
+        if (report.Contains("[new tag]", StringComparison.Ordinal))
+        {
+            details.Add("new tag");
+        }
+
+        if (expected is not null)
+        {
+            details.Add(expected.Length == 0 ? "lease: the tag must not exist" : "lease " + Shorten(expected));
+        }
+
+        return GitRemoteResult.Ok(details.Count == 0
+            ? $"Pushed tag {tag} to {remote}."
+            : $"Pushed tag {tag} to {remote} ({string.Join(", ", details)}).");
     }
 
     /// <summary>
@@ -532,13 +652,52 @@ public sealed partial class GitCli
         GitNetworkOptions? options = null,
         CancellationToken ct = default)
     {
-        var invalid = RejectOptionLike(remote, "remote name") ?? RejectOptionLike(branch, "branch name");
+        var invalid = RejectOptionLike(branch, "branch name");
         if (invalid is { } failure)
         {
             return new GitRemoteRef(failure, null);
         }
 
-        var reference = "refs/heads/" + branch;
+        return await LsRemoteRefAsync(workingDirectory, remote, "refs/heads/" + branch, branch, options, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads the current tip of <c>refs/tags/&lt;tag&gt;</c> on <paramref name="remote"/> from the network, with the same
+    /// absent-ref contract as <see cref="LsRemoteAsync"/>.
+    /// </summary>
+    public async Task<GitRemoteRef> LsRemoteTagAsync(
+        string workingDirectory,
+        string remote,
+        string tag,
+        GitNetworkOptions? options = null,
+        CancellationToken ct = default)
+    {
+        var invalid = RejectOptionLike(tag, "tag name");
+        if (invalid is { } failure)
+        {
+            return new GitRemoteRef(failure, null);
+        }
+
+        return await LsRemoteRefAsync(workingDirectory, remote, "refs/tags/" + tag, "tag " + tag, options, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads one full ref from <paramref name="remote"/>; <paramref name="name"/> is how the answer names it to the caller
+    /// (a branch name, or <c>tag &lt;name&gt;</c>).
+    /// </summary>
+    private async Task<GitRemoteRef> LsRemoteRefAsync(
+        string workingDirectory,
+        string remote,
+        string reference,
+        string name,
+        GitNetworkOptions? options,
+        CancellationToken ct)
+    {
+        if (RejectOptionLike(remote, "remote name") is { } invalidRemote)
+        {
+            return new GitRemoteRef(invalidRemote, null);
+        }
+
         var result = await RunNetworkAsync(
             workingDirectory,
             Args("ls-remote", "--exit-code", remote, reference),
@@ -548,12 +707,12 @@ public sealed partial class GitCli
         // --exit-code reports "no matching refs" as exit code 2, which is a successful empty answer.
         if (!result.TimedOut && result.ExitCode == 2)
         {
-            return new GitRemoteRef(GitRemoteResult.Ok($"{branch} does not exist on {remote}."), null);
+            return new GitRemoteRef(GitRemoteResult.Ok($"{name} does not exist on {remote}."), null);
         }
 
         if (!result.Success)
         {
-            return new GitRemoteRef(ToRemoteFailure(result, $"Could not read {branch} from {remote}."), null);
+            return new GitRemoteRef(ToRemoteFailure(result, $"Could not read {name} from {remote}."), null);
         }
 
         foreach (var line in TextLines.Split(result.StandardOutput))
@@ -567,11 +726,11 @@ public sealed partial class GitCli
             var sha = line[..tab].Trim();
             if (sha.Length > 0)
             {
-                return new GitRemoteRef(GitRemoteResult.Ok($"{branch} on {remote} is at {Shorten(sha)}."), sha);
+                return new GitRemoteRef(GitRemoteResult.Ok($"{name} on {remote} is at {Shorten(sha)}."), sha);
             }
         }
 
-        return new GitRemoteRef(GitRemoteResult.Ok($"{branch} does not exist on {remote}."), null);
+        return new GitRemoteRef(GitRemoteResult.Ok($"{name} does not exist on {remote}."), null);
     }
 
     /// <summary>Rebases the current branch onto <paramref name="upstream"/>; stops with <see cref="GitRemoteFailureKind.Conflict"/> on conflicts.</summary>
@@ -756,17 +915,24 @@ public sealed partial class GitCli
 
     /// <summary>
     /// The remote a push of <paramref name="branch"/> goes to: the requested name, else
-    /// <c>branch.&lt;branch&gt;.pushRemote</c>, else <c>branch.&lt;branch&gt;.remote</c>, else <c>origin</c>.
+    /// <c>branch.&lt;branch&gt;.pushRemote</c>, else <c>branch.&lt;branch&gt;.remote</c>, else <c>origin</c>. A tag push
+    /// has no branch to name a remote: with a null <paramref name="branch"/> only <paramref name="requested"/> and
+    /// <c>origin</c> apply.
     /// </summary>
     internal async Task<string> ResolvePushRemoteAsync(
         string workingDirectory,
-        string branch,
+        string? branch,
         string? requested,
         CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(requested))
         {
             return requested;
+        }
+
+        if (string.IsNullOrWhiteSpace(branch))
+        {
+            return DefaultRemoteName;
         }
 
         foreach (var key in new[] { "branch." + branch + ".pushRemote", "branch." + branch + ".remote" })
@@ -818,24 +984,24 @@ public sealed partial class GitCli
     }
 
     /// <summary>
-    /// True when the remote tip still matches what the lease expects: the tip is re-read with
-    /// <see cref="LsRemoteAsync"/>, because git skipped the lease check and only the remote's current tip can say whether
-    /// the read taken just before the push still holds. An empty expectation is the lease "the branch must not exist yet".
-    /// A tip that cannot be read at all never holds, so the push fails closed instead of trusting the stale lease.
+    /// True when the remote <paramref name="reference"/> still points at what the lease expects: the ref is re-read with
+    /// ls-remote, because git skipped the lease check and only the remote's current tip can say whether the read taken
+    /// just before the push still holds. An empty expectation is the lease "the ref must not exist yet". A ref that
+    /// cannot be read at all never holds, so the push fails closed instead of trusting the stale lease.
     /// </summary>
-    private async Task<bool> LeaseHoldsAsync(string workingDirectory, string remote, string branch, string expected, CancellationToken ct)
+    private async Task<bool> LeaseHoldsAsync(string workingDirectory, string remote, string reference, string expected, CancellationToken ct)
     {
         // git skipped the lease check, so the tip is re-read from the remote rather than compared against the local
-        // branch: the remote can move between the read that took the lease and this check, and the local branch can sit
+        // ref: the remote can move between the read that took the lease and this check, and the local branch can sit
         // somewhere else entirely when the push is pinned to a commit.
-        var tip = await LsRemoteAsync(workingDirectory, remote, branch, options: null, ct).ConfigureAwait(false);
+        var tip = await LsRemoteRefAsync(workingDirectory, remote, reference, reference, options: null, ct).ConfigureAwait(false);
         if (!tip.Result.Success)
         {
             // A tip that cannot be read cannot prove the lease still holds; fail closed instead of trusting the stale read.
             return false;
         }
 
-        // An empty expected commit is the lease "the branch must not exist yet".
+        // An empty expected commit is the lease "the ref must not exist yet".
         return expected.Length == 0
             ? tip.Commit is null
             : tip.Commit is { } commit && string.Equals(expected, commit, StringComparison.OrdinalIgnoreCase);
