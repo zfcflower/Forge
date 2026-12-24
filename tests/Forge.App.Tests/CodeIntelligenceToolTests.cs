@@ -33,13 +33,25 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     private static async Task<(IReadOnlyList<ITool> Tools, FakeLspServer Server, LanguageSessionPool Pool)> StartAsync(
-        FakeLspServer server)
+        FakeLspServer server,
+        TestTime? time = null,
+        Func<TimeSpan, Task>? onWait = null)
     {
+        time ??= new TestTime();
         var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
         {
+            TimeProvider = time,
             ProcessFactory = (launch, _) => new FakeProcess(server, launch.Command),
         });
-        return (CodeIntelligenceTools.Create(pool, () => ToolOptions.Default), server, pool);
+        return (CodeIntelligenceTools.Create(pool, () => ToolOptions.Default, async (span, ct) =>
+        {
+            if (onWait is not null)
+            {
+                await onWait(span).ConfigureAwait(false);
+            }
+
+            await time.WaitAsync(span, ct).ConfigureAwait(false);
+        }), server, pool);
     }
 
     private static ITool Tool(IReadOnlyList<ITool> tools, string name) =>
@@ -75,8 +87,10 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                 userConfigPath: config,
                 TestContext.Current.CancellationToken);
             var missing = notInstalled ?? [];
+            var time = new TestTime();
             var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
             {
+                TimeProvider = time,
                 ProcessFactory = (launch, _) => launch.Command switch
                 {
                     "fake-ts" => new FakeProcess(typeScript, launch.Command, !missing.Contains(launch.Command)),
@@ -84,7 +98,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                     _ => new FakeProcess(csharp, launch.Command, !missing.Contains(launch.Command)),
                 },
             });
-            return (CodeIntelligenceTools.Create(pool, () => ToolOptions.Default), pool);
+            return (CodeIntelligenceTools.Create(pool, () => ToolOptions.Default, (span, ct) => time.WaitAsync(span, ct)), pool);
         }
         finally
         {
@@ -93,6 +107,28 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     private static ToolContext Context(string workspace) => new("session", workspace);
+
+    /// <summary>
+    /// A clock the test drives: every retry wait advances it by exactly the delay it was asked for, so no test sleeps and
+    /// the readiness window moves the same way production's does.
+    /// </summary>
+    private sealed class TestTime : TimeProvider
+    {
+        private DateTimeOffset now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        private readonly List<TimeSpan> waits = [];
+
+        public IReadOnlyList<TimeSpan> Waits => waits;
+
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public Task WaitAsync(TimeSpan delay, CancellationToken ct)
+        {
+            waits.Add(delay);
+            now += delay;
+            ct.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+    }
 
     /// <summary>
     /// The argument error a code-intelligence tool answers with: the request type over <paramref name="sentence"/>, then the
@@ -1144,6 +1180,129 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_symbol_waits_out_a_loading_server_and_answers_once_it_settles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Make("src/symbols.cs", "class Holder { void Member() { } }\n");
+        var symbolUri = LspUri.FromPath(file);
+        using var server = new FakeLspServer
+        {
+            Progress = FakeLspServer.ProgressMode.HeldOpen,
+            WorkspaceSymbols = "[{\"name\":\"Member\",\"kind\":6,\"containerName\":\"Holder\",\"location\":{\"uri\":\"" + symbolUri
+                + "\",\"range\":{\"start\":{\"line\":0,\"character\":20},\"end\":{\"line\":0,\"character\":26}}}}]",
+        };
+        var time = new TestTime();
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (tools, _, pool) = await StartAsync(server, time, async _ =>
+        {
+            await server.EndProgressAsync().ConfigureAwait(false);
+            await settled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        });
+        await using var _ = pool;
+
+        var session = await pool.GetSessionAsync("csharp", workspace, ct);
+        Assert.NotNull(session);
+        session!.Client!.BusyChanged += busy =>
+        {
+            if (!busy)
+            {
+                settled.TrySetResult();
+            }
+        };
+        if (!session.Client.IsBusy)
+        {
+            settled.TrySetResult();
+        }
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            ct);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("src/symbols.cs:1:21 method Member (in Holder)", result.Content);
+        // The loading window skipped the request instead of asking into it, waited the first retry interval, then asked once.
+        Assert.Equal([TimeSpan.FromSeconds(5)], time.Waits);
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "workspace/symbol"));
+    }
+
+    [Fact]
+    public async Task Find_symbol_exhausts_retries_and_reports_a_loading_server_instead_of_no_declaration()
+    {
+        Make("src/symbols.cs", "class Holder { void Member() { } }\n");
+        using var server = new FakeLspServer { Progress = FakeLspServer.ProgressMode.HeldOpen };
+        var time = new TestTime();
+        var (tools, _, pool) = await StartAsync(server, time);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_symbol").InvokeAsync(
+            new ToolCall("call", "find_symbol", """{"query":"Member"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "find_symbol: the csharp language server is still loading this workspace's projects after 3 retries (5s, 10s, 20s), "
+            + "so it could not answer workspace/symbol.",
+            result.Content);
+        Assert.DoesNotContain("no declaration", result.Content, StringComparison.Ordinal);
+        Assert.Equal(
+            [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20)],
+            time.Waits);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "workspace/symbol");
+    }
+
+    [Fact]
+    public async Task File_symbols_reports_a_loading_server_as_loading_rather_than_no_symbols()
+    {
+        Make("shape.cs", "class C { }\n");
+        using var server = new FakeLspServer { Progress = FakeLspServer.ProgressMode.HeldOpen };
+        var time = new TestTime();
+        var (tools, _, pool) = await StartAsync(server, time);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "file_symbols").InvokeAsync(
+            new ToolCall("call", "file_symbols", """{"path":"shape.cs"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            "file_symbols: the csharp language server is still loading this workspace's projects after 3 retries (5s, 10s, 20s), "
+            + "so it could not answer textDocument/documentSymbol.",
+            result.Content);
+        Assert.Equal(
+            [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20)],
+            time.Waits);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/documentSymbol");
+    }
+
+    [Fact]
+    public async Task Find_references_retries_an_empty_answer_until_a_silent_server_settles()
+    {
+        // The server never sends $/progress: an empty answer inside the settle window could still be indexing, so the tool
+        // asks again after 5s and 10s and takes the third empty answer (now past the window) as the real one.
+        Make("caller.cs", "class C\n{\n    void M() { Use(); }\n}\n");
+        using var server = new FakeLspServer { Progress = FakeLspServer.ProgressMode.Silent };
+        var time = new TestTime();
+        var (tools, _, pool) = await StartAsync(server, time);
+        await using var _ = pool;
+
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Use"}"""),
+            Context(workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal(
+            "no references to 'Use' at caller.cs:3:16, and the declaration itself was included in the request. "
+            + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.",
+            result.Content);
+        Assert.Equal([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)], time.Waits);
+        Assert.Equal(3, server.Requests.Count(request => request.Method == "textDocument/references"));
+    }
+
+    [Fact]
     public void Every_built_in_kind_holds_the_three_tools()
     {
         // a kind whose whitelist omits one of them silently loses it, and the loss is invisible - the
@@ -1278,6 +1437,23 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     /// </summary>
     private sealed class FakeLspServer : IDisposable
     {
+        /// <summary>How the fake reports its loading work on <c>$/progress</c>.</summary>
+        public enum ProgressMode
+        {
+            /// <summary>Reports one work-done token that begins and ends before the <c>initialize</c> answer: settled at once.</summary>
+            Settled,
+
+            /// <summary>Begins a work-done token and never ends it until <see cref="EndProgressAsync"/> is called.</summary>
+            HeldOpen,
+
+            /// <summary>Never reports progress, like a server that does not implement it: settles only after the window.</summary>
+            Silent,
+        }
+
+        private const string ProgressBegin = """{"jsonrpc":"2.0","method":"$/progress","params":{"token":"loading","value":{"kind":"begin"}}}""";
+
+        private const string ProgressEnd = """{"jsonrpc":"2.0","method":"$/progress","params":{"token":"loading","value":{"kind":"end"}}}""";
+
         private readonly Pipe toServer = new();
         private readonly Pipe toClient = new();
         private readonly ConcurrentQueue<(string Method, string ParamsJson)> requests = [];
@@ -1286,6 +1462,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         private readonly List<(string Method, int Count, TaskCompletionSource Source)> countWaiters = [];
         private readonly HashSet<string> recorded = new(StringComparer.Ordinal);
         private readonly SemaphoreSlim writeLock = new(1, 1);
+        private bool progressStarted;
 
         public FakeLspServer()
         {
@@ -1303,6 +1480,12 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         public string WorkspaceSymbols { get; init; } = "[]";
 
         public string? WorkspaceSymbolsError { get; init; }
+
+        /// <summary>How this server reports loading work; the default settles before it answers <c>initialize</c>.</summary>
+        public ProgressMode Progress { get; init; } = ProgressMode.Settled;
+
+        /// <summary>Ends a held work-done token (<see cref="ProgressMode.HeldOpen"/>), the way a server does once loaded.</summary>
+        public Task EndProgressAsync() => WriteAsync(ProgressEnd);
 
         /// <summary>The <c>textDocument/references</c> result, in whatever order the server chose.</summary>
         public string References { get; init; } = "[]";
@@ -1421,6 +1604,18 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                             var encoded = JsonSerializer.Serialize(symbolError);
                             await WriteAsync($$$"""{"jsonrpc":"2.0","id":{{{id.GetRawText()}}},"error":{"code":-32603,"message":{{{encoded}}}}}""");
                             continue;
+                        }
+
+                        // Sent before the initialize answer, so the client's stream order guarantees the work-done token is
+                        // observed by the time the handshake completes.
+                        if (method == "initialize" && Progress is not ProgressMode.Silent && !progressStarted)
+                        {
+                            progressStarted = true;
+                            await WriteAsync(ProgressBegin);
+                            if (Progress is ProgressMode.Settled)
+                            {
+                                await WriteAsync(ProgressEnd);
+                            }
                         }
 
                         var result = ResultFor(method);

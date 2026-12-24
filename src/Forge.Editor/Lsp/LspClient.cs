@@ -42,6 +42,9 @@ public sealed record LspClientOptions
 
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Clock for the client's own time windows (readiness), injectable so tests are not timing-dependent.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     public PositionEncoding PreferredPositionEncoding { get; init; } = PositionEncoding.Utf16;
 
     /// <summary>Upper bound on completion items kept from one response.</summary>
@@ -86,10 +89,53 @@ public sealed class LspClient : IAsyncDisposable
     {
         _process = process;
         _options = options;
+        ConnectedAt = options.TimeProvider.GetUtcNow();
         _connection = new JsonRpcConnection(streams.Output, streams.Input, HandleServerRequestAsync);
         _connection.NotificationReceived += OnNotification;
         _connection.Closed += OnConnectionClosed;
     }
+
+    /// <summary>When this connection was created; the settle window is measured from here.</summary>
+    public DateTimeOffset ConnectedAt { get; }
+
+    /// <summary>The clock this client's time windows read.</summary>
+    public TimeProvider TimeProvider => _options.TimeProvider;
+
+    /// <summary>True while the server has open work-done progress tokens (e.g. loading projects).</summary>
+    public bool IsBusy
+    {
+        get
+        {
+            lock (progressGate)
+            {
+                return activeProgressTokens.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the server's initial loading work has finished (a <c>$/progress</c> token completed) or was never reported
+    /// within <see cref="SettleWindow"/>. A connection that has not settled yet can answer empty simply because it is
+    /// still indexing.
+    /// </summary>
+    public bool IsSettled
+    {
+        get
+        {
+            lock (progressGate)
+            {
+                if (progressCompleted)
+                {
+                    return true;
+                }
+            }
+
+            return _options.TimeProvider.GetUtcNow() - ConnectedAt >= SettleWindow;
+        }
+    }
+
+    /// <summary>A live connection that is neither busy nor still settling: an empty answer from it is the real answer.</summary>
+    public bool IsReady => IsAlive && !IsBusy && IsSettled;
 
     public LspServerCapabilities Capabilities { get; private set; } = null!;
 
@@ -117,7 +163,16 @@ public sealed class LspClient : IAsyncDisposable
     /// </summary>
     public event Action<bool>? BusyChanged;
 
-    private int busyProgress;
+    /// <summary>
+    /// How long a fresh connection may take to report its loading work before an empty answer is treated as the real
+    /// answer. A server that never sends <c>$/progress</c> settles after this window; one that does settles on its first
+    /// completed progress token.
+    /// </summary>
+    public static readonly TimeSpan SettleWindow = TimeSpan.FromSeconds(10);
+
+    private readonly object progressGate = new();
+    private readonly HashSet<string> activeProgressTokens = new(StringComparer.Ordinal);
+    private bool progressCompleted;
 
     public static async Task<LspClient> ConnectAsync(LanguageServerProcess process, LspClientOptions? options = null, CancellationToken ct = default)
     {
@@ -1573,7 +1628,8 @@ public sealed class LspClient : IAsyncDisposable
         }
     }
 
-    /// <summary>Counts open work-done tokens, so overlapping server work reports one busy window.</summary>
+    /// <summary>Counts open work-done tokens by token id, so overlapping server work reports one busy window and a missing
+    /// <c>end</c> for one token cannot leave the client busy forever.</summary>
     private void OnProgress(JsonElement parameters)
     {
         if (!parameters.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Object ||
@@ -1582,23 +1638,39 @@ public sealed class LspClient : IAsyncDisposable
             return;
         }
 
-        switch (kind.GetString())
+        var token = parameters.TryGetProperty("token", out var tokenElement)
+            ? tokenElement.ValueKind switch
+            {
+                JsonValueKind.String => tokenElement.GetString() ?? string.Empty,
+                JsonValueKind.Number => tokenElement.GetRawText(),
+                _ => string.Empty,
+            }
+            : string.Empty;
+
+        bool wasBusy;
+        bool busy;
+        lock (progressGate)
         {
-            case "begin":
-                if (Interlocked.Increment(ref busyProgress) == 1)
-                {
-                    BusyChanged?.Invoke(true);
-                }
+            wasBusy = activeProgressTokens.Count > 0;
+            switch (kind.GetString())
+            {
+                case "begin":
+                    activeProgressTokens.Add(token);
+                    break;
+                case "end":
+                    activeProgressTokens.Remove(token);
+                    progressCompleted = true;
+                    break;
+                default:
+                    return;
+            }
 
-                break;
-            case "end":
-                if (Interlocked.Decrement(ref busyProgress) <= 0)
-                {
-                    Interlocked.Exchange(ref busyProgress, 0);
-                    BusyChanged?.Invoke(false);
-                }
+            busy = activeProgressTokens.Count > 0;
+        }
 
-                break;
+        if (wasBusy != busy)
+        {
+            BusyChanged?.Invoke(busy);
         }
     }
 

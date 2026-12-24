@@ -38,6 +38,9 @@ public sealed record LanguageSessionOptions
 
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Clock for the session's own time windows (start backoff, readiness), injectable for deterministic tests.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     public PositionEncoding PositionEncoding { get; init; } = PositionEncoding.Utf16;
 
     /// <summary>Supplies the session's server process; null uses <see cref="LanguageServerProcess.DefaultFactory"/>.</summary>
@@ -1494,6 +1497,7 @@ public sealed class LanguageSession : IAsyncDisposable
                     WatchersRegistered = watcher.Register,
                     WatchersUnregistered = watcher.Unregister,
                     RequestTimeout = _options.RequestTimeout,
+                    TimeProvider = _options.TimeProvider,
                     PreferredPositionEncoding = _options.PositionEncoding,
                 },
                 ct).ConfigureAwait(false);

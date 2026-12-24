@@ -23,6 +23,9 @@ public sealed record LanguageSessionPoolOptions
 
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Clock for the sessions' time windows (readiness, backoff), injectable so tests need no real waiting.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     public RestartPolicy RestartPolicy { get; init; } = new();
 
     public Action<string>? Log { get; init; }
@@ -297,6 +300,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 ServerOrigin = language.ServerOrigin,
                 RestartPolicy = _options.RestartPolicy,
                 RequestTimeout = _options.RequestTimeout,
+                TimeProvider = _options.TimeProvider,
                 ProcessFactory = _options.ProcessFactory,
                 Log = _options.Log,
             });

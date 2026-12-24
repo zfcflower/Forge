@@ -30,15 +30,21 @@ internal static class CodeIntelligenceTools
     /// <see cref="ToolContext"/>, so one instance per installation serves every session.</summary>
     /// <param name="pool">The editor's servers.</param>
     /// <param name="options">Read per call, so a longer answer follows the user's inline budget without a restart.</param>
-    public static IReadOnlyList<ITool> Create(LanguageSessionPool pool, Func<ToolOptions> options)
+    /// <param name="delay">Waits between LSP retries; defaults to <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.
+    /// Tests inject an instant waiter so the 5/10/20s schedule is asserted without real time.</param>
+    public static IReadOnlyList<ITool> Create(
+        LanguageSessionPool pool,
+        Func<ToolOptions> options,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         ArgumentNullException.ThrowIfNull(pool);
         ArgumentNullException.ThrowIfNull(options);
+        var wait = delay ?? (static (span, ct) => Task.Delay(span, ct));
         return
         [
-            new FileSymbolsTool(pool, options),
-            new FindSymbolTool(pool, options),
-            new FindReferencesTool(pool, options),
+            new FileSymbolsTool(pool, options, wait),
+            new FindSymbolTool(pool, options, wait),
+            new FindReferencesTool(pool, options, wait),
         ];
     }
 
@@ -255,8 +261,23 @@ internal static class CodeIntelligenceTools
 /// error results (only cancellation escapes), the workspace-relative spelling of a location, and the open/ask/close
 /// sequence that gives a server a document to answer about.
 /// </summary>
-internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> options, string name, string description, string schema) : ITool
+internal abstract class CodeTool(
+    LanguageSessionPool pool,
+    Func<ToolOptions> options,
+    string name,
+    string description,
+    string schema,
+    Func<TimeSpan, CancellationToken, Task> delay) : ITool
 {
+    /// <summary>The waits before the three retries of an ask the server was not ready for: 5s, 10s, 20s.</summary>
+    protected static readonly TimeSpan[] RetryWaits = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20)];
+
+    /// <summary>One ask's outcome: a value, a final failure sentence, or "the server was not ready — retry after the next wait".</summary>
+    protected readonly record struct Attempt<T>(T? Value, string? Failure, bool Retryable, LanguageSession? Session = null)
+        where T : class;
+
+    private readonly Func<TimeSpan, CancellationToken, Task> wait = delay;
+
     /// <summary>
     /// The largest file any of these tools opens: a server would have to parse it, and a rope copy doubles it.
     /// </summary>
@@ -392,38 +413,168 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
         + $"does not implement {capability}, so it cannot {consequence}.";
 
     /// <summary>
-    /// Gives a server a document to answer about and hands it to <paramref name="ask"/>, always about the file as it is on
-    /// disk. A document for that path that the session already holds — one this family opened earlier, or the editor's own —
-    /// carries the text it was opened with, and the file may have changed since, so its content is compared with the disk
-    /// first: equal is reused as is, different is brought up to date and then reused, which is what pushes the fresh text to
-    /// the server (a <c>didChange</c> the session derives from the edit). A document with unsaved edits is the exception: the
-    /// user's own text is newer than the file by definition, so it is used as it stands rather than overwritten.
-    /// <para>Only when the session holds nothing for the path is a document created, and that one is closed again afterwards,
-    /// so a read-only question never leaves a second copy of a file behind. A failure to reach a server is a reason string,
-    /// never an empty answer.</para>
+    /// Asks <paramref name="ask"/> up to four times: the ask and three retries, waiting 5s, 10s and 20s between them
+    /// through the injected delay (cancellable). A definitive outcome — a value, a real empty answer, a capability or
+    /// argument failure — ends the loop at once; only an attempt that reports the server was not ready is retried.
     /// </summary>
-    protected static async Task<(T? Value, string? Reason)> WithDocumentAsync<T>(
-        LanguageSessionPool pool,
-        string workspace,
-        string path,
-        Func<LanguageSession, TextDocument, Task<T?>> ask,
+    protected async Task<Attempt<T>> AskWithRetriesAsync<T>(
+        Func<CancellationToken, Task<Attempt<T>>> ask,
         CancellationToken ct)
         where T : class
     {
-        var (session, reason) = await SessionAsync(pool, workspace, path, ct).ConfigureAwait(false);
+        for (var index = 0; ; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var outcome = await ask(ct).ConfigureAwait(false);
+            if (!outcome.Retryable || index >= RetryWaits.Length)
+            {
+                return outcome;
+            }
+
+            await wait(RetryWaits[index], ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Whether the server could not have answered a real question yet: the session is not running, its client is not
+    /// alive, or it reports loading work (or has not finished its first loading report).
+    /// </summary>
+    protected static bool NotReady(LanguageSession session) =>
+        session.State != LanguageSessionState.Running || session.Client is not { IsReady: true };
+
+    /// <summary>
+    /// Turns a list answer into an attempt: while the server is not ready neither a missing nor an empty answer is the
+    /// answer, so both stay retryable; once it is ready either is final (an empty list is a real "nothing").
+    /// </summary>
+    protected static Attempt<IReadOnlyList<T>> Answer<T>(LanguageSession session, IReadOnlyList<T>? values)
+    {
+        if (values is { Count: > 0 })
+        {
+            return new Attempt<IReadOnlyList<T>>(values, null, Retryable: false, session);
+        }
+
+        return NotReady(session)
+            ? new Attempt<IReadOnlyList<T>>(null, null, Retryable: true, session)
+            : new Attempt<IReadOnlyList<T>>(values, null, Retryable: false, session);
+    }
+
+    /// <summary>
+    /// The error when every attempt met a server that was not ready: names the tool, the question, the three retries and
+    /// their waits, and whether the server was still loading or gave its own last error. Never reads as "nothing found".
+    /// </summary>
+    protected static string RetryExhausted(string tool, LanguageSession? session, string question)
+    {
+        var language = session?.LanguageId is { Length: > 0 } id ? id : "language";
+        var server = $"the {language} language server";
+        if (session?.Client is { } client && (client.IsBusy || !client.IsSettled))
+        {
+            return $"{tool}: {server} is still loading this workspace's projects after 3 retries (5s, 10s, 20s), "
+                + $"so it could not answer {question}.";
+        }
+
+        var reason = session?.LastError;
+        return reason is { Length: > 0 }
+            ? $"{tool}: {server} was not ready after 3 retries (5s, 10s, 20s), so it could not answer {question}: "
+                + $"{FormatServerError(reason) ?? reason}."
+            : $"{tool}: {server} was not ready after 3 retries (5s, 10s, 20s), so it could not answer {question}.";
+    }
+
+    /// <summary>
+    /// One attempt for a file-positioned tool: gets the server for the file's language, skips the request while the server
+    /// reports loading work, hands the file as it is on disk to the server (see
+    /// <see cref="LanguageSession.OpenOrReuseEphemeralAsync"/>) and runs <paramref name="ask"/>. A missing language or a
+    /// server that could not be started is a final failure, not a retry: nothing fixes itself by waiting.
+    /// </summary>
+    protected async Task<Attempt<T>> AskDocumentAsync<T>(
+        string workspace,
+        string path,
+        Func<LanguageSession, TextDocument, CancellationToken, Task<Attempt<T>>> ask,
+        CancellationToken ct)
+        where T : class
+    {
+        var (session, reason) = await SessionAsync(Pool, workspace, path, ct).ConfigureAwait(false);
         if (session is null)
         {
-            return (null, reason);
+            return new Attempt<T>(null, reason, Retryable: false);
+        }
+
+        if (session.Client is { IsBusy: true })
+        {
+            // Sending a request into loading work would answer empty; wait for the next attempt instead.
+            return new Attempt<T>(null, null, Retryable: true, session);
         }
 
         var text = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
         var document = await session.OpenOrReuseEphemeralAsync(path, text, ct: ct).ConfigureAwait(false);
         if (document is null)
         {
-            return (null, $"the language server for '{session.LanguageId ?? Path.GetFileName(path)}' could not open '{Path.GetFileName(path)}'.");
+            return new Attempt<T>(
+                null,
+                $"the language server for '{session.LanguageId ?? Path.GetFileName(path)}' could not open '{Path.GetFileName(path)}'.",
+                Retryable: NotReady(session),
+                session);
         }
 
-        return (await ask(session, document).ConfigureAwait(false), null);
+        return (await ask(session, document, ct).ConfigureAwait(false)) with { Session = session };
+    }
+
+    /// <summary>Keeps only the first concise diagnostic line from a language-server error, stripping wrapper tags and stack frames.</summary>
+    protected static string? FormatServerError(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string? wrapperFallback = null;
+        string? diagnostic = null;
+        foreach (var line in raw.AsSpan().EnumerateLines())
+        {
+            var cleaned = StripDiagnosticTag(line.Trim());
+            if (cleaned.IsEmpty || cleaned.StartsWith("at ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (cleaned.StartsWith("TypeScript Server Error", StringComparison.OrdinalIgnoreCase))
+            {
+                wrapperFallback ??= TrimStackTail(cleaned.ToString());
+                continue;
+            }
+
+            diagnostic = TrimStackTail(cleaned.ToString());
+            break;
+        }
+
+        var selected = diagnostic ?? wrapperFallback;
+        if (selected is null)
+        {
+            return null;
+        }
+
+        const int MaxErrorChars = 240;
+        return selected.Length <= MaxErrorChars ? selected : string.Concat(selected.AsSpan(0, MaxErrorChars), "…");
+    }
+
+    private static ReadOnlySpan<char> StripDiagnosticTag(ReadOnlySpan<char> line)
+    {
+        if (line.StartsWith("<syntax>", StringComparison.OrdinalIgnoreCase))
+        {
+            return line["<syntax>".Length..].TrimStart();
+        }
+
+        if (line.StartsWith("<semantic>", StringComparison.OrdinalIgnoreCase))
+        {
+            return line["<semantic>".Length..].TrimStart();
+        }
+
+        return line;
+    }
+
+    private static string TrimStackTail(string line)
+    {
+        var stackAt = line.IndexOf("  at ", StringComparison.Ordinal);
+        return stackAt > 0 ? line[..stackAt].TrimEnd() : line;
     }
 
     /// <summary>The started server for this file's language, or the sentence that says why there is none.</summary>
@@ -761,14 +912,15 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 /// that costs a fraction of reading it whole. The nesting is the server's own (a member under its type), which is the
 /// structure a lexical scan cannot recover.
 /// </summary>
-internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions> options, Func<TimeSpan, CancellationToken, Task> wait)
     : CodeTool(
         pool,
         options,
         "file_symbols",
         "List symbols declared in a file (name, kind, line, nested) from its language server without reading it whole. "
         + "Use before reading long files (`grep` for text, `find_symbol` for declarations by name).",
-        """{"type":"object","properties":{"path":{"type":"string","description":"File whose symbols to list."}},"required":["path"],"additionalProperties":false}""")
+        """{"type":"object","properties":{"path":{"type":"string","description":"File whose symbols to list."}},"required":["path"],"additionalProperties":false}""",
+        wait)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -776,32 +928,38 @@ internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions
         var path = ResolveFile(arguments, context);
         var requested = Display(workspace, path);
 
-        var failure = (string?)null;
-
-        var (symbols, reason) = await WithDocumentAsync(
-            Pool,
-            workspace,
-            path,
-            (session, document) =>
-            {
-                if (session.Client?.Capabilities is { SupportsDocumentSymbols: false })
+        var outcome = await AskWithRetriesAsync<IReadOnlyList<DocumentSymbol>>(
+            async token => await AskDocumentAsync<IReadOnlyList<DocumentSymbol>>(
+                workspace,
+                path,
+                async (session, document, innerToken) =>
                 {
-                    failure = Unsupported(session, "textDocument/documentSymbol", $"list the symbols of '{requested}'");
-                    return Task.FromResult<IReadOnlyList<DocumentSymbol>?>([]);
-                }
+                    if (session.Client?.Capabilities is { SupportsDocumentSymbols: false })
+                    {
+                        return new Attempt<IReadOnlyList<DocumentSymbol>>(
+                            null,
+                            $"file_symbols: {Unsupported(session, "textDocument/documentSymbol", $"list the symbols of '{requested}'")}",
+                            Retryable: false);
+                    }
 
-                return session.RequestDocumentSymbolsAsync(document, ct);
-            },
+                    return Answer(session, await session.RequestDocumentSymbolsAsync(document, innerToken).ConfigureAwait(false));
+                },
+                token).ConfigureAwait(false),
             ct).ConfigureAwait(false);
 
-        if (failure is not null)
+        if (outcome.Retryable)
         {
-            return new ToolResult($"file_symbols: {failure}", IsError: true);
+            return new ToolResult(RetryExhausted("file_symbols", outcome.Session, "textDocument/documentSymbol"), IsError: true);
         }
 
-        if (symbols is null)
+        if (outcome.Failure is not null)
         {
-            return new ToolResult($"{reason ?? $"the language server returned nothing for '{requested}'."}", IsError: true);
+            return new ToolResult(outcome.Failure, IsError: true);
+        }
+
+        if (outcome.Value is not { } symbols)
+        {
+            return new ToolResult($"the language server returned nothing for '{requested}'.", IsError: true);
         }
 
         var lines = new List<string>(symbols.Count * 2);
@@ -843,7 +1001,7 @@ internal sealed class FileSymbolsTool(LanguageSessionPool pool, Func<ToolOptions
 /// <c>find_symbol</c>: where a name is declared, as one language server sees the workspace — exact symbols with their kind
 /// and container, not the same-named strings <c>grep</c> also reports.
 /// </summary>
-internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions> options, Func<TimeSpan, CancellationToken, Task> wait)
     : CodeTool(
         pool,
         options,
@@ -851,7 +1009,8 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
         "Find symbol declarations by name via one language server: `path:line:col kind name (in container)`. "
         + "Omit `language` to prefer active/workspace-matched servers then id order (multi-server workspaces name which answered). "
         + "Use when you know a symbol's name (`grep` for text, `read` for body).",
-        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name or prefix."},"language":{"type":"string","description":"Optional server registry id (e.g. `csharp`, `typescript`)."}},"required":["query"],"additionalProperties":false}""")
+        """{"type":"object","properties":{"query":{"type":"string","description":"Symbol name or prefix."},"language":{"type":"string","description":"Optional server registry id (e.g. `csharp`, `typescript`)."}},"required":["query"],"additionalProperties":false}""",
+        wait)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
@@ -928,31 +1087,60 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
 
         // The tool's own verdict carries the tool's name, the way the position tools' `failure` does; what the machine or the
         // server answers — no server here, none of them started, the server's own silence — stays unadorned, again as there.
-        if (session.Client?.Capabilities is { SupportsWorkspaceSymbol: false })
-        {
-            return new ToolResult(
-                $"find_symbol: {Unsupported(session, "workspace/symbol", "find a symbol by name")}{Asked(others)}",
-                IsError: true);
-        }
-
-        var symbols = await session.RequestWorkspaceSymbolsAsync(query, ct).ConfigureAwait(false);
-        if (symbols is null)
-        {
-            var rawError = session.LastError;
-            if (rawError is not null && rawError.Contains("No Project", StringComparison.OrdinalIgnoreCase))
+        // Every ask the server is not ready for is retried inside Forge (5s/10s/20s) so the model never sees a cold start as
+        // "no such declaration".
+        var outcome = await AskWithRetriesAsync<IReadOnlyList<WorkspaceSymbolInfo>>(
+            async token =>
             {
-                return new ToolResult(
-                    $"the {language.Id} language server has no loaded project for '{query}' "
-                    + $"(e.g. no tsconfig/jsconfig); use `grep` to search declarations across the workspace or `file_symbols` on a known file.{Asked(others)}",
-                    IsError: true);
-            }
+                if (session.Client is { IsBusy: true })
+                {
+                    return new Attempt<IReadOnlyList<WorkspaceSymbolInfo>>(null, null, Retryable: true);
+                }
 
-            var error = FormatServerError(rawError);
-            return new ToolResult(
-                $"the language server did not answer for '{query}'{(error is { Length: > 0 } ? $": {error}" : ".")}{Asked(others)}",
-                IsError: true);
+                if (session.Client?.Capabilities is { SupportsWorkspaceSymbol: false })
+                {
+                    return new Attempt<IReadOnlyList<WorkspaceSymbolInfo>>(
+                        null,
+                        $"find_symbol: {Unsupported(session, "workspace/symbol", "find a symbol by name")}{Asked(others)}",
+                        Retryable: false);
+                }
+
+                var symbols = await session.RequestWorkspaceSymbolsAsync(query, token).ConfigureAwait(false);
+                if (symbols is null)
+                {
+                    var rawError = session.LastError;
+                    if (rawError is not null && rawError.Contains("No Project", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new Attempt<IReadOnlyList<WorkspaceSymbolInfo>>(
+                            null,
+                            $"the {language.Id} language server has no loaded project for '{query}' "
+                            + $"(e.g. no tsconfig/jsconfig); use `grep` to search declarations across the workspace or `file_symbols` on a known file.{Asked(others)}",
+                            Retryable: false);
+                    }
+
+                    return NotReady(session)
+                        ? new Attempt<IReadOnlyList<WorkspaceSymbolInfo>>(null, null, Retryable: true)
+                        : new Attempt<IReadOnlyList<WorkspaceSymbolInfo>>(
+                            null,
+                            $"the language server did not answer for '{query}'{(FormatServerError(rawError) is { Length: > 0 } error ? $": {error}" : ".")}{Asked(others)}",
+                            Retryable: false);
+                }
+
+                return Answer(session, symbols);
+            },
+            ct).ConfigureAwait(false);
+
+        if (outcome.Retryable)
+        {
+            return new ToolResult(RetryExhausted("find_symbol", outcome.Session ?? session, "workspace/symbol"), IsError: true);
         }
 
+        if (outcome.Failure is not null)
+        {
+            return new ToolResult(outcome.Failure, IsError: true);
+        }
+
+        var symbols = outcome.Value!;
         var lines = new List<string>(symbols.Count);
         foreach (var symbol in symbols)
         {
@@ -1167,71 +1355,13 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
         return ordered;
     }
 
-    /// <summary>Keeps only the first concise diagnostic line from a language-server error, stripping wrapper tags and stack frames.</summary>
-    private static string? FormatServerError(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        string? wrapperFallback = null;
-        string? diagnostic = null;
-        foreach (var line in raw.AsSpan().EnumerateLines())
-        {
-            var cleaned = StripDiagnosticTag(line.Trim());
-            if (cleaned.IsEmpty || cleaned.StartsWith("at ", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (cleaned.StartsWith("TypeScript Server Error", StringComparison.OrdinalIgnoreCase))
-            {
-                wrapperFallback ??= TrimStackTail(cleaned.ToString());
-                continue;
-            }
-
-            diagnostic = TrimStackTail(cleaned.ToString());
-            break;
-        }
-
-        var selected = diagnostic ?? wrapperFallback;
-        if (selected is null)
-        {
-            return null;
-        }
-
-        const int MaxErrorChars = 240;
-        return selected.Length <= MaxErrorChars ? selected : string.Concat(selected.AsSpan(0, MaxErrorChars), "…");
-    }
-
-    private static ReadOnlySpan<char> StripDiagnosticTag(ReadOnlySpan<char> line)
-    {
-        if (line.StartsWith("<syntax>", StringComparison.OrdinalIgnoreCase))
-        {
-            return line["<syntax>".Length..].TrimStart();
-        }
-
-        if (line.StartsWith("<semantic>", StringComparison.OrdinalIgnoreCase))
-        {
-            return line["<semantic>".Length..].TrimStart();
-        }
-
-        return line;
-    }
-
-    private static string TrimStackTail(string line)
-    {
-        var stackAt = line.IndexOf("  at ", StringComparison.Ordinal);
-        return stackAt > 0 ? line[..stackAt].TrimEnd() : line;
-    }
 }
 
 /// <summary>
 /// <c>find_references</c>: every place the symbol at a position is used — the impact surface a change has, which is the one
 /// question <c>grep</c> answers worst (same-named members of other types, comments, string literals).
 /// </summary>
-internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOptions> options)
+internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOptions> options, Func<TimeSpan, CancellationToken, Task> wait)
     : CodeTool(
         pool,
         options,
@@ -1239,58 +1369,70 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         "List all semantic uses of the symbol at a file position plus its declaration (`includeDeclaration: true`), as sorted `path:line:col`. "
         + "`symbol` is the identifier on `line`; omit it when you pass `column` from a `path:line:col` result. "
         + "Use before changing signatures/contracts.",
-        PositionSchema)
+        PositionSchema,
+        wait)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
     {
         var workspace = Workspace(context);
         var (path, line, symbol, column) = Position(arguments, context);
         var requested = Display(workspace, path);
-        var failure = (string?)null;
         var at = 0;
         var resolvedLine = line;
         var resolvedSymbol = symbol ?? string.Empty;
         var subject = symbol is { Length: > 0 } ? $"'{symbol}'" : $"column {column} of line {line}";
 
-        var (references, reason) = await WithDocumentAsync(
-            Pool,
-            workspace,
-            path,
-            async (session, document) =>
-            {
-                if (session.Client?.Capabilities is { SupportsReferences: false })
+        var outcome = await AskWithRetriesAsync<IReadOnlyList<LspLocation>>(
+            async token => await AskDocumentAsync<IReadOnlyList<LspLocation>>(
+                workspace,
+                path,
+                async (session, document, innerToken) =>
                 {
-                    failure = $"find_references: {Unsupported(session, "textDocument/references", $"list what uses {subject}")}";
-                    return [];
-                }
+                    if (session.Client?.Capabilities is { SupportsReferences: false })
+                    {
+                        return new Attempt<IReadOnlyList<LspLocation>>(
+                            null,
+                            $"find_references: {Unsupported(session, "textDocument/references", $"list what uses {subject}")}",
+                            Retryable: false);
+                    }
 
-                int offset;
-                try
-                {
-                    var located = Locate(document.Snapshot, line, symbol, requested, column);
-                    offset = located.Offset;
-                    resolvedLine = located.Line;
-                    at = located.Column;
-                    resolvedSymbol = located.Symbol;
-                }
-                catch (ToolArgumentException exception)
-                {
-                    failure = ToolArgumentError.Refusal(Definition.Name, exception.Message);
-                    return [];
-                }
+                    int offset;
+                    try
+                    {
+                        var located = Locate(document.Snapshot, line, symbol, requested, column);
+                        offset = located.Offset;
+                        resolvedLine = located.Line;
+                        at = located.Column;
+                        resolvedSymbol = located.Symbol;
+                    }
+                    catch (ToolArgumentException exception)
+                    {
+                        return new Attempt<IReadOnlyList<LspLocation>>(
+                            null,
+                            ToolArgumentError.Refusal(Definition.Name, exception.Message),
+                            Retryable: false);
+                    }
 
-                return await session.RequestReferencesAsync(document, offset, includeDeclaration: true, ct).ConfigureAwait(false);
-            },
+                    return Answer(
+                        session,
+                        await session.RequestReferencesAsync(document, offset, includeDeclaration: true, innerToken).ConfigureAwait(false));
+                },
+                token).ConfigureAwait(false),
             ct).ConfigureAwait(false);
 
-        if (failure is not null)
+        if (outcome.Retryable)
         {
-            return new ToolResult(failure, IsError: true);
+            return new ToolResult(RetryExhausted("find_references", outcome.Session, "textDocument/references"), IsError: true);
         }
 
-        if (references is null)
+        if (outcome.Failure is not null)
         {
-            return new ToolResult($"{reason ?? "the language server did not answer."}", IsError: true);
+            return new ToolResult(outcome.Failure, IsError: true);
+        }
+
+        if (outcome.Value is not { } references)
+        {
+            return new ToolResult("the language server did not answer.", IsError: true);
         }
 
         var lines = new List<string>(references.Count);
