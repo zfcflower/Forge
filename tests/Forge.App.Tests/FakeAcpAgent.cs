@@ -55,17 +55,11 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
     /// <summary>
     /// Per-session model and thinking state: an agent serves several sessions at once and each one keeps its own model and
-    /// thinking level. A session this agent never created (a resumed <c>session/load</c> or <c>session/resume</c>) starts on
-    /// <see cref="Model"/>/<see cref="Thinking"/>.
+    /// thinking level. A session this agent never created (a <c>session/load</c> of a session that outlived a connection)
+    /// starts on <see cref="Model"/>/<see cref="Thinking"/>. Each value is immutable, so a reader never sees a half-applied
+    /// change.
     /// </summary>
     private readonly ConcurrentDictionary<string, FakeSessionState> sessions = new(StringComparer.Ordinal);
-
-    /// <summary>The model and thinking level <paramref name="sessionId"/> reports right now.</summary>
-    public (string Model, string? Thinking) StateOf(string sessionId)
-    {
-        var state = State(sessionId);
-        return (state.Model, state.Thinking);
-    }
 
     /// <summary>Fails the next <c>session/load</c> by dropping the connection, as a transient agent crash would.</summary>
     public bool CrashOnNextLoad { get; set; }
@@ -99,9 +93,6 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
     /// <summary>The <c>authMethods</c> the initialize answer advertises.</summary>
     public object[] AuthMethods { get; set; } = [];
-
-    /// <summary>Whether <c>initialize</c> advertises the unstable <c>session/resume</c> capability; false is a load-only agent.</summary>
-    public bool AdvertiseResume { get; set; }
 
     /// <summary>The result object the <c>authenticate</c> request answers with.</summary>
     public object? AuthenticateResult { get; set; } = new { };
@@ -214,10 +205,7 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         switch (method)
         {
             case "initialize":
-                object capabilities = AdvertiseResume
-                    ? new { sessionCapabilities = new { resume = new { } } }
-                    : new { };
-                Respond(id, new { protocolVersion = 1, agentCapabilities = capabilities, authMethods = AuthMethods });
+                Respond(id, new { protocolVersion = 1, agentCapabilities = new { }, authMethods = AuthMethods });
                 return;
             case "session/new":
                 if (FailNextNewSession)
@@ -242,11 +230,6 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                 var loadedSessionId = SessionIdOf(parameters);
                 State(loadedSessionId);
                 Respond(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) });
-                return;
-            case "session/resume":
-                var resumedSessionId = SessionIdOf(parameters);
-                State(resumedSessionId);
-                Respond(id, new { sessionId = resumedSessionId, configOptions = ConfigOptions(resumedSessionId) });
                 return;
             case "authenticate":
                 Respond(id, AuthenticateResult ?? new { });
@@ -359,7 +342,8 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
         var id = parameters.TryGetProperty("configId", out var config) ? config.GetString() : null;
         var value = parameters.TryGetProperty("value", out var chosen) ? chosen.GetString() : null;
-        var state = State(SessionIdOf(parameters));
+        var sessionId = SessionIdOf(parameters);
+        var state = State(sessionId);
         if (string.Equals(id, "model", StringComparison.Ordinal))
         {
             if (value is null || !Models.Contains(value, StringComparer.Ordinal))
@@ -368,9 +352,11 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                 return false;
             }
 
-            state.Model = value;
             // agy offers no thinking level for the orchestrators; the fake reports the same shape so a test can rely on it.
-            state.Thinking = Levels(value).Length == 0 ? null : state.Thinking ?? "high";
+            sessions.AddOrUpdate(
+                sessionId,
+                _ => new FakeSessionState(value, Levels(value).Length == 0 ? null : Thinking ?? "high"),
+                (_, current) => new FakeSessionState(value, Levels(value).Length == 0 ? null : current.Thinking ?? "high"));
             return true;
         }
 
@@ -382,7 +368,10 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                 return false;
             }
 
-            state.Thinking = value;
+            sessions.AddOrUpdate(
+                sessionId,
+                _ => new FakeSessionState(Model, value),
+                (_, current) => current with { Thinking = value });
         }
 
         return true;
@@ -425,12 +414,8 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         ];
     }
 
-    private sealed class FakeSessionState(string model, string? thinking)
-    {
-        public string Model { get; set; } = model;
-
-        public string? Thinking { get; set; } = thinking;
-    }
+    /// <summary>One session's model and thinking level; replaced whole on a change, so a reader never sees half of one.</summary>
+    private sealed record FakeSessionState(string Model, string? Thinking);
 
     internal Task SendUpdateAsync(string sessionId, object update) =>
         SendAsync(new { jsonrpc = "2.0", method = "session/update", @params = new { sessionId, update } });
