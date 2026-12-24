@@ -102,7 +102,21 @@ public sealed class NotificationIdentityTests
     }
 
     [Fact]
-    public void The_linux_tool_is_given_forges_name_and_its_shipped_icon()
+    public void The_windows_toast_is_raised_silent_so_forges_own_sound_is_the_only_alert()
+    {
+        var notifier = new SystemNotifier(platform: NotifyPlatform.Windows);
+
+        var info = notifier.CreateStartInfo("Turn finished", "src/a.cs");
+
+        Assert.NotNull(info);
+        var script = info.ArgumentList[3];
+        // The template carries no audio element, so Windows would play its own notification sound over Forge's.
+        Assert.Contains("$audio.SetAttribute('silent', 'true')", script, StringComparison.Ordinal);
+        Assert.Contains("[void]$xml.DocumentElement.AppendChild($audio);", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_linux_tool_is_given_forges_name_its_shipped_icon_and_no_sound_of_its_own()
     {
         var notifier = new SystemNotifier(platform: NotifyPlatform.Linux);
 
@@ -111,7 +125,15 @@ public sealed class NotificationIdentityTests
         Assert.NotNull(info);
         Assert.Equal("notify-send", info.FileName);
         Assert.Equal(
-            new[] { "--app-name=Forge", "--icon=" + NotificationIdentity.IconPath, "--", "Turn finished", "src/a.cs" },
+            new[]
+            {
+                "--app-name=Forge",
+                "--icon=" + NotificationIdentity.IconPath,
+                "--hint=boolean:suppress-sound:true",
+                "--",
+                "Turn finished",
+                "src/a.cs",
+            },
             info.ArgumentList);
     }
 }

@@ -49,6 +49,10 @@ internal enum NotifyPlatform
 /// naming Forge there needs native notification code inside the shipped bundle (a known limitation).</item>
 /// <item>Linux: <c>notify-send</c>, with Forge's name and the shipped icon.</item>
 /// </list>
+/// <para>The notification itself is silent on every platform: the alert sound is Forge's own
+/// (<see cref="INotificationSound"/>), and a platform sound played alongside it would drown it out. Windows and Linux are
+/// told so explicitly (a silent <c>audio</c> element, the <c>suppress-sound</c> hint); macOS's <c>display notification</c>
+/// plays nothing unless a sound is named, and none is.</para>
 /// The title and body never become part of a script or a command line that a shell or interpreter parses: Windows passes
 /// them through two environment variables the (fixed) script reads, macOS as the arguments of the AppleScript
 /// <c>run</c> handler, Linux behind <c>--</c> in <see cref="ProcessStartInfo.ArgumentList"/>. So text from a pull request
@@ -74,6 +78,9 @@ internal sealed class SystemNotifier : ISystemNotifier
     /// The fixed script of the Windows toast. Statements are separated by semicolons on one line, so the single
     /// <c>-Command</c> argument needs no quoting beyond what <see cref="ProcessStartInfo.ArgumentList"/> adds. Text is put
     /// into the toast with <c>CreateTextNode</c>, which makes XML escaping the platform's job.
+    /// <para>The toast is silent: the template carries no <c>audio</c> element, and Windows would play its own notification
+    /// sound on top of Forge's (<see cref="INotificationSound"/>), drowning it out. <c>silent="true"</c> is the schema's way
+    /// of saying so, and the element is appended after <c>visual</c>, the one position the toast schema allows.</para>
     /// </summary>
     internal const string WindowsScript =
         "$ErrorActionPreference = 'Stop'; " +
@@ -83,6 +90,9 @@ internal sealed class SystemNotifier : ISystemNotifier
         "$nodes = $xml.GetElementsByTagName('text'); " +
         "[void]$nodes.Item(0).AppendChild($xml.CreateTextNode($env:" + TitleVariable + ")); " +
         "[void]$nodes.Item(1).AppendChild($xml.CreateTextNode($env:" + BodyVariable + ")); " +
+        "$audio = $xml.CreateElement('audio'); " +
+        "$audio.SetAttribute('silent', 'true'); " +
+        "[void]$xml.DocumentElement.AppendChild($audio); " +
         "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); " +
         "$appId = '" + NotificationIdentity.AppUserModelId + "'; " +
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)";
@@ -197,6 +207,8 @@ internal sealed class SystemNotifier : ISystemNotifier
                 info = new ProcessStartInfo("notify-send");
                 info.ArgumentList.Add("--app-name=" + NotificationIdentity.DisplayName);
                 info.ArgumentList.Add("--icon=" + NotificationIdentity.IconPath);
+                // The server must not add a sound of its own: the alert sound is Forge's (desktop notification spec hint).
+                info.ArgumentList.Add("--hint=boolean:suppress-sound:true");
                 info.ArgumentList.Add("--");
                 info.ArgumentList.Add(title);
                 info.ArgumentList.Add(body);
