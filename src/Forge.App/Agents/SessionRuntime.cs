@@ -254,13 +254,12 @@ internal sealed record AgentRuntimeServices(
     public ITool? RepoMap { get; set; }
 
     /// <summary>
-    /// The five code-intelligence tools (<c>file_symbols</c>, <c>find_symbol</c>, <c>symbol_info</c>, <c>find_definition</c>,
-    /// <c>find_references</c>), which ask the editor's language servers the questions a lexical search
-    /// cannot answer. Empty without the composition root, or when the session's workspace has no language with a server at
-    /// all — a tool that could only report "no server" is worse than no tool, because its definition is still bytes of the
-    /// cached prefix.
+    /// The code-intelligence tools (<c>file_symbols</c>, <c>find_symbol</c>, <c>find_references</c>), which ask the editor's
+    /// language servers the questions a lexical search cannot answer. Empty without the composition root, or when the
+    /// session's workspace has no language with a server at all — a tool that could only report "no server" is worse than no
+    /// tool, because its definition is still bytes of the cached prefix.
     /// <para>Read when a host is built, like the spec tools: whether a workspace has a language server is a property of the
-    /// workspace, and the five definitions must not move under a running turn.</para>
+    /// workspace, and the definitions must not move under a running turn.</para>
     /// </summary>
     public Func<string?, IReadOnlyList<ITool>>? CodeTools { get; set; }
 

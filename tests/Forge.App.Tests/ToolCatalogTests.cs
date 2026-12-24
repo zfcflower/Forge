@@ -161,7 +161,7 @@ public sealed class ToolCatalogTests : IDisposable
             "write" or "edit" or "patch" or "copy" or "move" or "spec_edit" => StepFamily.Edit,
             "delete" => StepFamily.Delete,
             "shell" => StepFamily.Execute,
-            "find" or "grep" or CodeToolNames.FindSymbol or CodeToolNames.FindDefinition or CodeToolNames.FindReferences => StepFamily.Retrieval,
+            "find" or "grep" or CodeToolNames.FindSymbol or CodeToolNames.FindReferences => StepFamily.Retrieval,
             _ => group switch
             {
                 ToolGroups.Files => StepFamily.Files,

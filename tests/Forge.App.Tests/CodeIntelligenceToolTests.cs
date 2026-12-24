@@ -13,7 +13,7 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The five code-intelligence tools (forge-app-agents). What they promise is the routing a lexical search cannot do — an exact
+/// The three code-intelligence tools (forge-app-agents). What they promise is the routing a lexical search cannot do — an exact
 /// symbol, its container and its kind — and the position contract that makes that possible from what a model actually has:
 /// it names the file, the line and the identifier, never a column. The column is therefore the tool's own arithmetic, and a
 /// wrong one silently asks the server about a different token, so it is pinned here against the request the server receives.
@@ -96,28 +96,27 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
     /// <summary>
     /// The argument error a code-intelligence tool answers with: the request type over <paramref name="sentence"/>, then the
-    /// request's structure from <see cref="ToolStructures"/> — short enough for all five to sit on one line. The sentence
+    /// request's structure from <see cref="ToolStructures"/> — short enough to sit on one line. The sentence
     /// carries no closing period, the way Roslyn's own diagnostics have none.
     /// </summary>
     private static string ArgumentError(string tool, string sentence) =>
         $"{ToolArgumentError.Request(tool)}: {sentence}\nCorrect structure: {ToolStructures.Of(tool)}";
 
     [Fact]
-    public async Task Goto_definition_asks_about_the_column_the_identifier_occupies()
+    public async Task Find_references_asks_about_the_column_the_identifier_occupies()
     {
-        Make("caller.cs", "class C\n{\n    void M() { var v = Compute(1); }\n}\nclass D { }\n");
+        Make("caller.cs", "class C\n{\n    void M() { var v = Compute(1); }\n}\n");
         var implUri = LspUri.FromPath(Make("impl.cs", "\n    int Compute(int x) => x;\n"));
-
         using var server = new FakeLspServer
         {
-            DefinitionResult = _ => "[{\"uri\":\"" + implUri
+            References = "[{\"uri\":\"" + implUri
                 + "\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":10}}}]",
         };
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
@@ -127,32 +126,11 @@ public sealed class CodeIntelligenceToolTests : IDisposable
 
         // And the request carried the identifier's own offset: "    void M() { var v = " is 23 characters, so Compute
         // starts at character 23 of line 2 (0-based), which the server would otherwise have had to guess.
-        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/definition");
+        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/references");
         using var parameters = JsonDocument.Parse(asked.ParamsJson);
         var position = parameters.RootElement.GetProperty("position");
         Assert.Equal(2, position.GetProperty("line").GetInt32());
         Assert.Equal(23, position.GetProperty("character").GetInt32());
-    }
-
-    [Fact]
-    public async Task Goto_definition_refuses_a_line_without_the_identifier_instead_of_asking_about_another_token()
-    {
-        Make("caller.cs", "class C\n{\n    void A() { }\n    void B() { }\n    void C2() { }\n    void D() { }\n    void M() { var v = Compute(1); }\n}\n");
-        using var server = new FakeLspServer();
-        var (tools, _, pool) = await StartAsync(server);
-        await using var _ = pool;
-
-        var result = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":2,"symbol":"Compute"}"""),
-            Context(workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.True(result.IsError);
-        Assert.Equal(
-            ArgumentError("find_definition", "'Compute' is not on line 2 of 'caller.cs': {"),
-            result.Content);
-        // Nothing was asked: a position far from the identifier would be a different question.
-        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
     }
 
     [Fact]
@@ -163,67 +141,67 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var snapped = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"snap.cs","line":1,"symbol":"Compute"}"""),
+        var snapped = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"snap.cs","line":1,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.False(snapped.IsError, snapped.Content);
-        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/definition");
+        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/references");
         using var parameters = JsonDocument.Parse(asked.ParamsJson);
         Assert.Equal(2, parameters.RootElement.GetProperty("position").GetProperty("line").GetInt32());
 
         Make("ambiguous.cs", "class C\n{\n    void M() { Compute(1); }\n    void N() { Compute(2); }\n}\n");
-        var ambiguous = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call2", "find_definition", """{"path":"ambiguous.cs","line":2,"symbol":"Compute"}"""),
+        var ambiguous = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call2", "find_references", """{"path":"ambiguous.cs","line":2,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.True(ambiguous.IsError);
         Assert.Equal(
             ArgumentError(
-                "find_definition",
+                "find_references",
                 "'Compute' is not on line 2 of 'ambiguous.cs' (found nearby on lines 3, 4); pass the exact line"),
             ambiguous.Content);
-        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/definition"));
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/references"));
 
         Make("boundary.cs", "class C\n{\n    // Identity only\n}\n");
-        var substring = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call3", "find_definition", """{"path":"boundary.cs","line":2,"symbol":"Id"}"""),
+        var substring = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call3", "find_references", """{"path":"boundary.cs","line":2,"symbol":"Id"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.True(substring.IsError);
         Assert.Equal(
-            ArgumentError("find_definition", "'Id' is not on line 2 of 'boundary.cs': {"),
+            ArgumentError("find_references", "'Id' is not on line 2 of 'boundary.cs': {"),
             substring.Content);
 
-        var withColumn = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call4", "find_definition", """{"path":"snap.cs","line":1,"symbol":"Compute","column":24}"""),
+        var withColumn = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call4", "find_references", """{"path":"snap.cs","line":1,"symbol":"Compute","column":24}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
         Assert.True(withColumn.IsError);
         Assert.Equal(
             ArgumentError(
-                "find_definition",
+                "find_references",
                 "'Compute' is not on line 1 of 'snap.cs' (found nearby on line 3); pass the exact line"),
             withColumn.Content);
-        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/definition"));
+        Assert.Equal(1, server.Requests.Count(request => request.Method == "textDocument/references"));
     }
 
     [Fact]
-    public async Task Goto_definition_reports_a_line_past_the_end_rather_than_a_missing_symbol()
+    public async Task Find_references_reports_a_line_past_the_end_rather_than_a_missing_symbol()
     {
         Make("caller.cs", "class C\n{\n}\n");
         using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":99,"symbol":"Compute"}"""),
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":99,"symbol":"Compute"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         Assert.Equal(
-            ArgumentError("find_definition", "line 99 is past the end of 'caller.cs' (4 lines)"),
+            ArgumentError("find_references", "line 99 is past the end of 'caller.cs' (4 lines)"),
             result.Content);
     }
 
@@ -271,7 +249,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task The_answer_budget_is_the_inline_budget_the_user_edits()
     {
-        // the five tools read ToolOptions.ReadMaxBytes - the one number the settings page edits
+        // the code-intelligence tools read ToolOptions.ReadMaxBytes - the one number the settings page edits
         // (chatArtifactSpillBytes) and the loop spills at - instead of a constant of their own, and a cut answer says how many
         // were left out. A private cap would cut an answer the user had already paid for, and the two numbers would disagree
         // with nothing to notice.
@@ -346,30 +324,6 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Goto_definition_reports_a_server_without_definition_provider_instead_of_no_definition()
-    {
-        // "no definition found" from a server that was never asked is the false statement this rule
-        // forbids; the answer names what the server does not implement.
-        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
-        using var server = new FakeLspServer { WithoutCapabilities = ["definitionProvider"] };
-        var (tools, _, pool) = await StartAsync(server);
-        await using var _ = pool;
-
-        var result = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
-            Context(workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.True(result.IsError);
-        Assert.Equal(
-            "find_definition: the csharp language server does not implement textDocument/definition, "
-            + "so it cannot say where 'Compute' is defined.",
-            result.Content);
-        Assert.DoesNotContain("no definition found", result.Content, StringComparison.Ordinal);
-        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
-    }
-
-    [Fact]
     public async Task File_symbols_reports_a_server_without_document_symbol_provider_instead_of_no_symbols()
     {
         // an outline of "no symbols" is a claim about the file; a server without
@@ -391,29 +345,6 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             result.Content);
         Assert.DoesNotContain("no symbols", result.Content, StringComparison.Ordinal);
         Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/documentSymbol");
-    }
-
-    [Fact]
-    public async Task Symbol_info_reports_a_server_without_hover_provider_instead_of_no_symbol_information()
-    {
-        // the fourth document tool. "no symbol information" from a server that never declared
-        // hoverProvider reads as "this symbol has no signature", which is the same false statement about the code.
-        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
-        using var server = new FakeLspServer { WithoutCapabilities = ["hoverProvider"] };
-        var (tools, _, pool) = await StartAsync(server);
-        await using var _ = pool;
-
-        var result = await Tool(tools, "symbol_info").InvokeAsync(
-            new ToolCall("call", "symbol_info", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
-            Context(workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.True(result.IsError);
-        Assert.Equal(
-            "symbol_info: the csharp language server does not implement textDocument/hover, so it cannot say what 'Compute' is.",
-            result.Content);
-        Assert.DoesNotContain("no symbol information", result.Content, StringComparison.Ordinal);
-        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/hover");
     }
 
     [Fact]
@@ -888,9 +819,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task No_tool_description_promises_find_symbol_a_workspace_wide_search()
     {
-        // find_symbol asks one language server, so file_symbols's and find_definition's pointers at it
-        // ("for a name across the workspace", "searches by name across the workspace") sent the model to a tool that answers
-        // for another language with an empty list it would read as "no such symbol".
+        // find_symbol asks one language server, so a description promising "for a name across the workspace" sent the model
+        // to a tool that answers for another language with an empty list it would read as "no such symbol".
         using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
@@ -954,90 +884,29 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Symbol_info_prints_the_servers_markup_trimmed_of_blank_lines()
-    {
-        // forge-app-agents: hover is the one-line answer to "what does this take" that used to cost a whole file read.
-        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
-        using var server = new FakeLspServer
-        {
-            HoverResult = """{"contents":{"kind":"markdown","value":"\n```csharp\nint Compute(int x)\n```\n\nAdds one thing to another.\n\n"},"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":11}}}""",
-        };
-        var (tools, _, pool) = await StartAsync(server);
-        await using var _ = pool;
-
-        var result = await Tool(tools, "symbol_info").InvokeAsync(
-            new ToolCall("call", "symbol_info", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
-            Context(workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.False(result.IsError, result.Content);
-        // The markup as the server wrote it, minus the blank lines at either end: markdown structure is what makes it read.
-        Assert.Equal(
-            [
-                "```csharp",
-                "int Compute(int x)",
-                "```",
-                "",
-                "Adds one thing to another.",
-            ],
-            result.Content.Split('\n'));
-
-        // The request carried the identifier's own offset, like the other position tools: "    void M() { " is 15 characters,
-        // so Compute starts at character 15 of line 2 (0-based).
-        var asked = Assert.Single(server.Requests, request => request.Method == "textDocument/hover");
-        using var parameters = JsonDocument.Parse(asked.ParamsJson);
-        Assert.Equal(15, parameters.RootElement.GetProperty("position").GetProperty("character").GetInt32());
-    }
-
-    [Fact]
-    public async Task Symbol_info_reports_an_empty_answer_as_what_it_is()
-    {
-        // A null hover is not an empty string: the server resolved the place but has nothing to say, and the model must not
-        // read that as "this symbol is blank".
-        Make("caller.cs", "class C\n{\n    void M() { Compute(1); }\n}\n");
-        using var server = new FakeLspServer();
-        var (tools, _, pool) = await StartAsync(server);
-        await using var _ = pool;
-
-        var result = await Tool(tools, "symbol_info").InvokeAsync(
-            new ToolCall("call", "symbol_info", """{"path":"caller.cs","line":3,"symbol":"Compute"}"""),
-            Context(workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.False(result.IsError, result.Content);
-        Assert.Equal(
-            "no symbol information for 'Compute' at caller.cs:3:16. The server answers only for a symbol it has resolved; "
-            + "`find_definition` may still find the declaration.",
-            result.Content);
-    }
-
-    [Fact]
     public async Task An_optional_column_picks_the_second_occurrence_of_a_name_on_one_line()
     {
         // `x = x + 1` is the case the first-occurrence rule cannot answer, and the column is what the
         // caller adds to say "the second one".
         Make("caller.cs", "class C\n{\n    void M() { this.Value = Value; }\n}\n");
-        using var server = new FakeLspServer
-        {
-            DefinitionResult = _ => "[]",
-        };
+        using var server = new FakeLspServer();
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
         // Without a column: the first Value, which is the field assignment target.
-        await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Value"}"""),
+        await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Value"}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         // With one: the second Value, whose 1-based column on that line is 29.
-        await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Value","column":29}"""),
+        await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Value","column":29}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         var asked = server.Requests
-            .Where(request => request.Method == "textDocument/definition")
+            .Where(request => request.Method == "textDocument/references")
             .Select(request => JsonElement.Parse(request.ParamsJson).GetProperty("position").GetProperty("character").GetInt32())
             .ToArray();
         Assert.Equal([20, 28], asked);
@@ -1052,16 +921,16 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         var (tools, _, pool) = await StartAsync(server);
         await using var _ = pool;
 
-        var result = await Tool(tools, "find_definition").InvokeAsync(
-            new ToolCall("call", "find_definition", """{"path":"caller.cs","line":3,"symbol":"Compute","column":5}"""),
+        var result = await Tool(tools, "find_references").InvokeAsync(
+            new ToolCall("call", "find_references", """{"path":"caller.cs","line":3,"symbol":"Compute","column":5}"""),
             Context(workspace),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         Assert.Equal(
-            ArgumentError("find_definition", "'Compute' does not occur at column 5 on line 3 of 'caller.cs'"),
+            ArgumentError("find_references", "'Compute' does not occur at column 5 on line 3 of 'caller.cs'"),
             result.Content);
-        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/definition");
+        Assert.DoesNotContain(server.Requests, request => request.Method == "textDocument/references");
     }
 
     [Fact]
@@ -1198,7 +1067,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public void Every_built_in_kind_holds_the_five_tools()
+    public void Every_built_in_kind_holds_the_three_tools()
     {
         // a kind whose whitelist omits one of them silently loses it, and the loss is invisible - the
         // model simply never sees the tool.
@@ -1211,7 +1080,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public void The_five_tools_are_switchable_in_the_tools_page()
+    public void The_three_tools_are_switchable_in_the_tools_page()
     {
         // listed in the catalog and not in `Required`, so a stored switch takes effect. A tool the user
         // cannot switch off is one the settings page shows a toggle for that does nothing.
@@ -1221,8 +1090,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     [Fact]
     public async Task A_language_table_without_a_server_gets_no_such_tool()
     {
-        // The conditional registration: languages.json can disable every language with a server, and five
-        // tools that could only report that would cost prefix bytes for nothing.
+        // The conditional registration: languages.json can disable every language with a server, and tools
+        // that could only report that would cost prefix bytes for nothing.
         var home = TempDirectories.Create("forge-code-intel-home-");
         try
         {
@@ -1285,30 +1154,26 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     [Fact]
-    public void The_five_tools_are_read_only_and_take_distinct_inputs()
+    public void The_three_tools_are_read_only_and_take_distinct_inputs()
     {
         var tools = CodeIntelligenceTools.Create(
             new LanguageSessionPool(LanguageRegistry.Default),
             () => ToolOptions.Default);
 
         Assert.Equal(
-            ["file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references"],
+            ["file_symbols", "find_symbol", "find_references"],
             tools.Select(tool => tool.Definition.Name));
         Assert.All(tools, tool => Assert.Equal(ToolSideEffect.ReadOnly, tool.SideEffect));
 
-        // The three position tools share one schema and it demands all three parts; the other two do not take a position at
-        // all, so filling the wrong one is not expressible.
-        foreach (var name in new[] { "symbol_info", "find_definition", "find_references" })
-        {
-            var schema = Tool(tools, name).Definition.InputSchemaJson;
-            Assert.Contains("\"required\":[\"path\",\"line\",\"symbol\"]", schema, StringComparison.Ordinal);
+        // The position-taking tool demands the place; the other two do not take one at all, so filling the wrong one is not
+        // expressible.
+        var schema = Tool(tools, "find_references").Definition.InputSchemaJson;
+        Assert.Contains("\"required\":[\"path\",\"line\",\"symbol\"]", schema, StringComparison.Ordinal);
 
-            // The column is offered to all three and required by none: it is only needed when one line holds the name twice.
-            Assert.Contains("\"column\"", schema, StringComparison.Ordinal);
-            Assert.DoesNotContain("as `read`", schema, StringComparison.Ordinal);
-            Assert.DoesNotContain("\"column\"", Tool(tools, "file_symbols").Definition.InputSchemaJson, StringComparison.Ordinal);
-        }
-
+        // The column is offered and required by nobody: it is only needed when one line holds the name twice.
+        Assert.Contains("\"column\"", schema, StringComparison.Ordinal);
+        Assert.DoesNotContain("as `read`", schema, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"column\"", Tool(tools, "file_symbols").Definition.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"line\"", Tool(tools, "file_symbols").Definition.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"line\"", Tool(tools, "find_symbol").Definition.InputSchemaJson, StringComparison.Ordinal);
     }
@@ -1329,7 +1194,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
     }
 
     /// <summary>
-    /// One LSP server over pipes, answering the five requests these tools send and recording every message it received, so a
+    /// One LSP server over pipes, answering the requests these tools send and recording every message it received, so a
     /// test can assert what was asked (a position, a document) and not only what came back.
     /// </summary>
     private sealed class FakeLspServer : IDisposable
@@ -1353,11 +1218,6 @@ public sealed class CodeIntelligenceToolTests : IDisposable
         /// the request it was about to send is one the server never implemented.
         /// </summary>
         public IReadOnlyList<string> WithoutCapabilities { get; init; } = [];
-
-        public Func<string, string>? DefinitionResult { get; init; }
-
-        /// <summary>The <c>textDocument/hover</c> result, as the server would send it; null means "nothing to say here".</summary>
-        public string? HoverResult { get; init; }
 
         public string DocumentSymbols { get; init; } = "[]";
 
@@ -1484,7 +1344,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                             continue;
                         }
 
-                        var result = ResultFor(method, parameters);
+                        var result = ResultFor(method);
                         if (result is not null)
                         {
                             await WriteAsync($$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{result}}}""");
@@ -1498,7 +1358,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
             }
         }
 
-        private string? ResultFor(string method, string parameters)
+        private string? ResultFor(string method)
         {
             switch (method)
             {
@@ -1510,9 +1370,7 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                     {
                         ("positionEncoding", "\"positionEncoding\":\"utf-16\""),
                         ("textDocumentSync", "\"textDocumentSync\":2"),
-                        ("hoverProvider", "\"hoverProvider\":true"),
                         ("documentSymbolProvider", "\"documentSymbolProvider\":true"),
-                        ("definitionProvider", "\"definitionProvider\":true"),
                         ("referencesProvider", "\"referencesProvider\":true"),
                         ("workspaceSymbolProvider", "\"workspaceSymbolProvider\":true"),
                     };
@@ -1528,18 +1386,8 @@ public sealed class CodeIntelligenceToolTests : IDisposable
                     return DocumentSymbols;
                 case "workspace/symbol":
                     return WorkspaceSymbols;
-                case "textDocument/definition":
-                {
-                    using var parsed = JsonDocument.Parse(parameters);
-                    var uri = parsed.RootElement.GetProperty("textDocument").GetProperty("uri").GetString()!;
-                    return DefinitionResult?.Invoke(LspUri.ToPath(uri)!) ?? "[]";
-                }
-
                 case "textDocument/references":
                     return References;
-                case "textDocument/hover":
-                    // A server with nothing to say answers `null`, which is what HoverResult being unset means.
-                    return HoverResult ?? "null";
                 case "shutdown":
                     return "null";
                 default:

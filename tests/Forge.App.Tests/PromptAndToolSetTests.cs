@@ -118,20 +118,16 @@ public sealed class PromptAndToolSetTests
     }
 
     [Fact]
-    public void The_editing_kind_routes_a_type_or_a_definition_to_its_own_tool()
+    public void The_editing_kind_routes_the_semantic_tools_it_holds()
     {
-        // Worker is the only kind that edits, so symbol_info and find_definition save it the most: "what does this parameter take"
-        // and "where is this declared" were whole-file reads before those tools existed. It held all five from the start
-        // while its prompt named none, which left the model to discover them from the schema alone - the same unreachable-
-        // in-practice shape the caller-scan routing had. file_symbols and find_references are pinned too: one bullet, one
-        // route each, so a reword cannot drop a tool back out.
+        // Worker is the only kind that edits, so the semantic tools save it the most: "what calls this" and "where is this
+        // declared" were whole-file reads before those tools existed. One bullet, one route each, so a reword cannot drop a
+        // tool back out.
         var worker = Assert.Single(BuiltInAgents.All, kind => kind.Name == "Worker");
 
         Assert.Contains("file_symbols", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("find_symbol", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("find_references", worker.Prompt, StringComparison.Ordinal);
-        Assert.Contains("`symbol_info`", worker.Prompt, StringComparison.Ordinal);
-        Assert.Contains("find_definition", worker.Prompt, StringComparison.Ordinal);
         Assert.Contains("when your tool list holds them", worker.Prompt, StringComparison.Ordinal);
     }
 

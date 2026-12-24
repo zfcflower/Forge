@@ -88,7 +88,7 @@ public sealed class ScriptPlacementRuntimeTests : IDisposable
     [Fact]
     public void Opencode_direct_policy_model_hiding_and_permission_actions_are_one_rule()
     {
-        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "repo_map", "git_status", "git_log", "todo_list", "review_comments", "review_comment_resolve", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_update", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_symbols", "find_symbol", "symbol_info", "find_definition", "find_references" })
+        foreach (var name in new[] { "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "repo_map", "git_status", "git_log", "todo_list", "review_comments", "review_comment_resolve", "web_fetch", "web_search", "git_diff", "git_commit", "extension", "mcp_tool_search", "run_code", "ask_user_question", "todo_update", "todo_write", "todo_plan_summary", "spawn_agent", "subagent", "file_symbols", "find_symbol", "find_references" })
         {
             Assert.False(ToolExposure.IsScriptable(name), $"'{name}' is direct-only");
         }

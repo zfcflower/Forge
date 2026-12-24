@@ -286,38 +286,36 @@ internal static class BuiltInToolSlots
     internal const int GitFetch = 15;
     internal const int FileSymbols = 16;
     internal const int FindSymbol = 17;
-    internal const int SymbolInfo = 18;
-    internal const int FindDefinition = 19;
-    internal const int FindReferences = 20;
-    internal const int SpecGet = 21;
-    internal const int SpecGraph = 22;
-    internal const int SpecValidate = 23;
-    internal const int SpecSearch = 24;
-    internal const int SpecEdit = 25;
-    internal const int Patch = 26;
-    internal const int GitBranch = 27;
-    internal const int GitSync = 28;
-    internal const int Models = 29;
-    internal const int VerifySpecs = 30;
-    internal const int McpResource = 31;
-    internal const int ReviewComments = 32;
-    internal const int ReviewCommentResolve = 33;
-    internal const int TodoList = 34;
-    internal const int TodoAdd = 35;
-    internal const int TodoPromote = 36;
-    internal const int TodoRemove = 37;
-    internal const int TodoUpdate = 38;
-    internal const int TodoWrite = 39;
-    internal const int TodoPlanSummary = 40;
-    internal const int GitDiff = 41;
-    internal const int GitCommit = 42;
-    internal const int SessionRead = 43;
-    internal const int SessionSearch = 44;
-    internal const int Skill = 45;
-    internal const int SpawnAgent = 46;
-    internal const int Subagent = 47;
-    internal const int MessageSession = 48;
-    internal const int Cancel = 49;
+    internal const int FindReferences = 18;
+    internal const int SpecGet = 19;
+    internal const int SpecGraph = 20;
+    internal const int SpecValidate = 21;
+    internal const int SpecSearch = 22;
+    internal const int SpecEdit = 23;
+    internal const int Patch = 24;
+    internal const int GitBranch = 25;
+    internal const int GitSync = 26;
+    internal const int Models = 27;
+    internal const int VerifySpecs = 28;
+    internal const int McpResource = 29;
+    internal const int ReviewComments = 30;
+    internal const int ReviewCommentResolve = 31;
+    internal const int TodoList = 32;
+    internal const int TodoAdd = 33;
+    internal const int TodoPromote = 34;
+    internal const int TodoRemove = 35;
+    internal const int TodoUpdate = 36;
+    internal const int TodoWrite = 37;
+    internal const int TodoPlanSummary = 38;
+    internal const int GitDiff = 39;
+    internal const int GitCommit = 40;
+    internal const int SessionRead = 41;
+    internal const int SessionSearch = 42;
+    internal const int Skill = 43;
+    internal const int SpawnAgent = 44;
+    internal const int Subagent = 45;
+    internal const int MessageSession = 46;
+    internal const int Cancel = 47;
 
     public static int GetSlot(string toolName) => toolName switch
     {
@@ -339,8 +337,6 @@ internal static class BuiltInToolSlots
         "git_fetch" => GitFetch,
         "file_symbols" => FileSymbols,
         "find_symbol" => FindSymbol,
-        "symbol_info" => SymbolInfo,
-        "find_definition" => FindDefinition,
         "find_references" => FindReferences,
         "spec_get" => SpecGet,
         "spec_graph" => SpecGraph,
@@ -1148,54 +1144,6 @@ public readonly record struct FindSymbolRequest : IScriptToolRequest
             writer.WriteString("language"u8, Language);
         }
     }
-}
-
-public readonly record struct SymbolInfoRequest : IScriptToolRequest
-{
-    public SymbolInfoRequest(string path, int line, string symbol, int? column = null)
-    {
-        Path = path;
-        Line = line;
-        Symbol = symbol;
-        Column = column;
-    }
-
-    public string Path { get; init; }
-    public int Line { get; init; }
-    public string Symbol { get; init; }
-    public int? Column { get; init; }
-
-    public static string ToolName => "symbol_info";
-    public static int BuiltInSlot => BuiltInToolSlots.SymbolInfo;
-    public string? Subject => Path;
-
-    public string? Validate() => RequestValidation.Position(Path, Line, Symbol, Column);
-
-    public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, Path, Line, Symbol, Column);
-}
-
-public readonly record struct FindDefinitionRequest : IScriptToolRequest
-{
-    public FindDefinitionRequest(string path, int line, string symbol, int? column = null)
-    {
-        Path = path;
-        Line = line;
-        Symbol = symbol;
-        Column = column;
-    }
-
-    public string Path { get; init; }
-    public int Line { get; init; }
-    public string Symbol { get; init; }
-    public int? Column { get; init; }
-
-    public static string ToolName => "find_definition";
-    public static int BuiltInSlot => BuiltInToolSlots.FindDefinition;
-    public string? Subject => Path;
-
-    public string? Validate() => RequestValidation.Position(Path, Line, Symbol, Column);
-
-    public void WriteArguments(Utf8JsonWriter writer) => RequestValidation.WritePosition(writer, Path, Line, Symbol, Column);
 }
 
 public readonly record struct FindReferencesRequest : IScriptToolRequest

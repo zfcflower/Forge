@@ -348,8 +348,8 @@ public sealed class ScriptBuiltInCallsTests
                     static type => (string)type.GetProperty(nameof(IScriptToolRequest.ToolName), BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!,
                     StringComparer.Ordinal);
 
-            Assert.Equal(50, tools.Count);
-            Assert.Equal(50, requestTypes.Count);
+            Assert.Equal(48, tools.Count);
+            Assert.Equal(48, requestTypes.Count);
 
             var gaps = new List<string>();
             foreach (var (name, tool) in tools)
@@ -401,7 +401,7 @@ public sealed class ScriptBuiltInCallsTests
             var r2 = await Tools.CallAsync(new CopyRequest(["a.txt", "b.txt"], "out/"));
             var r3 = await Tools.CallAsync(new DeleteRequest("old.txt", recursive: true));
             var r4 = await Tools.CallAsync(new GitStatusRequest());
-            var r5 = await Tools.CallAsync(new SymbolInfoRequest("a.cs", 12, "Foo"));
+            var r5 = await Tools.CallAsync(new FindReferencesRequest("a.cs", 12, "Foo"));
             var r6 = await Tools.CallAsync(new SpecGetRequest(id: "forge-io"));
             var r7 = await Tools.CallAsync(new GitStatusRequest());
             var r8 = await Tools.CallAsync(new SpecValidateRequest());
@@ -415,7 +415,7 @@ public sealed class ScriptBuiltInCallsTests
             host,
             [
                 Declared("read"), Declared("copy"), Declared("delete"), Declared("git_status"),
-                Declared("symbol_info"), Declared("spec_get"), Declared("spec_validate"), Declared("spec_search"), Declared("spec_edit"),
+                Declared("find_references"), Declared("spec_get"), Declared("spec_validate"), Declared("spec_search"), Declared("spec_edit"),
             ]);
 
         Assert.False(result.IsError, result.Content);
@@ -426,7 +426,7 @@ public sealed class ScriptBuiltInCallsTests
                 ("copy", """{"from":["a.txt","b.txt"],"to":"out/"}"""),
                 ("delete", """{"path":"old.txt","recursive":true}"""),
                 ("git_status", "{}"),
-                ("symbol_info", """{"path":"a.cs","line":12,"symbol":"Foo"}"""),
+                ("find_references", """{"path":"a.cs","line":12,"symbol":"Foo"}"""),
                 ("spec_get", """{"id":"forge-io"}"""),
                 ("git_status", "{}"),
                 ("spec_validate", "{}"),
@@ -592,7 +592,7 @@ public sealed class ScriptBuiltInCallsTests
             var badLimit = await Tools.CallAsync(new ReadRequest("a.cs", limit: 0));
             var badUrl = await Tools.CallAsync(new WebFetchRequest("ftp://invalid"));
             var badSpec = await Tools.CallAsync(new SpecGetRequest(id: "a", path: "b"));
-            var badHover = await Tools.CallAsync(new SymbolInfoRequest("a.cs", 0, "X"));
+            var badReferences = await Tools.CallAsync(new FindReferencesRequest("a.cs", 0, "X"));
             var searchNeither = await Tools.CallAsync(new SpecSearchRequest());
             var searchBoth = await Tools.CallAsync(new SpecSearchRequest(query: "a", pattern: "b"));
             var searchRegexOnQuery = await Tools.CallAsync(new SpecSearchRequest(query: "a", regex: true));
@@ -603,7 +603,7 @@ public sealed class ScriptBuiltInCallsTests
                 badLimit.IsSuccess + "|" + badLimit.Error,
                 badUrl.IsSuccess + "|" + badUrl.Error,
                 badSpec.IsSuccess + "|" + badSpec.Error,
-                badHover.IsSuccess + "|" + badHover.Error,
+                badReferences.IsSuccess + "|" + badReferences.Error,
                 searchNeither.IsSuccess + "|" + searchNeither.Error,
                 searchBoth.IsSuccess + "|" + searchBoth.Error,
                 searchRegexOnQuery.IsSuccess + "|" + searchRegexOnQuery.Error,
@@ -619,7 +619,7 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("False|ReadRequest: 'limit' must be at least 1", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|WebFetchRequest: 'url' must be an absolute http or https URL", result.Content, StringComparison.Ordinal);
         Assert.Contains("False|SpecGetRequest: spec_get needs exactly one of 'id' or 'path'", result.Content, StringComparison.Ordinal);
-        Assert.Contains("False|SymbolInfoRequest: 'line' must be at least 1", result.Content, StringComparison.Ordinal);
+        Assert.Contains("False|FindReferencesRequest: 'line' must be at least 1", result.Content, StringComparison.Ordinal);
         Assert.Contains(
             "False|SpecSearchRequest: spec_search needs exactly one of 'query' or 'pattern'",
             result.Content,

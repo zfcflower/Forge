@@ -1,7 +1,7 @@
 ---
 name: reviewing-a-pr
 workflow: true
-allowed-tools: git_diff git_log git_status shell read write patch grep find ls file_symbols find_symbol symbol_info find_definition find_references spec_get spec_graph todo_list run_code spawn_agent review_comments
+allowed-tools: git_diff git_log git_status shell read write patch grep find ls file_symbols find_symbol find_references spec_get spec_graph todo_list run_code spawn_agent review_comments
 description: >-
   Use to review someone else's PR against its claimed intent and produce a review brief. Not for tending your own PR or
   reviewing your own uncommitted work.

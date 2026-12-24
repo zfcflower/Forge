@@ -12,21 +12,21 @@ using ZLogger;
 namespace Forge.App.Agents;
 
 /// <summary>
-/// The five tools that put the editor's language servers in front of the model: <c>file_symbols</c>, <c>find_symbol</c>,
-/// <c>symbol_info</c>, <c>find_definition</c> and <c>find_references</c>.
+/// The three tools that put the editor's language servers in front of the model: <c>file_symbols</c>, <c>find_symbol</c> and
+/// <c>find_references</c>.
 /// <para>They are the model's half of a capability the product already had for people: <c>Forge.Editor</c> speaks the protocol
 /// and keeps one server per (workspace, language), but until these tools existed nothing on the model side could ask it
 /// anything, so a turn answered "what calls this" with <c>grep</c> (same-name false positives) and "what type is this" by
 /// reading a whole file. One verb per tool and the input shape carries the routing (<see cref="FileSymbolsTool"/> takes a
-/// file, <see cref="FindSymbolTool"/> a name, the three position tools a place), which is the same rule the file tools
-/// follow.</para>
+/// file, <see cref="FindSymbolTool"/> a name, <see cref="FindReferencesTool"/> a place), which is the same rule the file
+/// tools follow.</para>
 /// <para>Every tool is read-only (no card) and every one of them opens the document it asks about: a server only answers for
 /// documents it has been told about. There is no compile-diagnostics tool: a build is already the authoritative answer and
 /// the model runs one when it wants one.</para>
 /// </summary>
 internal static class CodeIntelligenceTools
 {
-    /// <summary>The five tools, sharing one session pool. Stateless: each takes the session's workspace from its
+    /// <summary>The three tools, sharing one session pool. Stateless: each takes the session's workspace from its
     /// <see cref="ToolContext"/>, so one instance per installation serves every session.</summary>
     /// <param name="pool">The editor's servers.</param>
     /// <param name="options">Read per call, so a longer answer follows the user's inline budget without a restart.</param>
@@ -38,15 +38,13 @@ internal static class CodeIntelligenceTools
         [
             new FileSymbolsTool(pool, options),
             new FindSymbolTool(pool, options),
-            new SymbolInfoTool(pool, options),
-            new FindDefinitionTool(pool, options),
             new FindReferencesTool(pool, options),
         ];
     }
 
     /// <summary>
     /// The tools' names, in the order <see cref="Create"/> builds them. One list, because the <c>tools</c> page and the
-    /// built-in agent permissions have to name the same five: a copy left behind in either would drop a tool from one reader
+    /// built-in agent permissions have to name the same tools: a copy left behind in either would drop a tool from one reader
     /// only, and nothing counts them.
     /// </summary>
     public static IReadOnlyList<string> Names => [.. CodeToolNames.All];
@@ -55,7 +53,7 @@ internal static class CodeIntelligenceTools
     /// Whether this workspace has a language any server could serve AND at least one matching source/project signal (or an
     /// already active session). Read when a host is built (the tool definitions are bytes of the cached prefix) from the
     /// pool's already-resolved registry plus a bounded shallow scan — a workspace that switched every server off in
-    /// <c>.forge/languages.json</c> or contains no code for any configured server gets no code tools at all instead of five
+    /// <c>.forge/languages.json</c> or contains no code for any configured server gets no code tools at all instead of tools
     /// that can only report a failure. A configured server whose binary is missing still counts: that is a fact about the
     /// machine, and the first call names it, which is more useful than a tool the model cannot see.
     /// </summary>
@@ -288,8 +286,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     private ToolOptions Bounds => options();
 
     /// <summary>
-    /// The <c>path</c>/<c>line</c>/<c>symbol</c> schema the two position-taking tools share: one shape for both, so neither
-    /// can be called the other's way.
+    /// The <c>path</c>/<c>line</c>/<c>symbol</c>/<c>column</c> schema the position-taking tool uses.
     /// </summary>
     protected const string PositionSchema =
         "{\"type\":\"object\",\"properties\":{" + LocationProperties
@@ -385,7 +382,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
     /// The sentence a tool answers with when the request it was about to send is one its server never declared. An undeclared
     /// capability comes back from the client as an empty result, and rendering that as the answer tells the model the file
     /// declares no symbols, this place has no definition, nothing uses this name — a false statement about the code, where the
-    /// truth is a statement about the server. One helper, so the five tools cannot each invent a wording.
+    /// truth is a statement about the server. One helper, so the tools cannot each invent a wording.
     /// </summary>
     /// <param name="session">The session that was about to be asked; its language names whose server this is.</param>
     /// <param name="capability">The protocol method, spelled as <c>initialize</c> declares it.</param>
@@ -690,7 +687,7 @@ internal abstract class CodeTool(LanguageSessionPool pool, Func<ToolOptions> opt
 
     private static bool IsIdentChar(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
 
-    /// <summary>The four position arguments, read once for the three tools that take them.</summary>
+    /// <summary>The position arguments, read once for the tool that takes them.</summary>
     protected static (string Path, int Line, string Symbol, int? Column) Position(JsonElement arguments, ToolContext context)
     {
         // The schema makes `line` required, so a missing one is a malformed call: defaulting it to line 1 would answer about
@@ -1181,77 +1178,6 @@ internal sealed class FindSymbolTool(LanguageSessionPool pool, Func<ToolOptions>
 }
 
 /// <summary>
-/// <c>find_definition</c>: the one place the symbol under a position is declared — the "where does this come from" the model
-/// otherwise guesses from a same-named declaration somewhere in the tree.
-/// </summary>
-internal sealed class FindDefinitionTool(LanguageSessionPool pool, Func<ToolOptions> options)
-    : CodeTool(
-        pool,
-        options,
-        "find_definition",
-        "Go to where the symbol at a file position is declared (`path:line:col`). Opposite of `find_references`; use `find_symbol` to search by name.",
-        PositionSchema)
-{
-    protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
-    {
-        var workspace = Workspace(context);
-        var (path, line, symbol, column) = Position(arguments, context);
-        var requested = Display(workspace, path);
-        var located = (Offset: 0, Line: line, Column: 0);
-        var failure = (string?)null;
-
-        var (locations, reason) = await WithDocumentAsync(
-            Pool,
-            workspace,
-            path,
-            async (session, document) =>
-            {
-                if (session.Client?.Capabilities is { SupportsDefinition: false })
-                {
-                    failure = $"find_definition: {Unsupported(session, "textDocument/definition", $"say where '{symbol}' is defined")}";
-                    return [];
-                }
-
-                try
-                {
-                    located = Locate(document.Snapshot, line, symbol, requested, column);
-                }
-                catch (ToolArgumentException exception)
-                {
-                    failure = ToolArgumentError.Refusal(Definition.Name, exception.Message);
-                    return [];
-                }
-
-                return await session.RequestDefinitionAsync(document, located.Offset, ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-
-        if (failure is not null)
-        {
-            return new ToolResult(failure, IsError: true);
-        }
-
-        if (locations is null)
-        {
-            return new ToolResult($"{reason ?? "the language server did not answer."}", IsError: true);
-        }
-
-        var lines = new List<string>(locations.Count);
-        foreach (var location in locations)
-        {
-            lines.Add(Location(workspace, location.Uri, location.Range));
-        }
-
-        return Lines(
-            context,
-            lines,
-            lines.Count,
-            $"no definition found for '{symbol}' at {requested}:{located.Line}:{located.Column}. "
-            + "The server answers only for symbols it has resolved; `find_symbol` or `grep` may still locate it.");
-    }
-}
-
-/// <summary>
 /// <c>find_references</c>: every place the symbol at a position is used — the impact surface a change has, which is the one
 /// question <c>grep</c> answers worst (same-named members of other types, comments, string literals).
 /// </summary>
@@ -1261,7 +1187,7 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
         options,
         "find_references",
         "List all semantic uses of the symbol at a file position plus its declaration (`includeDeclaration: true`), as sorted `path:line:col`. "
-        + "Use before changing signatures/contracts; opposite of `find_definition`.",
+        + "Use before changing signatures/contracts.",
         PositionSchema)
 {
     protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
@@ -1341,86 +1267,5 @@ internal sealed class FindReferencesTool(LanguageSessionPool pool, Func<ToolOpti
             lines.Count,
             $"no references to '{symbol}' at {requested}:{resolvedLine}:{at}, and the declaration itself was included in the request. "
             + "The server answers only for a symbol it has bound; `find_symbol` or `grep` may still locate it.");
-    }
-}
-
-/// <summary>
-/// <c>symbol_info</c>: what the symbol at a place is — its type, its signature, its documentation — in the words the language
-/// server already has for the editor's tooltip. This is the answer to "what does this parameter take" that used to cost a
-/// whole file read for one line.
-/// </summary>
-internal sealed class SymbolInfoTool(LanguageSessionPool pool, Func<ToolOptions> options)
-    : CodeTool(
-        pool,
-        options,
-        "symbol_info",
-        "Show the language server's type, signature, and docs for the symbol at a file position (like editor tooltip) without reading the declaration. "
-        + "Use `find_definition` for location, `find_symbol` by name.",
-        PositionSchema)
-{
-    protected override async ValueTask<ToolResult> InvokeCoreAsync(JsonElement arguments, ToolContext context, CancellationToken ct)
-    {
-        var workspace = Workspace(context);
-        var (path, line, symbol, column) = Position(arguments, context);
-        var requested = Display(workspace, path);
-        var located = (Offset: 0, Line: line, Column: 0);
-        var failure = (string?)null;
-
-        var (hover, reason) = await WithDocumentAsync(
-            Pool,
-            workspace,
-            path,
-            async (session, document) =>
-            {
-                if (session.Client?.Capabilities is { SupportsHover: false })
-                {
-                    failure = $"symbol_info: {Unsupported(session, "textDocument/hover", $"say what '{symbol}' is")}";
-                    return null;
-                }
-
-                try
-                {
-                    located = Locate(document.Snapshot, line, symbol, requested, column);
-                }
-                catch (ToolArgumentException exception)
-                {
-                    failure = ToolArgumentError.Refusal(Definition.Name, exception.Message);
-                    return null;
-                }
-
-                return await session.RequestHoverAsync(document, located.Offset, ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-
-        if (failure is not null)
-        {
-            return new ToolResult(failure, IsError: true);
-        }
-
-        if (hover is null && reason is not null)
-        {
-            return new ToolResult(reason, IsError: true);
-        }
-
-        // The server's markup as its own lines: a C# tooltip is a code block with the signature, then documentation, and the
-        // line structure is what makes it readable. The kind it declared is not printed - the model reads markdown and plain
-        // text the same way, and the answer says what the server said.
-        var lines = hover?.Markup.ReplaceLineEndings("\n").Split('\n').Select(static line => line.TrimEnd()).ToList() ?? [];
-        while (lines.Count > 0 && lines[0].Length == 0)
-        {
-            lines.RemoveAt(0);
-        }
-
-        while (lines.Count > 0 && lines[^1].Length == 0)
-        {
-            lines.RemoveAt(lines.Count - 1);
-        }
-
-        return Lines(
-            context,
-            lines,
-            lines.Count,
-            $"no symbol information for '{symbol}' at {requested}:{located.Line}:{located.Column}. "
-            + "The server answers only for a symbol it has resolved; `find_definition` may still find the declaration.");
     }
 }

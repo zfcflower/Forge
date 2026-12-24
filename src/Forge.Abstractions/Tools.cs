@@ -255,21 +255,18 @@ public static class ToolGroups
 }
 
 /// <summary>
-/// The five code-intelligence tools' names, in the order they are offered: what a file declares, where a name is declared,
-/// what a place is (its type and signature), where that place comes from, and who else uses it. One list because three
-/// readers must agree — the built-in agent permissions (<c>Forge.Core.Prompts.BuiltInAgents</c>), the <c>tools</c> page that
-/// has to show a switch for each (<c>ToolCatalog</c>), and the factory that builds them — and a stale copy in any of them
-/// would drop a tool from one reader only.
+/// The three code-intelligence tools' names, in the order they are offered: what a file declares, where a name is declared,
+/// and who else uses it. One list because three readers must agree — the built-in agent permissions
+/// (<c>Forge.Core.Prompts.BuiltInAgents</c>), the <c>tools</c> page that has to show a switch for each (<c>ToolCatalog</c>),
+/// and the factory that builds them — and a stale copy in any of them would drop a tool from one reader only.
 /// </summary>
 public static class CodeToolNames
 {
     public const string FileSymbols = "file_symbols";
     public const string FindSymbol = "find_symbol";
-    public const string SymbolInfo = "symbol_info";
-    public const string FindDefinition = "find_definition";
     public const string FindReferences = "find_references";
 
-    public static IReadOnlyList<string> All { get; } = [FileSymbols, FindSymbol, SymbolInfo, FindDefinition, FindReferences];
+    public static IReadOnlyList<string> All { get; } = [FileSymbols, FindSymbol, FindReferences];
 }
 
 public interface ITool

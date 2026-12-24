@@ -20,14 +20,14 @@ description: >-
 |---|---|
 | Any **Script-catalog** tool (below) | `run_code` — its schema lives in the catalog rather than in a direct definition (a direct call by name still resolves) |
 | Anything needing more than one tool answer (a chain such as search → read hits → edit → build, a loop, a filter, a parallel fan-out, a cross-file aggregate) | Prefer `run_code`: one script returning only the compact result |
-| One isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `review_comments`, `review_comment_resolve`, `file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`) that answers the question by itself | The direct tool (a one-call script only adds compile overhead) |
+| One isolated call to a direct tool (`read`, `write`, `edit`, `patch`, `shell`, `grep`, `find`, `ls`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `review_comments`, `review_comment_resolve`, `file_symbols`, `find_symbol`, `find_references`) that answers the question by itself | The direct tool (a one-call script only adds compile overhead) |
 | Standalone heavy work (bulk rewrites, data transforms, Roslyn, external CLIs) | One-file C# app (`csharp-file-apps`) via `shell` (`dotnet run --file <path>`) |
 
 ## Tool availability
 
 A tool is callable inside `run_code` **only if your agent holds it AND it is on the script surface**. `Tools.Names` is the authoritative runtime list for the current session.
 
-- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches — your choice): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `todo_update`, `todo_write`, `todo_plan_summary`, `review_comments`, `review_comment_resolve`, `session_read`, `session_search`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`, and code-intelligence (`file_symbols`, `find_symbol`, `symbol_info`, `find_definition`, `find_references`).
+- **Direct & scriptable** (call directly for a single call; call in `run_code` for chains/batches — your choice): `read`, `write`/`edit` (standard models) or `patch` (GPT-5-class models), `ls`, `find`, `grep`, `shell`, `repo_map`, `git_status`, `git_log`, `git_diff`, `git_commit`, `web_fetch`, `web_search`, `todo_list`, `todo_update`, `todo_write`, `todo_plan_summary`, `review_comments`, `review_comment_resolve`, `session_read`, `session_search`, `skill`, `spawn_agent`, `subagent`, `message_session`, `cancel`, and code-intelligence (`file_symbols`, `find_symbol`, `find_references`).
 - **Script-catalog** (schema listed in `run_code`'s Script catalog instead of a direct definition; prefer `run_code`, and a direct call by name still resolves): `copy`, `move`, `delete`, `spec_get`, `spec_graph`, `spec_search`, `spec_edit`, `spec_validate`, `verify_specs`, `todo_add`, `todo_promote`, `todo_remove`, `git_fetch`, `git_branch`, `git_sync`, `models`, `mcp_resource`, MCP tools, and plugin tools.
 - **Not callable inside `run_code`** (technical/security boundaries only): `run_code`, `ask_user_question`, `mcp_tool_search`, and `extension`.
 
@@ -70,7 +70,6 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `edit` | `EditRequest` | `string path, string oldString, string newString, bool replaceAll = false` |
 | `file_symbols` | `FileSymbolsRequest` | `string path` |
 | `find` | `FindRequest` | `string? glob = null, string? path = null, int? depth = null, int? totalBytes = null, bool includeIgnored = false` |
-| `find_definition` | `FindDefinitionRequest` | `string path, int line, string symbol, int? column = null` |
 | `find_references` | `FindReferencesRequest` | `string path, int line, string symbol, int? column = null` |
 | `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
 | `git_branch` | `GitBranchRequest` | `string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false` |
@@ -102,7 +101,6 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `spec_search` | `SpecSearchRequest` | `StringOrArray? query = null, string? pattern = null, bool? regex = null, bool? ignoreCase = null, string? type = null, string? tag = null, string? parent = null, string? dependsOn = null, int? limit = null, int? offset = null` |
 | `spec_validate` | `SpecValidateRequest` | none |
 | `subagent` | `SubagentRequest` | `string action, string? agentId = null, string? instruction = null, string? reason = null` |
-| `symbol_info` | `SymbolInfoRequest` | `string path, int line, string symbol, int? column = null` |
 | `todo_add` | `TodoAddRequest` | `string title, string? group = null, string? after = null, string? note = null` |
 | `todo_list` | `TodoListRequest` | `string? status = null, int? offset = null` |
 | `todo_plan_summary` | `TodoPlanSummaryRequest` | `string summary` |

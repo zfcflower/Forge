@@ -48,13 +48,11 @@ internal static class ToolFamilies
         ["ls"] = StepFamily.Files,
         ["repo_map"] = StepFamily.Files,
         [CodeToolNames.FileSymbols] = StepFamily.Files,
-        [CodeToolNames.SymbolInfo] = StepFamily.Files,
 
         // Search, symbol lookup, session past, and specs.
         ["find"] = StepFamily.Retrieval,
         ["grep"] = StepFamily.Retrieval,
         [CodeToolNames.FindSymbol] = StepFamily.Retrieval,
-        [CodeToolNames.FindDefinition] = StepFamily.Retrieval,
         [CodeToolNames.FindReferences] = StepFamily.Retrieval,
         ["session_search"] = StepFamily.Retrieval,
         ["session_read"] = StepFamily.Retrieval,
