@@ -575,6 +575,19 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         diskStamp = ReadDiskStamp(doc.Path ?? path);
         SetExternalChange(false);
         StartExternalWatcher(doc.Path ?? path, doc);
+
+        // Reset the language state before anything tells the view the document is bound: a view that is already attached
+        // answers EditorDocument by rebinding and starting the editor LSP for the new document, and that needs lspReady.
+        var pool = sessions;
+        var workspace = Workspace;
+        CancelLsp();
+        openWorkspace = string.IsNullOrEmpty(workspace) ? null : workspace;
+        lspStarted = false;
+        lspOpening = Task.CompletedTask;
+        lspReady = pool is not null && openWorkspace is not null
+            ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+            : null;
+
         OnPropertyChanged(nameof(IsEditorFaulted));
         OnPropertyChanged(nameof(EditText));
         OnPropertyChanged(nameof(IsEditing));
@@ -583,16 +596,6 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         OnPropertyChanged(nameof(EditorDocument));
         NotifyMarkdownMode();
         NotifyDirty();
-        var pool = sessions;
-        var workspace = Workspace;
-        CancelLsp();
-        openWorkspace = string.IsNullOrEmpty(workspace) ? null : workspace;
-        lspStarted = false;
-        lspOpening = Task.CompletedTask;
-        if (pool is not null && openWorkspace is not null)
-        {
-            lspReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
 
         // The session starts on the first need (a pinned tab's activation quiet period, a preview tab's first edit or
         // semantic action), not when the document attaches: restored and background tabs must not launch a server.

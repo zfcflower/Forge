@@ -295,14 +295,30 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task Branch_review_records_findings_as_panel_notes_and_does_not_word_the_report_as_a_step()
+    public async Task A_scope_review_records_findings_with_their_severity_and_does_not_word_the_report_as_a_step()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(Path.Combine(dir, "src"));
         await File.WriteAllTextAsync(Path.Combine(dir, "src", "App.cs"), "class App {}", ct);
+        var git = new Forge.Workspace.GitCli();
+        foreach (var command in new[]
+                 {
+                     new[] { "init", "-q", "-b", "main" },
+                     ["config", "user.email", "t@t"],
+                     ["config", "user.name", "t"],
+                     ["add", "src/App.cs"],
+                     ["commit", "-q", "-m", "init"],
+                 })
+        {
+            var gitResult = await git.RunAsync(dir, command, ct);
+            Assert.True(gitResult.Success, gitResult.StandardError);
+        }
+
+        var head = await git.RevParseAsync(dir, "HEAD", ct);
+        Assert.NotNull(head);
         await using var todos = TempDirectories.Todos(Path.Combine(dir, "branch-finding-todos"));
         var reviews = new ReviewStore(dir);
-        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
+        var seam = new ReviewFindingSeam(reviews, todos, git);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = Scheduler(reply);
         var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -313,7 +329,7 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         };
         var runner = new ReviewRunner(
             scheduler,
-            new FixedChangeSets("deadbeef1234", "src/App.cs"),
+            new FixedChangeSets(head, "src/App.cs"),
             todos: null,
             fixPolicy: () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
             findingWriter: seam,

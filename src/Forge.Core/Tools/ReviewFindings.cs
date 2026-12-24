@@ -127,16 +127,15 @@ public sealed record RecordedReviewFinding(
 public interface IReviewFindingWriter
 {
     /// <summary>
-    /// Stores one review's findings under the step it was asked about (or as branch-level notes when
-    /// <paramref name="stepId"/> is null) in <paramref name="workedDirectory"/>; an empty list stores nothing. Returns
-    /// the stored findings in input order.
+    /// Stores one review's findings under the step it was asked about (or without a step for a scope review) in
+    /// <paramref name="workedDirectory"/>; an empty list stores nothing. Returns the stored findings in input order.
     /// </summary>
     /// <param name="sessionId">The session whose review reported them.</param>
-    /// <param name="stepId">The checklist step the review covered, or null for a branch review.</param>
+    /// <param name="stepId">The checklist step the review covered, or null for a scope review.</param>
     /// <param name="workedDirectory">The worktree the review read, which is the workspace the findings belong to.</param>
     /// <param name="findings">The findings, in the order the reviewer wrote them.</param>
-    /// <param name="reviewedSha">The newest commit sha of the reviewed step at review time, for finding provenance; null/empty when the step had no commit.</param>
-    /// <param name="sent">Whether the findings are handed to the worker (true for an active auto-fix round or a branch note) or kept as drafts for the user.</param>
+    /// <param name="reviewedSha">The newest commit sha of the reviewed step, or the reviewed scope's end commit for a scope review, for provenance and for anchoring against that commit; null/empty when unknown.</param>
+    /// <param name="sent">Whether the findings are handed to the worker (true for an active auto-fix round) or kept as drafts for the user.</param>
     /// <param name="ct">Cancels the write.</param>
     Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
         string sessionId,

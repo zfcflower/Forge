@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using Forge.App.ViewModels;
 using Forge.Editor.Languages;
 using Forge.Editor.Lsp;
@@ -245,6 +246,99 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public Task A_failed_initial_start_shows_the_stopped_banner() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(root, "failed-start.js");
+        await File.WriteAllTextAsync(file, "let a;", ct);
+        var config = Path.Combine(root, "languages.json");
+        await File.WriteAllTextAsync(config, """{"javascript":{"extensions":[".js"],"server":{"command":"dotnet"}}}""", ct);
+        var registry = await LanguageRegistry.LoadAsync(null, config, ct);
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            SweepInterval = TimeSpan.Zero,
+            ProcessFactory = (launch, _) => new MissingProcess(launch),
+        });
+        var model = FileDocumentViewModel.Create(sessions: pool);
+        model.Workspace = root;
+        await model.LoadAsync(file, ct);
+        Assert.False(model.HasLspBanner);
+
+        model.StartEditorLsp();
+        await model.LspOpening.WaitAsync(HangGuard, ct);
+
+        Assert.True(model.HasLspBanner);
+        Assert.Contains("dotnet", model.LspBanner);
+        await model.ReleaseDocumentAsync();
+    });
+
+    [Fact]
+    public async Task Cancelling_a_start_does_not_poison_the_next_attempt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var registry = await JavaScriptRegistryAsync(ct);
+        var language = registry.GetById("javascript")!;
+        var silent = new SilentProcess();
+        var calls = 0;
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            SweepInterval = TimeSpan.Zero,
+            ProcessFactory = (_, _) =>
+            {
+                calls++;
+                return calls == 1 ? silent : new ScriptedProcess(new ScriptedServer());
+            },
+        });
+
+        using var startCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var start = pool.GetSessionAsync(language, root, startCts.Token);
+        startCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        Assert.True(silent.Stops > 0);
+        Assert.Equal(0, pool.SessionCount);
+
+        // No backoff was recorded for the cancelled attempt: the very next request starts a session.
+        var started = await pool.GetSessionAsync(language, root, ct);
+        Assert.NotNull(started);
+        Assert.Equal(LanguageSessionState.Running, started!.State);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task A_recycling_session_keeps_closing_and_opening_documents()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var registry = await JavaScriptRegistryAsync(ct);
+        var process = new GatedStopProcess();
+        await using var pool = new LanguageSessionPool(registry, new LanguageSessionPoolOptions
+        {
+            SweepInterval = TimeSpan.Zero,
+            ProcessFactory = (_, _) => process,
+        });
+
+        var first = new TextDocument("let a;", Path.Combine(root, "first.js"));
+        var second = new TextDocument("let b;", Path.Combine(root, "second.js"));
+        var session = await pool.OpenDocumentAsync(root, first, ct);
+        Assert.NotNull(session);
+
+        var recycling = session!.RecycleAsync(ct);
+        await process.Entered.WaitAsync(HangGuard, ct);
+
+        var closing = pool.CloseDocumentAsync(root, first, ct);
+        Assert.Empty(session.OpenDocuments);
+
+        var opening = pool.OpenDocumentAsync(root, second, ct);
+        Assert.False(opening.IsCompleted);
+
+        process.Release();
+        await closing.AsTask().WaitAsync(HangGuard, ct);
+        Assert.True(await recycling.WaitAsync(HangGuard, ct));
+        var reopened = await opening.WaitAsync(HangGuard, ct);
+        Assert.Same(session, reopened);
+        Assert.Same(second, Assert.Single(session.OpenDocuments));
+    }
+
     private static LanguageSessionPool CreatePool(LanguageRegistry registry, ScriptedProcess process) =>
         new(registry, new LanguageSessionPoolOptions
         {
@@ -257,6 +351,63 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         var config = Path.Combine(root, "languages.json");
         await File.WriteAllTextAsync(config, """{"javascript":{"extensions":[".js"],"server":{"command":"js-ls"}}}""", ct);
         return await LanguageRegistry.LoadAsync(null, config, ct);
+    }
+
+    /// <summary>A process whose first stop waits on a gate, so a test can close and open documents while the recycle is mid-flight.</summary>
+    private sealed class GatedStopProcess() : LanguageServerProcess(new LanguageServerLaunch("scripted"))
+    {
+        private readonly TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool running;
+        private int stops;
+
+        public Task Entered => entered.Task;
+
+        public override bool IsRunning => running;
+
+        public void Release() => gate.TrySetResult();
+
+        public override ProcessStreams Start()
+        {
+            running = true;
+            return new ScriptedServer().Connect();
+        }
+
+        public override async ValueTask StopAsync(CancellationToken ct = default)
+        {
+            if (Interlocked.Increment(ref stops) == 1)
+            {
+                entered.TrySetResult();
+                await gate.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+
+            running = false;
+        }
+    }
+
+    /// <summary>A process that starts but never answers the initialize handshake.</summary>
+    private sealed class SilentProcess() : LanguageServerProcess(new LanguageServerLaunch("scripted"))
+    {
+        private readonly Pipe toServer = new();
+        private readonly Pipe toClient = new();
+        private bool running;
+
+        public int Stops { get; private set; }
+
+        public override bool IsRunning => running;
+
+        public override ProcessStreams Start()
+        {
+            running = true;
+            return new ProcessStreams(toServer.Writer.AsStream(), toClient.Reader.AsStream());
+        }
+
+        public override ValueTask StopAsync(CancellationToken ct = default)
+        {
+            Stops++;
+            running = false;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static bool TryCreateDirectoryLink(string link, string target)

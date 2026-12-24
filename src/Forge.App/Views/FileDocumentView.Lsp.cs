@@ -1987,8 +1987,21 @@ public partial class FileDocumentView
     /// Asks for the actions at the caret/selection after a quiet period, so moving through a file with the arrow keys does not fire one
     /// request per key. A server without <c>codeActionProvider</c> never gets asked and the bulb stays hidden.
     /// </summary>
-    private void OnEditorLspAttached(object? sender, EventArgs e) =>
-        Dispatcher.UIThread.Post(ScheduleCodeActionRefresh);
+    private void OnEditorLspAttached(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!ReferenceEquals(lspModel, sender))
+        {
+            return;
+        }
+
+        // The server's folding ranges arrive with the connection (until then the structural heuristic answered), and the
+        // light bulb asks again now that the server has declared its capabilities — the cached range/version is dropped so
+        // a failed refresh or a recovery at the same caret position is re-asked.
+        codeActionRange = (-1, -1);
+        codeActionVersion = -1;
+        bridge?.Folding.Refresh();
+        ScheduleCodeActionRefresh();
+    });
 
     private void ScheduleCodeActionRefresh()
     {

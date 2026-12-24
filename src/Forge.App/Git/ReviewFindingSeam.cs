@@ -97,7 +97,7 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos, G
         if (string.IsNullOrWhiteSpace(stepId) && !string.IsNullOrWhiteSpace(reviewedSha))
         {
             var head = await git.RevParseAsync(workedDirectory, "HEAD", ct).ConfigureAwait(false);
-            if (!string.Equals(head, reviewedSha, StringComparison.OrdinalIgnoreCase))
+            if (head is not null && !string.Equals(head, reviewedSha, StringComparison.OrdinalIgnoreCase))
             {
                 historicalRevision = reviewedSha;
             }

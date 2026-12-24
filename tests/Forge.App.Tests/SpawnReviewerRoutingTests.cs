@@ -2,6 +2,7 @@ using System.Text.Json;
 using Forge.Abstractions;
 using Forge.Core.Agents;
 using Forge.Core.Prompts;
+using Forge.Core.Storage;
 using Forge.Core.Tools;
 using Xunit;
 
@@ -362,8 +363,183 @@ public sealed class SpawnReviewerRoutingTests
             delivery.Report);
     }
 
+    [Theory]
+    [InlineData("""{"base":"main..HEAD"}""", "spawn_agent 'review.base' takes one revision, not a range; pass 'base' and 'to' separately.")]
+    [InlineData("""{"to":"HEAD"}""", "spawn_agent 'review.to' needs 'review.base' (to review one commit, pass 'review.commit').")]
+    [InlineData("""{"base":"main","commit":"HEAD"}""", "spawn_agent 'review.commit' cannot be combined with 'review.base' or 'review.to'.")]
+    [InlineData("""{"uncommitted":true,"base":"main"}""", "spawn_agent 'review.uncommitted' cannot be combined with base, to, commit or steps.")]
+    [InlineData("""{"steps":["s1"],"base":"main"}""", "spawn_agent 'review.steps' cannot be combined with base, to or commit.")]
+    public async Task Review_scope_arguments_are_validated_before_any_review_starts(string review, string expectedError)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets()), stepReviews: true);
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        var result = await tool.InvokeAsync(
+            new ToolCall("spawn", SpawnAgentTool.Name, $$"""{"kind":"Reviewer","task":"Check it","review":{{review}}}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.Equal(expectedError, result.Content);
+        Assert.Empty(scheduler.Instances);
+    }
+
+    [Fact]
+    public async Task Review_stepId_cannot_be_combined_with_a_scope_selection()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: new ReviewRunner(scheduler, new ChangeSets()), stepReviews: true);
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        var result = await tool.InvokeAsync(
+            new ToolCall("spawn", SpawnAgentTool.Name, """{"kind":"Reviewer","task":"Check it","review":{"stepId":"1","base":"main"}}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+
+        Assert.True(result.IsError, result.Content);
+        Assert.Equal(
+            "'review.stepId' cannot be combined with base, to, commit, uncommitted or steps: a step review covers the step's own change set.",
+            result.Content);
+        Assert.Empty(scheduler.Instances);
+    }
+
+    [Fact]
+    public async Task A_scope_review_forwards_the_scope_paths_and_focus_to_the_change_set_request()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var requests = new List<ReviewChangeSetRequest>();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var runner = new ReviewRunner(scheduler, new RecordingChangeSets(requests));
+        var tool = new SpawnAgentTool(scheduler, scheduler.Kinds, spawnModels: null, reviewRunner: runner, stepReviews: false);
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        var result = await tool.InvokeAsync(
+            new ToolCall(
+                "spawn",
+                SpawnAgentTool.Name,
+                """{"kind":"Reviewer","task":"Check the range","review":{"base":"f682ceb7","to":"aaf7fa80","paths":["src/A.cs"],"focus":"leases"}}"""),
+            new ToolContext(Session, "wd") { AgentId = "main", AgentName = "main" },
+            ct);
+
+        Assert.False(result.IsError, result.Content);
+        var request = Assert.Single(requests);
+        var range = Assert.IsType<ReviewScope.CommitRange>(request.Scope);
+        Assert.Equal("f682ceb7", range.From);
+        Assert.Equal("aaf7fa80", range.To);
+        Assert.Equal(["src/A.cs"], request.Paths);
+        Assert.NotNull(request);
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
+    }
+
+    [Fact]
+    public async Task An_empty_scope_review_points_at_the_scope_arguments_instead_of_dead_ending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var runner = new ReviewRunner(scheduler, new EmptyChangeSets());
+
+        var branch = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, "wd"), "main", NoOpAgentEventSink.Instance, "Review the branch", new ReviewScope.Branch()),
+            ct);
+        Assert.Equal(ReviewRunStatus.NothingToReview, branch.Status);
+        Assert.Contains("the branch and the uncommitted tree against 1111111 contain no change", branch.Text, StringComparison.Ordinal);
+        Assert.Contains("review.commit, review.base + review.to, or review.steps", branch.Text, StringComparison.Ordinal);
+        Assert.Empty(scheduler.Instances);
+
+        var uncommitted = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, "wd"), "main", NoOpAgentEventSink.Instance, "Review the worktree", new ReviewScope.Uncommitted()),
+            ct);
+        Assert.Equal(ReviewRunStatus.NothingToReview, uncommitted.Status);
+        Assert.Contains("the working tree has no uncommitted changes against HEAD", uncommitted.Text, StringComparison.Ordinal);
+        Assert.Contains("omit review.uncommitted", uncommitted.Text, StringComparison.Ordinal);
+        Assert.Empty(scheduler.Instances);
+    }
+
+    [Fact]
+    public async Task Review_steps_resolves_listed_steps_into_a_commit_scope_and_tells_the_reviewer_what_they_were()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = TempDirectories.Create("forge-review-steps-");
+        try
+        {
+            await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos"));
+            var group = await todos.FindOrCreateGroupAsync(Session, "Plan", ct);
+            var step = await todos.AddAsync(new TodoAddRequest(Session, "Wire parser", GroupId: group.Id), ct);
+            await todos.UpdateAsync(
+                step.Id,
+                null,
+                TodoStatus.Done,
+                null,
+                new TodoStepFields(Summary: "Parser wired", Verification: "dotnet test passed"),
+                ct);
+            await todos.SetCommitResultAsync(step.Id, "aaaa1111", null, ct);
+            await todos.SetCommitResultAsync(step.Id, "bbbb2222", null, ct);
+
+            var requests = new List<ReviewChangeSetRequest>();
+            var prompts = new List<string>();
+            var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var scheduler = Scheduler(reply, prompts);
+            var runner = new ReviewRunner(scheduler, new RecordingChangeSets(requests), todos);
+            var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+            scheduler.BackgroundReports = report =>
+            {
+                reported.TrySetResult(report);
+                return ValueTask.CompletedTask;
+            };
+
+            var run = await runner.RunAsync(
+                ReviewRunner.ScopeReview(
+                    new ToolContext(Session, dir),
+                    "main",
+                    NoOpAgentEventSink.Instance,
+                    "Review the steps the user named",
+                    new ReviewScope.StepSet([step.Id])),
+                ct);
+
+            Assert.Equal(ReviewRunStatus.Started, run.Status);
+            var request = Assert.Single(requests);
+            var set = Assert.IsType<ReviewScope.CommitSet>(request.Scope);
+            Assert.Equal(["aaaa1111", "bbbb2222"], set.Revisions);
+            var prompt = Assert.Single(prompts);
+            Assert.Contains("Steps covered by this scope:", prompt, StringComparison.Ordinal);
+            Assert.Contains("- " + step.Id + ": Wire parser (commits aaaa111, bbbb222)", prompt, StringComparison.Ordinal);
+            Assert.Contains("  summary: Parser wired", prompt, StringComparison.Ordinal);
+            Assert.Contains("  verification: dotnet test passed", prompt, StringComparison.Ordinal);
+
+            reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+            var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+            Assert.Equal(SessionReplyStatus.Completed, delivery.Status);
+        }
+        finally
+        {
+            TempDirectories.Delete(dir);
+        }
+    }
+
     /// <summary>A scheduler whose reviewer kind declares a usable tools list, driven by a scripted runner that answers on demand.</summary>
-    private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
+    private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply, List<string>? prompts = null)
     {
         var scheduler = new SubAgentScheduler(
             new AgentCatalog([new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))]),
@@ -374,12 +550,41 @@ public sealed class SpawnReviewerRoutingTests
         // A stand-in for the loop: the reviewer reads until the case lets it answer (a stop cancels the wait).
         scheduler.Runner = async (instance, message, sink, token) =>
         {
+            prompts?.Add(string.Join("\n", message.Content.OfType<TextBlock>().Select(static block => block.Text)));
             instance.Add(message, 1);
             var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
             instance.Add(ChatMessage.Assistant(text), 2);
             return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
         };
         return scheduler;
+    }
+
+    private sealed class RecordingChangeSets(List<ReviewChangeSetRequest> requests) : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
+        {
+            lock (requests)
+            {
+                requests.Add(request);
+            }
+
+            return new ChangeSets().BuildAsync(request, ct);
+        }
+    }
+
+    private sealed class EmptyChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Scope = request.Scope,
+                Base = "1111111111111111111111111111111111111111",
+                HeadCommit = "2222222222222222222222222222222222222222",
+                Files = [],
+                Commits = [],
+                DiffText = string.Empty,
+            }));
     }
 
     /// <summary>A change set Core would get from the app's git layer: one file against a base.</summary>

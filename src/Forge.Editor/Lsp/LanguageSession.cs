@@ -95,6 +95,7 @@ public sealed class LanguageSession : IAsyncDisposable
     private long _retryAfterTicks;
     private long _lastUsedTicks;
     private TaskCompletionSource? _leasesDrained;
+    private TaskCompletionSource? _resumed;
 
     public LanguageSession(LanguageServerLaunch launch, LanguageSessionOptions? options = null)
     {
@@ -232,6 +233,32 @@ public sealed class LanguageSession : IAsyncDisposable
         return false;
     }
 
+    /// <summary>
+    /// Acquires a lease like <see cref="TryLease"/>, waiting while a memory recycle swaps the connection (bounded by
+    /// <paramref name="ct"/> and by disposal): a request that arrives in that window waits instead of failing.
+    /// </summary>
+    internal async ValueTask<bool> TryLeaseAsync(CancellationToken ct = default)
+    {
+        while (Volatile.Read(ref _suspended) != 0)
+        {
+            Task resumed;
+            lock (_gate)
+            {
+                if (Volatile.Read(ref _suspended) == 0)
+                {
+                    break;
+                }
+
+                _resumed ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                resumed = _resumed.Task;
+            }
+
+            await resumed.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        return TryLease();
+    }
+
     public void ReleaseLease()
     {
         if (Interlocked.Decrement(ref _leases) == 0)
@@ -245,6 +272,20 @@ public sealed class LanguageSession : IAsyncDisposable
 
             drained?.TrySetResult();
         }
+    }
+
+    /// <summary>Lets waiting leases and requests in again: suspended is off and everyone waiting on the recycle wakes up.</summary>
+    private void ResumeLeases()
+    {
+        TaskCompletionSource? resumed;
+        lock (_gate)
+        {
+            Volatile.Write(ref _suspended, 0);
+            resumed = _resumed;
+            _resumed = null;
+        }
+
+        resumed?.TrySetResult();
     }
 
     public void Touch() => Volatile.Write(ref _lastUsedTicks, DateTimeOffset.UtcNow.UtcTicks);
@@ -321,11 +362,18 @@ public sealed class LanguageSession : IAsyncDisposable
         }
     }
 
-    public async ValueTask OpenAsync(TextDocument document, CancellationToken ct = default)
+    public ValueTask OpenAsync(TextDocument document, CancellationToken ct = default) =>
+        OpenCoreAsync(document, leaseHeld: false, ct);
+
+    /// <summary>Opens the document for a caller that already holds this session's lease (the pool's document open).</summary>
+    internal ValueTask OpenLeasedAsync(TextDocument document, CancellationToken ct = default) =>
+        OpenCoreAsync(document, leaseHeld: true, ct);
+
+    private async ValueTask OpenCoreAsync(TextDocument document, bool leaseHeld, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
         Touch();
-        if (!TryLease())
+        if (!leaseHeld && !await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return;
         }
@@ -356,7 +404,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 {
                     foreach (var old in superseded)
                     {
-                        await CloseCoreAsync(old, maxAllowedTick: null, ct).ConfigureAwait(false);
+                        await CloseCoreAsync(old, maxAllowedTick: null, leaseHeld: true, ct).ConfigureAwait(false);
                     }
                 }
 
@@ -375,7 +423,10 @@ public sealed class LanguageSession : IAsyncDisposable
         }
         finally
         {
-            ReleaseLease();
+            if (!leaseHeld)
+            {
+                ReleaseLease();
+            }
         }
     }
 
@@ -400,7 +451,7 @@ public sealed class LanguageSession : IAsyncDisposable
         }
 
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -447,7 +498,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 {
                     foreach (var old in evicted)
                     {
-                        await CloseCoreAsync(old, maxAllowedTick: null, ct).ConfigureAwait(false);
+                        await CloseCoreAsync(old, maxAllowedTick: null, leaseHeld: true, ct).ConfigureAwait(false);
                     }
                 }
             }
@@ -521,14 +572,14 @@ public sealed class LanguageSession : IAsyncDisposable
 
         foreach (var document in expired)
         {
-            await CloseCoreAsync(document, maxAllowedTick: maxTick, ct).ConfigureAwait(false);
+            await CloseCoreAsync(document, maxAllowedTick: maxTick, leaseHeld: false, ct).ConfigureAwait(false);
         }
     }
 
     public ValueTask CloseAsync(TextDocument document, CancellationToken ct = default) =>
-        CloseCoreAsync(document, maxAllowedTick: null, ct);
+        CloseCoreAsync(document, maxAllowedTick: null, leaseHeld: false, ct);
 
-    private async ValueTask CloseCoreAsync(TextDocument document, long? maxAllowedTick, CancellationToken ct)
+    private async ValueTask CloseCoreAsync(TextDocument document, long? maxAllowedTick, bool leaseHeld, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
         PendingSync? pending;
@@ -550,7 +601,7 @@ public sealed class LanguageSession : IAsyncDisposable
             document.Changed -= OnDocumentChanged;
         }
 
-        if (!TryLease())
+        if (!leaseHeld && !await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return;
         }
@@ -599,14 +650,17 @@ public sealed class LanguageSession : IAsyncDisposable
         }
         finally
         {
-            ReleaseLease();
+            if (!leaseHeld)
+            {
+                ReleaseLease();
+            }
         }
     }
 
     public async ValueTask SaveAsync(TextDocument document, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return;
         }
@@ -621,7 +675,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
 
             // Ensure queued didChange edits (and any in-flight/pending crash recovery) reach the server before textDocument/didSave.
-            await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            await SyncDocumentAsync(document, leaseHeld: true, ct).ConfigureAwait(false);
             var client = Client;
             if (client is not { IsAlive: true })
             {
@@ -677,6 +731,20 @@ public sealed class LanguageSession : IAsyncDisposable
             return false;
         }
 
+        CancellationTokenSource cancelled;
+        try
+        {
+            cancelled = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            ResumeLeases();
+            return false;
+        }
+
+        using var linked = cancelled;
+        var token = cancelled.Token;
+        var resumed = false;
         try
         {
             // The recycle itself counts as activity: a server that comes back still above the high water (a threshold set below what
@@ -686,7 +754,7 @@ public sealed class LanguageSession : IAsyncDisposable
 
             // No request may be inside the old connection while it is replaced: wait for the running leases to end, and give
             // this round up (the next sweep retries) when one is still going instead of cutting it off.
-            if (!await WaitForLeaseDrainAsync(LeaseDrainTimeout, ct).ConfigureAwait(false))
+            if (!await WaitForLeaseDrainAsync(LeaseDrainTimeout, token).ConfigureAwait(false))
             {
                 return false;
             }
@@ -694,7 +762,7 @@ public sealed class LanguageSession : IAsyncDisposable
             // The connection and the process go down inside the start gate. Outside it, a request arriving between the two would find
             // the old process still running and take the crash-recovery path — a backoff delay and a counted crash — for what is a
             // deliberate recycle.
-            await _startGate.WaitAsync(ct).ConfigureAwait(false);
+            await _startGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 var client = Client;
@@ -704,19 +772,36 @@ public sealed class LanguageSession : IAsyncDisposable
                     Volatile.Write(ref _client, null);
                 }
 
-                await _process.StopAsync(ct).ConfigureAwait(false);
+                await _process.StopAsync(token).ConfigureAwait(false);
             }
             finally
             {
+                // The old connection is gone: waiting requests come back in and serialize with the fresh start on the start
+                // gate, instead of being rejected for the whole handshake and solution load.
+                ResumeLeases();
+                resumed = true;
                 _startGate.Release();
             }
 
             var fresh = await EnsureClientAsync(ct).ConfigureAwait(false);
             return fresh is { IsAlive: true };
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // The session was disposed while the recycle ran (or the sweep is ending): the recycle is simply abandoned.
+            return false;
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // Disposal tore the lifetime or the start gate down while the recycle was on its way in.
+            return false;
+        }
         finally
         {
-            Volatile.Write(ref _suspended, 0);
+            if (!resumed)
+            {
+                ResumeLeases();
+            }
         }
     }
 
@@ -733,7 +818,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(document);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -746,7 +831,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 return null;
             }
 
-            var synced = await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            var synced = await SyncDocumentAsync(document, leaseHeld: true, ct).ConfigureAwait(false);
             client = Client;
             if (client is not { IsAlive: true })
             {
@@ -814,7 +899,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(item);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -872,7 +957,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(query);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -954,7 +1039,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(action);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -1012,7 +1097,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(hint);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -1056,71 +1141,81 @@ public sealed class LanguageSession : IAsyncDisposable
         SetState(LanguageSessionState.Disposed);
         _syncQueue.Writer.TryComplete();
 
-        // Requests already holding a lease get the drain bound to finish before the connection and process go down under them.
-        await WaitForLeaseDrainAsync(LeaseDrainTimeout, CancellationToken.None).ConfigureAwait(false);
-
-        var client = Client;
-        if (client is not null)
-        {
-            try
-            {
-                using var shutdown = new CancellationTokenSource(ShutdownTimeout);
-                await client.ShutdownAsync(shutdown.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
-            {
-                // The session is being disposed; the server process is killed by its owner right after.
-            }
-        }
-
+        // Waiting or recycling work observes the disposal through the lifetime token and wakes on the resumed leases.
+        ResumeLeases();
         _lifetime.Cancel();
 
-        lock (_gate)
+        // Requests already holding a lease get the drain bound to finish before the connection and process go down under them;
+        // a start or recycle inside the start gate is waited for before the gate and lifetime it uses are disposed.
+        await WaitForLeaseDrainAsync(LeaseDrainTimeout, CancellationToken.None).ConfigureAwait(false);
+        await _startGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
         {
-            foreach (var document in _documents.Keys)
+            var client = Client;
+            if (client is not null)
             {
-                document.Changed -= OnDocumentChanged;
+                try
+                {
+                    using var shutdown = new CancellationTokenSource(ShutdownTimeout);
+                    await client.ShutdownAsync(shutdown.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException)
+                {
+                    // The session is being disposed; the server process is killed by its owner right after.
+                }
             }
 
-            _documents.Clear();
-            _ephemeral.Clear();
-            foreach (var subscription in _subscriptions)
+            lock (_gate)
             {
-                subscription.Dispose();
+                foreach (var document in _documents.Keys)
+                {
+                    document.Changed -= OnDocumentChanged;
+                }
+
+                _documents.Clear();
+                _ephemeral.Clear();
+                foreach (var subscription in _subscriptions)
+                {
+                    subscription.Dispose();
+                }
+
+                _subscriptions.Clear();
             }
 
-            _subscriptions.Clear();
-        }
-
-        var activeClient = Interlocked.Exchange(ref _client, null);
-        if (activeClient is not null)
-        {
-            await activeClient.DisposeAsync().ConfigureAwait(false);
-        }
-
-        var staleClient = Interlocked.Exchange(ref _staleClient, null);
-        if (staleClient is not null && !ReferenceEquals(staleClient, activeClient))
-        {
-            await staleClient.DisposeAsync().ConfigureAwait(false);
-        }
-
-        await _process.DisposeAsync().ConfigureAwait(false);
-        if (_syncPump is not null)
-        {
-            try
+            var activeClient = Interlocked.Exchange(ref _client, null);
+            if (activeClient is not null)
             {
-                await _syncPump.ConfigureAwait(false);
+                await activeClient.DisposeAsync().ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-            }
-        }
 
-        _watcher?.Dispose();
-        _process.Exited -= OnProcessExited;
-        _process.Stderr.LineAdded -= OnServerStderr;
-        _startGate.Dispose();
-        _lifetime.Dispose();
+            var staleClient = Interlocked.Exchange(ref _staleClient, null);
+            if (staleClient is not null && !ReferenceEquals(staleClient, activeClient))
+            {
+                await staleClient.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await _process.DisposeAsync().ConfigureAwait(false);
+            if (_syncPump is not null)
+            {
+                try
+                {
+                    await _syncPump.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            _watcher?.Dispose();
+        }
+        finally
+        {
+            _process.Exited -= OnProcessExited;
+            _process.Stderr.LineAdded -= OnServerStderr;
+            _startGate.Release();
+            _startGate.Dispose();
+            _lifetime.Dispose();
+        }
     }
 
     /// <summary>
@@ -1129,12 +1224,20 @@ public sealed class LanguageSession : IAsyncDisposable
     /// </summary>
     public void Abort()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        // Always attempt the kill, even when a graceful DisposeAsync is already in flight: on a platform without parent-death
+        // notification this is the only thing that reaps the child process during a forced exit.
+        Interlocked.Exchange(ref _disposed, 1);
+        _syncQueue.Writer.TryComplete();
+        ResumeLeases();
+        try
         {
-            return;
+            _lifetime.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already torn down by DisposeAsync; the kill below is still attempted.
         }
 
-        _syncQueue.Writer.TryComplete();
         _process.Kill();
     }
 
@@ -1143,7 +1246,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(document);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -1156,7 +1259,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 return null;
             }
 
-            await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            await SyncDocumentAsync(document, leaseHeld: true, ct).ConfigureAwait(false);
             client = Client;
             if (client is not { IsAlive: true })
             {
@@ -1189,7 +1292,7 @@ public sealed class LanguageSession : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(document);
         Touch();
-        if (!TryLease())
+        if (!await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
@@ -1202,7 +1305,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 return null;
             }
 
-            await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+            await SyncDocumentAsync(document, leaseHeld: true, ct).ConfigureAwait(false);
             client = Client;
             if (client is not { IsAlive: true })
             {
@@ -1243,7 +1346,31 @@ public sealed class LanguageSession : IAsyncDisposable
             return null;
         }
 
-        await _startGate.WaitAsync(ct).ConfigureAwait(false);
+        CancellationTokenSource cancelled;
+        try
+        {
+            cancelled = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+
+        using var linked = cancelled;
+        var token = cancelled.Token;
+        try
+        {
+            await _startGate.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
         try
         {
             existing = Client;
@@ -1252,7 +1379,7 @@ public sealed class LanguageSession : IAsyncDisposable
                 return existing;
             }
 
-            if (InStartBackoff())
+            if (Volatile.Read(ref _disposed) != 0 || InStartBackoff())
             {
                 return null;
             }
@@ -1275,7 +1402,7 @@ public sealed class LanguageSession : IAsyncDisposable
             try
             {
                 streams = _crashed || _process.IsRunning
-                    ? await _process.RestartAsync(ct).ConfigureAwait(false)
+                    ? await _process.RestartAsync(token).ConfigureAwait(false)
                     : _process.Start();
             }
             catch (LanguageServerNotFoundException ex)
@@ -1293,11 +1420,32 @@ public sealed class LanguageSession : IAsyncDisposable
             catch (InvalidOperationException ex)
             {
                 LastError = ex.Message;
-                await _process.StopAsync(ct).ConfigureAwait(false);
+                await _process.StopAsync(token).ConfigureAwait(false);
                 streams = _process.Start();
             }
 
-            return await ConnectAsync(streams, ct).ConfigureAwait(false);
+            return await ConnectAsync(streams, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0 || !ct.IsCancellationRequested)
+        {
+            // Disposal cancelled the linked token (or the caller's token is not the reason): the session is going away and
+            // there is no client to hand out.
+            return null;
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // Disposal tore the gate or the lifetime down while this start was on its way in.
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            // The caller gave up while the server was starting: nothing is running, so the session is stopped, not Starting.
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                SetState(LanguageSessionState.Stopped);
+            }
+
+            throw;
         }
         finally
         {
@@ -1334,6 +1482,13 @@ public sealed class LanguageSession : IAsyncDisposable
                 },
                 ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The caller gave up while the server was still initializing: that says nothing about the server itself, so the
+            // start is not a failure (and must not back off the next request) — stop the half-started process and rethrow.
+            await _process.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
         catch (Exception ex) when (ex is LspProtocolException or IOException or OperationCanceledException or LanguageServerCrashedException)
         {
             _options.Log?.Invoke($"Language server '{Launch.Command}' failed to initialize: {ex.Message}");
@@ -1355,8 +1510,22 @@ public sealed class LanguageSession : IAsyncDisposable
 
         // Open the Roslyn workspace and reopen previously tracked documents before publishing _client / Running so
         // listeners (such as ResumeLspLoopsAfterRecovery) never race ahead of textDocument/didOpen or solution/open.
-        await OpenRoslynWorkspaceAsync(client).ConfigureAwait(false);
-        await ReopenDocumentsAsync(client, _lifetime.Token).ConfigureAwait(false);
+        try
+        {
+            await OpenRoslynWorkspaceAsync(client).ConfigureAwait(false);
+            await ReopenDocumentsAsync(client, _lifetime.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
+            return null;
+        }
 
         Volatile.Write(ref _client, client);
         client.Closed += OnClientClosed;
@@ -1590,7 +1759,7 @@ public sealed class LanguageSession : IAsyncDisposable
         _syncQueue.Writer.TryWrite(document);
     }
 
-    private async ValueTask<TextSnapshot> SyncDocumentAsync(TextDocument document, CancellationToken ct)
+    private async ValueTask<TextSnapshot> SyncDocumentAsync(TextDocument document, bool leaseHeld, CancellationToken ct)
     {
         if (!_pending.TryGetValue(document, out var pending))
         {
@@ -1613,7 +1782,7 @@ public sealed class LanguageSession : IAsyncDisposable
             }
         }
 
-        if (!TryLease())
+        if (!leaseHeld && !await TryLeaseAsync(ct).ConfigureAwait(false))
         {
             return document.Snapshot;
         }
@@ -1633,7 +1802,10 @@ public sealed class LanguageSession : IAsyncDisposable
         }
         finally
         {
-            ReleaseLease();
+            if (!leaseHeld)
+            {
+                ReleaseLease();
+            }
         }
     }
 
@@ -1728,7 +1900,7 @@ public sealed class LanguageSession : IAsyncDisposable
 
                 try
                 {
-                    await SyncDocumentAsync(document, ct).ConfigureAwait(false);
+                    await SyncDocumentAsync(document, leaseHeld: false, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {

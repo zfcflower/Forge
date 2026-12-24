@@ -1876,12 +1876,15 @@ public readonly record struct TodoPlanSummaryRequest(string summary) : IScriptTo
 
 public readonly record struct GitDiffRequest(
     string? @base = null,
+    string? to = null,
+    string? commit = null,
+    bool uncommitted = false,
     IReadOnlyList<string>? paths = null,
     bool statOnly = false) : IScriptToolRequest
 {
     public static string ToolName => "git_diff";
     public static int BuiltInSlot => BuiltInToolSlots.GitDiff;
-    public string? Subject => paths is { Count: > 0 } ? paths[0] : @base;
+    public string? Subject => paths is { Count: > 0 } ? paths[0] : commit ?? @base ?? to;
 
     public string? Validate() => null;
 
@@ -1890,6 +1893,21 @@ public readonly record struct GitDiffRequest(
         if (@base is not null)
         {
             writer.WriteString("base"u8, @base);
+        }
+
+        if (to is not null)
+        {
+            writer.WriteString("to"u8, to);
+        }
+
+        if (commit is not null)
+        {
+            writer.WriteString("commit"u8, commit);
+        }
+
+        if (uncommitted)
+        {
+            writer.WriteBoolean("uncommitted"u8, true);
         }
 
         if (paths is not null)

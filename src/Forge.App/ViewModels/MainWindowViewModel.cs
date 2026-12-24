@@ -3190,6 +3190,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
                 sameTab.Title = same.TabTitle;
             }
 
+            if (newTab && same.IsPreviewTab)
+            {
+                // "Open in new tab" on the file the preview tab shows pins that tab in place and brings its server up.
+                same.IsPreviewTab = false;
+                Workbench.RekeyTab(sameTab, WorkbenchIds.PinnedFileTab(resolved));
+                same.StartEditorLsp();
+            }
+
             WorkbenchLayout.ActivateTab(sameTab);
             return;
         }

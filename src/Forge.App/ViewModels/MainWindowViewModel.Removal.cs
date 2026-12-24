@@ -95,9 +95,9 @@ internal sealed partial class MainWindowViewModel
         var outcome = await Task.Run(() => flow.RemoveSessionAsync(current, CancellationToken.None), CancellationToken.None)
             .ConfigureAwait(true);
         ReleaseRemovedSessions(outcome.RemovedSessionIds);
-        var workspace = snapshot.WorkingDirectory is { Length: > 0 } working ? working
-            : snapshot.WorktreePath is { Length: > 0 } worktree ? worktree
-            : snapshot.WorkspacePath;
+        var workspace = current.WorkingDirectory is { Length: > 0 } working ? working
+            : current.WorktreePath is { Length: > 0 } worktree ? worktree
+            : current.WorkspacePath;
         await ReleaseWorkspaceServerIfUnusedAsync(workspace).ConfigureAwait(true);
         if (outcome.Warning is { } warning)
         {

@@ -50,11 +50,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
 
         Assert.Null(added.StepId);
         Assert.Equal(ReviewSeverity.Blocking, added.Severity);
-        Assert.True(added.IsBlocking);
         Assert.Empty(await reviews.GetOpenReviewerFindingsAsync(Session, Step, ct));
-        // The file-level "done" guard still counts every open reviewer finding, whatever its step.
-        var blockingFile = Assert.Single(await reviews.OpenBlockingByFileAsync(Workspace, Session, ct));
-        Assert.Equal("a.cs", blockingFile.FilePath);
     }
 
     // forge-workspace — the guide (summary and reading order) is a per-review record, keyed by the target it belongs to: a

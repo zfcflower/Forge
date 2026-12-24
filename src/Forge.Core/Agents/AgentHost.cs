@@ -394,7 +394,7 @@ public sealed class AgentHost : IDisposable
         // review arguments (step reviews) are a second, independent capability: with them off the Reviewer still
         // reviews the branch, and the tool definition keeps the bytes of a host that never had them.
         hasReviewPipeline = runner is not null;
-        spawnAgentTool = new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, reviewArguments: agentReview);
+        spawnAgentTool = new SpawnAgentTool(scheduler, catalog.All, options.SpawnModels, runner, stepReviews: agentReview);
         builtIns.Add(spawnAgentTool);
         builtIns.Add(new SubAgentControlTool(scheduler.ModelControl));
 
@@ -1024,12 +1024,12 @@ public sealed class AgentHost : IDisposable
         }
 
         var next = enabled && hasReviewPipeline;
-        if (spawnAgentTool.OffersReviewArguments == next)
+        if (spawnAgentTool.OffersStepReviews == next)
         {
             return;
         }
 
-        spawnAgentTool.SetReviewArguments(next);
+        spawnAgentTool.SetStepReviews(next);
         toolSurface.RefreshDefinitions();
         RefreshStableContext();
     }

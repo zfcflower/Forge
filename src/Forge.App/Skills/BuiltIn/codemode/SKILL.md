@@ -74,7 +74,7 @@ Full set of compiled request structs (in tool-name order; constructor args match
 | `find_symbol` | `FindSymbolRequest` | `string query, string? language = null` |
 | `git_branch` | `GitBranchRequest` | `string operation, string? name = null, string? startPoint = null, string? upstream = null, bool force = false` |
 | `git_commit` | `GitCommitRequest` | `string subject, string? body = null` |
-| `git_diff` | `GitDiffRequest` | `string? base = null, IReadOnlyList<string>? paths = null, bool statOnly = false` |
+| `git_diff` | `GitDiffRequest` | `string? base = null, string? to = null, string? commit = null, bool uncommitted = false, IReadOnlyList<string>? paths = null, bool statOnly = false` |
 | `git_fetch` | `GitFetchRequest` | `string? remote = null` |
 | `git_log` | `GitLogRequest` | `string? revision = null, IReadOnlyList<string>? paths = null, bool patch = false, int? limit = null` |
 | `git_status` | `GitStatusRequest` | none |

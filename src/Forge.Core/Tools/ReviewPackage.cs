@@ -1,9 +1,44 @@
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// What a review change set compares. Either one commit against its first parent (<see cref="Commit"/>, how a finished
-/// checklist step is reviewed), or everything on the branch plus the uncommitted tree against <see cref="Base"/>
-/// (null = the repository's default branch), narrowed to <see cref="Paths"/> when given.
+/// What range of git history a review reads. A closed set: the package text and the <c>git_diff</c> reproducer can state
+/// every case, and a request names exactly one of them.
+/// </summary>
+public abstract record ReviewScope
+{
+    private ReviewScope()
+    {
+    }
+
+    /// <summary>The merge-base of <see cref="Base"/> (null = the repository's default branch) and HEAD, then the worktree and untracked files.</summary>
+    public sealed record Branch(string? Base = null) : ReviewScope;
+
+    /// <summary>HEAD (or the empty tree in an unborn repository) to the working tree, untracked files included.</summary>
+    public sealed record Uncommitted : ReviewScope;
+
+    /// <summary>One commit against its first parent (a root commit against the empty tree). No working tree.</summary>
+    public sealed record Commit(string Revision) : ReviewScope;
+
+    /// <summary>
+    /// The commits after <see cref="From"/> up to <see cref="To"/>, compared from their merge-base to <see cref="To"/>;
+    /// <see cref="To"/> need not be HEAD. No working tree.
+    /// </summary>
+    public sealed record CommitRange(string From, string To) : ReviewScope;
+
+    /// <summary>A step's own commits (or the commits of the steps a scope review names), reviewed as one change set. No working tree.</summary>
+    public sealed record CommitSet(IReadOnlyList<string> Revisions) : ReviewScope;
+
+    /// <summary>
+    /// The changes of a set of checklist steps named by id, resolved by the review runner against the session's plan: their
+    /// commits (one <see cref="CommitSet"/>) or, for a step with no commit, its changed paths in the working tree. Read-only
+    /// scope review: no step ledger, no completion gate.
+    /// </summary>
+    public sealed record StepSet(IReadOnlyList<string> StepIds) : ReviewScope;
+}
+
+/// <summary>
+/// What a review change set compares: <see cref="Scope"/> says which range (the branch plus the working tree against a
+/// base by default), narrowed to <see cref="Paths"/> when given.
 /// </summary>
 public sealed record ReviewChangeSetRequest
 {
@@ -11,22 +46,19 @@ public sealed record ReviewChangeSetRequest
     public required string WorkingDirectory { get; init; }
 
     /// <summary>
-    /// The session asking for the review. A session the user drives under a root shares the root's worktree, so its change set
-    /// is narrowed to its own paths; for every other session this is only a label.
+    /// The session asking for the review. Only read when <see cref="NarrowToSession"/> is set; for every other request it is
+    /// only a label.
     /// </summary>
     public string? SessionId { get; init; }
 
-    /// <summary>Commit or ref to compare against; null means the repository's default branch. Ignored when <see cref="Commit"/> is set.</summary>
-    public string? Base { get; init; }
-
-    /// <summary>A single commit to review against its first parent; null reviews the branch and the working tree.</summary>
-    public string? Commit { get; init; }
+    /// <summary>The range to read. <see cref="ReviewScope.Branch"/> with no base is the branch against the repository's default branch.</summary>
+    public ReviewScope Scope { get; init; } = new ReviewScope.Branch();
 
     /// <summary>
-    /// Multiple commits belonging to one step (oldest to newest) to review as a single contiguous span against the
-    /// oldest commit's first parent. Ignored when <see cref="Commit"/> is set.
+    /// True only for a commitless checklist step review: its change set is narrowed to the paths the session itself wrote,
+    /// and a session that wrote nothing has nothing to review. Every other request reads exactly the range it named.
     /// </summary>
-    public IReadOnlyList<string> Commits { get; init; } = [];
+    public bool NarrowToSession { get; init; }
 
     /// <summary>Compare only these paths; empty means the whole change set.</summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
@@ -51,7 +83,7 @@ public sealed record ReviewChangeSet
     /// <summary>The checked-out branch, or null when HEAD is detached.</summary>
     public string? Branch { get; init; }
 
-    /// <summary>HEAD of the worktree the review is bound to: a later commit is a different change set.</summary>
+    /// <summary>The range's end commit: the reviewed commit, the range's <c>to</c>, or HEAD for a branch/uncommitted review.</summary>
     public string? HeadCommit { get; init; }
 
     /// <summary>
@@ -61,12 +93,23 @@ public sealed record ReviewChangeSet
     /// </summary>
     public string? Base { get; init; }
 
+    /// <summary>The range that was asked for.</summary>
+    public ReviewScope Scope { get; init; } = new ReviewScope.Branch();
+
     /// <summary>
-    /// The change set is one commit against its parent (<see cref="ReviewChangeSetRequest.Commit"/>) rather than a range
-    /// plus the working tree. <c>git_diff</c> only reads ranges up to HEAD plus the uncommitted tree, so the package has to
-    /// tell the reviewer that reading "the rest" with it also shows changes that are not part of this commit.
+    /// Current worktree HEAD when the change set was read; differs from <see cref="HeadCommit"/> when the reviewed range ends
+    /// before HEAD, which is when <c>read</c>/<c>grep</c> see a different revision than the reviewed one.
     /// </summary>
-    public bool SingleCommit { get; init; }
+    public string? WorktreeHead { get; init; }
+
+    /// <summary>Whether the diff includes the working tree and untracked files (the branch and uncommitted scopes).</summary>
+    public bool IncludesWorktree { get; init; }
+
+    /// <summary>
+    /// False when a step's commits do not form one parent chain and were read per commit; the package then lists each commit
+    /// separately because one <c>git_diff</c> range cannot reproduce the union.
+    /// </summary>
+    public bool SingleSpan { get; init; } = true;
 
     /// <summary>
     /// The paths the change set was narrowed to; empty means the whole change set. The package restates them, because a

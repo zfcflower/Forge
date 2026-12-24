@@ -136,6 +136,39 @@ public sealed class InspectorFilesTabsTests
         Assert.False(layout.PreviewTabs.IsVisible);
     }
 
+    [Fact]
+    public Task Rekeying_a_floated_preview_tab_keeps_its_window_and_a_later_preview_gets_its_own() => SharedUi.RunAsync(() =>
+    {
+        using var layout = NewLayout(new object(), new object());
+        var (window, _) = Place(layout);
+        const string preview = "preview-file";
+        var first = layout.OpenTab(layout.PreviewTabs, preview, TabKind.FilePreview, new object(), "a.cs");
+        SharedUi.Settle(window);
+        var floated = layout.FloatTab(first);
+        SharedUi.Settle(window);
+        var firstWindow = Assert.Single(window.OwnedWindows);
+
+        // Editing the preview file rekeys its tab to the pinned id while its window is open.
+        layout.RekeyTab(first, "file:a.cs");
+        SharedUi.Settle(window);
+        Assert.Same(firstWindow, Assert.Single(window.OwnedWindows));
+        Assert.Same(floated, Assert.Single(layout.Floating));
+        Assert.Equal("file:a.cs", floated.Id);
+
+        // A second preview file floats in a window of its own: the rekeyed window is neither duplicated nor torn down.
+        var second = layout.OpenTab(layout.PreviewTabs, preview, TabKind.FilePreview, new object(), "b.cs");
+        SharedUi.Settle(window);
+        var secondItem = layout.FloatTab(second);
+        SharedUi.Settle(window);
+        Assert.Equal(2, window.OwnedWindows.Count);
+        Assert.Contains(firstWindow, window.OwnedWindows);
+        Assert.Contains(layout.Floating, item => ReferenceEquals(item, secondItem));
+        Assert.Equal(2, layout.Floating.Count);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
     private static WorkbenchLayout NewLayout(object files, object artifacts) =>
         new(new object(), files, artifacts, new object(), new object(), new object());
 

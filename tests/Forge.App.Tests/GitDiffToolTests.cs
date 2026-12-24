@@ -69,6 +69,51 @@ public sealed class GitDiffToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Scope_arguments_read_one_commit_a_range_and_only_the_worktree()
+    {
+        var first = Run("rev-parse", "HEAD").Trim();
+        Commit("a.txt", 3);
+        var second = Run("rev-parse", "HEAD").Trim();
+        Commit("b.txt", 3);
+        File.WriteAllText(Path.Combine(repo, "b.txt"), "worktree change\n");
+
+        var commit = await Diff($$"""{"commit":"{{second}}"}""");
+        Assert.Contains("line 0 of a.txt", commit);
+        Assert.DoesNotContain("line 0 of b.txt", commit);
+        Assert.DoesNotContain("worktree change", commit);
+        Assert.Contains($"# committed, commit {second}", commit);
+
+        var range = await Diff($$"""{"base":"{{first}}","to":"{{second}}"}""");
+        Assert.Contains("line 0 of a.txt", range);
+        Assert.DoesNotContain("line 0 of b.txt", range);
+        Assert.DoesNotContain("worktree change", range);
+
+        var worktree = await Diff("""{"uncommitted":true}""");
+        Assert.Contains("worktree change", worktree);
+        Assert.DoesNotContain("line 0 of a.txt", worktree);
+    }
+
+    [Fact]
+    public async Task Scope_arguments_are_validated_before_git_reads_anything()
+    {
+        async Task<string> Error(string json)
+        {
+            var result = await tools.Diff.InvokeAsync(
+                new ToolCall("c", GitTools.DiffName, json),
+                new ToolContext(Session, repo),
+                CancellationToken.None);
+            Assert.True(result.IsError, result.Content);
+            return result.Content;
+        }
+
+        Assert.Equal("'base' takes one revision, not a range; pass base and to separately.", await Error("""{"base":"main..HEAD"}"""));
+        Assert.Equal("to needs base (to read one commit, use commit).", await Error("""{"to":"HEAD"}"""));
+        Assert.Equal("commit cannot be combined with base or to.", await Error("""{"commit":"HEAD","base":"main"}"""));
+        Assert.Equal("uncommitted cannot be combined with base, to or commit.", await Error("""{"uncommitted":true,"commit":"HEAD"}"""));
+        Assert.Equal("Commit 'no-such-commit' does not exist in this repository.", await Error("""{"commit":"no-such-commit"}"""));
+    }
+
+    [Fact]
     public async Task A_small_diff_is_shown_whole()
     {
         Commit("a.txt", 5);

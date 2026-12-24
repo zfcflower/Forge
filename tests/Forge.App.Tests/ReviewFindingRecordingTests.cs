@@ -159,6 +159,77 @@ public sealed class ReviewFindingRecordingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scope_finding_against_an_older_commit_anchors_on_that_commit_or_says_where_it_was()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workspace = Path.Combine(root, "older-commit");
+        Directory.CreateDirectory(Path.Combine(workspace, "src"));
+        var git = new Forge.Workspace.GitCli();
+        foreach (var command in new[]
+                 {
+                     new[] { "init", "-q", "-b", "main" },
+                     ["config", "user.email", "t@t"],
+                     ["config", "user.name", "t"],
+                     ["config", "commit.gpgsign", "false"],
+                 })
+        {
+            var init = await git.RunAsync(workspace, command, ct);
+            Assert.True(init.Success, init.StandardError);
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(workspace, "src", "A.cs"), "one\ntwo\nthree\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(workspace, "src", "B.cs"), "alpha\n", ct);
+        foreach (var command in new[] { new[] { "add", "-A" }, ["commit", "-q", "-m", "init"] })
+        {
+            var commit = await git.RunAsync(workspace, command, ct);
+            Assert.True(commit.Success, commit.StandardError);
+        }
+
+        var reviewed = await git.RevParseAsync(workspace, "HEAD", ct);
+        Assert.NotNull(reviewed);
+        // The branch moves on: A.cs still holds the reviewed lines 1-3, B.cs no longer holds its reviewed line.
+        await File.WriteAllTextAsync(Path.Combine(workspace, "src", "A.cs"), "one\ntwo\nthree\nfour\n", ct);
+        await File.WriteAllTextAsync(Path.Combine(workspace, "src", "B.cs"), "beta\n", ct);
+        foreach (var command in new[] { new[] { "add", "-A" }, ["commit", "-q", "-m", "move on"] })
+        {
+            var next = await git.RunAsync(workspace, command, ct);
+            Assert.True(next.Success, next.StandardError);
+        }
+
+        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-historical"));
+        using var reviews = new ReviewStore(Path.Combine(root, "historical-data"));
+        var seam = new ReviewFindingSeam(reviews, todos, git);
+        var recorded = await seam.RecordAsync(
+            "s1",
+            null,
+            workspace,
+            [
+                new CoreFinding("src/A.cs", 2, null, CoreSeverity.Major, "still at line two"),
+                new CoreFinding("src/B.cs", 1, null, CoreSeverity.Major, "moved in the worktree"),
+            ],
+            reviewedSha: reviewed,
+            sent: false,
+            ct);
+
+        Assert.Equal(ReviewCommentStatus.Draft, (await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = workspace, SessionId = "s1", Limit = 100 },
+            ct))[0].Status);
+        var anchored = Assert.Single(recorded, static finding => finding.Body == "still at line two");
+        Assert.Equal("src/A.cs", anchored.Path);
+        Assert.Equal(2, anchored.StartLine);
+        var degraded = Assert.Single(recorded, finding => finding.Body.StartsWith($"[src/B.cs:1 @ {reviewed![..7]}] ", StringComparison.Ordinal));
+        Assert.Null(degraded.Path);
+        var comments = await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = workspace, SessionId = "s1", Limit = 100 },
+            ct);
+        Assert.Equal(2, comments.Count);
+        Assert.All(comments, static comment => Assert.Null(comment.StepId));
+        Assert.All(comments, static comment => Assert.Equal(ReviewSeverity.Major, comment.Severity));
+        var reviewLevel = Assert.Single(comments, static comment => comment.Kind == ReviewCommentKind.Review);
+        Assert.Equal($"[src/B.cs:1 @ {reviewed![..7]}] moved in the worktree", reviewLevel.Body);
+    }
+
+    [Fact]
     public async Task Findings_sent_false_stay_draft_but_still_gate_the_step()
     {
         var ct = TestContext.Current.CancellationToken;

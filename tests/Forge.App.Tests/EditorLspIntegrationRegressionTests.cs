@@ -2291,6 +2291,50 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         }
     });
 
+    [Fact]
+    public Task Loading_another_file_into_an_attached_view_still_wires_the_language_server() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = Path.Combine(root, "reuse-first.cs");
+        var second = Path.Combine(root, "reuse-second.cs");
+        await File.WriteAllTextAsync(first, "class A { }\n", ct);
+        await File.WriteAllTextAsync(second, "class B { }\n", ct);
+        using var server = new FlexibleLspServer();
+        await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
+        {
+            SweepInterval = TimeSpan.Zero,
+            ProcessFactory = (_, _) => new FlexibleProcess(server),
+        });
+        var vm = FileDocumentViewModel.Create(sessions: pool);
+        vm.Workspace = root;
+        vm.IsPreviewTab = true;
+        await vm.LoadAsync(first, ct);
+
+        var view = new FileDocumentView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 900, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window, 6);
+
+            // The preview tab loads its next file while the view is still bound to the same view model.
+            await vm.LoadAsync(second, ct, discardEdits: true);
+            SharedUi.Settle(window, 6);
+            vm.EditorMirror!.Document.Insert(0, "// ");
+            var opened = await server.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
+            await vm.LspOpening.WaitAsync(HangGuard, ct);
+
+            Assert.Contains("reuse-second.cs", opened.GetProperty("textDocument").GetProperty("uri").GetString()!, StringComparison.Ordinal);
+            Assert.Equal(1, pool.SessionCount);
+            await server.WaitForMethodAsync("textDocument/diagnostic").WaitAsync(HangGuard, ct);
+        }
+        finally
+        {
+            window.Close();
+            await vm.ReleaseDocumentAsync();
+        }
+    });
+
     private static Point InlayPointInWindow(FileDocumentView view, Window window, Rect docRect)
     {
         var textView = view.Editor.TextArea.TextView;

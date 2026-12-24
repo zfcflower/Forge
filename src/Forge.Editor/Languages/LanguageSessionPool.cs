@@ -301,7 +301,19 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 Log = _options.Log,
             });
 
-        if (await session.TryStartAsync(ct).ConfigureAwait(false))
+        bool started;
+        try
+        {
+            started = await session.TryStartAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // The caller gave up while the server was starting: the session was never stored, so release its process.
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        if (started)
         {
             return session;
         }
@@ -325,7 +337,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
                 return null;
             }
 
-            if (!session.TryLease())
+            if (!await session.TryLeaseAsync(ct).ConfigureAwait(false))
             {
                 continue;
             }
@@ -333,7 +345,7 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             try
             {
                 document.LanguageId ??= languageId;
-                await session.OpenAsync(document, ct).ConfigureAwait(false);
+                await session.OpenLeasedAsync(document, ct).ConfigureAwait(false);
                 return session;
             }
             finally
@@ -356,19 +368,14 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             session = _sessions.TryGetValue(key, out var slot) && !slot.Retired ? slot.Session : null;
         }
 
-        if (session is null || !session.TryLease())
+        if (session is null)
         {
             return;
         }
 
-        try
-        {
-            await session.CloseAsync(document, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            session.ReleaseLease();
-        }
+        // CloseAsync always runs: it drops the document from the session's tracking and subscriptions before it even tries a
+        // lease for didClose, so a detached or recycling session does not keep the document alive as an open editor document.
+        await session.CloseAsync(document, ct).ConfigureAwait(false);
     }
 
     /// <summary>Shuts one session down and forgets it, e.g. when a workspace closes.</summary>
@@ -499,10 +506,6 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             {
                 slot.Retired = true;
             }
-
-            _sessions.Clear();
-            _startFailures.Clear();
-            _workspaceRegistries.Clear();
         }
 
         foreach (var session in sessions)
@@ -511,6 +514,15 @@ public sealed class LanguageSessionPool : IAsyncDisposable
         }
 
         await Task.WhenAll(sessions.Select(static session => session.DisposeAsync().AsTask())).ConfigureAwait(false);
+
+        lock (_gate)
+        {
+            // The slots stay reachable for Abort() until every graceful shutdown has finished: a forced exit during that wait
+            // must still find and kill the child processes.
+            _sessions.Clear();
+            _startFailures.Clear();
+            _workspaceRegistries.Clear();
+        }
 
         _startGate.Dispose();
         _lifetime.Dispose();
@@ -522,6 +534,16 @@ public sealed class LanguageSessionPool : IAsyncDisposable
     /// </summary>
     public void Abort()
     {
+        Interlocked.Exchange(ref _disposed, 1);
+        try
+        {
+            _lifetime.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // DisposeAsync already completed its teardown.
+        }
+
         List<LanguageSession> sessions;
         lock (_gate)
         {
@@ -534,10 +556,22 @@ public sealed class LanguageSessionPool : IAsyncDisposable
             _sessions.Clear();
         }
 
+        // Every process dies before any subscriber runs: a throwing subscriber must not leave the rest running.
         foreach (var session in sessions)
         {
-            SessionClosed?.Invoke(this, session);
             session.Abort();
+        }
+
+        foreach (var session in sessions)
+        {
+            try
+            {
+                SessionClosed?.Invoke(this, session);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                _options.Log?.Invoke($"the session-closed handler failed during teardown: {exception.Message}");
+            }
         }
     }
 
