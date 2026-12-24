@@ -236,6 +236,21 @@ public sealed class SpecEditTests : IDisposable
             answer.RootElement.GetProperty("still_cited").ToString());
     }
 
+    [Fact]
+    public async Task An_action_scoped_property_under_another_action_is_refused_and_null_counts_as_absent()
+    {
+        Write("src/App/SPEC.md", "---\nid: app\ntype: module-design\ntitle: App\nstatus: active\n---\n\n## Responsibility\n");
+
+        var misplaced = await CallAsync(
+            """{"action":"update","id":"app","status":"draft","set":{"title":"Renamed"}}""",
+            isError: true);
+        Assert.Equal(Refusal("'status' applies to `create` only."), misplaced);
+
+        using var updated = await AnswerAsync("""{"action":"update","id":"app","path":null,"set":{"title":"Renamed"}}""");
+        Assert.Equal("app", updated.RootElement.GetProperty("id").GetString());
+        Assert.Equal("src/App/SPEC.md", updated.RootElement.GetProperty("path").GetString());
+    }
+
     private async Task<string> CallAsync(string arguments, bool isError = false)
     {
         var result = await tool.InvokeAsync(

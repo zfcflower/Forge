@@ -39,6 +39,7 @@ public static class PromptProfiles
         "git_commit",
         "git_branch",
         "git_sync",
+        "git_fetch",
         "extension",
         "review_comment_resolve",
         "message_session",

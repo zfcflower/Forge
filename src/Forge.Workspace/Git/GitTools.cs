@@ -21,9 +21,9 @@ public sealed record GitToolSettings
 
 /// <summary>
 /// The agent's branch and remote tools. Every call works in <see cref="ToolContext.WorkingDirectory"/> (the session's
-/// worktree). Read-only: <c>git_status</c>, <c>git_log</c>, <c>git_diff</c>, <c>git_fetch</c> (updates remote-tracking
-/// refs only). Write: <c>git_branch</c> (create, switch, set upstream, delete) and <c>git_sync</c> (pull, push a branch or
-/// a tag, rebase, merge, continue, abort). Split by side effect instead of resolving it per call, so the approval policy sees a fixed
+/// worktree). Read-only: <c>git_status</c>, <c>git_log</c>, <c>git_diff</c>. Write: <c>git_fetch</c> (network: reaches the
+/// remote and prunes remote-tracking refs), <c>git_branch</c> (create, switch, set upstream, delete) and <c>git_sync</c> (pull,
+/// push a branch or a tag, rebase, merge, continue, abort). Split by side effect instead of resolving it per call, so the approval policy sees a fixed
 /// side effect per tool name. Results are compact text the model can read; failures are tool errors that name the
 /// <see cref="GitRemoteFailureKind"/> and the next step to take.
 /// </summary>

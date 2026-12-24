@@ -723,8 +723,8 @@ internal static class ShellPolicy
                 return (Owned("lfs push", "git_sync", tools), null);
             case "commit" when Holds(tools, GitToolNames.Commit):
                 // The commit tool carries the session's own path list and stages only what it commits; the raw command would
-                // take whatever else is staged in the shared worktree. `git add` only stages what a conflict resolution or a
-                // later commit needs, so it stays allowed below.
+                // take whatever else is staged in the shared worktree. `git add` only stages a resolved conflict for
+                // `git_sync continue`, so it stays allowed below.
                 return ($"shell does not run 'git {subcommand}': use the {GitToolNames.Commit} tool, which commits only the paths this session's own turns changed.", null);
             default:
                 // What no tool covers (add, stash, reset, restore, ...) needs a write tool.

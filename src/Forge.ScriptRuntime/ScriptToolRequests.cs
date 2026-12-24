@@ -1524,6 +1524,40 @@ public readonly record struct SpecEditRequest : IScriptToolRequest
             return "spec_edit: 'update' needs at least one of 'set', 'remove', 'addList' or 'removeList'.";
         }
 
+        return Misplaced();
+    }
+
+    /// <summary>
+    /// The property an action does not read, which the host would refuse anyway: catching it here keeps the whole call
+    /// local instead of spending a host roundtrip on it. A property left null counts as absent, as it does in the host.
+    /// </summary>
+    private string? Misplaced()
+    {
+        (string Name, string Owner, bool Given)[] scoped =
+        [
+            ("path", "create", Path is not null),
+            ("type", "create", Type is not null),
+            ("title", "create", Title is not null),
+            ("status", "create", Status is not null),
+            ("parent", "create", Parent is not null),
+            ("dependsOn", "create", DependsOn is not null),
+            ("references", "create", References is not null),
+            ("implements", "create", Implements is not null),
+            ("tags", "create", Tags is not null),
+            ("set", "update", Set is not null),
+            ("remove", "update", Remove is not null),
+            ("addList", "update", AddList is not null),
+            ("removeList", "update", RemoveList is not null),
+        ];
+
+        foreach (var (name, owner, given) in scoped)
+        {
+            if (given && owner != Action)
+            {
+                return $"spec_edit: '{name}' applies to `{owner}` only.";
+            }
+        }
+
         return null;
     }
 
@@ -1803,9 +1837,15 @@ public readonly record struct VerifySpecsRequest : IScriptToolRequest
 
     public string? Validate()
     {
-        if (Action is not null && Action.Trim().ToLowerInvariant() is not ("verify" or "audit"))
+        var action = Action?.Trim().ToLowerInvariant();
+        if (Action is not null && action is not ("verify" or "audit"))
         {
             return "verify_specs: 'action' must be verify or audit.";
+        }
+
+        if (action == "audit" && (Rules is not null || Seed is not null))
+        {
+            return "verify_specs: 'rules' and 'seed' apply to 'verify' only.";
         }
 
         if (Rules is null)

@@ -732,15 +732,16 @@ public sealed class ShellPolicyTests : IDisposable
     {
         var description = new ShellTool(new RecordingRunner()).Definition.Description;
 
-        Assert.Contains("commit → `git_commit` when held", description, StringComparison.Ordinal);
-        Assert.Contains("`git add` stays allowed", description, StringComparison.Ordinal);
-        Assert.Contains("other writes need `git_branch`/`git_sync` held", description, StringComparison.Ordinal);
+        Assert.Contains("commit → `git_commit` when held (it stages the paths it commits itself)", description, StringComparison.Ordinal);
+        Assert.Contains("`git add` stays allowed while `git_branch`/`git_sync` is held", description, StringComparison.Ordinal);
+        Assert.Contains("every other write needs those two held", description, StringComparison.Ordinal);
         Assert.DoesNotContain("write git tool", description, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// A session holding `git_commit` still stages through shell: `git add` is what a conflict resolution needs before
-    /// `git_sync continue`, and the raw commit - the one the tool exists to guard - stays refused.
+    /// A session holding `git_commit` stages through shell while a git write tool is held too: `git add` is what a
+    /// conflict resolution needs before `git_sync continue`, the raw commit - the one the tool exists to guard - stays
+    /// refused, and `git_commit` alone is not what lets staging through.
     /// </summary>
     [Fact]
     public async Task Holding_git_commit_refuses_the_commit_but_keeps_a_stage_through_shell()
@@ -757,5 +758,12 @@ public sealed class ShellPolicyTests : IDisposable
             "shell does not run 'git commit': use the git_commit tool, which commits only the paths this session's own turns changed.",
             commit.Content);
         Assert.Empty(commitRunner.Requests);
+
+        var (staging, stagingRunner) = await RunAsync("git add src/A.cs", ["shell", "git_commit"]);
+        Assert.True(staging.IsError);
+        Assert.Equal(
+            "shell does not run 'git add': this agent holds only read-only git tools (git_branch or git_sync are what allow changing the repository), and shell is not a way around that.",
+            staging.Content);
+        Assert.Empty(stagingRunner.Requests);
     }
 }

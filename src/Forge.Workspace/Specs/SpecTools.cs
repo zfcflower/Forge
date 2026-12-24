@@ -587,7 +587,7 @@ public sealed class SpecTools
 
             foreach (var (name, owner) in ScopedProperties)
             {
-                if (owner != action && arguments.TryGetProperty(name, out _))
+                if (owner != action && SpecToolJson.Has(arguments, name))
                 {
                     return $"'{name}' applies to `{owner}` only.";
                 }

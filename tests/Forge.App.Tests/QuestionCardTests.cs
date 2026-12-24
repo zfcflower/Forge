@@ -100,6 +100,50 @@ public sealed class QuestionCardTests
     }
 
     [Fact]
+    public async Task Header_label_and_recommendedReason_limits_are_enforced_before_a_card_is_shown()
+    {
+        var handler = new StubQuestionHandler(UserQuestionResponse.Declined);
+        var tool = new AskUserTool(handler);
+
+        async Task<ToolResult> AskAsync(string arguments) => await tool.InvokeAsync(
+            new ToolCall("call", AskUserTool.Name, arguments),
+            new ToolContext("session", Path.GetTempPath()),
+            CancellationToken.None);
+
+        var header = await AskAsync($$"""
+            {"questions":[{"header":"{{new string('h', 17)}}","question":"Which files?","options":[
+              {"label":"a","description":"a"},{"label":"b","description":"b"}]}]}
+            """);
+        Assert.True(header.IsError);
+        Assert.Equal("ask_user_question: question 1: header is 17 characters; the limit is 16", header.Content);
+
+        var label = await AskAsync($$"""
+            {"questions":[{"header":"Scope","question":"Which files?","options":[
+              {"label":"{{new string('l', 61)}}","description":"a"},{"label":"b","description":"b"}]}]}
+            """);
+        Assert.True(label.IsError);
+        Assert.Equal("ask_user_question: question 1: option label is 61 characters; the limit is 60", label.Content);
+
+        var reason = await AskAsync($$"""
+            {"questions":[{"header":"Scope","question":"Which files?","options":[
+              {"label":"a","description":"a","recommendedReason":"{{new string('r', 161)}}"},
+              {"label":"b","description":"b"}]}]}
+            """);
+        Assert.True(reason.IsError);
+        Assert.Equal("ask_user_question: question 1: 'recommendedReason' is 161 characters; the limit is 160", reason.Content);
+        Assert.Equal(0, handler.Calls);
+
+        // The limits are inclusive: a header, a label and a reason exactly at the cap still reach the card.
+        var atLimit = await AskAsync($$"""
+            {"questions":[{"header":"{{new string('h', 16)}}","question":"Which files?","options":[
+              {"label":"{{new string('l', 60)}}","description":"a","recommendedReason":"{{new string('r', 160)}}"},
+              {"label":"b","description":"b"}]}]}
+            """);
+        Assert.False(atLimit.IsError, atLimit.Content);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
     public async Task A_missing_file_preview_is_refused_before_a_card_is_shown()
     {
         var handler = new StubQuestionHandler(UserQuestionResponse.Declined);
