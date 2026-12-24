@@ -45,13 +45,27 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     /// <summary>What the agent does for one <c>session/prompt</c>; the default answers one chunk and ends the turn.</summary>
     public Func<FakePrompt, Task>? PromptHandler { get; set; }
 
-    /// <summary>The model and thinking level the scripted session currently reports.</summary>
-    public string Model { get; private set; } = "gemini-4-neon";
+    /// <summary>The model and thinking level a fresh session starts on; a session keeps its own once it exists.</summary>
+    public string Model { get; set; } = "gemini-4-neon";
 
     public string? Thinking { get; set; } = "high";
 
-    /// <summary>Optional custom <c>thought_level</c> wire values advertised by the scripted session.</summary>
+    /// <summary>Optional custom <c>thought_level</c> wire values advertised by the scripted sessions.</summary>
     public string[]? ThinkingLevels { get; set; }
+
+    /// <summary>
+    /// Per-session model and thinking state: an agent serves several sessions at once and each one keeps its own model and
+    /// thinking level. A session this agent never created (a resumed <c>session/load</c> or <c>session/resume</c>) starts on
+    /// <see cref="Model"/>/<see cref="Thinking"/>.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, FakeSessionState> sessions = new(StringComparer.Ordinal);
+
+    /// <summary>The model and thinking level <paramref name="sessionId"/> reports right now.</summary>
+    public (string Model, string? Thinking) StateOf(string sessionId)
+    {
+        var state = State(sessionId);
+        return (state.Model, state.Thinking);
+    }
 
     /// <summary>Fails the next <c>session/load</c> by dropping the connection, as a transient agent crash would.</summary>
     public bool CrashOnNextLoad { get; set; }
@@ -208,7 +222,8 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                 }
 
                 var createdSessionId = "s-" + Interlocked.Increment(ref sessionIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                Respond(id, new { sessionId = createdSessionId, configOptions = ConfigOptions() });
+                State(createdSessionId);
+                Respond(id, new { sessionId = createdSessionId, configOptions = ConfigOptions(createdSessionId) });
                 return;
             case "session/load":
                 if (CrashOnNextLoad)
@@ -218,7 +233,14 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                     return;
                 }
 
-                Respond(id, new { configOptions = ConfigOptions() });
+                var loadedSessionId = SessionIdOf(parameters);
+                State(loadedSessionId);
+                Respond(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) });
+                return;
+            case "session/resume":
+                var resumedSessionId = SessionIdOf(parameters);
+                State(resumedSessionId);
+                Respond(id, new { sessionId = resumedSessionId, configOptions = ConfigOptions(resumedSessionId) });
                 return;
             case "authenticate":
                 Respond(id, AuthenticateResult ?? new { });
@@ -230,9 +252,10 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                     return;
                 }
 
-                Respond(id, new { configOptions = ConfigOptions() });
+                Respond(id, new { configOptions = ConfigOptions(SessionIdOf(parameters)) });
                 return;
             case "session/close":
+                sessions.TryRemove(SessionIdOf(parameters), out _);
                 Respond(id, new { });
                 return;
             case "session/prompt":
@@ -330,6 +353,7 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
         var id = parameters.TryGetProperty("configId", out var config) ? config.GetString() : null;
         var value = parameters.TryGetProperty("value", out var chosen) ? chosen.GetString() : null;
+        var state = State(SessionIdOf(parameters));
         if (string.Equals(id, "model", StringComparison.Ordinal))
         {
             if (value is null || !Models.Contains(value, StringComparer.Ordinal))
@@ -338,21 +362,21 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                 return false;
             }
 
-            Model = value;
+            state.Model = value;
             // agy offers no thinking level for the orchestrators; the fake reports the same shape so a test can rely on it.
-            Thinking = Levels().Length == 0 ? null : Thinking ?? "high";
+            state.Thinking = Levels(value).Length == 0 ? null : state.Thinking ?? "high";
             return true;
         }
 
         if (string.Equals(id, "thought_level", StringComparison.Ordinal))
         {
-            if (value is null || !Levels().Contains(value, StringComparer.Ordinal))
+            if (value is null || !Levels(state.Model).Contains(value, StringComparer.Ordinal))
             {
-                error = $"Thinking level \"{value}\" is not offered for model \"{Model}\".";
+                error = $"Thinking level \"{value}\" is not offered for model \"{state.Model}\".";
                 return false;
             }
 
-            Thinking = value;
+            state.Thinking = value;
         }
 
         return true;
@@ -360,28 +384,46 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
     private static readonly string[] Models = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon", "claude-opus-5-5"];
 
-    private string[] Levels() => ThinkingLevels ?? (Model switch
+    private string[] Levels(string model) => ThinkingLevels ?? (model switch
     {
         "gemini-pro-orchestrator-neon" => [],
         "gemini-4-carbon" => ["low", "medium", "high"],
         _ => ["low", "medium", "high", "xhigh"],
     });
 
-    private object[] ConfigOptions()
-    {
-        var models = Models.Select(value => new { value, name = value }).ToArray();
-        var thoughts = Levels().Select(value => new { value, name = value }).ToArray();
+    private static string SessionIdOf(JsonElement parameters) =>
+        parameters.ValueKind == JsonValueKind.Object
+        && parameters.TryGetProperty("sessionId", out var session)
+        && session.GetString() is { Length: > 0 } id
+            ? id
+            : "s-1";
 
-        if (Thinking is null)
+    private FakeSessionState State(string sessionId) =>
+        sessions.GetOrAdd(sessionId, _ => new FakeSessionState(Model, Thinking));
+
+    private object[] ConfigOptions(string sessionId)
+    {
+        var state = State(sessionId);
+        var models = Models.Select(value => new { value, name = value }).ToArray();
+        var thoughts = Levels(state.Model).Select(value => new { value, name = value }).ToArray();
+
+        if (state.Thinking is null)
         {
-            return [new { id = "model", name = "Model", category = "model", type = "select", currentValue = Model, options = models }];
+            return [new { id = "model", name = "Model", category = "model", type = "select", currentValue = state.Model, options = models }];
         }
 
         return
         [
-            new { id = "model", name = "Model", category = "model", type = "select", currentValue = Model, options = models },
-            new { id = "thought_level", name = "Thinking Level", category = "thought_level", type = "select", currentValue = Thinking, options = thoughts },
+            new { id = "model", name = "Model", category = "model", type = "select", currentValue = state.Model, options = models },
+            new { id = "thought_level", name = "Thinking Level", category = "thought_level", type = "select", currentValue = state.Thinking, options = thoughts },
         ];
+    }
+
+    private sealed class FakeSessionState(string model, string? thinking)
+    {
+        public string Model { get; set; } = model;
+
+        public string? Thinking { get; set; } = thinking;
     }
 
     internal Task SendUpdateAsync(string sessionId, object update) =>
