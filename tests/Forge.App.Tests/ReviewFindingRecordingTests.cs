@@ -253,4 +253,40 @@ public sealed class ReviewFindingRecordingTests : IDisposable
         Assert.Null(comment.SentAt);
         Assert.Equal(recorded[0].Id, Assert.Single(await reviews.OpenBlockingAsync("s1", "step-1", ct)).Id);
     }
+
+    [Fact]
+    public async Task A_scope_finding_is_not_anchored_when_head_cannot_be_read()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workspace = Path.Combine(root, "not-a-repository");
+        Directory.CreateDirectory(Path.Combine(workspace, "src"));
+        await File.WriteAllTextAsync(Path.Combine(workspace, "src", "A.cs"), "one\ntwo\nthree\n", ct);
+        var reviewedSha = new string('a', 40);
+        await using var todos = TempDirectories.Todos(Path.Combine(root, "todos-unknown-head"));
+        using var reviews = new ReviewStore(Path.Combine(root, "unknown-head-data"));
+        var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
+
+        var recorded = await seam.RecordAsync(
+            "s1",
+            null,
+            workspace,
+            [new CoreFinding("src/A.cs", 2, null, CoreSeverity.Major, "unconfirmed head")],
+            reviewedSha: reviewedSha,
+            sent: false,
+            ct);
+
+        // HEAD cannot confirm the worktree still holds the reviewed commit, so the finding is stored review-level with
+        // the reviewed position in its body rather than anchored to whatever the worktree shows now.
+        var finding = Assert.Single(recorded);
+        Assert.Null(finding.Path);
+        Assert.Null(finding.StartLine);
+        var comment = Assert.Single(await reviews.QueryAsync(
+            new ReviewQuery { WorkspacePath = workspace, SessionId = "s1", Limit = 100 },
+            ct));
+        Assert.Equal(ReviewCommentKind.Review, comment.Kind);
+        Assert.Equal(string.Empty, comment.FilePath);
+        Assert.Equal($"[src/A.cs:2 @ {reviewedSha[..7]}] unconfirmed head", comment.Body);
+        Assert.Equal(ReviewSeverity.Major, comment.Severity);
+        Assert.Equal(ReviewCommentStatus.Draft, comment.Status);
+    }
 }

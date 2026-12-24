@@ -289,4 +289,58 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.Contains("git_diff {\"commit\": \"<sha>\"} for each commit listed above", rendered.Text, StringComparison.Ordinal);
         Assert.Contains("read one by one against their own parents", rendered.Text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_package_words_root_commit_sets_split_commits_uncommitted_and_stat_only_hints()
+    {
+        const string baseSha = "aaaaaaa0000000000000000000000000000000000";
+        const string headSha = "bbbbbbb0000000000000000000000000000000000";
+        var cut = new ReviewPackageLimits { DiffChars = 8 };
+
+        // Uncommitted: Base names HEAD for the diff's start, but the package must not print "base X .. X".
+        var uncommitted = Render(CommitSet(new ReviewScope.Uncommitted(), headSha, headSha, headSha), limits: cut);
+        Assert.Contains("head bbbbbbb\n", uncommitted.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("base bbbbbbb", uncommitted.Text, StringComparison.Ordinal);
+
+        // A CommitSet rooted at the repository's first commit reports the empty tree, not "after unknown".
+        var root = CommitSet(new ReviewScope.CommitSet([headSha]), null, headSha, headSha);
+        var rootRendered = Render(root, limits: cut);
+        Assert.Contains(
+            "it covers the step commits up to bbbbbbb from the empty tree, with no working tree.",
+            rootRendered.Text,
+            StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\"}}", rootRendered.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("after unknown", rootRendered.Text, StringComparison.Ordinal);
+
+        // A root chain is one span but has no base revision git_diff can take: name each commit, not "not one span".
+        var chain = CommitSet(new ReviewScope.CommitSet([baseSha, headSha]), null, headSha, headSha) with
+        {
+            Commits = [new ReviewCommit(headSha, "second"), new ReviewCommit(baseSha, "root")],
+        };
+        var chainRendered = Render(chain, limits: cut);
+        Assert.Contains(
+            "it covers the step commits up to bbbbbbb from the empty tree, with no working tree.",
+            chainRendered.Text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "git_diff {\"commit\": \"<sha>\"} for each commit listed above - the chain starts at a root commit, so no base revision can reproduce it",
+            chainRendered.Text,
+            StringComparison.Ordinal);
+
+        // The file-list truncation hint on a split set asks for statOnly, not full diffs per commit.
+        var split = CommitSet(new ReviewScope.CommitSet([baseSha, headSha]), baseSha, headSha, headSha) with
+        {
+            SingleSpan = false,
+            Files =
+            [
+                new ReviewChangedFile("src/A.cs", "modified", false),
+                new ReviewChangedFile("src/B.cs", "modified", false),
+            ],
+        };
+        var splitRendered = Render(split, limits: new ReviewPackageLimits { FileLines = 1, DiffChars = 100_000 });
+        Assert.Contains(
+            "git_diff {\"commit\": \"<sha>\", \"statOnly\": true} for each commit listed above - these commits are not one span, so one range cannot reproduce them",
+            splitRendered.Text,
+            StringComparison.Ordinal);
+    }
 }

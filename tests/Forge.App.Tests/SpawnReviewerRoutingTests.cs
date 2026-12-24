@@ -363,12 +363,42 @@ public sealed class SpawnReviewerRoutingTests
             delivery.Report);
     }
 
+    [Fact]
+    public void SpawnReviewRequest_mirrors_the_review_schema_parameters()
+    {
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var tool = new SpawnAgentTool(
+            scheduler,
+            scheduler.Kinds,
+            spawnModels: null,
+            reviewRunner: new ReviewRunner(scheduler, new ChangeSets()),
+            stepReviews: true);
+
+        using var schema = JsonDocument.Parse(tool.Definition.InputSchemaJson);
+        var schemaParameters = schema.RootElement.GetProperty("properties")
+            .GetProperty("review")
+            .GetProperty("properties")
+            .EnumerateObject()
+            .Select(static property => property.Name)
+            .ToArray();
+        var requestParameters = typeof(Forge.Scripting.Tools.SpawnReviewRequest)
+            .GetConstructors()
+            .Single()
+            .GetParameters()
+            .Select(static parameter => parameter.Name!)
+            .ToArray();
+
+        Assert.Equal(schemaParameters, requestParameters);
+    }
+
     [Theory]
     [InlineData("""{"base":"main..HEAD"}""", "spawn_agent 'review.base' takes one revision, not a range; pass 'base' and 'to' separately.")]
     [InlineData("""{"to":"HEAD"}""", "spawn_agent 'review.to' needs 'review.base' (to review one commit, pass 'review.commit').")]
     [InlineData("""{"base":"main","commit":"HEAD"}""", "spawn_agent 'review.commit' cannot be combined with 'review.base' or 'review.to'.")]
     [InlineData("""{"uncommitted":true,"base":"main"}""", "spawn_agent 'review.uncommitted' cannot be combined with base, to, commit or steps.")]
     [InlineData("""{"steps":["s1"],"base":"main"}""", "spawn_agent 'review.steps' cannot be combined with base, to or commit.")]
+    [InlineData("""{"steps":[]}""", "spawn_agent 'review.steps' must name at least one checklist step id.")]
+    [InlineData("""{"steps":["","  "]}""", "spawn_agent 'review.steps' must name at least one checklist step id.")]
     public async Task Review_scope_arguments_are_validated_before_any_review_starts(string review, string expectedError)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -572,6 +602,126 @@ public sealed class SpawnReviewerRoutingTests
         }
     }
 
+    [Fact]
+    public async Task A_scope_whose_net_change_is_empty_never_starts_a_reviewer_and_names_the_scope()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string baseSha = "2222222222222222222222222222222222222222";
+        const string headSha = "1111111111111111111111111111111111111111";
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var runner = new ReviewRunner(scheduler, new EmptyNetChangeSets(baseSha, headSha));
+
+        var commit = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, "wd"), "main", NoOpAgentEventSink.Instance, "Review one commit", new ReviewScope.Commit(headSha)),
+            ct);
+        Assert.Equal(ReviewRunStatus.NothingToReview, commit.Status);
+        Assert.Contains(
+            "Nothing to review: commit 1111111 changes nothing against its parent. No reviewer was started.",
+            commit.Text,
+            StringComparison.Ordinal);
+
+        var range = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, "wd"), "main", NoOpAgentEventSink.Instance, "Review the range", new ReviewScope.CommitRange(baseSha, headSha)),
+            ct);
+        Assert.Equal(ReviewRunStatus.NothingToReview, range.Status);
+        Assert.Contains(
+            "Nothing to review: commits 2222222..1111111 contain no net file changes. No reviewer was started.",
+            range.Text,
+            StringComparison.Ordinal);
+
+        var set = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, "wd"), "main", NoOpAgentEventSink.Instance, "Review the commits", new ReviewScope.CommitSet([baseSha, headSha])),
+            ct);
+        Assert.Equal(ReviewRunStatus.NothingToReview, set.Status);
+        Assert.Contains(
+            "Nothing to review: the step commits 2222222..1111111 contain no net file changes. No reviewer was started.",
+            set.Text,
+            StringComparison.Ordinal);
+
+        var rootSet = await runner.RunAsync(
+            ReviewRunner.ScopeReview(new ToolContext(Session, "wd"), "main", NoOpAgentEventSink.Instance, "Review the root commit", new ReviewScope.CommitSet([headSha])),
+            ct);
+        Assert.Equal(ReviewRunStatus.NothingToReview, rootSet.Status);
+        Assert.Contains(
+            "Nothing to review: the step commits up to 1111111 contain no net file changes. No reviewer was started.",
+            rootSet.Text,
+            StringComparison.Ordinal);
+        Assert.Empty(scheduler.Instances);
+    }
+
+    [Fact]
+    public async Task Review_steps_refuses_a_mixed_or_change_less_step_set_before_reading_git()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = TempDirectories.Create("forge-review-steps-refusals-");
+        try
+        {
+            await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos"));
+            var group = await todos.FindOrCreateGroupAsync(Session, "Plan", ct);
+            var committed = await todos.AddAsync(new TodoAddRequest(Session, "Committed step", GroupId: group.Id), ct);
+            await todos.UpdateAsync(committed.Id, null, TodoStatus.Done, null, null, ct);
+            await todos.SetCommitResultAsync(committed.Id, "aaaa1111", null, ct);
+            var uncommitted = await todos.AddAsync(new TodoAddRequest(Session, "Uncommitted step", GroupId: group.Id), ct);
+            await todos.UpdateAsync(uncommitted.Id, null, TodoStatus.Done, null, null, ct);
+            await todos.AppendArtifactAsync(uncommitted.Id, new TodoArtifact(TodoArtifactKind.Change, "src/B.cs"), ct);
+            var untouched = await todos.AddAsync(new TodoAddRequest(Session, "Checks only", GroupId: group.Id), ct);
+            await todos.UpdateAsync(untouched.Id, null, TodoStatus.Done, null, null, ct);
+
+            var requests = new List<ReviewChangeSetRequest>();
+            var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+            var runner = new ReviewRunner(scheduler, new RecordingChangeSets(requests), todos);
+            var context = new ToolContext(Session, dir) { AgentId = "main" };
+
+            var mixed = await runner.RunAsync(
+                ReviewRunner.ScopeReview(context, "main", NoOpAgentEventSink.Instance, "Review both steps", new ReviewScope.StepSet([committed.Id, uncommitted.Id])),
+                ct);
+            Assert.Equal(ReviewRunStatus.Failed, mixed.Status);
+            Assert.Equal(
+                "'review.steps' mixes committed steps (" + committed.Id + ") with uncommitted steps (" + uncommitted.Id
+                + "); review them as two requests - 'review.steps' with the committed steps, and 'review.uncommitted' with 'paths' for the rest - or review the branch.",
+                mixed.Text);
+
+            // Explicit review.paths must not turn a change-less step into a branch review of those paths.
+            var nothing = await runner.RunAsync(
+                ReviewRunner.ScopeReview(context, "main", NoOpAgentEventSink.Instance, "Review the checks step", new ReviewScope.StepSet([untouched.Id]), paths: ["src/A.cs"]),
+                ct);
+            Assert.Equal(ReviewRunStatus.Failed, nothing.Status);
+            Assert.Equal("The steps named in 'review.steps' have no changes to review.", nothing.Text);
+            Assert.Empty(requests);
+            Assert.Empty(scheduler.Instances);
+        }
+        finally
+        {
+            TempDirectories.Delete(dir);
+        }
+    }
+
+    [Fact]
+    public void The_start_line_does_not_name_base_when_the_change_set_starts_at_head()
+    {
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var runner = new ReviewRunner(scheduler, new ChangeSets());
+        const string head = "bbbbbbb0000000000000000000000000000000000";
+        var changeSet = new ReviewChangeSet
+        {
+            WorkingDirectory = "wd",
+            Scope = new ReviewScope.Uncommitted(),
+            Base = head,
+            HeadCommit = head,
+            WorktreeHead = head,
+            IncludesWorktree = true,
+            Files = [new ReviewChangedFile("src/A.cs", "modified", false)],
+            DiffText = "diff\n+x\n",
+        };
+
+        var text = runner.StartText(
+            new ReviewRunResult(ReviewRunStatus.Started, "ignored", changeSet, AgentId: "Reviewer-1", ChildSessionId: "child-1"),
+            null);
+
+        Assert.Contains("is reading 1 file at bbbbbbb. It runs in the background", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("against bbbbbbb", text, StringComparison.Ordinal);
+    }
+
     private sealed class EmptyChangeSets : IReviewChangeSetSource
     {
         public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
@@ -585,6 +735,25 @@ public sealed class SpawnReviewerRoutingTests
                 Commits = [],
                 DiffText = string.Empty,
             }));
+    }
+
+    /// <summary>A change set whose commits exist but whose net file changes are empty (an empty commit, a net-zero range).</summary>
+    private sealed class EmptyNetChangeSets(string baseSha, string headSha) : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct)
+        {
+            var revisions = request.Scope is ReviewScope.CommitSet set ? set.Revisions : [headSha];
+            return Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Scope = request.Scope,
+                Base = request.Scope is ReviewScope.CommitSet { Revisions.Count: 1 } ? null : baseSha,
+                HeadCommit = headSha,
+                Files = [],
+                Commits = [.. revisions.AsEnumerable().Reverse().Select(static sha => new ReviewCommit(sha, "empty"))],
+                DiffText = string.Empty,
+            }));
+        }
     }
 
     /// <summary>A change set Core would get from the app's git layer: one file against a base.</summary>
