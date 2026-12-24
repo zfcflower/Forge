@@ -136,6 +136,9 @@ public sealed class ShellPolicyTests : IDisposable
     [InlineData("glab api projects/1/merge_requests")]
     [InlineData("glab -R o/r mr list")]
     [InlineData("gh issue list --label pr")]
+    [InlineData("gh release view v0.06")]
+    [InlineData("gh release list")]
+    [InlineData("glab release view v0.06")]
     [InlineData("git fetch origin")]
     [InlineData("git branch --contains abc123")]
     [InlineData("git branch -vv")]
@@ -159,6 +162,10 @@ public sealed class ShellPolicyTests : IDisposable
     [InlineData("gh api repos/o/r/pulls/1/merge -X PUT")]
     [InlineData("gh api repos/o/r/issues -f title=x")]
     [InlineData("gh -R o/r pr merge 12")]
+    [InlineData("gh release create v0.06 dist/Forge-0.06-win-x64.zip")]
+    [InlineData("gh release upload v0.06 dist/a.zip --clobber")]
+    [InlineData("gh -R o/r release delete v0.06")]
+    [InlineData("glab release create v0.06 dist/a.zip")]
     [InlineData("glab mr merge 12")]
     [InlineData("glab api projects/1/merge_requests/2/merge -X POST")]
     [InlineData("glab api projects/1/merge_requests/2/merge -XPOST")]
@@ -359,6 +366,20 @@ public sealed class ShellPolicyTests : IDisposable
         // A root session holds the git write tools, and not even that opens `gh pr merge`: merging is a person's action.
         Assert.True(mergeWithTools.IsError);
         Assert.Empty(mergeWithToolsRunner.Requests);
+    }
+
+    [Fact]
+    public async Task Changing_a_release_through_gh_is_refused_even_though_a_root_session_can_push_tags()
+    {
+        var (create, createRunner) = await RunAsync("gh release create v0.06 dist/a.zip", RootTools);
+        var (view, viewRunner) = await RunAsync("gh release view v0.06", RootTools);
+
+        // The release is the workflow's, triggered by the tag `git_sync` pushes; gh release would publish beside it.
+        Assert.True(create.IsError);
+        Assert.Empty(createRunner.Requests);
+        Assert.Contains("gh release view/list", create.Content, StringComparison.Ordinal);
+        Assert.False(view.IsError, view.Content);
+        Assert.Single(viewRunner.Requests);
     }
 
     [Fact]

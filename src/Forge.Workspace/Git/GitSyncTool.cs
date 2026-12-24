@@ -25,6 +25,11 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
 
         var operation = GitToolJson.RequiredString(arguments, "operation");
         var directory = context.WorkingDirectory;
+        if (GitToolJson.String(arguments, "tag") is not null && operation != "push")
+        {
+            return new ToolResult("'tag' applies to the push operation only.", IsError: true);
+        }
+
         switch (operation)
         {
             case "pull":
@@ -65,7 +70,7 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
     private async Task<ToolResult> PushAsync(string directory, JsonElement arguments, CancellationToken ct)
     {
         var tag = GitToolJson.String(arguments, "tag");
-        if (!string.IsNullOrWhiteSpace(tag))
+        if (tag is not null)
         {
             return await PushTagAsync(directory, tag, arguments, ct).ConfigureAwait(false);
         }
@@ -146,7 +151,14 @@ internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToo
             NetworkOptions(settings),
             ct).ConfigureAwait(false);
 
-        return result.Success ? new ToolResult(result.Message) : GitToolFailure.ToToolResult(result);
+        return result.Success
+            ? new ToolResult(result.Message)
+            : GitToolFailure.ToToolResult(
+                result,
+                result.Failure == GitRemoteFailureKind.NonFastForward
+                    ? "The remote tag exists at another commit (or moved while this push ran). Read it with ls-remote and " +
+                        "retry with forceWithLease to lease that tip, or publish a new tag."
+                    : null);
     }
 
     private async Task<ToolResult> IntegrateAsync(

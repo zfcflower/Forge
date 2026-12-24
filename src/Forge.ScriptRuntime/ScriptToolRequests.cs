@@ -1385,16 +1385,24 @@ public readonly record struct GitSyncRequest(
     string? onto = null,
     string? remote = null,
     bool? setUpstream = null,
-    bool forceWithLease = false) : IScriptToolRequest
+    bool forceWithLease = false,
+    string? tag = null) : IScriptToolRequest
 {
     public static string ToolName => "git_sync";
     public static int BuiltInSlot => BuiltInToolSlots.GitSync;
-    public string? Subject => operation;
+    public string? Subject => tag ?? operation;
 
-    public string? Validate() =>
-        operation is "pull" or "push" or "rebase" or "merge" or "continue" or "abort"
-            ? null
-            : $"Unknown operation '{operation}'; use pull, push, rebase, merge, continue or abort.";
+    public string? Validate()
+    {
+        if (operation is not ("pull" or "push" or "rebase" or "merge" or "continue" or "abort"))
+        {
+            return $"Unknown operation '{operation}'; use pull, push, rebase, merge, continue or abort.";
+        }
+
+        return tag is not null && operation != "push"
+            ? "'tag' applies to the push operation only."
+            : null;
+    }
 
     public void WriteArguments(Utf8JsonWriter writer)
     {
@@ -1418,6 +1426,11 @@ public readonly record struct GitSyncRequest(
         if (forceWithLease)
         {
             writer.WriteBoolean("forceWithLease"u8, true);
+        }
+
+        if (tag is not null)
+        {
+            writer.WriteString("tag"u8, tag);
         }
     }
 }
