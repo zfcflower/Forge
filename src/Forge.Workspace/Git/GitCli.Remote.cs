@@ -96,8 +96,9 @@ public sealed partial class GitCli
             return false;
         }
 
+        // Without --normalize git prints nothing on success, so the exit code is the whole answer.
         var result = await RunAsync(workingDirectory, Args("check-ref-format", "refs/tags/" + name), ct).ConfigureAwait(false);
-        return result.Success && result.StandardOutput.Trim().Length > 0;
+        return result.Success;
     }
 
     /// <summary>

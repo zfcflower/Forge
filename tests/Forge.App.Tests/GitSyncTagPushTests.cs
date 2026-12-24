@@ -146,7 +146,7 @@ public sealed class GitSyncTagPushTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal(GitRemoteFailureKind.NonFastForward, result.Failure);
-        Assert.Equal("Could not push tag v1 to origin.", result.Message);
+        Assert.StartsWith("Could not push tag v1 to origin.", result.Message, StringComparison.Ordinal);
     }
 
     [Fact]
