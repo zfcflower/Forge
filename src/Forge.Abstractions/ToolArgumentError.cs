@@ -105,16 +105,17 @@ public static class ToolArgumentError
             : new StringBuilder(head.Length + structure.Length + 64)
                 .Append(head)
                 .Append('\n')
-                .Append(Folded(structure))
+                .Append(StructureLine(structure))
                 .ToString();
     }
 
     /// <summary>
     /// <c>Correct structure: XRequest(…)</c> on one line while it fits, otherwise one parameter per line: a request like
     /// <c>SpecEditRequest</c> carries fifteen parameters, and a signature that wraps past the line is what keeps the error
-    /// itself readable.
+    /// itself readable. Composed here so a runtime argument error and a compile-time request-constructor error state the
+    /// request the same way.
     /// </summary>
-    private static string Folded(string structure)
+    public static string StructureLine(string structure)
     {
         if (StructurePrefix.Length + structure.Length <= 140)
         {

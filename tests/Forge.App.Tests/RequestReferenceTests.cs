@@ -102,7 +102,8 @@ public sealed class RequestReferenceTests
     /// <summary>
     /// The structure an argument error prints (<see cref="ToolStructures"/>) against the compiled request structs: the
     /// error text is composed in the main program, which holds no reference to the script runtime, so the table is a copy —
-    /// and this is what keeps a renamed, added or removed parameter from leaving it behind.
+    /// and this is what keeps a renamed, added or removed parameter from leaving it behind. The request-type lookup the
+    /// compile-error hint uses must reach the same row.
     /// </summary>
     [Fact]
     public void Every_tool_structure_is_its_compiled_request_constructor()
@@ -121,10 +122,12 @@ public sealed class RequestReferenceTests
         {
             var expected = Structure(type, nullability);
             var actual = ToolStructures.Of(tool);
+            var byType = ToolStructures.OfRequestType(type.Name);
             // `@base` is how C# names the parameter at a call site; reflection reports the bare name.
-            if (actual is null || actual.Replace("@", string.Empty, StringComparison.Ordinal) != expected.Replace("@", string.Empty, StringComparison.Ordinal))
+            if (actual is null || actual != byType
+                || actual.Replace("@", string.Empty, StringComparison.Ordinal) != expected.Replace("@", string.Empty, StringComparison.Ordinal))
             {
-                mismatches.Add($"{tool}: table [{actual ?? "missing"}] vs compiled [{expected}]");
+                mismatches.Add($"{tool}: table [{actual ?? "missing"}] type lookup [{byType ?? "missing"}] vs compiled [{expected}]");
             }
         }
 

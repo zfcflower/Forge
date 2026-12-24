@@ -210,4 +210,101 @@ public sealed class ScriptSourceMappingTests
         Assert.False(compilation.Ok);
         Assert.DoesNotContain("remove `await`", compilation.Error, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// The failure that prompted the hint: a request called positionally with a guessed parameter order. Roslyn names only
+    /// the argument index and the target type, so the compile error carries the request's structure line the same way a
+    /// runtime argument error does — folded when it does not fit one line, and stated once however many arguments failed.
+    /// </summary>
+    [Fact]
+    public async Task A_request_constructor_error_appends_the_requests_structure_once()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new GrepRequest("\\.forge/specs", null, null, null, 20, null, null, null, null, null));
+            return r.ValueOrThrow();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS1503: Argument 4", compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "\nCorrect structure: GrepRequest(\n"
+            + "    string pattern,\n"
+            + "    string? path = null,\n"
+            + "    string? glob = null,\n"
+            + "    bool regex = false,\n"
+            + "    bool? caseSensitive = null,\n"
+            + "    int? context = null,\n"
+            + "    int? limit = null,\n"
+            + "    bool filesOnly = false,\n"
+            + "    int? totalBytes = null,\n"
+            + "    bool includeIgnored = false)",
+            compilation.Error,
+            StringComparison.Ordinal);
+        var error = compilation.Error!;
+        Assert.Equal(
+            error.IndexOf("Correct structure:", StringComparison.Ordinal),
+            error.LastIndexOf("Correct structure:", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(
+        "var r = await Tools.CallAsync(new SkillRequest(42)); return r.ValueOrThrow();",
+        "CS1503",
+        "\nCorrect structure: SkillRequest(string name)")]
+    [InlineData(
+        "var r = await Tools.CallAsync(new SkillRequest(nam: \"x\")); return r.ValueOrThrow();",
+        "CS1739",
+        "\nCorrect structure: SkillRequest(string name)")]
+    [InlineData(
+        "var r = await Tools.CallAsync(new SkillRequest(\"a\", 2)); return r.ValueOrThrow();",
+        "CS1729",
+        "\nCorrect structure: SkillRequest(string name)")]
+    [InlineData(
+        "var r = await Tools.CallAsync(new MessageSessionRequest(\"target\")); return r.ValueOrThrow();",
+        "CS7036",
+        "\nCorrect structure: MessageSessionRequest(string target, string message)")]
+    public async Task Every_request_constructor_argument_fault_appends_its_structure(string code, string diagnostic, string structure)
+    {
+        var compilation = await CompileAsync(code);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains(diagnostic, compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith(structure, compilation.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Only the runtime's own request types get a structure: a script's record that happens to carry a request's name is
+    /// its own type, and the table's row would teach the wrong constructor.
+    /// </summary>
+    [Fact]
+    public async Task An_argument_error_on_a_script_owned_type_of_the_same_name_reports_no_request_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            record GrepRequest(int Size);
+            return new GrepRequest("big", 2);
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The call the diagnostic sits in owns it: a failing nested call inside a request's argument list is that call's
+    /// error, not the request's, so the request's structure is not printed either.
+    /// </summary>
+    [Fact]
+    public async Task A_failing_call_inside_a_request_argument_reports_no_request_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new SkillRequest(int.Parse("1", "2").ToString()));
+            return r.ValueOrThrow();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS1503", compilation.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
+    }
 }

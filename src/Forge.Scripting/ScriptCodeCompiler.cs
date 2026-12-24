@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Forge.Abstractions;
 using Forge.Plugin.Sdk;
 using Forge.ScriptRuntime;
 using Microsoft.CodeAnalysis;
@@ -45,6 +46,9 @@ public sealed class ScriptCodeCompiler
         "Note: `Tools.Names` (property, not a method), `Tools.Describe(name)`, `ParseJson<T>(s)` / `ParseJson(s)`, "
         + "`Log(value)`, `ValueOrThrow()`, and `Cancellation.ThrowIfCancellationRequested()` are synchronous — remove `await` and do not add an `Async` suffix. "
         + "Among Forge APIs, only `Tools.CallAsync`, `Tools.CallExternalAsync` and `Tools.WhenAll` need `await` — write `(await Tools.CallAsync(new <Tool>Request(...))).ValueOrThrow()` or `(await Tools.CallExternalAsync(\"name\", new { ... })).ValueOrThrow()`.";
+
+    /// <summary>The namespace every built-in script request struct is declared in.</summary>
+    private const string ScriptToolRequestNamespace = "Forge.Scripting.Tools";
 
     private const string ViolationHeadline =
         "The script touches APIs run_code does not allow (no file, network, process, reflection, environment, threading or unsafe access):";
@@ -277,8 +281,10 @@ public sealed class ScriptCodeCompiler
                 options.MaxDiagnosticCount,
                 options.MaxDiagnosticBytes,
                 total);
-            var hasSyncHelperHint = NeedsSyncHelperHint(tree, compilation.GetSemanticModel(tree), emit.Diagnostics, ct);
-            if (hasMissingReference || hasSyncHelperHint)
+            var semanticModel = compilation.GetSemanticModel(tree);
+            var hasSyncHelperHint = NeedsSyncHelperHint(tree, semanticModel, emit.Diagnostics, ct);
+            var requestStructures = RequestStructures(tree, semanticModel, emit.Diagnostics, ct);
+            if (hasMissingReference || hasSyncHelperHint || requestStructures.Count > 0)
             {
                 var withHints = new StringBuilder(message);
                 if (hasMissingReference)
@@ -289,6 +295,11 @@ public sealed class ScriptCodeCompiler
                 if (hasSyncHelperHint)
                 {
                     withHints.Append('\n').Append(SyncHelperHint);
+                }
+
+                foreach (var structure in requestStructures)
+                {
+                    withHints.Append('\n').Append(ToolArgumentError.StructureLine(structure));
                 }
 
                 message = TextBounds.Truncate(withHints.ToString(), options.MaxDiagnosticBytes, "diagnostics");
@@ -321,6 +332,69 @@ public sealed class ScriptCodeCompiler
 
     private static bool IsMissingReferenceDiagnostic(string id) =>
         id is "CS0234" or "CS0246" or "CS0012" or "CS1069";
+
+    private static bool IsRequestConstructorDiagnostic(string id) =>
+        id is "CS1503" or "CS1501" or "CS1729" or "CS1739" or "CS7036";
+
+    /// <summary>
+    /// The `Correct structure:` rows of every built-in request type whose constructor a reported error rejects: a positional
+    /// argument of the wrong type, an unknown named parameter, a wrong argument count or a missing required one. A model that
+    /// mis-called <c>new GrepRequest(…)</c> reads the same line a runtime argument error prints, without a second lookup.
+    /// The call the diagnostic sits in must be the creation itself (an error in a nested call belongs to that call), and the
+    /// created type must come from <see cref="ScriptToolRequestNamespace"/> (a script's own type of the same name gets no
+    /// hint). Distinct types stay in first-error order. Runs on the failed-compile branch only, so a compiled script pays
+    /// nothing for it.
+    /// </summary>
+    private static List<string> RequestStructures(
+        SyntaxTree tree,
+        SemanticModel model,
+        ImmutableArray<Diagnostic> diagnostics,
+        CancellationToken ct)
+    {
+        List<string>? structures = null;
+        SyntaxNode? root = null;
+        foreach (var diagnostic in diagnostics)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (diagnostic.Severity != DiagnosticSeverity.Error ||
+                !diagnostic.Location.IsInSource ||
+                diagnostic.Location.SourceTree != tree ||
+                !IsRequestConstructorDiagnostic(diagnostic.Id))
+            {
+                continue;
+            }
+
+            root ??= tree.GetRoot(ct);
+            var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+            // The first call the diagnostic sits in decides the owner: an error inside a nested call's own arguments (or on
+            // the nested call itself) is not the request creation's error, however the expression is nested.
+            SyntaxNode? owner = node;
+            while (owner is not null and not BaseObjectCreationExpressionSyntax and not InvocationExpressionSyntax)
+            {
+                owner = owner.Parent;
+            }
+
+            if (owner is not BaseObjectCreationExpressionSyntax { ArgumentList: not null } creation)
+            {
+                continue;
+            }
+
+            if (model.GetTypeInfo(creation, ct).Type is not INamedTypeSymbol named ||
+                named.ContainingNamespace?.ToDisplayString() != ScriptToolRequestNamespace ||
+                ToolStructures.OfRequestType(named.Name) is not { } structure)
+            {
+                continue;
+            }
+
+            structures ??= [];
+            if (!structures.Contains(structure, StringComparer.Ordinal))
+            {
+                structures.Add(structure);
+            }
+        }
+
+        return structures ?? [];
+    }
 
     private static bool NeedsSyncHelperHint(
         SyntaxTree tree,
