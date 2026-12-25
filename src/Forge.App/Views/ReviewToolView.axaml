@@ -160,8 +160,9 @@
 
   <UserControl.Styles>
     <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-    <!-- Every button in this panel is 28 px high except the icon buttons, which already are 28 px through their own theme.
-         A link keeps its quiet brand-text look but takes the small button's height, so every action lines up on one rhythm. -->
+    <!-- Every action button in this panel is 28 px high except the icon buttons (28 px through their own theme) and the
+         bottom strip's quiet actions, which sit at 24 px like every control a band holds. A link keeps its quiet brand-text
+         look but takes the small button's height, so every action lines up on one rhythm. -->
     <Style Selector="Button.link">
       <Setter Property="MinHeight" Value="{DynamicResource ButtonHeightSmall}" />
     </Style>
@@ -200,6 +201,13 @@
     <Style Selector="Border.review-action-bar">
       <Setter Property="MinHeight" Value="28" />
       <Setter Property="Background" Value="{DynamicResource PanelBandBrush}" />
+    </Style>
+    <!-- The strip's actions are the button system's borderless tier (`flat`: no fill, no edge), 24 px high and centred in the
+         28 px band the way every control a band holds is. Both height properties are written: the tier's 28 px MinHeight
+         floor would otherwise hold the button at 28 whatever Height says. -->
+    <Style Selector="Border.review-action-bar Button">
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Height" Value="24" />
     </Style>
   </UserControl.Styles>
 
@@ -261,8 +269,8 @@
             IsVisible="{Binding ShowActionBar}"
             AutomationProperties.AutomationId="review-action-bar">
       <Panel>
-        <!-- The git row's top hairline, painted under the band's content instead of inside its padding: the 28 px row holds
-             28 px buttons, so a layout border would grow the row to 29. -->
+        <!-- The git row's top hairline, painted under the band's content instead of inside its padding: a layout border
+             would take a line of its own and grow the 28 px band. -->
         <Border Height="1"
                 VerticalAlignment="Top"
                 Background="{DynamicResource BorderBrush}"
@@ -277,25 +285,25 @@
                      VerticalAlignment="Center"
                      Text="{Binding SelectionLabel}"
                      IsVisible="{Binding HasSelection}" />
-          <Button Classes="primary small"
+          <Button Classes="flat"
                   Command="{Binding SendSelectedCommand}"
                   Content="{Binding SendSelectedLabel}"
                   IsVisible="{Binding HasSelectedDrafts}"
                   AutomationProperties.AutomationId="review-send-selected"
                   AutomationProperties.Name="{Binding SendSelectedLabel}" />
-          <Button Classes="outline"
+          <Button Classes="flat"
                   Command="{Binding DeleteSelectedCommand}"
                   Content="{Binding DeleteSelectedLabel}"
                   IsVisible="{Binding HasSelectedDrafts}"
                   AutomationProperties.AutomationId="review-delete-selected"
                   AutomationProperties.Name="{Binding DeleteSelectedLabel}" />
-          <Button Classes="outline"
+          <Button Classes="flat"
                   Command="{Binding ArchiveSelectedCommand}"
                   Content="{Binding ArchiveSelectedLabel}"
                   IsVisible="{Binding HasSelectedClosed}"
                   AutomationProperties.AutomationId="review-archive-selected"
                   AutomationProperties.Name="{Binding ArchiveSelectedLabel}" />
-          <Button Classes="link"
+          <Button Classes="flat"
                   Command="{Binding SendAllCommand}"
                   Content="{Binding SendAllLabel}"
                   IsVisible="{Binding HasDrafts}"

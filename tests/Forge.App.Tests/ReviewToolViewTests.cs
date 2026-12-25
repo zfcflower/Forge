@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TextBlock = Avalonia.Controls.TextBlock;
@@ -107,7 +109,8 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.False(FindAll(window, "review-archive-selected").Single().IsEffectivelyVisible);
 
         // The strip wears the files panel's git row: 28 px tall, flush to the panel's left, right and bottom edges, with
-        // its label and buttons centred vertically and 8 px of side padding.
+        // its label and buttons centred vertically and 8 px of side padding. Its actions are the borderless tier at 24 px -
+        // no fill, no edge, 2 px above and below inside the band.
         var bar = FindAll(window, "review-action-bar").Single();
         Assert.True(bar.IsEffectivelyVisible);
         Assert.Equal(28, bar.Bounds.Height);
@@ -134,8 +137,12 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.NotEmpty(barButtons);
         Assert.All(barButtons, button =>
         {
+            Assert.Equal(24, button.Bounds.Height);
             var top = button.TranslatePoint(new Point(0, 0), bar)!.Value.Y;
             Assert.Equal(bar.Bounds.Height / 2, top + button.Bounds.Height / 2, 2);
+            var face = button.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_Face");
+            Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(face.Background).Color);
+            Assert.Equal(new Thickness(0), face.BorderThickness);
         });
 
         // Folding a file hides its rows while its heading stays; unfolding brings them back.
@@ -279,9 +286,13 @@ public sealed class ReviewToolViewTests : IDisposable
         var fileOpen = FindAll(window, "review-file-open").Single();
         Assert.True(fileOpen.IsEffectivelyVisible);
         Assert.Contains(fileOpen.GetVisualAncestors().OfType<Border>(), static border => border.Classes.Contains("card"));
+        // Every button of the panel is 28 px high except the bottom strip's quiet actions, which sit at 24 px.
+        var bar = FindAll(window, "review-action-bar").Single();
         var buttons = VisibleButtons(window);
         Assert.NotEmpty(buttons);
-        Assert.All(buttons, static button => Assert.Equal(28, button.Bounds.Height));
+        Assert.All(
+            buttons,
+            button => Assert.Equal(button.GetVisualAncestors().Contains(bar) ? 24 : 28, button.Bounds.Height));
         Assert.Empty(FindAll(window, "review-guide-header"));
         Assert.Empty(FindAll(window, "review-guide-toggle"));
         Assert.Empty(FindAll(window, "review-all-steps"));
