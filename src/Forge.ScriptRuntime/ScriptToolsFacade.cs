@@ -184,8 +184,8 @@ internal static class ScriptJsonBuffer
 /// request object) and <see cref="CallExternalAsync(string, object?, CancellationToken)"/> for MCP server and plugin
 /// tools, which have no request object — and both answer with a <see cref="ToolResult"/> instead of throwing. The same
 /// metadata is what a script may read about itself:
-/// <see cref="Names"/> and <see cref="Describe"/> report the callable names and one tool's side effect, description and
-/// argument schema from this run's declarations. That is why the <c>run_code</c> tool definition in the model prompt
+/// <see cref="Names"/> and <see cref="Describe"/> report the callable names and one tool's description and argument
+/// schema from this run's declarations. That is why the <c>run_code</c> tool definition in the model prompt
 /// carries no per-tool schema list: a script looks a tool up by name when it needs it, at no cost to every turn's prompt.
 /// </para>
 /// </summary>
@@ -276,7 +276,7 @@ public sealed class ToolsFacade
     public IReadOnlyList<string> Names { get; }
 
     /// <summary>
-    /// One callable tool as text: its name, side effect, full description and argument schema. Calls nothing — the answer
+    /// One callable tool as text: its name, full description and argument schema. Calls nothing — the answer
     /// comes from this run's declaration, so it is stable for the whole run and costs no main-program round trip.
     /// </summary>
     /// <exception cref="ToolCallException">The name is not callable in this run.</exception>
@@ -292,21 +292,12 @@ public sealed class ToolsFacade
         var description = string.IsNullOrWhiteSpace(tool.Description) ? "(no description)" : tool.Description.Trim();
         return new StringBuilder(description.Length + schema.Length + 64)
             .Append(tool.Name)
-            .Append(" [")
-            .Append(SideEffectToken(tool.SideEffect))
-            .Append("] ")
+            .Append(' ')
             .Append(description)
             .Append("\nargs=")
             .Append(schema)
             .ToString();
     }
-
-    private static string SideEffectToken(ToolSideEffect sideEffect) => sideEffect switch
-    {
-        ToolSideEffect.ReadOnly => "read-only",
-        ToolSideEffect.Write => "write",
-        _ => "execute",
-    };
 
     private static JsonElement ParseEmptyObject()
     {

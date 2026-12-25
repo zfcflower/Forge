@@ -1360,6 +1360,25 @@ public sealed class ScriptBuiltInCallsTests
             result.Content);
     }
 
+    /// <summary>
+    /// Tools.Describe is the tool's name, description and argument schema, with no side-effect label: approval, parallelism
+    /// and the prompt profile are the harness's own decision from the tool's side effect, never something the script text
+    /// has to tell the model.
+    /// </summary>
+    [Fact]
+    public async Task Tools_Describe_returns_the_name_description_and_schema_without_a_side_effect_label()
+    {
+        var result = await RunAsync(
+            """
+            return Tools.Describe("echo");
+            """,
+            new RecordingHost(),
+            [Declared("echo")]);
+
+        Assert.False(result.IsError, result.Content);
+        Assert.Equal("[--- result ---]\necho echo\nargs={}", result.Content);
+    }
+
     private static Task<CodeExecutionResult> RunAsync(string code, IHostFacade host, IReadOnlyList<ToolDeclaration> tools) =>
         RunWithCompilerAsync(new ScriptCodeCompiler(), code, host, tools);
 
