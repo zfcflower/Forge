@@ -127,6 +127,25 @@ internal enum TreeRowMark
     Removed,
 }
 
+/// <summary>
+/// The corner connector a parent session's child sessions hang on. A session row draws only the short stem that leaves its
+/// expand chevron while its child sessions are shown; every child session row draws the vertical run under that chevron
+/// plus the elbow turning into its own row, and the last child ends the run instead of carrying it on into the row below.
+/// </summary>
+internal enum TreeConnector
+{
+    None,
+
+    /// <summary>A session row whose child sessions are on screen: the stem from its expand chevron to the row's bottom edge.</summary>
+    ParentStem,
+
+    /// <summary>A child session row with another child session below it: the vertical run goes through the whole row.</summary>
+    ChildContinue,
+
+    /// <summary>The last child session row: the vertical run stops where its own elbow turns into the row.</summary>
+    ChildLast,
+}
+
 /// <summary>A repository workspace row as the removal and restore commands see it (7.3, 7.5).</summary>
 internal sealed record WorkspaceTarget(ProjectInfo Project, string Directory, string? Branch, string? ForkOfBranch);
 
@@ -697,6 +716,25 @@ internal sealed partial class TreeNodeViewModel : NotifyingObject, IFlatTreeNode
 
     /// <summary>A recycled workspace row: drawn greyed (5.1).</summary>
     public bool IsRecycled => rowMark == TreeRowMark.Recycled;
+
+    /// <summary>
+    /// The corner connector this row draws (see <see cref="TreeConnector"/>). The row never derives it itself: only the
+    /// tree knows the siblings and the expansion state it depends on, and it sets the value when it merges rows and when a
+    /// row expands or collapses.
+    /// </summary>
+    public TreeConnector Connector { get; private set; }
+
+    /// <summary>Gives the row the connector it draws; set by the tree when the rows are merged or a row changes expansion.</summary>
+    public void SetConnector(TreeConnector connector)
+    {
+        if (Connector == connector)
+        {
+            return;
+        }
+
+        Connector = connector;
+        OnPropertyChanged(nameof(Connector));
+    }
 
     /// <summary>"Restore session" on a history session row, "restore workspace" on a recycled workspace row (7.4, 7.5).</summary>
     public ICommand? RestoreCommand { get; private set; }

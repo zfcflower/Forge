@@ -1515,6 +1515,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                 Merge(node.Children, plan.Children, depth + 1);
             }
 
+            UpdateConnector(node);
             node.NotifyChildrenChanged();
             ordered.Add(node);
         }
@@ -1554,7 +1555,44 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
     }
 
-    private void OnNodeExpansionChanged(TreeNodeViewModel node) => tree.ExpansionChanged(node);
+    private void OnNodeExpansionChanged(TreeNodeViewModel node)
+    {
+        UpdateConnector(node);
+        tree.ExpansionChanged(node);
+    }
+
+    /// <summary>
+    /// Tells a row which piece of the child-session connector it draws: a session whose child sessions are on screen paints
+    /// the stem leaving its expand chevron, and each of those child session rows paints the run under that chevron plus its
+    /// own elbow - only the last child ends the run. Called after a merge and whenever a row expands or collapses, because
+    /// collapsing hides the children the stem pointed at. A child session row never sets its own value: its parent does, so
+    /// a row that is itself a child keeps what the parent gave it.
+    /// </summary>
+    private static void UpdateConnector(TreeNodeViewModel node)
+    {
+        var lastChild = -1;
+        for (var i = 0; i < node.Children.Count; i++)
+        {
+            if (node.Children[i].Kind == TreeNodeKind.SubAgent)
+            {
+                lastChild = i;
+            }
+        }
+
+        if (node.Kind != TreeNodeKind.SubAgent)
+        {
+            node.SetConnector(node.IsExpanded && lastChild >= 0 ? TreeConnector.ParentStem : TreeConnector.None);
+        }
+
+        for (var i = 0; i < node.Children.Count; i++)
+        {
+            var child = node.Children[i];
+            if (child.Kind == TreeNodeKind.SubAgent)
+            {
+                child.SetConnector(i == lastChild ? TreeConnector.ChildLast : TreeConnector.ChildContinue);
+            }
+        }
+    }
 
     private static Geometry IconOf(TreeNodePlan plan) => plan.Kind switch
     {

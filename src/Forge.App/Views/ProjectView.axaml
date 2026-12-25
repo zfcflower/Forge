@@ -246,6 +246,11 @@
               </Grid>
             </Border>
           </Grid>
+          <!-- The corner connector a parent session's child sessions hang on: laid over the whole row (the panel's second
+               child) so it moves no column, measures to nothing and takes no click. The tree hands each row its share of
+               the connector (the parent's stem, a child's run and elbow) as `Connector`. -->
+          <views:SessionConnectorControl Depth="{Binding Depth}"
+                                         Connector="{Binding Connector}" />
         </Panel>
       </Border>
     </DataTemplate>
