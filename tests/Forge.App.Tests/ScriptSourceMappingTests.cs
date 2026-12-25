@@ -17,6 +17,11 @@ public sealed class ScriptSourceMappingTests
     private static async Task<ScriptCompilation> CompileAsync(string code, CodeExecutionOptions? options = null) =>
         await new ScriptCodeCompiler().CompileAsync(code, options ?? new CodeExecutionOptions(), CancellationToken.None);
 
+    private const string MissingReferenceNote =
+        "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
+        + "Forge script types are the request and helper structs listed in skill `codemode`. "
+        + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).";
+
     [Fact]
     public async Task A_using_declaration_on_the_first_line_stays_a_statement()
     {
@@ -93,8 +98,7 @@ public sealed class ScriptSourceMappingTests
             + "  line 1, column 7: CS0246: The type or namespace name 'NoSuchNamespace' could not be found (are you missing a using directive or an assembly reference?)\n"
             + "      using NoSuchNamespace;\n"
             + "            ^\n"
-            + "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
-            + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).",
+            + MissingReferenceNote,
             compilation.Error);
     }
 
@@ -109,8 +113,7 @@ public sealed class ScriptSourceMappingTests
         Assert.False(compilation.Ok);
         Assert.Contains("CS0234", compilation.Error, StringComparison.Ordinal);
         Assert.EndsWith(
-            "\nNote: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
-            + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).",
+            "\n" + MissingReferenceNote,
             compilation.Error,
             StringComparison.Ordinal);
     }
@@ -406,6 +409,41 @@ public sealed class ScriptSourceMappingTests
 
         Assert.False(compilation.Ok);
         Assert.Contains("CS7036", compilation.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An unknown helper type written inside a request's arguments (TodoWriteGroup for TodoWriteGroupRequest) reads the
+    /// enclosing request's structure, whose row names the helper type the script surface really carries.
+    /// </summary>
+    [Fact]
+    public async Task An_unknown_type_inside_a_request_creation_reports_the_enclosing_requests_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            var r = await Tools.CallAsync(new TodoWriteRequest(groups: new[] { new TodoWriteGroup("G", new[] { new TodoWriteStep("S") }) }));
+            return r.ValueOrThrow();
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS0246", compilation.Error, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "\nCorrect structure: TodoWriteRequest(IReadOnlyList<TodoWriteGroupRequest> groups)",
+            compilation.Error,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unknown_type_outside_a_request_creation_reports_no_request_structure()
+    {
+        var compilation = await CompileAsync(
+            """
+            var group = new TodoWriteGroup("G");
+            return group;
+            """);
+
+        Assert.False(compilation.Ok);
+        Assert.Contains("CS0246", compilation.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("Correct structure:", compilation.Error, StringComparison.Ordinal);
     }
 }
