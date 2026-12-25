@@ -102,8 +102,10 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
         catch (GitOutputTruncatedException)
         {
             return new ToolResult(
-                $"The diff for {plan.Label ?? "the working tree"} is larger than git's capture limit; narrow it with " +
-                "paths, or read statOnly first.",
+                statOnly
+                    ? $"The file list for {plan.Label ?? "the working tree"} is larger than git's capture limit; narrow it with paths."
+                    : $"The diff for {plan.Label ?? "the working tree"} is larger than git's capture limit; narrow it with " +
+                      "paths, or read statOnly first.",
                 IsError: true);
         }
 
@@ -454,19 +456,11 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
         if (plan.IncludeWorktree)
         {
             text.Append(head is null ? "# uncommitted\n" : "# uncommitted, against HEAD\n");
-            var stats = new List<GitNumStat>();
-            if (head is null)
-            {
-                // No HEAD yet: the index has no committed baseline to diff against, so the staged side is its own read.
-                stats.AddRange(await Git.GetNumStatAsync(
-                    directory,
-                    new GitDiffOptions { Staged = true, Paths = paths },
-                    ct).ConfigureAwait(false));
-            }
-
-            stats.AddRange(await Git.GetNumStatAsync(
+            // An unborn repository has no HEAD to compare against: the empty tree is the baseline, so a file staged and then
+            // edited in the worktree counts once, like the text read's single unit per path.
+            var stats = new List<GitNumStat>(await Git.GetNumStatAsync(
                 directory,
-                new GitDiffOptions { From = head, Paths = paths },
+                new GitDiffOptions { From = head ?? GitCli.EmptyTreeSha, Paths = paths },
                 ct).ConfigureAwait(false));
             foreach (var untracked in await Git.GetUntrackedFilesAsync(
                          directory,

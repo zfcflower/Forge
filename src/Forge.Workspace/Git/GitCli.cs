@@ -684,25 +684,21 @@ public sealed partial class GitCli
     }
 
     /// <summary>
-    /// One diff read: git's own unified text plus the same text parsed into files, from a single invocation, so the text and
-    /// the file list describe the same working tree. With <see cref="GitDiffOptions.IncludeUntracked"/> the file list also
-    /// carries synthetic add-diffs for untracked files, which git's text never prints.
+    /// One diff read parsed into files: the unified text git printed, plus synthetic add-diffs for untracked files when
+    /// <see cref="GitDiffOptions.IncludeUntracked"/> is set (git prints nothing for those).
     /// </summary>
-    public async Task<GitDiffSnapshot> GetDiffSnapshotAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<FileDiff>> GetDiffAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default)
     {
         options ??= new GitDiffOptions();
         var text = await GetDiffTextAsync(workingDirectory, options, ct).ConfigureAwait(false);
         var files = new List<FileDiff>(UnifiedDiffParser.Parse(text));
         if (options.IncludeUntracked)
         {
-            await AppendUntrackedAsync(workingDirectory, options, files, ct).ConfigureAwait(false);
+            files.AddRange(await GetUntrackedFilesAsync(workingDirectory, options, ct).ConfigureAwait(false));
         }
 
-        return new GitDiffSnapshot(text, files);
+        return files;
     }
-
-    public async Task<IReadOnlyList<FileDiff>> GetDiffAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default) =>
-        (await GetDiffSnapshotAsync(workingDirectory, options, ct).ConfigureAwait(false)).Files;
 
     /// <summary>
     /// The paths a diff touches, in git's order: <c>git diff --name-status -z</c> (a rename reports its new path) plus, with
@@ -1277,10 +1273,10 @@ public sealed partial class GitCli
         return new GitWorktree(target, null, null, false, false, null, false, null, false);
     }
 
-    private async Task AppendUntrackedAsync(string workingDirectory, GitDiffOptions options, List<FileDiff> files, CancellationToken ct) =>
-        files.AddRange(await GetUntrackedFilesAsync(workingDirectory, options, ct).ConfigureAwait(false));
-
-    /// <summary>The untracked file paths <paramref name="options"/> admits, root-relative like git status prints them.</summary>
+    /// <summary>
+    /// The untracked file paths <paramref name="options"/> admits, root-relative like git status prints them: without
+    /// <c>--full-name</c> a session in a subdirectory would get cwd-relative names for its new files only.
+    /// </summary>
     private async Task<IReadOnlyList<string>> ListUntrackedPathsAsync(string workingDirectory, GitDiffOptions options, CancellationToken ct)
     {
         var arguments = Args("ls-files", "--others", "--exclude-standard", "--full-name", "-z");

@@ -69,14 +69,6 @@ public sealed record GitLogOptions
 }
 
 /// <summary>
-/// One diff read: the text git printed and the same text parsed into files. Both come from a single git invocation, so a
-/// caller that needs the text and the file list of the same moment cannot get two different working trees.
-/// <see cref="Files"/> additionally holds synthetic add-diffs for untracked files when
-/// <see cref="GitDiffOptions.IncludeUntracked"/> was set; git prints nothing for those, so they are not in <see cref="Text"/>.
-/// </summary>
-public sealed record GitDiffSnapshot(string Text, IReadOnlyList<FileDiff> Files);
-
-/// <summary>
 /// One file's line counts from <c>git diff --numstat</c>: a binary file carries no counts, and a rename or copy keeps its
 /// old path beside the new one.
 /// </summary>

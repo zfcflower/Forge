@@ -37,9 +37,11 @@ public sealed class GitDiffToolTests : IDisposable
         TempDirectories.Delete(repo);
     }
 
-    private string Run(params string[] args)
+    private string Run(params string[] args) => RunIn(repo, args);
+
+    private static string RunIn(string directory, params string[] args)
     {
-        var info = new ProcessStartInfo("git") { WorkingDirectory = repo, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args)
         {
             info.ArgumentList.Add(a);
@@ -341,5 +343,53 @@ public sealed class GitDiffToolTests : IDisposable
             CancellationToken.None);
         Assert.True(text.IsError);
         Assert.Contains("larger than git's capture limit", text.Content);
+    }
+
+    [Fact]
+    public async Task Stat_only_marks_binary_files_and_lists_untracked_ones()
+    {
+        File.WriteAllBytes(Path.Combine(repo, "bin.dat"), [0, 1, 2, 3, 0, 5]);
+        Run("add", "bin.dat");
+        Run("commit", "-q", "-m", "bin");
+        File.WriteAllText(Path.Combine(repo, "new.txt"), "one\ntwo\nthree\n");
+
+        var stat = await Diff("""{"statOnly":true}""");
+
+        Assert.Contains("  bin.dat | binary", stat);
+        Assert.Contains("  1 file(s), +0 -0", stat);
+        Assert.Contains("  new.txt | +3 -0", stat);
+        Assert.DoesNotContain("@@", stat);
+    }
+
+    [Fact]
+    public async Task Stat_only_counts_an_unborn_repository_once_per_path()
+    {
+        var unborn = TempDirectories.Create("forge-diff-unborn-");
+        try
+        {
+            RunIn(unborn, "init", "-q", "-b", "main");
+            RunIn(unborn, "config", "user.email", "t@t");
+            RunIn(unborn, "config", "user.name", "t");
+            RunIn(unborn, "config", "commit.gpgsign", "false");
+            File.WriteAllText(Path.Combine(unborn, "staged.txt"), "1\n2\n3\n");
+            RunIn(unborn, "add", "staged.txt");
+            File.AppendAllText(Path.Combine(unborn, "staged.txt"), "4\n");
+            File.WriteAllText(Path.Combine(unborn, "loose.txt"), "a\nb\n");
+
+            var result = await tools.Diff.InvokeAsync(
+                new ToolCall("c", GitTools.DiffName, """{"statOnly":true}"""),
+                new ToolContext(Session, unborn),
+                CancellationToken.None);
+
+            Assert.False(result.IsError, result.Content);
+            Assert.Contains("# uncommitted\n", result.Content);
+            Assert.Contains("  staged.txt | +4 -0", result.Content);
+            Assert.Contains("  loose.txt | +2 -0", result.Content);
+            Assert.Contains("  2 file(s), +6 -0", result.Content);
+        }
+        finally
+        {
+            TempDirectories.Delete(unborn);
+        }
     }
 }

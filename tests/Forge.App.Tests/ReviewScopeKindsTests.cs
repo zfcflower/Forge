@@ -408,4 +408,63 @@ public sealed class ReviewScopeKindsTests : IDisposable
             chainRendered,
             StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_change_larger_than_the_diff_capture_limit_still_resolves_its_paths()
+    {
+        Commit("big.txt", string.Concat(Enumerable.Range(0, 40).Select(static i => $"line {i}\n")), "big");
+        var capped = new GitCli { MaxCapturedCharacters = 200 };
+        var cappedSource = new ReviewChangeSetSource(capped, new RootScopes());
+
+        var result = await cappedSource.BuildAsync(
+            new ReviewChangeSetRequest { WorkingDirectory = repo, Scope = new ReviewScope.Commit(Head()) },
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.Error);
+        Assert.Equal(["big.txt"], result.ChangeSet!.Files);
+    }
+
+    [Fact]
+    public async Task A_change_list_over_the_capture_limit_fails_without_a_full_fallback()
+    {
+        File.WriteAllText(Path.Combine(repo, new string('a', 100) + ".txt"), "one\n");
+        File.WriteAllText(Path.Combine(repo, new string('b', 100) + ".txt"), "two\n");
+        Run("add", "-A");
+        Run("commit", "-q", "-m", "long names");
+        var capped = new GitCli { MaxCapturedCharacters = 200 };
+        var cappedSource = new ReviewChangeSetSource(capped, new RootScopes());
+
+        var result = await cappedSource.BuildAsync(
+            new ReviewChangeSetRequest { WorkingDirectory = repo, Scope = new ReviewScope.Commit(Head()) },
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsError);
+        Assert.Equal("The change list is larger than git's capture limit; narrow it with paths.", result.Error);
+        Assert.False(result.CanFallbackToFull);
+    }
+
+    [Fact]
+    public async Task An_unborn_repository_reads_a_staged_file_in_the_uncommitted_scope()
+    {
+        var unborn = TempDirectories.Create("forge-review-unborn-");
+        try
+        {
+            var init = await git.RunAsync(unborn, ["init", "-q", "-b", "main"], TestContext.Current.CancellationToken);
+            Assert.True(init.Success, init.StandardError);
+            File.WriteAllText(Path.Combine(unborn, "a.txt"), "x\n");
+            var add = await git.RunAsync(unborn, ["add", "a.txt"], TestContext.Current.CancellationToken);
+            Assert.True(add.Success, add.StandardError);
+
+            var result = await source.BuildAsync(
+                new ReviewChangeSetRequest { WorkingDirectory = unborn, Scope = new ReviewScope.Uncommitted() },
+                TestContext.Current.CancellationToken);
+
+            Assert.False(result.IsError, result.Error);
+            Assert.Equal(["a.txt"], result.ChangeSet!.Files);
+        }
+        finally
+        {
+            TempDirectories.Delete(unborn);
+        }
+    }
 }

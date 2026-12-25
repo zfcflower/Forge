@@ -134,8 +134,9 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             {
                 var options = new GitDiffOptions
                 {
-                    // No HEAD yet (an unborn branch) means the whole index and worktree is the change set.
-                    From = worktreeHead,
+                    // No HEAD yet (an unborn branch) means the index and worktree against the empty tree are the change set,
+                    // so a staged-only file counts instead of being absent from both the worktree diff and the untracked list.
+                    From = worktreeHead ?? GitCli.EmptyTreeSha,
                     Paths = paths,
                     IncludeUntracked = true,
                 };
@@ -213,8 +214,9 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
         var options = new GitDiffOptions
         {
             // From the merge-base to the working tree in one read: that is the branch's commits plus everything uncommitted,
-            // without a second diff of committed-then-uncommitted.
-            From = baseRevision,
+            // without a second diff of committed-then-uncommitted. An unborn repository compares against the empty tree, so a
+            // staged-only file is still part of the change set.
+            From = baseRevision ?? GitCli.EmptyTreeSha,
             Paths = paths,
             // git has no diff text for a file it does not track; the path list adds them.
             IncludeUntracked = true,
