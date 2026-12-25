@@ -1467,9 +1467,24 @@ internal sealed class TranscriptViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Drains whatever the session still holds queued for this transcript (its frame coalescer); set by the session that
+    /// owns the queue and null for a transcript without one (a replayed page, a sub-agent tab, a bare test transcript).
+    /// </summary>
+    internal Action? DrainQueued { get; set; }
+
     /// <summary>Called when the event stream ends, on success, failure or cancellation.</summary>
     public void EndTurn(TimeSpan? elapsed, LocText? error, DateTimeOffset? at = null, bool replayed = false)
     {
+        if (!replayed)
+        {
+            // The run's events outlive it in the queue: its end reaches the tab on the run's normal-priority continuation,
+            // ahead of the background pass the last text delta was posted to. Draining here applies everything the turn
+            // produced - its text, its usage, its tool rows - to the card that closes below; a delta left queued would
+            // land on the sealed card and open a second answer block for the rest of the same sentence.
+            DrainQueued?.Invoke();
+        }
+
         FlushPending();
         current?.Finish(elapsed, error, at, replayed);
     }

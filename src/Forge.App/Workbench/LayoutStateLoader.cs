@@ -50,8 +50,9 @@ internal sealed class LayoutStateLoader
     }
 
     /// <summary>
-    /// Old versions could only save the bottom group expanded by default. The new default is minimized, so migrating
-    /// always folds it once; a later manual expansion is saved by the new snapshot.
+    /// v3–v5 layouts are folded once on migration as a deliberate default change, not because a field is missing: v5
+    /// already persisted <c>bottomMinimized</c>, and the new default resets that saved state to minimized. A v6 snapshot
+    /// keeps the user's later manual expansion or collapse.
     /// </summary>
     private static LayoutSnapshot MigrateFromV4(LayoutSnapshot snapshot)
     {

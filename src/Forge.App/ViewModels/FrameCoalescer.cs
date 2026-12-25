@@ -53,10 +53,11 @@ internal sealed class FrameCoalescer<T>
     }
 
     /// <summary>
-    /// Handles everything queued so far right now, on the calling thread, instead of waiting for the dispatcher pass: a
-    /// turn's end arrives as the run's normal-priority continuation, ahead of the background pass its last text delta was
-    /// posted to, and a card closed before that delta lands opens a second answer block for the rest of the sentence. The
-    /// scheduled pass stays scheduled and finds the queue empty. Same per-call bound as a pass.
+    /// Handles everything queued right now, on the calling thread, instead of waiting for the dispatcher pass: a turn's
+    /// end arrives as the run's normal-priority continuation, ahead of the background pass its last text delta was posted
+    /// to, and a card closed before that delta lands opens a second answer block for the rest of the sentence. The whole
+    /// backlog goes, however long it grew - it is this turn's own output, not a burst to throttle - and the pass already
+    /// scheduled finds an empty queue.
     /// </summary>
     public void Drain()
     {
@@ -66,11 +67,9 @@ internal sealed class FrameCoalescer<T>
         }
 
         flushOnce?.Invoke();
-        var processed = 0;
-        while (processed < MaxItemsPerFlush && queue.TryDequeue(out var item))
+        while (queue.TryDequeue(out var item))
         {
             handler(item);
-            processed++;
         }
 
         flushOnce?.Invoke();

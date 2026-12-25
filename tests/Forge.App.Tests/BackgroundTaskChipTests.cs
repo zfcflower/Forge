@@ -5,6 +5,7 @@ using Avalonia.VisualTree;
 using AvaloniaTextBlock = Avalonia.Controls.TextBlock;
 using Forge.Abstractions;
 using Forge.App.Agents;
+using Forge.App.Localization;
 using Forge.App.Providers;
 using Forge.App.ViewModels;
 using Forge.App.Views;
@@ -44,11 +45,13 @@ public sealed class BackgroundTaskChipTests : IDisposable
             StartJob(session, "shell-1", "call-1");
             Settle(window);
             Assert.True(chip.IsVisible);
-            Assert.Contains(chip.GetVisualDescendants().OfType<AvaloniaTextBlock>(), text => text.IsEffectivelyVisible && text.Text == "后台任务");
+            Assert.Contains(
+                chip.GetVisualDescendants().OfType<AvaloniaTextBlock>(),
+                text => text.IsEffectivelyVisible && text.Text == SessionStrings.SubagentToggle);
             var count = Badge(chip);
             Assert.True(count.IsEffectivelyVisible);
             Assert.Equal("1", count.Text);
-            Assert.Equal("1 个后台任务正在运行", AutomationProperties.GetName(chip));
+            Assert.Equal(SessionStrings.SubagentRunningName(1), AutomationProperties.GetName(chip));
 
             FinishJob(session, "shell-1", "call-1");
             Settle(window);

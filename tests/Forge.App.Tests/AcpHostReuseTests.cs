@@ -14,10 +14,11 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// End-to-end regression suite for cross-session ACP host reuse (A+ hybrid design):
-/// concurrent root sessions on one shared host without cross-talk, tab close isolation, post-restart/idle
-/// continuation with isolated <c>session/load</c> replay discard, exact permission attribution with unknown/missing
-/// rejection, concurrent probe + title generation during an active turn, two-level cancel escalation,
-/// <c>/cd</c> + config/auth rolling invalidation, FIFO prompt concurrency gating, and dispose exception safety.
+/// concurrent root sessions on one shared host without cross-talk, tab close isolation, automatic disconnect
+/// observation and reconnect serialization, tiered idle reclamation, isolated <c>session/load</c> replay discard,
+/// mid-start handle disposal safety, exact permission attribution with unknown/missing rejection, concurrent probe +
+/// title generation during an active turn, two-level cancel escalation, <c>/cd</c> + config/auth rolling invalidation,
+/// FIFO prompt concurrency gating, and teardown exception isolation.
 /// </summary>
 public sealed class AcpHostReuseTests : IDisposable
 {
@@ -96,19 +97,26 @@ public sealed class AcpHostReuseTests : IDisposable
         var catalog = CreateCatalog(fixture, "acp");
         var services = CreateRuntimeServices(store, todos, catalog, pool, "acp");
 
-        var runtimeA = new SessionRuntime(services, rowA);
+        SessionRuntime? runtimeA = new SessionRuntime(services, rowA);
         using var runtimeB = new SessionRuntime(services, rowB);
+        try
+        {
+            var turnATask = runtimeA.RunTurnAsync("task for A", [], static _ => { }, ct);
+            await aEntered.Task.WaitAsync(ct);
+            var turnBTask = runtimeB.RunTurnAsync("task for B", [], static _ => { }, ct);
+            await bEntered.Task.WaitAsync(ct);
 
-        var turnATask = runtimeA.RunTurnAsync("task for A", [], static _ => { }, ct);
-        await aEntered.Task.WaitAsync(ct);
-        var turnBTask = runtimeB.RunTurnAsync("task for B", [], static _ => { }, ct);
-        await bEntered.Task.WaitAsync(ct);
-
-        await turnATask;
-        // Closing tab A while tab B is still mid-turn must NOT kill the shared ACP host or interrupt B.
-        runtimeA.Dispose();
-        allowBFinish.TrySetResult();
-        await turnBTask;
+            await turnATask;
+            // Closing tab A while tab B is still mid-turn must NOT kill the shared ACP host or interrupt B.
+            runtimeA.Dispose();
+            runtimeA = null;
+            allowBFinish.TrySetResult();
+            await turnBTask;
+        }
+        finally
+        {
+            runtimeA?.Dispose();
+        }
 
         Assert.Equal(1, Volatile.Read(ref connectCount));
         Assert.Single(agent.Received, static m => m.Method == "initialize");
@@ -133,75 +141,180 @@ public sealed class AcpHostReuseTests : IDisposable
     }
 
     [Fact]
-    public async Task Host_restart_and_idle_reclamation_resume_both_sessions_and_isolate_session_load_replay_discard()
+    public async Task Unexpected_client_disconnect_automatically_clears_handles_and_both_sessions_resume_on_reconnect()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(root);
         await using var store = new SqliteSessionStore(root);
-        var rowA = await store.CreateSessionAsync(root, "resume-a", ct);
-        var rowB = await store.CreateSessionAsync(root, "resume-b", ct);
+        var rowA = await store.CreateSessionAsync(root, "disconnect-a", ct);
+        var rowB = await store.CreateSessionAsync(root, "disconnect-b", ct);
 
         await using var agent1 = new FakeAcpAgent();
         await using var agent2 = new FakeAcpAgent();
         var connectCount = 0;
+        agent1.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"agent1-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+        agent2.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"agent2-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+
+        await using var host = new AcpHost(
+            new AcpHostOptions { ProviderId = "acp-auto-disconnect", Command = "fake-agent", HostWorkingDirectory = root },
+            connect: (onMessage, token) =>
+            {
+                var peer = Interlocked.Increment(ref connectCount) == 1 ? agent1 : agent2;
+                return AcpClient.ConnectAsync(peer.ClientInput, peer.ClientOutput, "test", onMessage, token);
+            });
+
+        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
+        await using var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
+
+        Assert.Equal("agent1-s-1", await RunHandlePromptAsync(handleA, "turn 1 A", ct));
+        Assert.Equal("agent1-s-2", await RunHandlePromptAsync(handleB, "turn 1 B", ct));
+        Assert.Equal("s-1", handleA.AgentSessionId);
+        Assert.Equal("s-2", handleB.AgentSessionId);
+
+        var aLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        handleA.ConfigChanged += updated => { if (updated.Count == 0) aLost.TrySetResult(); };
+        handleB.ConfigChanged += updated => { if (updated.Count == 0) bLost.TrySetResult(); };
+
+        // Crash agent1 without calling KillClientAsync directly; ObserveClientClosedAsync must observe and clean up both handles.
+        await agent1.CrashAsync();
+        await Task.WhenAll(aLost.Task, bLost.Task).WaitAsync(ct);
+
+        Assert.False(host.HasRunningClient);
+        Assert.Null(handleA.AgentSessionId);
+        Assert.Null(handleB.AgentSessionId);
+
+        Assert.Equal("agent2-s-1", await RunHandlePromptAsync(handleA, "turn 2 A", ct));
+        Assert.Equal("agent2-s-2", await RunHandlePromptAsync(handleB, "turn 2 B", ct));
+        Assert.Equal(2, Volatile.Read(ref connectCount));
+        Assert.Equal(
+            ["s-1", "s-2"],
+            agent2.Received
+                .Where(static m => m.Method == "session/load")
+                .Select(static m => m.Params.GetProperty("sessionId").GetString()!)
+                .OrderBy(static id => id, StringComparer.Ordinal)
+                .ToArray());
+    }
+
+    [Fact]
+    public async Task Idle_reclamation_stops_process_while_preserving_provider_sessions_for_next_turn_resume()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(root);
+        await using var store = new SqliteSessionStore(root);
+        var row = await store.CreateSessionAsync(root, "idle-reclaim", ct);
+
+        await using var agent1 = new FakeAcpAgent();
+        await using var agent2 = new FakeAcpAgent();
+        var connectCount = 0;
+        agent1.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"turn1-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+        agent2.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"turn2-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
 
         await using var host = new AcpHost(
             new AcpHostOptions
             {
-                ProviderId = "acp-resume",
+                ProviderId = "acp-idle-reclaim",
                 Command = "fake-agent",
                 HostWorkingDirectory = root,
                 IdleWithHandlesGrace = TimeSpan.Zero,
             },
             connect: (onMessage, token) =>
             {
-                var current = Interlocked.Increment(ref connectCount) == 1 ? agent1 : agent2;
-                return AcpClient.ConnectAsync(current.ClientInput, current.ClientOutput, "test", onMessage, token);
+                var peer = Interlocked.Increment(ref connectCount) == 1 ? agent1 : agent2;
+                return AcpClient.ConnectAsync(peer.ClientInput, peer.ClientOutput, "test", onMessage, token);
             });
 
-        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
-        await using var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
-
-        // Turn 1 on agent1: both sessions persist their agent session ids; with IdleWithHandlesGrace=0,
-        // the idle client is reclaimed once both turns settle while provider_sessions remains intact.
-        agent1.PromptHandler = async prompt =>
+        await using var handle = host.OpenSession(new AcpSessionHandleOptions { SessionId = row.Id, WorkingDirectory = root }, store);
+        var reclaimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var armed = false;
+        handle.ConfigChanged += updated =>
         {
-            await prompt.ChunkAsync($"turn1-{prompt.SessionId}");
-            await prompt.FinishAsync();
+            if (updated.Count > 0)
+            {
+                Volatile.Write(ref armed, true);
+            }
+            else if (Volatile.Read(ref armed))
+            {
+                reclaimed.TrySetResult();
+            }
         };
 
-        var a1 = await RunHandlePromptAsync(handleA, "a1", ct);
-        Assert.Equal("turn1-s-1", a1);
-        var storedA = await store.GetAsync(rowA.Id, ct);
-        Assert.NotNull(storedA);
-        Assert.Equal("s-1", storedA!.AgentSessionId);
+        Assert.Equal("turn1-s-1", await RunHandlePromptAsync(handle, "first", ct));
+        await reclaimed.Task.WaitAsync(ct);
 
-        // Simulate agent1 crash before B runs on agent1 so let's instead create both on agent1 while keeping host busy.
-        // Start a fresh host with normal idle grace for the two-session crash -> replay isolation check.
-        await using var agentFirst = new FakeAcpAgent();
-        await using var agentSecond = new FakeAcpAgent();
-        var secondConnects = 0;
+        Assert.False(host.HasRunningClient);
+        Assert.Null(handle.AgentSessionId);
+        var persisted = await store.GetAsync(row.Id, ct);
+        Assert.NotNull(persisted);
+        Assert.Equal("s-1", persisted!.AgentSessionId);
+
+        var gen2 = await handle.StartPromptAsync(new ModelSettings("gemini-4-neon"), [new TextBlock("second")], ct);
+        string reply2;
+        try
+        {
+            var seg2 = await handle.NextSegmentAsync(ct);
+            reply2 = string.Concat(seg2.Content.OfType<TextBlock>().Select(static b => b.Text));
+            Assert.Equal("s-1", handle.AgentSessionId);
+        }
+        finally
+        {
+            handle.EndPrompt(gen2);
+        }
+
+        Assert.Equal("turn2-s-1", reply2);
+        Assert.Equal(2, Volatile.Read(ref connectCount));
+        var load = Assert.Single(agent2.Received, static m => m.Method == "session/load");
+        Assert.Equal("s-1", load.Params.GetProperty("sessionId").GetString());
+    }
+
+    [Fact]
+    public async Task Session_load_replay_discard_is_isolated_to_loading_handle_without_polluting_sibling_live_stream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(root);
+        await using var store = new SqliteSessionStore(root);
+        var rowA = await store.CreateSessionAsync(root, "replay-a", ct);
+        var rowB = await store.CreateSessionAsync(root, "replay-b", ct);
+
+        await using var agent1 = new FakeAcpAgent();
+        await using var agent2 = new FakeAcpAgent();
+        var connectCount = 0;
         var aStreamingLive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var bLoadFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        agentFirst.PromptHandler = async prompt =>
+        agent1.PromptHandler = async prompt =>
         {
             await prompt.ChunkAsync($"first-{prompt.SessionId}");
             await prompt.FinishAsync();
         };
 
-        agentSecond.OnLoadSessionAsync = async loadedId =>
+        agent2.OnLoadSessionAsync = async loadedId =>
         {
             if (loadedId == "s-2")
             {
                 await aStreamingLive.Task.WaitAsync(ct);
-                // Replayed history for s-2 while s-1 is actively streaming live updates.
-                await agentSecond.SendUpdateAsync("s-2", new
+                await agent2.SendUpdateAsync("s-2", new
                 {
                     sessionUpdate = "agent_message_chunk",
                     content = new { type = "text", text = "REPLAY-MUST-BE-DISCARDED" },
                 });
-                await agentSecond.SendUpdateAsync("s-2", new
+                await agent2.SendUpdateAsync("s-2", new
                 {
                     sessionUpdate = "tool_call",
                     toolCallId = "replay-tool",
@@ -212,7 +325,7 @@ public sealed class AcpHostReuseTests : IDisposable
             }
         };
 
-        agentSecond.PromptHandler = async prompt =>
+        agent2.PromptHandler = async prompt =>
         {
             if (prompt.SessionId == "s-1")
             {
@@ -229,36 +342,28 @@ public sealed class AcpHostReuseTests : IDisposable
             await prompt.FinishAsync();
         };
 
-        var rowA2 = await store.CreateSessionAsync(root, "resume-a2", ct);
-        var rowB2 = await store.CreateSessionAsync(root, "resume-b2", ct);
-        await using var sharedHost = new AcpHost(
-            new AcpHostOptions
-            {
-                ProviderId = "acp-resume-2",
-                Command = "fake-agent",
-                HostWorkingDirectory = root,
-            },
+        await using var host = new AcpHost(
+            new AcpHostOptions { ProviderId = "acp-replay-iso", Command = "fake-agent", HostWorkingDirectory = root },
             connect: (onMessage, token) =>
             {
-                var peer = Interlocked.Increment(ref secondConnects) == 1 ? agentFirst : agentSecond;
+                var peer = Interlocked.Increment(ref connectCount) == 1 ? agent1 : agent2;
                 return AcpClient.ConnectAsync(peer.ClientInput, peer.ClientOutput, "test", onMessage, token);
             });
 
-        await using var rootA = sharedHost.OpenSession(new AcpSessionHandleOptions { SessionId = rowA2.Id, WorkingDirectory = root }, store);
-        await using var rootB = sharedHost.OpenSession(new AcpSessionHandleOptions { SessionId = rowB2.Id, WorkingDirectory = root }, store);
+        await using var rootA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
+        await using var rootB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
 
         Assert.Equal("first-s-1", await RunHandlePromptAsync(rootA, "hi A", ct));
         Assert.Equal("first-s-2", await RunHandlePromptAsync(rootB, "hi B", ct));
-        Assert.Equal("s-1", rootA.AgentSessionId);
-        Assert.Equal("s-2", rootB.AgentSessionId);
 
-        // Crash agentFirst: OnClientLost clears in-memory session ids on BOTH handles while preserving provider_sessions.
-        await agentFirst.CrashAsync();
-        await sharedHost.KillClientAsync(expectedClient: null, reason: "simulated crash");
-        Assert.Null(rootA.AgentSessionId);
-        Assert.Null(rootB.AgentSessionId);
+        var aLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rootA.ConfigChanged += updated => { if (updated.Count == 0) aLost.TrySetResult(); };
+        rootB.ConfigChanged += updated => { if (updated.Count == 0) bLost.TrySetResult(); };
 
-        // Turn 2 on agentSecond: A starts first and streams live while B performs session/load with replay frames.
+        await agent1.CrashAsync();
+        await Task.WhenAll(aLost.Task, bLost.Task).WaitAsync(ct);
+
         var taskA2 = RunHandlePromptAsync(rootA, "second A", ct);
         await aStreamingLive.Task.WaitAsync(ct);
         var taskB2 = RunHandlePromptAsync(rootB, "second B", ct);
@@ -266,16 +371,351 @@ public sealed class AcpHostReuseTests : IDisposable
         var replyA2 = await taskA2;
         var replyB2 = await taskB2;
 
-        Assert.Equal(2, Volatile.Read(ref secondConnects));
+        Assert.Equal(2, Volatile.Read(ref connectCount));
         Assert.Equal("live-A-before live-A-after", replyA2);
         Assert.Equal("fresh-B-turn2", replyB2);
         Assert.DoesNotContain("REPLAY-MUST-BE-DISCARDED", replyA2, StringComparison.Ordinal);
         Assert.DoesNotContain("REPLAY-MUST-BE-DISCARDED", replyB2, StringComparison.Ordinal);
-        Assert.Equal(["s-1", "s-2"], agentSecond.Received
-            .Where(static m => m.Method == "session/load")
-            .Select(static m => m.Params.GetProperty("sessionId").GetString()!)
-            .OrderBy(static id => id, StringComparer.Ordinal)
-            .ToArray());
+    }
+
+    [Fact]
+    public async Task Observe_client_closed_and_concurrent_reconnect_do_not_wipe_new_client_routes_or_session_id()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(root);
+        await using var store = new SqliteSessionStore(root);
+        var rowA = await store.CreateSessionAsync(root, "race-a", ct);
+        var rowB = await store.CreateSessionAsync(root, "race-b", ct);
+
+        await using var agent1 = new FakeAcpAgent();
+        await using var agent2 = new FakeAcpAgent();
+        await using var agent3 = new FakeAcpAgent();
+        var connectCount = 0;
+        var connect2Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connect3Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseConnect3 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        agent1.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"a1-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+        agent2.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"a2-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+        agent3.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"a3-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+
+        AcpClient? client2 = null;
+        await using var host = new AcpHost(
+            new AcpHostOptions { ProviderId = "acp-disconnect-race", Command = "fake-agent", HostWorkingDirectory = root },
+            connect: async (onMessage, token) =>
+            {
+                var attempt = Interlocked.Increment(ref connectCount);
+                if (attempt == 1)
+                {
+                    return await AcpClient.ConnectAsync(agent1.ClientInput, agent1.ClientOutput, "test", onMessage, token);
+                }
+
+                if (attempt == 2)
+                {
+                    connect2Started.TrySetResult();
+                    client2 = await AcpClient.ConnectAsync(agent2.ClientInput, agent2.ClientOutput, "test", onMessage, token);
+                    return client2;
+                }
+
+                connect3Entered.TrySetResult();
+                await releaseConnect3.Task.WaitAsync(token);
+                return await AcpClient.ConnectAsync(agent3.ClientInput, agent3.ClientOutput, "test", onMessage, token);
+            });
+
+        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
+        await using var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
+
+        Assert.Equal("a1-s-1", await RunHandlePromptAsync(handleA, "p1", ct));
+        Assert.Equal("a1-s-2", await RunHandlePromptAsync(handleB, "p2", ct));
+
+        // Interleaving 1: ObserveClientClosedAsync holds clientGate while notifying handleA; concurrent StartPromptAsync on
+        // handleB must wait behind clientGate rather than creating client2 before old cleanup finishes.
+        using var inClientLost = new ManualResetEventSlim(false);
+        using var releaseClientLost = new ManualResetEventSlim(false);
+        var pauseNextLoss = 1;
+        handleA.ConfigChanged += updated =>
+        {
+            if (updated.Count == 0 && Interlocked.Exchange(ref pauseNextLoss, 0) == 1)
+            {
+                inClientLost.Set();
+                releaseClientLost.Wait(ct);
+            }
+        };
+
+        await agent1.CrashAsync();
+        Assert.True(inClientLost.Wait(TimeSpan.FromSeconds(5), ct));
+
+        var bReconnectTask = RunHandlePromptAsync(handleB, "b-after-agent1", ct);
+        Assert.False(connect2Started.Task.IsCompleted);
+
+        releaseClientLost.Set();
+        var replyB2 = await bReconnectTask;
+        Assert.Equal("a2-s-2", replyB2);
+        Assert.Equal("s-2", handleB.AgentSessionId);
+
+        // Interleaving 2: client2 drops, and handleB enters EnsureClientAsync for client3 while client2's
+        // ObserveClientClosedAsync races behind clientGate. Old teardown must not wipe client3's route or session id.
+        await agent2.CrashAsync();
+        await client2!.Completion.WaitAsync(ct);
+
+        var bThirdTask = RunHandlePromptAsync(handleB, "b-on-agent3", ct);
+        await connect3Entered.Task.WaitAsync(ct);
+        releaseConnect3.TrySetResult();
+
+        var replyB3 = await bThirdTask;
+        Assert.Equal("a3-s-2", replyB3);
+        Assert.Equal("s-2", handleB.AgentSessionId);
+        Assert.Equal(3, Volatile.Read(ref connectCount));
+    }
+
+    [Fact]
+    public async Task Disposing_handle_mid_start_prompt_cancels_cleanly_without_leaving_orphan_route_or_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(root);
+        await using var store = new SqliteSessionStore(root);
+        var rowA = await store.CreateSessionAsync(root, "mid-dispose-a", ct);
+        var rowB = await store.CreateSessionAsync(root, "mid-dispose-b", ct);
+
+        await using var agent = new FakeAcpAgent();
+        var connectCount = 0;
+        var secondNewSessionEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecondNewSession = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        agent.OnNewSessionAsync = async createdId =>
+        {
+            if (createdId == "s-2")
+            {
+                secondNewSessionEntered.TrySetResult();
+                await releaseSecondNewSession.Task.WaitAsync(ct);
+            }
+        };
+        agent.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"reply-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+
+        await using var host = new AcpHost(
+            new AcpHostOptions { ProviderId = "acp-mid-dispose", Command = "fake-agent", HostWorkingDirectory = root },
+            connect: (onMessage, token) =>
+            {
+                Interlocked.Increment(ref connectCount);
+                return AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token);
+            });
+
+        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
+        var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
+
+        // Warm up host with handleA (s-1).
+        Assert.Equal("reply-s-1", await RunHandlePromptAsync(handleA, "warm", ct));
+
+        // Start prompt on handleB; pause deterministically while session/new for s-2 is in flight, then dispose handleB.
+        var startBTask = handleB.StartPromptAsync(new ModelSettings("gemini-4-neon"), "will be disposed", ct);
+        await secondNewSessionEntered.Task.WaitAsync(ct);
+
+        await handleB.DisposeAsync();
+        releaseSecondNewSession.TrySetResult();
+
+        var startException = await Assert.ThrowsAnyAsync<Exception>(() => startBTask);
+        Assert.True(
+            startException is ObjectDisposedException or OperationCanceledException,
+            $"Expected ObjectDisposedException or OperationCanceledException, got {startException.GetType().Name}: {startException.Message}");
+        Assert.Null(handleB.AgentSessionId);
+        Assert.True(handleB.IsDisposed);
+        Assert.Equal(1, host.HandleCount);
+        Assert.Null(await store.GetAsync(rowB.Id, ct));
+
+        // Externally verify no orphan route for s-2 exists on the shared host: a permission request for s-2 must be cancelled.
+        var orphanDecision = await agent.RequestPermissionAsync(
+            "s-2",
+            new { toolCallId = "orphan-1", title = "orphan edit", kind = "edit", status = "pending" },
+            [new { optionId = "allow", name = "Allow", kind = "allow_once" }, new { optionId = "deny", name = "Deny", kind = "reject_once" }]);
+        Assert.Null(orphanDecision);
+
+        // Sibling handleA stays healthy on the same shared connection.
+        Assert.Equal("reply-s-1", await RunHandlePromptAsync(handleA, "still healthy", ct));
+        Assert.Equal(1, Volatile.Read(ref connectCount));
+    }
+
+    [Fact]
+    public async Task Stale_client_session_load_cannot_commit_after_host_reconnects_and_next_turn_recovers_cleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(root);
+        await using var store = new SqliteSessionStore(root);
+        var rowA = await store.CreateSessionAsync(root, "stale-load-a", ct);
+        var rowB = await store.CreateSessionAsync(root, "stale-load-b", ct);
+        await store.SaveAsync(
+            new ProviderSession(rowA.Id, "acp-stale-load", "s-stored-a", AcpPaths.Normalize(root), null, null, null, DateTimeOffset.UtcNow),
+            ct);
+
+        await using var agent1 = new FakeAcpAgent();
+        await using var agent2 = new FakeAcpAgent();
+        var connectCount = 0;
+        agent1.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"agent1-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+        agent2.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"agent2-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+
+        await using var host = new AcpHost(
+            new AcpHostOptions { ProviderId = "acp-stale-load", Command = "fake-agent", HostWorkingDirectory = root },
+            connect: (onMessage, token) =>
+            {
+                var peer = Interlocked.Increment(ref connectCount) == 1 ? agent1 : agent2;
+                return AcpClient.ConnectAsync(peer.ClientInput, peer.ClientOutput, "test", onMessage, token);
+            });
+
+        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
+        await using var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
+
+        // Warm agent1 with handleB (s-1).
+        Assert.Equal("agent1-s-1", await RunHandlePromptAsync(handleB, "warm B", ct));
+
+        // Pause handleA right after LoadSessionAsync("s-stored-a") adopts config on agent1, right before EnsureSessionAsync
+        // commits agentSessionId and registers the route for agent1.
+        using var pausedBeforeCommit = new ManualResetEventSlim(false);
+        using var releaseCommit = new ManualResetEventSlim(false);
+        var pauseOnce = 1;
+        handleA.ConfigChanged += updated =>
+        {
+            if (updated.Count > 0 && Interlocked.Exchange(ref pauseOnce, 0) == 1)
+            {
+                pausedBeforeCommit.Set();
+                releaseCommit.Wait(ct);
+            }
+        };
+
+        var bLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        handleB.ConfigChanged += updated => { if (updated.Count == 0) bLost.TrySetResult(); };
+
+        var staleStartTask = handleA.StartPromptAsync(new ModelSettings("gemini-4-neon"), "prompt on dying client", ct);
+        Assert.True(pausedBeforeCommit.Wait(TimeSpan.FromSeconds(5), ct));
+
+        // While handleA is paused mid-session-commit, agent1 crashes and handleB reconnects the host to healthy agent2.
+        await agent1.CrashAsync();
+        await bLost.Task.WaitAsync(ct);
+        Assert.Equal("agent2-s-1", await RunHandlePromptAsync(handleB, "reconnect B", ct));
+        Assert.Equal(2, Volatile.Read(ref connectCount));
+
+        // Release handleA; committing stale agent1's loaded session onto agent2 must fail without polluting agent2.
+        releaseCommit.Set();
+        await Assert.ThrowsAsync<AcpConnectionClosedException>(() => staleStartTask);
+        Assert.Null(handleA.AgentSessionId);
+
+        // Externally verify no stale route for s-stored-a was registered on agent2.
+        var stalePermDecision = await agent2.RequestPermissionAsync(
+            "s-stored-a",
+            new { toolCallId = "stale-perm-1", title = "stale edit", kind = "edit", status = "pending" },
+            [new { optionId = "allow", name = "Allow", kind = "allow_once" }, new { optionId = "deny", name = "Deny", kind = "reject_once" }]);
+        Assert.Null(stalePermDecision);
+
+        // Next turn on handleA must cleanly load s-stored-a onto healthy agent2 and succeed without disturbing handleB.
+        Assert.Equal("agent2-s-stored-a", await RunHandlePromptAsync(handleA, "recovered A", ct));
+        Assert.Equal("s-stored-a", handleA.AgentSessionId);
+        Assert.Contains(agent2.Received, static m => m.Method == "session/load" && m.Params.GetProperty("sessionId").GetString() == "s-stored-a");
+        Assert.Equal("agent2-s-1", await RunHandlePromptAsync(handleB, "still healthy B", ct));
+        Assert.Equal(2, Volatile.Read(ref connectCount));
+    }
+
+    [Fact]
+    public async Task Stale_client_session_new_cannot_persist_or_poison_handle_after_host_reconnects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(root);
+        await using var store = new SqliteSessionStore(root);
+        var rowA = await store.CreateSessionAsync(root, "stale-new-a", ct);
+        var rowB = await store.CreateSessionAsync(root, "stale-new-b", ct);
+
+        await using var agent1 = new FakeAcpAgent();
+        await using var agent2 = new FakeAcpAgent();
+        var connectCount = 0;
+        agent1.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"agent1-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+        agent2.PromptHandler = async prompt =>
+        {
+            await prompt.ChunkAsync($"agent2-{prompt.SessionId}");
+            await prompt.FinishAsync();
+        };
+
+        await using var host = new AcpHost(
+            new AcpHostOptions { ProviderId = "acp-stale-new", Command = "fake-agent", HostWorkingDirectory = root },
+            connect: (onMessage, token) =>
+            {
+                var peer = Interlocked.Increment(ref connectCount) == 1 ? agent1 : agent2;
+                return AcpClient.ConnectAsync(peer.ClientInput, peer.ClientOutput, "test", onMessage, token);
+            });
+
+        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowA.Id, WorkingDirectory = root }, store);
+        await using var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = rowB.Id, WorkingDirectory = root }, store);
+
+        // Warm agent1 with handleB (s-1).
+        Assert.Equal("agent1-s-1", await RunHandlePromptAsync(handleB, "warm B", ct));
+
+        // Pause handleA right after NewSessionAsync creates s-2 on agent1 (before SaveStateAsync).
+        using var pausedBeforeSave = new ManualResetEventSlim(false);
+        using var releaseSave = new ManualResetEventSlim(false);
+        var pauseOnce = 1;
+        handleA.ConfigChanged += updated =>
+        {
+            if (updated.Count > 0 && Interlocked.Exchange(ref pauseOnce, 0) == 1)
+            {
+                pausedBeforeSave.Set();
+                releaseSave.Wait(ct);
+            }
+        };
+
+        var bLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        handleB.ConfigChanged += updated => { if (updated.Count == 0) bLost.TrySetResult(); };
+
+        var staleStartTask = handleA.StartPromptAsync(new ModelSettings("gemini-4-neon"), "new session on dying client", ct);
+        Assert.True(pausedBeforeSave.Wait(TimeSpan.FromSeconds(5), ct));
+
+        // Crash agent1 and reconnect handleB onto healthy agent2 before handleA finishes StartNewSessionAsync.
+        await agent1.CrashAsync();
+        await bLost.Task.WaitAsync(ct);
+        Assert.Equal("agent2-s-1", await RunHandlePromptAsync(handleB, "reconnect B", ct));
+        Assert.Equal(2, Volatile.Read(ref connectCount));
+
+        // Release handleA: StartNewSessionAsync must reject the stale client without persisting s-2 or leaving state behind.
+        releaseSave.Set();
+        await Assert.ThrowsAsync<AcpConnectionClosedException>(() => staleStartTask);
+        Assert.Null(handleA.AgentSessionId);
+        Assert.Null(await store.GetAsync(rowA.Id, ct));
+
+        var orphanDecision = await agent2.RequestPermissionAsync(
+            "s-2",
+            new { toolCallId = "stale-new-perm", title = "stale edit", kind = "edit", status = "pending" },
+            [new { optionId = "allow", name = "Allow", kind = "allow_once" }, new { optionId = "deny", name = "Deny", kind = "reject_once" }]);
+        Assert.Null(orphanDecision);
+
+        // Next turn on handleA creates a fresh session on healthy agent2 (s-2, distinct from handleB's loaded s-1) and completes cleanly.
+        Assert.Equal("agent2-s-2", await RunHandlePromptAsync(handleA, "fresh A on agent2", ct));
+        Assert.Equal("s-2", handleA.AgentSessionId);
+        Assert.Single(agent2.Received, static m => m.Method == "session/new");
+        Assert.Equal("agent2-s-1", await RunHandlePromptAsync(handleB, "still healthy B", ct));
+        Assert.Equal(2, Volatile.Read(ref connectCount));
     }
 
     [Fact]
@@ -402,7 +842,6 @@ public sealed class AcpHostReuseTests : IDisposable
             var rootTurnTask = RunHandlePromptAsync(rootHandle, "main task", ct);
             await rootActive.Task.WaitAsync(ct);
 
-            // While root-1 is actively running, both AcpProbe and title AcpCompletionProvider run on the SAME warm host.
             var probeResult = await AcpProbe.RunAsync(providerId, acpConfig, root, "0.0.0", pool, ct);
             var sharedHost = pool.GetOrCreate(hostOptions);
             var titleCompletion = await sharedHost.CompleteAsync(root, new ModelSettings("gemini-4-carbon"), "title prompt", ct);
@@ -605,18 +1044,15 @@ public sealed class AcpHostReuseTests : IDisposable
         using var runtimeA = new SessionRuntime(services, rowA);
         using var runtimeB = new SessionRuntime(services, rowB);
 
-        // Session A runs in dir1, then /cd to dir2 -> opens a new session with cwd=dir2 on the SAME host.
         await runtimeA.RunTurnAsync("in dir1", [], static _ => { }, ct);
         var moved = await runtimeA.MoveWorkingDirectoryAsync(dir2, ct);
         Assert.Equal(dir2, moved);
 
-        // Start turn on B (s-2 on agent1) and invalidate the provider (simulating config edit or login completion) while B is in flight.
         var bTurnTask = runtimeB.RunTurnAsync("keep running during invalidate", [], static _ => { }, ct);
         await bInFlight.Task.WaitAsync(ct);
 
         pool.Invalidate("acp");
 
-        // A's next turn immediately rolls over to agent2 with cwd=dir2 while B finishes cleanly on agent1.
         await runtimeA.RunTurnAsync("in dir2 on new host", [], static _ => { }, ct);
         allowBEnd.TrySetResult();
         await bTurnTask;
@@ -675,7 +1111,6 @@ public sealed class AcpHostReuseTests : IDisposable
         var t2 = RunHandlePromptAsync(h2, "p2", cancelSecond.Token);
         var t3 = RunHandlePromptAsync(h3, "p3", ct);
 
-        // Cancel the second waiter while it is queued; releasing the first must immediately grant the slot to the third.
         cancelSecond.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t2);
 
@@ -689,13 +1124,17 @@ public sealed class AcpHostReuseTests : IDisposable
     }
 
     [Fact]
-    public async Task Dispose_async_releases_host_and_pool_state_even_when_kill_throws_non_timeout_exception()
+    public async Task Dispose_async_notifies_all_handles_and_disposes_client_even_when_subscriber_throws()
     {
         var ct = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(root);
         await using var agent = new FakeAcpAgent();
-        await using var pool = new AcpHostPool(_ => (onMessage, token) =>
-            AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token));
+        AcpClient? capturedClient = null;
+        await using var pool = new AcpHostPool(_ => async (onMessage, token) =>
+        {
+            capturedClient = await AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token);
+            return capturedClient;
+        });
 
         var options = new AcpHostOptions
         {
@@ -704,19 +1143,30 @@ public sealed class AcpHostReuseTests : IDisposable
             HostWorkingDirectory = root,
         };
         var host = pool.GetOrCreate(options);
-        await using var handle = host.OpenSession(new AcpSessionHandleOptions { SessionId = "disp-1", WorkingDirectory = root });
+        await using var handleA = host.OpenSession(new AcpSessionHandleOptions { SessionId = "disp-a", WorkingDirectory = root });
+        await using var handleB = host.OpenSession(new AcpSessionHandleOptions { SessionId = "disp-b", WorkingDirectory = root });
 
-        var reply = await RunHandlePromptAsync(handle, "hello", ct);
-        Assert.Equal("delegated work done", reply);
+        Assert.Equal("delegated work done", await RunHandlePromptAsync(handleA, "hello A", ct));
+        Assert.Equal("delegated work done", await RunHandlePromptAsync(handleB, "hello B", ct));
+        Assert.NotNull(capturedClient);
+        Assert.False(capturedClient!.IsClosed);
 
-        // Trigger a non-timeout exception inside KillClientAsync -> OnClientLost -> SetConfig([]) during DisposeAsync.
-        handle.ConfigChanged += _ => throw new InvalidOperationException("subscriber failed during teardown");
+        // First handle's subscriber throws during OnClientLost; second handle must still be notified AND client must still be disposed.
+        var handleBNotified = false;
+        handleA.ConfigChanged += _ => throw new InvalidOperationException("subscriber failed during teardown");
+        handleB.ConfigChanged += updated => { if (updated.Count == 0) handleBNotified = true; };
 
         await host.DisposeAsync();
 
         Assert.True(host.IsDisposed);
+        Assert.True(handleBNotified);
+        Assert.Null(handleA.AgentSessionId);
+        Assert.Null(handleB.AgentSessionId);
+        Assert.True(capturedClient.IsClosed);
+        Assert.True(capturedClient.Completion.IsCompletedSuccessfully);
+        Assert.Equal("The ACP connection was closed.", capturedClient.ClosedError?.Message);
         Assert.False(pool.TryGetMatching(options, out _));
-        // Pool stays usable for a fresh host under the same provider id after the failed teardown.
+
         var replacement = pool.GetOrCreate(options);
         Assert.NotSame(host, replacement);
         Assert.False(replacement.IsDisposed);
@@ -752,7 +1202,6 @@ public sealed class AcpHostReuseTests : IDisposable
         await providerServices.SaveAsync([initialDef], null, providerServices.Catalog.DefaultContextWindow, cancellationToken: ct);
         var connected = providerServices.Catalog.Find("fake-acp")!;
 
-        // Authenticate runs on pooled host #1 and immediately invalidates it on success so the next request gets host #2.
         await providerServices.AuthenticateAcpAgentAsync(connected, "sso", ct);
         Assert.Equal(1, Volatile.Read(ref connectCount));
 
@@ -760,7 +1209,6 @@ public sealed class AcpHostReuseTests : IDisposable
         Assert.True(probeAfterAuth.Ok);
         Assert.Equal(2, Volatile.Read(ref connectCount));
 
-        // Editing provider launch args in SaveAsync invalidates host #2 as well.
         var hostBeforeSave = pool.GetOrCreate(new AcpHostOptions
         {
             ProviderId = "fake-acp",

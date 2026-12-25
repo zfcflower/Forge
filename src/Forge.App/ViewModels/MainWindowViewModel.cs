@@ -106,9 +106,6 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     private SessionWorkspaceViewModel? watchedMenuSession;
     private IDialogService? dialogs;
 
-    /// <summary>Set once the restored layout's bottom-group state has been handed to the first attached session.</summary>
-    private bool bottomMinimizeAdopted;
-
     /// <summary>The session whose wish the bottom group currently serves; a change of it ends a hand-opened empty body.</summary>
     private SessionWorkspaceViewModel? bottomPointedAt;
     private bool disposed;

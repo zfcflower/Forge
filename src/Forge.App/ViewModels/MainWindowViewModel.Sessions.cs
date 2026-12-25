@@ -1398,7 +1398,11 @@ internal sealed partial class MainWindowViewModel
         RefreshTreeAgents();
     }
 
-    private void OnSessionBackgroundJobsChanged() => SyncBackgroundJobsTab();
+    private void OnSessionBackgroundJobsChanged()
+    {
+        SyncBackgroundJobsTab();
+        UpdateBottomGroupContent();
+    }
 
     /// <summary>
     /// Mirrors the active session's job list onto the bottom group's one background-jobs tab: docked without stealing the
@@ -1524,14 +1528,11 @@ internal sealed partial class MainWindowViewModel
             return;
         }
 
-        // The restored layout owns the first attach: a session stores no collapse of its own, so without this the bottom group
-        // would pop open on every start no matter what the snapshot said. After that the session's own choice wins, which is
-        // what keeps a hand-minimized area minimized when the user switches back to it.
-        if (!bottomMinimizeAdopted)
-        {
-            bottomMinimizeAdopted = true;
-            session.SubAgentsCollapsed = Workbench.IsBottomMinimized;
-        }
+        // The restored layout owns each session's first attach: a session stores no collapse of its own, so without this the
+        // bottom group would pop open on every start no matter what the snapshot said. Every session adopts once so merely
+        // visiting another one cannot push its default minimized wish over a restored manual expansion; after adoption this
+        // session's own choice wins, which is what keeps a hand-minimized area minimized when the user switches back to it.
+        AdoptBottomGroupState(session, Workbench.IsBottomMinimized);
 
         Workbench.IsBottomMinimized = session.SubAgentsCollapsed;
 
@@ -1750,12 +1751,13 @@ internal sealed partial class MainWindowViewModel
 
     /// <summary>
     /// Whether the bottom group must stay in the layout with no tab docked: a finished sub-agent the title bar can still
-    /// open, or a live-roster child whose tab the user closed or floated while it runs - its tab comes back when the run
-    /// ends, and until then the group folds to its title bar instead of taking the restore button with it. A session
-    /// without any sub-agent activity gives the group nothing to carry, so it leaves the layout as before.
+    /// open, a live-roster child whose tab the user closed or floated while it runs, or an active background job whose
+    /// tab was floated - its tab comes back when the run ends, and until then the group folds to its title bar instead of
+    /// taking the restore button with it. A session without any background-task activity gives the group nothing to carry,
+    /// so it leaves the layout as before.
     /// </summary>
     internal static bool KeepsBottomGroupVisible(FinishedSubAgentsViewModel? menu, SessionWorkspaceViewModel? session) =>
-        menu is { Items.Count: > 0 } || session is { HasSubAgents: true };
+        menu is { Items.Count: > 0 } || session is { HasSubAgents: true } || session is { HasBackgroundJobs: true };
 
     /// <summary>
     /// The bottom group's own restore button minimizes it; the session keeps that state so it is not popped up again. Its
@@ -1776,16 +1778,31 @@ internal sealed partial class MainWindowViewModel
 
         if (e.PropertyName != nameof(WorkbenchLayout.IsBottomMinimized) || activeSession is not { } session)
         {
-            // The restored layout announces its own state before any session is attached; that announcement is what the
-            // first attach adopts, so it must not count as the session having chosen.
+            // The restored layout announces its own state before any session is attached; each session adopts that state
+            // on its first sync, so an announcement without a session must not count as the session having chosen.
             return;
         }
 
-        bottomMinimizeAdopted = true;
+        session.BottomMinimizeAdopted = true;
         if (session.SubAgentsCollapsed != Workbench.IsBottomMinimized)
         {
             session.SubAgentsCollapsed = Workbench.IsBottomMinimized;
         }
+    }
+
+    /// <summary>
+    /// Hands the restored layout's bottom-group state to <paramref name="session"/> once; afterwards the session's own
+    /// wish wins. Trying to adopt again leaves a manual choice unchanged.
+    /// </summary>
+    internal static void AdoptBottomGroupState(SessionWorkspaceViewModel session, bool layoutMinimized)
+    {
+        if (session.BottomMinimizeAdopted)
+        {
+            return;
+        }
+
+        session.BottomMinimizeAdopted = true;
+        session.SubAgentsCollapsed = layoutMinimized;
     }
 
     private void OnTabClosed(object? sender, TabModel tab)

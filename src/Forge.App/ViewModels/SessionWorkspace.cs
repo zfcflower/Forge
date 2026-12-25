@@ -494,6 +494,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         Transcript.CanResumeTurn = _ => IsRetryableTurn();
         Transcript.ResumeTurn = ResumeTurnAsync;
         coalescer = new FrameCoalescer<AgentEvent>(HandleOnUi, FlushAllPendingText);
+        // The coalescer is this transcript's queue: closing a turn drains it first (see TranscriptViewModel.EndTurn), so a
+        // text delta the run still had queued lands in its answer block instead of a new one on the sealed card.
+        Transcript.DrainQueued = coalescer.Drain;
         SubAgents = new ReadOnlyObservableCollection<SubAgentViewModel>(subAgents);
         Finished = new ReadOnlyObservableCollection<SubAgentViewModel>(finished);
         SendCommand = new AsyncRelayCommand(SendAsync, EvaluateCanSend, OnSendFailed);
@@ -1207,6 +1210,9 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             }
         }
     }
+
+    /// <summary>True once the shell has adopted the restored layout's bottom-group state into this session's wish.</summary>
+    internal bool BottomMinimizeAdopted { get; set; }
 
     public bool HasSubAgents => subAgents.Count > 0;
 
@@ -3682,7 +3688,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
                         NoteUncompletedTurnUsage(live);
                     }
 
-                    CloseTurn(turnElapsed, footnote);
+                    Transcript.EndTurn(turnElapsed, footnote);
                     FinishMentionDelivery();
 
                     // The turn's own numbers, handed over as one struct channel write: no await, no query, no formatting, and a
@@ -3739,18 +3745,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             // TurnCompleted decides if this was actually the session's last piece of it.
             RecheckQuiescence();
         }
-    }
-
-    /// <summary>
-    /// Closes the turn's card. The run's own events outlive it in the frame coalescer's queue: the end of the run reaches
-    /// this tab on its normal-priority continuation, ahead of the background pass the run's last text delta was posted to,
-    /// and a card sealed first turns that delta into a second answer block for the rest of the same sentence. Draining
-    /// first applies everything the turn produced - its text, its usage, its tool rows - to the card it belongs to.
-    /// </summary>
-    internal void CloseTurn(TimeSpan? elapsed, LocText? footnote)
-    {
-        coalescer.Drain();
-        Transcript.EndTurn(elapsed, footnote);
     }
 
     /// <summary>

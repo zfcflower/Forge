@@ -37,15 +37,39 @@ public sealed class TurnAnswerContinuityTests : IDisposable
         var opened = Assert.Single(card.Blocks.OfType<TurnTextViewModel>());
         Assert.Equal("只给范围和复", opened.CopyText);
 
-        // The rest is still queued for the background pass when the turn's own end runs ahead of it.
+        // The rest is still queued for the background pass when the turn's own end runs ahead of it. EndTurn is the call
+        // the turn's own finally makes, so the drain reaching the delta is the production wiring, not a test-only seam.
         session.OnAgentEvent(new AgentTextDelta("root", "现参数，那是评审包的行为变更"));
-        session.CloseTurn(TimeSpan.FromSeconds(1), null);
+        session.Transcript.EndTurn(TimeSpan.FromSeconds(1), null);
         Dispatcher.UIThread.RunJobs();
 
         var answer = Assert.Single(card.Blocks.OfType<TurnTextViewModel>());
         Assert.Same(opened, answer);
         Assert.Equal("只给范围和复现参数，那是评审包的行为变更", answer.CopyText);
         Assert.True(answer.IsFinal);
+    });
+
+    [Fact]
+    public Task A_backlog_bigger_than_one_frame_pass_is_applied_before_the_card_closes() => SharedUi.RunAsync(async () =>
+    {
+        using var session = await SessionAsync();
+        var card = session.Transcript.BeginTurn(DateTimeOffset.Now);
+        session.OnAgentEvent(new AgentTextDelta("root", "answer:"));
+        Dispatcher.UIThread.RunJobs();
+
+        // The run queued more deltas than a single background pass handles (one pass stops at MaxItemsPerFlush): the turn's
+        // own end must still apply every one of them, or the pass left over draws the rest on the sealed card.
+        var burst = FrameCoalescer<AgentEvent>.MaxItemsPerFlush + 500;
+        for (var i = 0; i < burst; i++)
+        {
+            session.OnAgentEvent(new AgentTextDelta("root", "x"));
+        }
+
+        session.Transcript.EndTurn(TimeSpan.FromSeconds(1), null);
+        Dispatcher.UIThread.RunJobs();
+
+        var answer = Assert.Single(card.Blocks.OfType<TurnTextViewModel>());
+        Assert.Equal("answer:" + new string('x', burst), answer.CopyText);
     });
 
     private async Task<SessionWorkspaceViewModel> SessionAsync()

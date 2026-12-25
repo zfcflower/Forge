@@ -51,9 +51,17 @@ internal static class ProjectTreeHarness
 
     private sealed class FakeProjects(string rootPath) : IProjectRegistry
     {
+        /// <summary>
+        /// The registry always holds the general workspace beside the repository projects (<c>ProjectTreeViewModel</c> reads
+        /// "no projects yet" off that count); under <see cref="TreeScope.Projects"/> the planner skips it, so the rows are
+        /// the repository's alone.
+        /// </summary>
         public Task<IReadOnlyList<ProjectInfo>> ListAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ProjectInfo>>(
-                [new ProjectInfo("project", "repo", rootPath, ProjectKind.Repository, 0, DateTimeOffset.UnixEpoch)]);
+            [
+                new ProjectInfo("general", "general", Path.Combine(rootPath, ".general"), ProjectKind.General, 0, DateTimeOffset.UnixEpoch),
+                new ProjectInfo("project", "repo", rootPath, ProjectKind.Repository, 0, DateTimeOffset.UnixEpoch),
+            ]);
 
         public Task<ProjectInfo> AddAsync(string rootPath, string name, ProjectKind kind, CancellationToken ct) => throw Unused();
 

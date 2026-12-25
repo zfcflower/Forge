@@ -57,8 +57,11 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     private readonly Channel<bool> deliverySignal = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true, SingleWriter = false });
     private readonly SemaphoreSlim promptGate = new(1, 1);
+    private readonly CancellationTokenSource handleLifetime = new();
 
     private string? agentSessionId;
+    private string? registeredRouteSessionId;
+    private AcpClient? boundClient;
     private IReadOnlyList<AcpConfigOption> config = [];
     private ApprovalJudge? approval;
     private CancellationTokenSource? turnCancellation;
@@ -72,6 +75,8 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     private bool deliveryCompleted;
     private bool holdsHostOperation;
     private bool holdsHostPromptSlot;
+    private int activeStartCount;
+    private bool syncPrimitivesDisposed;
     private AcpPromptUsage promptUsage = AcpPromptUsage.None;
     private string promptStopReason = "end_turn";
     private string? primer;
@@ -108,9 +113,6 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
 
     /// <summary>The working directory this session passes to the agent.</summary>
     public string WorkingDirectory => options.WorkingDirectory;
-
-    /// <summary>Whether the underlying host is retiring or disposed (callers should open a fresh handle from the pool).</summary>
-    public bool IsRetired => host.IsRetiring || host.IsDisposed;
 
     /// <summary>Whether this handle has been disposed.</summary>
     public bool IsDisposed => Volatile.Read(ref disposed) != 0;
@@ -174,85 +176,169 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(promptBlocks);
-        ThrowIfDisposed();
 
-        await promptGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var beganOperation = false;
-        var acquiredSlot = false;
-        try
+        lock (stateGate)
         {
             ThrowIfDisposed();
-
-            // Every prompt has its own generation: stale deliveries from an earlier prompt are never part of this turn.
-            var generation = Interlocked.Increment(ref promptGeneration);
-            ClearDeliveries();
-            mapper.ResetTurn("A new prompt started.");
-
-            host.BeginOperation();
-            beganOperation = true;
-
-            await host.AcquirePromptSlotAsync(cancellationToken).ConfigureAwait(false);
-            acquiredSlot = true;
-
-            var totalWatch = Stopwatch.StartNew();
-            var stepWatch = Stopwatch.StartNew();
-            var started = await host.EnsureClientAsync(cancellationToken).ConfigureAwait(false);
-            var clientMs = stepWatch.ElapsedMilliseconds;
-
-            stepWatch.Restart();
-            var freshSession = await EnsureSessionAsync(started, cancellationToken).ConfigureAwait(false);
-            var sessionMs = stepWatch.ElapsedMilliseconds;
-
-            var session = Volatile.Read(ref agentSessionId)
-                ?? throw new AcpRefusalException("The ACP agent did not create a session.");
-            stepWatch.Restart();
-            await ApplyModelAsync(started, session, model, cancellationToken).ConfigureAwait(false);
-            var modelMs = stepWatch.ElapsedMilliseconds;
-
-            var body = ApplyPrimer(promptBlocks, freshSession ? openingPrefix : null);
-
-            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(host.LifetimeToken);
-            lock (stateGate)
-            {
-                promptUsage = AcpPromptUsage.None;
-                promptStopReason = "end_turn";
-                turnCancellation?.Dispose();
-                turnCancellation = cancellation;
-                Volatile.Write(ref promptStartedTimestamp, Stopwatch.GetTimestamp());
-                Volatile.Write(ref loggedFirstUpdateGeneration, 0);
-            }
-
-            ForgeLog.Info("acp", $"{host.ProviderId}: prompt start session={options.SessionId} client={clientMs}ms sessionMs={sessionMs}ms model={modelMs}ms total={totalWatch.ElapsedMilliseconds}ms");
-
-            var pending = started.PromptAsync(session, body, CancellationToken.None);
-            lock (stateGate)
-            {
-                promptTask = pending;
-                activePromptGeneration = generation;
-                holdsHostOperation = true;
-                holdsHostPromptSlot = true;
-            }
-
-            beganOperation = false;
-            acquiredSlot = false;
-
-            _ = ObservePromptAsync(pending, generation);
-            return generation;
+            activeStartCount++;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+
+        try
         {
-            if (acquiredSlot)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, handleLifetime.Token);
+            var ct = linked.Token;
+
+            await promptGate.WaitAsync(ct).ConfigureAwait(false);
+            var beganOperation = false;
+            var acquiredSlot = false;
+            AcpClient? started = null;
+            try
             {
-                host.ReleasePromptSlot();
+                ThrowIfDisposed();
+
+                // Every prompt has its own generation: stale deliveries from an earlier prompt are never part of this turn.
+                var generation = Interlocked.Increment(ref promptGeneration);
+                ClearDeliveries();
+                mapper.ResetTurn("A new prompt started.");
+
+                host.BeginOperation();
+                beganOperation = true;
+
+                await host.AcquirePromptSlotAsync(ct).ConfigureAwait(false);
+                acquiredSlot = true;
+                ThrowIfDisposed();
+
+                var totalWatch = Stopwatch.StartNew();
+                var stepWatch = Stopwatch.StartNew();
+                started = await host.EnsureClientAsync(ct).ConfigureAwait(false);
+                var clientMs = stepWatch.ElapsedMilliseconds;
+                ThrowIfDisposed();
+
+                stepWatch.Restart();
+                var freshSession = await EnsureSessionAsync(started, ct).ConfigureAwait(false);
+                var sessionMs = stepWatch.ElapsedMilliseconds;
+                ThrowIfDisposed();
+                EnsureClientCurrent(started);
+
+                var session = Volatile.Read(ref agentSessionId)
+                    ?? throw new AcpRefusalException("The ACP agent did not create a session.");
+                stepWatch.Restart();
+                await ApplyModelAsync(started, session, model, ct).ConfigureAwait(false);
+                var modelMs = stepWatch.ElapsedMilliseconds;
+                ThrowIfDisposed();
+                EnsureClientCurrent(started);
+
+                var body = ApplyPrimer(promptBlocks, freshSession ? openingPrefix : null);
+
+                var cancellation = CancellationTokenSource.CreateLinkedTokenSource(host.LifetimeToken, handleLifetime.Token);
+                lock (stateGate)
+                {
+                    if (IsDisposed)
+                    {
+                        cancellation.Dispose();
+                        throw new ObjectDisposedException(nameof(AcpSessionHandle));
+                    }
+
+                    if (!host.IsCurrentClient(started))
+                    {
+                        cancellation.Dispose();
+                        throw new AcpConnectionClosedException("The ACP agent connection ended before the prompt could start.");
+                    }
+
+                    promptUsage = AcpPromptUsage.None;
+                    promptStopReason = "end_turn";
+                    turnCancellation?.Dispose();
+                    turnCancellation = cancellation;
+                    Volatile.Write(ref promptStartedTimestamp, Stopwatch.GetTimestamp());
+                    Volatile.Write(ref loggedFirstUpdateGeneration, 0);
+                }
+
+                ForgeLog.Info("acp", $"{host.ProviderId}: prompt start session={options.SessionId} client={clientMs}ms sessionMs={sessionMs}ms model={modelMs}ms total={totalWatch.ElapsedMilliseconds}ms");
+
+                var pending = started.PromptAsync(session, body, CancellationToken.None);
+                var disposedDuringSend = false;
+                var clientLostDuringSend = false;
+                lock (stateGate)
+                {
+                    if (IsDisposed)
+                    {
+                        disposedDuringSend = true;
+                    }
+                    else if (!host.IsCurrentClient(started))
+                    {
+                        clientLostDuringSend = true;
+                    }
+                    else
+                    {
+                        promptTask = pending;
+                        activePromptGeneration = generation;
+                        holdsHostOperation = true;
+                        holdsHostPromptSlot = true;
+                    }
+                }
+
+                if (disposedDuringSend)
+                {
+                    _ = CancelOrphanPromptAsync(started, session);
+                    throw new ObjectDisposedException(nameof(AcpSessionHandle));
+                }
+
+                if (clientLostDuringSend)
+                {
+                    ClearSessionForClient(started);
+                    throw new AcpConnectionClosedException("The ACP agent connection ended while starting the prompt.");
+                }
+
+                beganOperation = false;
+                acquiredSlot = false;
+
+                _ = ObservePromptAsync(pending, generation);
+                return generation;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                if (started is not null && !host.IsCurrentClient(started))
+                {
+                    ClearSessionForClient(started);
+                }
+
+                if (acquiredSlot)
+                {
+                    host.ReleasePromptSlot();
+                }
+
+                if (beganOperation)
+                {
+                    host.EndOperation();
+                }
+
+                promptGate.Release();
+                if (IsDisposed && exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(AcpSessionHandle), exception);
+                }
+
+                throw;
+            }
+        }
+        finally
+        {
+            var disposeSync = false;
+            lock (stateGate)
+            {
+                activeStartCount--;
+                if (IsDisposed && activeStartCount == 0 && !syncPrimitivesDisposed)
+                {
+                    syncPrimitivesDisposed = true;
+                    disposeSync = true;
+                }
             }
 
-            if (beganOperation)
+            if (disposeSync)
             {
-                host.EndOperation();
+                promptGate.Dispose();
+                handleLifetime.Dispose();
             }
-
-            promptGate.Release();
-            throw;
         }
     }
 
@@ -468,43 +554,62 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
 
     public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
-        {
-            return ValueTask.CompletedTask;
-        }
-
+        CancellationTokenSource? turn;
         var releaseSlot = false;
         var endOperation = false;
+        var disposeSyncNow = false;
+
+        lock (stateGate)
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
+            {
+                return ValueTask.CompletedTask;
+            }
+
+            if (registeredRouteSessionId is { Length: > 0 } registered)
+            {
+                if (boundClient is { } currentClient)
+                {
+                    host.UnregisterRoute(currentClient, registered, this);
+                }
+                else
+                {
+                    host.UnregisterRoute(registered, this);
+                }
+
+                registeredRouteSessionId = null;
+            }
+
+            boundClient = null;
+            Volatile.Write(ref agentSessionId, null);
+            turn = turnCancellation;
+            turnCancellation = null;
+            activePromptGeneration = 0;
+            promptTask = null;
+            if (holdsHostPromptSlot)
+            {
+                holdsHostPromptSlot = false;
+                releaseSlot = true;
+            }
+
+            if (holdsHostOperation)
+            {
+                holdsHostOperation = false;
+                endOperation = true;
+            }
+
+            if (activeStartCount == 0 && !syncPrimitivesDisposed)
+            {
+                syncPrimitivesDisposed = true;
+                disposeSyncNow = true;
+            }
+        }
+
         try
         {
-            CancellationTokenSource? turn;
-            lock (stateGate)
-            {
-                turn = turnCancellation;
-                turnCancellation = null;
-                activePromptGeneration = 0;
-                promptTask = null;
-                if (holdsHostPromptSlot)
-                {
-                    holdsHostPromptSlot = false;
-                    releaseSlot = true;
-                }
-
-                if (holdsHostOperation)
-                {
-                    holdsHostOperation = false;
-                    endOperation = true;
-                }
-            }
-
+            handleLifetime.Cancel();
             turn?.Cancel();
             turn?.Dispose();
-
-            var session = Interlocked.Exchange(ref agentSessionId, null);
-            if (session is { Length: > 0 })
-            {
-                host.UnregisterRoute(session, this);
-            }
 
             mapper.SegmentReady = null;
             mapper.TextDeltaReceived = null;
@@ -527,14 +632,29 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             }
 
             host.DetachHandle(this);
-            promptGate.Dispose();
+            if (disposeSyncNow)
+            {
+                promptGate.Dispose();
+                handleLifetime.Dispose();
+            }
         }
 
         return ValueTask.CompletedTask;
     }
 
-    internal void ClearAgentSessionId(string expectedSessionId) =>
-        Interlocked.CompareExchange(ref agentSessionId, null, expectedSessionId);
+    internal void ClearAgentSessionId(string expectedSessionId)
+    {
+        lock (stateGate)
+        {
+            if (string.Equals(registeredRouteSessionId, expectedSessionId, StringComparison.Ordinal))
+            {
+                registeredRouteSessionId = null;
+                boundClient = null;
+            }
+
+            Interlocked.CompareExchange(ref agentSessionId, null, expectedSessionId);
+        }
+    }
 
     void IAcpSessionSink.OnUpdate(JsonElement parameters)
     {
@@ -547,14 +667,16 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
 
     public void OnClientLost(string reason)
     {
-        Volatile.Write(ref agentSessionId, null);
-        SetConfig([]);
         CancellationTokenSource? turn;
         lock (stateGate)
         {
+            registeredRouteSessionId = null;
+            boundClient = null;
+            Volatile.Write(ref agentSessionId, null);
             turn = turnCancellation;
         }
 
+        SetConfig([]);
         turn?.Cancel();
         mapper.FailPending(reason);
     }
@@ -596,10 +718,24 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
 
     private async Task<bool> EnsureSessionAsync(AcpClient started, CancellationToken cancellationToken)
     {
-        if (Volatile.Read(ref agentSessionId) is { Length: > 0 })
+        lock (stateGate)
         {
-            return false;
+            ThrowIfDisposed();
+            if (Volatile.Read(ref agentSessionId) is { Length: > 0 })
+            {
+                if (ReferenceEquals(boundClient, started) && host.IsCurrentClient(started))
+                {
+                    return false;
+                }
+
+                // Stale session id bound to an older client: drop before resuming or creating on `started`.
+                Volatile.Write(ref agentSessionId, null);
+                registeredRouteSessionId = null;
+                boundClient = null;
+            }
         }
+
+        EnsureClientCurrent(started);
 
         ProviderSession? stored = null;
         if (store is not null)
@@ -608,17 +744,23 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             {
                 stored = await store.GetAsync(options.SessionId, cancellationToken).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 ForgeLog.Warn("acp", $"the stored ACP session state could not be read: {exception.Message}");
             }
         }
 
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
         if (stored is not null && Matches(stored) && !string.IsNullOrWhiteSpace(stored.AgentSessionId))
         {
             if (await TryContinueAsync(started, stored.AgentSessionId, cancellationToken).ConfigureAwait(false))
             {
-                Volatile.Write(ref agentSessionId, stored.AgentSessionId);
+                RegisterRouteIfAlive(started, stored.AgentSessionId, setAgentSessionId: true);
                 await SaveStateAsync().ConfigureAwait(false);
                 return false;
             }
@@ -626,11 +768,15 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             ForgeLog.Info("acp", "the stored ACP session could not be continued; a new agent session replaces it");
         }
 
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
         if (stored is not null)
         {
             await ForgetAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
         await StartNewSessionAsync(started, cancellationToken).ConfigureAwait(false);
         return true;
     }
@@ -639,21 +785,23 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
     {
         if (started.SupportsResume)
         {
-            host.RegisterRoute(session, this);
+            RegisterRouteIfAlive(started, session, setAgentSessionId: false);
             try
             {
                 var result = await started.ResumeSessionAsync(session, options.WorkingDirectory, cancellationToken).ConfigureAwait(false);
+                ThrowIfDisposed();
+                EnsureClientCurrent(started);
                 AdoptConfig(result);
                 return true;
             }
             catch (AcpJsonRpcException exception)
             {
-                host.UnregisterRoute(session, this);
+                UnregisterRouteIfPresent(started, session);
                 ForgeLog.Info("acp", $"session/resume was refused ({exception.Message}); trying session/load");
             }
             catch
             {
-                host.UnregisterRoute(session, this);
+                UnregisterRouteIfPresent(started, session);
                 throw;
             }
         }
@@ -666,22 +814,24 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
         // Set Discard BEFORE registering the route and sending session/load, and always clear Discard in finally.
         // Replayed frames route exclusively to this handle and are silently dropped without affecting sibling sessions.
         mapper.Discard = true;
-        host.RegisterRoute(session, this);
+        RegisterRouteIfAlive(started, session, setAgentSessionId: false);
         try
         {
             var result = await started.LoadSessionAsync(session, options.WorkingDirectory, cancellationToken).ConfigureAwait(false);
+            ThrowIfDisposed();
+            EnsureClientCurrent(started);
             AdoptConfig(result);
             return true;
         }
         catch (AcpJsonRpcException exception)
         {
-            host.UnregisterRoute(session, this);
+            UnregisterRouteIfPresent(started, session);
             ForgeLog.Info("acp", $"session/load was refused: {exception.Message}");
             return false;
         }
         catch
         {
-            host.UnregisterRoute(session, this);
+            UnregisterRouteIfPresent(started, session);
             throw;
         }
         finally
@@ -692,9 +842,31 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
 
     private async Task StartNewSessionAsync(AcpClient started, CancellationToken cancellationToken)
     {
-        if (Interlocked.Exchange(ref agentSessionId, null) is { Length: > 0 } previous)
+        string? previous = null;
+        lock (stateGate)
         {
-            host.UnregisterRoute(previous, this);
+            ThrowIfDisposed();
+            if (ReferenceEquals(boundClient, started))
+            {
+                previous = Interlocked.Exchange(ref agentSessionId, null);
+                if (registeredRouteSessionId is { Length: > 0 } registered)
+                {
+                    host.UnregisterRoute(started, registered, this);
+                    registeredRouteSessionId = null;
+                }
+
+                boundClient = null;
+            }
+            else if (Volatile.Read(ref agentSessionId) is { Length: > 0 })
+            {
+                Volatile.Write(ref agentSessionId, null);
+                registeredRouteSessionId = null;
+                boundClient = null;
+            }
+        }
+
+        if (previous is { Length: > 0 })
+        {
             try
             {
                 await started.CloseSessionAsync(previous, cancellationToken).ConfigureAwait(false);
@@ -705,6 +877,8 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             }
         }
 
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
         SetConfig([]);
         var created = await started.NewSessionAsync(options.WorkingDirectory, cancellationToken).ConfigureAwait(false);
         var id = AcpJson.GetString(created, "sessionId");
@@ -713,11 +887,123 @@ public sealed class AcpSessionHandle : IAsyncDisposable, IAcpTurnHost, IAcpSessi
             throw new AcpRefusalException("The ACP agent created a session without an id.");
         }
 
-        Volatile.Write(ref agentSessionId, id);
-        host.RegisterRoute(id, this);
+        try
+        {
+            RegisterRouteIfAlive(started, id, setAgentSessionId: true);
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException or AcpConnectionClosedException)
+        {
+            if (!started.IsClosed)
+            {
+                _ = CloseOrphanSessionAsync(started, id);
+            }
+
+            throw;
+        }
+
         AdoptConfig(created);
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
         await SaveStateAsync().ConfigureAwait(false);
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
         await LoadPrimerAsync(cancellationToken).ConfigureAwait(false);
+        ThrowIfDisposed();
+        EnsureClientCurrent(started);
+    }
+
+    private void RegisterRouteIfAlive(AcpClient started, string session, bool setAgentSessionId)
+    {
+        lock (stateGate)
+        {
+            ThrowIfDisposed();
+            if (!host.TryRegisterRoute(started, session, this))
+            {
+                throw new AcpConnectionClosedException("The ACP agent connection ended before the session could be registered.");
+            }
+
+            if (registeredRouteSessionId is { Length: > 0 } prior
+                && !string.Equals(prior, session, StringComparison.Ordinal)
+                && ReferenceEquals(boundClient, started))
+            {
+                host.UnregisterRoute(started, prior, this);
+            }
+
+            boundClient = started;
+            registeredRouteSessionId = session;
+            if (setAgentSessionId)
+            {
+                Volatile.Write(ref agentSessionId, session);
+            }
+        }
+    }
+
+    private void UnregisterRouteIfPresent(AcpClient started, string? expectedSession = null)
+    {
+        lock (stateGate)
+        {
+            if (ReferenceEquals(boundClient, started)
+                && registeredRouteSessionId is { Length: > 0 } current
+                && (expectedSession is null || string.Equals(current, expectedSession, StringComparison.Ordinal)))
+            {
+                host.UnregisterRoute(started, current, this);
+                registeredRouteSessionId = null;
+            }
+        }
+    }
+
+    private void ClearSessionForClient(AcpClient staleClient)
+    {
+        lock (stateGate)
+        {
+            if (!ReferenceEquals(boundClient, staleClient))
+            {
+                return;
+            }
+
+            if (registeredRouteSessionId is { Length: > 0 } registered)
+            {
+                host.UnregisterRoute(staleClient, registered, this);
+                registeredRouteSessionId = null;
+            }
+
+            boundClient = null;
+            Volatile.Write(ref agentSessionId, null);
+        }
+    }
+
+    private void EnsureClientCurrent(AcpClient started)
+    {
+        if (!host.IsCurrentClient(started))
+        {
+            ClearSessionForClient(started);
+            throw new AcpConnectionClosedException("The ACP agent connection was replaced before the session could commit.");
+        }
+    }
+
+    private static async Task CloseOrphanSessionAsync(AcpClient started, string sessionId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            await started.CloseSessionAsync(sessionId, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is AcpJsonRpcException or AcpConnectionClosedException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            ForgeLog.Info("acp", $"orphan ACP session '{sessionId}' could not be closed: {exception.Message}");
+        }
+    }
+
+    private async Task CancelOrphanPromptAsync(AcpClient started, string sessionId)
+    {
+        using var timeout = new CancellationTokenSource(host.Options.CancelGrace);
+        try
+        {
+            await started.CancelAsync(sessionId, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is AcpConnectionClosedException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+        }
     }
 
     private bool Matches(ProviderSession state)

@@ -30,6 +30,8 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     private readonly TaskCompletionSource cancelObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentDictionary<string, PendingPrompt> activePrompts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> sessionCancelObserved = new(StringComparer.Ordinal);
+    private readonly ConcurrentBag<Task> hookTasks = [];
+    private readonly ConcurrentQueue<Exception> hookExceptions = new();
     private int requestIds;
     private int sessionIds;
 
@@ -44,6 +46,9 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
     /// <summary>What the agent does for one <c>session/prompt</c>; the default answers one chunk and ends the turn.</summary>
     public Func<FakePrompt, Task>? PromptHandler { get; set; }
+
+    /// <summary>Optional hook run before answering <c>session/new</c> (e.g., to pause deterministically mid-session creation).</summary>
+    public Func<string, Task>? OnNewSessionAsync { get; set; }
 
     /// <summary>Optional hook run before answering <c>session/load</c> (e.g., to stream replayed history updates).</summary>
     public Func<string, Task>? OnLoadSessionAsync { get; set; }
@@ -129,7 +134,22 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         {
         }
 
+        if (!hookTasks.IsEmpty)
+        {
+            try
+            {
+                await Task.WhenAll(hookTasks).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+            {
+            }
+        }
+
         lifetime.Dispose();
+        if (!hookExceptions.IsEmpty)
+        {
+            throw new AggregateException("One or more FakeAcpAgent session hooks threw an exception.", [.. hookExceptions]);
+        }
     }
 
     /// <summary>Ends the connection as a crashed agent would: the client's next read sees the output end.</summary>
@@ -218,9 +238,24 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
                     return;
                 }
 
-                var createdSessionId = "s-" + Interlocked.Increment(ref sessionIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string createdSessionId;
+                do
+                {
+                    createdSessionId = "s-" + Interlocked.Increment(ref sessionIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                while (sessions.ContainsKey(createdSessionId));
+
                 State(createdSessionId);
-                Respond(id, new { sessionId = createdSessionId, configOptions = ConfigOptions(createdSessionId) });
+                var newResult = new { sessionId = createdSessionId, configOptions = ConfigOptions(createdSessionId) };
+                if (OnNewSessionAsync is { } onNew)
+                {
+                    RunSessionHook(id, () => onNew(createdSessionId), newResult);
+                }
+                else
+                {
+                    Respond(id, newResult);
+                }
+
                 return;
             case "session/load":
                 if (CrashOnNextLoad)
@@ -232,23 +267,14 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
                 var loadedSessionId = SessionIdOf(parameters);
                 State(loadedSessionId);
+                var loadResult = new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) };
                 if (OnLoadSessionAsync is { } onLoad)
                 {
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            await onLoad(loadedSessionId).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            await RespondAsync(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) }).ConfigureAwait(false);
-                        }
-                    });
+                    RunSessionHook(id, () => onLoad(loadedSessionId), loadResult);
                 }
                 else
                 {
-                    Respond(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) });
+                    Respond(id, loadResult);
                 }
 
                 return;
@@ -470,6 +496,26 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
         RespondAsync(id, new { stopReason, usage });
 
     private void Respond(JsonElement? id, object result) => _ = RespondAsync(id, result);
+
+    private void RunSessionHook(JsonElement? id, Func<Task> hook, object successResult)
+    {
+        var task = Task.Run(async () =>
+        {
+            try
+            {
+                await hook().ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                hookExceptions.Enqueue(exception);
+                await SendAsync(new { jsonrpc = "2.0", id = id?.Clone(), error = new { code = -32603, message = exception.Message } }).ConfigureAwait(false);
+                return;
+            }
+
+            await RespondAsync(id, successResult).ConfigureAwait(false);
+        });
+        hookTasks.Add(task);
+    }
 
     private void RespondError(JsonElement? id, int code, string message) =>
         _ = SendAsync(new { jsonrpc = "2.0", id = id?.Clone(), error = new { code, message } });

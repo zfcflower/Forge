@@ -194,8 +194,6 @@ internal sealed class AcpSessionRouter
         public readonly IAcpSessionSink Sink = sink;
     }
 
-    public int Count => Volatile.Read(ref routes).Length;
-
     /// <summary>Registers or replaces the sink for <paramref name="sessionId"/> (cold path).</summary>
     public void Add(string sessionId, IAcpSessionSink sink)
     {
@@ -468,8 +466,6 @@ internal sealed class AcpPromptConcurrencyGate : IDisposable
 
     public AcpPromptConcurrencyGate(int maxConcurrent) => this.maxConcurrent = maxConcurrent;
 
-    public bool IsBounded => maxConcurrent > 0;
-
     public ValueTask WaitAsync(CancellationToken cancellationToken)
     {
         if (maxConcurrent <= 0)
@@ -665,8 +661,6 @@ public sealed class AcpHost : IAsyncDisposable
     public AcpHostOptions Options => options;
 
     internal AcpHostFingerprint Fingerprint => fingerprint;
-
-    internal AcpSessionRouter Router => router;
 
     internal CancellationToken LifetimeToken => lifetime.Token;
 
@@ -978,7 +972,38 @@ public sealed class AcpHost : IAsyncDisposable
 
     internal void ReleasePromptSlot() => promptConcurrencyGate.Release();
 
-    internal void RegisterRoute(string agentSessionId, IAcpSessionSink sink) => router.Add(agentSessionId, sink);
+    internal bool IsCurrentClient(AcpClient expectedClient)
+    {
+        lock (stateGate)
+        {
+            return ReferenceEquals(client, expectedClient) && !expectedClient.IsClosed;
+        }
+    }
+
+    internal bool TryRegisterRoute(AcpClient expectedClient, string agentSessionId, IAcpSessionSink sink)
+    {
+        lock (stateGate)
+        {
+            if (!ReferenceEquals(client, expectedClient) || expectedClient.IsClosed)
+            {
+                return false;
+            }
+
+            router.Add(agentSessionId, sink);
+            return true;
+        }
+    }
+
+    internal void UnregisterRoute(AcpClient expectedClient, string agentSessionId, IAcpSessionSink sink)
+    {
+        lock (stateGate)
+        {
+            if (ReferenceEquals(client, expectedClient))
+            {
+                router.Remove(agentSessionId, sink);
+            }
+        }
+    }
 
     internal void UnregisterRoute(string agentSessionId, IAcpSessionSink sink) => router.Remove(agentSessionId, sink);
 
@@ -998,7 +1023,10 @@ public sealed class AcpHost : IAsyncDisposable
     internal async Task<AcpClient> EnsureClientAsync(CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
-        await clientGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        var ct = linked.Token;
+
+        await clientGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
@@ -1010,7 +1038,7 @@ public sealed class AcpHost : IAsyncDisposable
                 }
             }
 
-            await KillClientAsync(expectedClient: null, reason: "The ACP agent connection ended.").ConfigureAwait(false);
+            await KillClientLockedAsync(expectedClient: null, reason: "The ACP agent connection ended.").ConfigureAwait(false);
             var environment = ChildEnvironment(options);
             var hostWorkingDirectory = ResolveHostWorkingDirectory(options.DataDirectory, options.HostWorkingDirectory);
             var started = await (connect is null
@@ -1021,8 +1049,8 @@ public sealed class AcpHost : IAsyncDisposable
                         environment,
                         options.ClientVersion,
                         OnMessage,
-                        cancellationToken)
-                    : connect(OnMessage, cancellationToken))
+                        ct)
+                    : connect(OnMessage, ct))
                 .ConfigureAwait(false);
             Volatile.Write(ref authMethods, started.AuthMethods);
 
@@ -1055,7 +1083,7 @@ public sealed class AcpHost : IAsyncDisposable
         }
         finally
         {
-            clientGate.Release();
+            ReleaseClientGateQuietly();
         }
     }
 
@@ -1169,28 +1197,59 @@ public sealed class AcpHost : IAsyncDisposable
             ForgeLog.Warn("acp", $"{options.ProviderId}: error observing ACP client completion: {exception.Message}");
         }
 
-        AcpSessionHandle[] snapshot;
-        lock (stateGate)
+        if (!ReferenceEquals(CurrentClient, watched))
         {
-            if (!ReferenceEquals(client, watched))
-            {
-                return;
-            }
-
-            client = null;
-            DisableIdleTimerLocked();
-            snapshot = [.. handles];
+            return;
         }
 
-        router.Clear();
-        var reason = watched.ClosedError?.Message ?? "The ACP agent connection ended.";
-        foreach (var handle in snapshot)
+        // Serialize client teardown/route cleanup/handle notification with EnsureClientAsync under clientGate so a late
+        // disconnect notification from an old client can never clear routes or state belonging to a newly created client.
+        try
         {
-            handle.OnClientLost(reason);
+            await clientGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            var reason = watched.ClosedError?.Message ?? "The ACP agent connection ended.";
+            await KillClientLockedAsync(expectedClient: watched, reason).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("acp", $"{options.ProviderId}: cleaning up closed ACP client failed: {exception.Message}");
+        }
+        finally
+        {
+            ReleaseClientGateQuietly();
         }
     }
 
     internal async Task KillClientAsync(AcpClient? expectedClient, string reason)
+    {
+        try
+        {
+            await clientGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            await KillClientLockedAsync(expectedClient, reason).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseClientGateQuietly();
+        }
+    }
+
+    private async Task KillClientLockedAsync(AcpClient? expectedClient, string reason)
     {
         AcpClient? current;
         AcpSessionHandle[] snapshot;
@@ -1204,18 +1263,43 @@ public sealed class AcpHost : IAsyncDisposable
             current = client;
             client = null;
             DisableIdleTimerLocked();
+            router.Clear();
             snapshot = [.. handles];
         }
 
-        router.Clear();
-        foreach (var handle in snapshot)
+        try
         {
-            handle.OnClientLost(reason);
+            foreach (var handle in snapshot)
+            {
+                try
+                {
+                    handle.OnClientLost(reason);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    ForgeLog.Warn(
+                        "acp",
+                        $"{options.ProviderId}: notifying session handle '{handle.SessionId}' of ACP client loss failed: {exception.Message}");
+                }
+            }
         }
-
-        if (current is not null)
+        finally
         {
-            await current.DisposeAsync().ConfigureAwait(false);
+            if (current is not null)
+            {
+                await current.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void ReleaseClientGateQuietly()
+    {
+        try
+        {
+            clientGate.Release();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 
@@ -1301,7 +1385,7 @@ public sealed class AcpHost : IAsyncDisposable
             }
 
             ForgeLog.Info("acp", $"{options.ProviderId}: reclaiming idle ACP host process (handles={HandleCount})");
-            await KillClientAsync(toStop, "The idle ACP agent process was reclaimed.").ConfigureAwait(false);
+            await KillClientLockedAsync(toStop, "The idle ACP agent process was reclaimed.").ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -1309,13 +1393,7 @@ public sealed class AcpHost : IAsyncDisposable
         }
         finally
         {
-            try
-            {
-                clientGate.Release();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
+            ReleaseClientGateQuietly();
         }
 
         if (shouldNotifyReclaimed)
@@ -1354,9 +1432,18 @@ public sealed class AcpHost : IAsyncDisposable
                 DisableIdleTimerLocked();
             }
 
+            var acquiredClientGate = false;
             try
             {
-                await KillClientAsync(expectedClient: null, reason: "The ACP host was released.")
+                acquiredClientGate = await clientGate.WaitAsync(DisposeGrace).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            try
+            {
+                await KillClientLockedAsync(expectedClient: null, reason: "The ACP host was released.")
                     .WaitAsync(DisposeGrace)
                     .ConfigureAwait(false);
             }
@@ -1367,6 +1454,13 @@ public sealed class AcpHost : IAsyncDisposable
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 ForgeLog.Warn("acp", $"{options.ProviderId}: stopping the ACP agent during dispose failed: {exception.Message}");
+            }
+            finally
+            {
+                if (acquiredClientGate)
+                {
+                    ReleaseClientGateQuietly();
+                }
             }
         }
         finally
