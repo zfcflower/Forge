@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Forge.Workspace;
 
 internal static class GitStatusParser
@@ -123,6 +125,67 @@ internal static class GitStatusParser
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Parses <c>git diff --numstat -z</c>: a record is <c>added\ttab deleted\ttab path</c>; a rename or copy leaves the
+    /// path empty and follows with the old then the new path as two NUL-separated records; a binary file prints
+    /// <c>-</c> for both counts.
+    /// </summary>
+    public static IReadOnlyList<GitNumStat> ParseNumStat(string numStat)
+    {
+        var stats = new List<GitNumStat>();
+        if (string.IsNullOrEmpty(numStat))
+        {
+            return stats;
+        }
+
+        var tokens = numStat.Split('\0');
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            var token = tokens[i];
+            if (token.Length == 0)
+            {
+                continue;
+            }
+
+            var firstTab = token.IndexOf('\t');
+            if (firstTab < 0)
+            {
+                continue;
+            }
+
+            var secondTab = token.IndexOf('\t', firstTab + 1);
+            if (secondTab < 0)
+            {
+                continue;
+            }
+
+            var addedText = token[..firstTab];
+            var deletedText = token[(firstTab + 1)..secondTab];
+            var path = token[(secondTab + 1)..];
+            string? oldPath = null;
+            if (path.Length == 0)
+            {
+                if (i + 2 >= tokens.Length)
+                {
+                    break;
+                }
+
+                oldPath = tokens[++i];
+                path = tokens[++i];
+            }
+
+            var binary = addedText == "-" || deletedText == "-";
+            stats.Add(new GitNumStat(
+                path,
+                oldPath,
+                binary ? 0 : int.Parse(addedText, CultureInfo.InvariantCulture),
+                binary ? 0 : int.Parse(deletedText, CultureInfo.InvariantCulture),
+                binary));
+        }
+
+        return stats;
     }
 
     private static GitEntryStatus Status(char code) => code switch

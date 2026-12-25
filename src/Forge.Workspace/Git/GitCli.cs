@@ -705,6 +705,71 @@ public sealed partial class GitCli
         (await GetDiffSnapshotAsync(workingDirectory, options, ct).ConfigureAwait(false)).Files;
 
     /// <summary>
+    /// The paths a diff touches, in git's order: <c>git diff --name-status -z</c> (a rename reports its new path) plus, with
+    /// <see cref="GitDiffOptions.IncludeUntracked"/>, the untracked files git's own diff never lists. No diff text is read, so
+    /// a change larger than the capture limit still lists its paths.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetChangedPathsAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default)
+    {
+        options ??= new GitDiffOptions();
+        var output = await RunCheckedAsync(workingDirectory, BuildNameStatusArguments(options), ct).ConfigureAwait(false);
+        var entries = GitStatusParser.ParseNameStatus(output);
+        var paths = new List<string>(entries.Count);
+        foreach (var entry in entries)
+        {
+            paths.Add(entry.Path);
+        }
+
+        if (options.IncludeUntracked)
+        {
+            paths.AddRange(await ListUntrackedPathsAsync(workingDirectory, options, ct).ConfigureAwait(false));
+        }
+
+        return paths;
+    }
+
+    /// <summary>
+    /// One file's line counts from <c>git diff --numstat -z</c>: binary files carry no counts and a rename keeps both paths.
+    /// Counts only - a large diff never has to fit the capture limit.
+    /// </summary>
+    public async Task<IReadOnlyList<GitNumStat>> GetNumStatAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default)
+    {
+        options ??= new GitDiffOptions();
+        var output = await RunCheckedAsync(workingDirectory, BuildNumStatArguments(options), ct).ConfigureAwait(false);
+        return GitStatusParser.ParseNumStat(output);
+    }
+
+    /// <summary>
+    /// The synthetic add-diffs of the untracked files <paramref name="options"/> admits (empty unless
+    /// <see cref="GitDiffOptions.IncludeUntracked"/> is set); each file is read up to
+    /// <see cref="GitDiffOptions.MaxUntrackedBytes"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<FileDiff>> GetUntrackedFilesAsync(string workingDirectory, GitDiffOptions? options = null, CancellationToken ct = default)
+    {
+        options ??= new GitDiffOptions();
+        if (!options.IncludeUntracked)
+        {
+            return [];
+        }
+
+        // Root-relative, like every tracked path in the same diff (and like git status): without --full-name a session in a
+        // subdirectory got cwd-relative names for its new files only, and two files could share one name.
+        var root = await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
+        var files = new List<FileDiff>();
+        foreach (var record in await ListUntrackedPathsAsync(workingDirectory, options, ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            var diff = await FileDiffFactory.FromUntrackedFileAsync(root, record, options.MaxUntrackedBytes, ct).ConfigureAwait(false);
+            if (diff is not null)
+            {
+                files.Add(diff);
+            }
+        }
+
+        return files;
+    }
+
+    /// <summary>
     /// Writes the whole working tree (tracked and untracked files, honouring the repository's ignore rules) as a tree
     /// object and returns its hash, using <see cref="GitSnapshotPolicy.Default"/> (untracked files over 2 MiB are left
     /// out; pass <see cref="GitSnapshotPolicy.Unlimited"/> for an uncapped snapshot). The index git uses is a temporary
@@ -1212,11 +1277,12 @@ public sealed partial class GitCli
         return new GitWorktree(target, null, null, false, false, null, false, null, false);
     }
 
-    private async Task AppendUntrackedAsync(string workingDirectory, GitDiffOptions options, List<FileDiff> files, CancellationToken ct)
+    private async Task AppendUntrackedAsync(string workingDirectory, GitDiffOptions options, List<FileDiff> files, CancellationToken ct) =>
+        files.AddRange(await GetUntrackedFilesAsync(workingDirectory, options, ct).ConfigureAwait(false));
+
+    /// <summary>The untracked file paths <paramref name="options"/> admits, root-relative like git status prints them.</summary>
+    private async Task<IReadOnlyList<string>> ListUntrackedPathsAsync(string workingDirectory, GitDiffOptions options, CancellationToken ct)
     {
-        // Root-relative, like every tracked path in the same diff (and like git status): without --full-name a session in a
-        // subdirectory got cwd-relative names for its new files only, and two files could share one name.
-        var root = await GetRepositoryRootAsync(workingDirectory, ct).ConfigureAwait(false) ?? workingDirectory;
         var arguments = Args("ls-files", "--others", "--exclude-standard", "--full-name", "-z");
         if (options.Paths.Count > 0)
         {
@@ -1225,15 +1291,7 @@ public sealed partial class GitCli
         }
 
         var output = await RunCheckedAsync(workingDirectory, arguments, ct).ConfigureAwait(false);
-        foreach (var record in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-        {
-            ct.ThrowIfCancellationRequested();
-            var diff = await FileDiffFactory.FromUntrackedFileAsync(root, record, options.MaxUntrackedBytes, ct).ConfigureAwait(false);
-            if (diff is not null)
-            {
-                files.Add(diff);
-            }
-        }
+        return output.Length == 0 ? [] : output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
     }
 
     private static List<string> BuildDiffArguments(GitDiffOptions options)
@@ -1251,7 +1309,43 @@ public sealed partial class GitCli
             arguments.Add("--ignore-all-space");
         }
 
+        AppendDiffRangeArguments(arguments, options);
+        return arguments;
+    }
 
+    private static List<string> BuildNameStatusArguments(GitDiffOptions options)
+    {
+        var arguments = Args("diff", "--name-status", "-z", "--no-ext-diff");
+        if (options.Staged)
+        {
+            arguments.Add("--cached");
+        }
+
+        arguments.Add(options.DetectRenames ? "--find-renames" : "--no-renames");
+        AppendDiffRangeArguments(arguments, options);
+        return arguments;
+    }
+
+    private static List<string> BuildNumStatArguments(GitDiffOptions options)
+    {
+        var arguments = Args("diff", "--numstat", "-z", "--no-ext-diff");
+        if (options.Staged)
+        {
+            arguments.Add("--cached");
+        }
+
+        arguments.Add(options.DetectRenames ? "--find-renames" : "--no-renames");
+        if (options.IgnoreWhitespace)
+        {
+            arguments.Add("--ignore-all-space");
+        }
+
+        AppendDiffRangeArguments(arguments, options);
+        return arguments;
+    }
+
+    private static void AppendDiffRangeArguments(List<string> arguments, GitDiffOptions options)
+    {
         var from = string.IsNullOrWhiteSpace(options.From) ? null : Reference(options.From, nameof(GitDiffOptions.From));
         var to = string.IsNullOrWhiteSpace(options.To) ? null : Reference(options.To, nameof(GitDiffOptions.To));
         arguments.Add("--end-of-options");
@@ -1270,8 +1364,6 @@ public sealed partial class GitCli
             arguments.Add("--");
             arguments.AddRange(options.Paths);
         }
-
-        return arguments;
     }
 
     private async Task<string> RunCheckedAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken ct) =>

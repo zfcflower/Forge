@@ -77,6 +77,15 @@ public sealed record GitLogOptions
 public sealed record GitDiffSnapshot(string Text, IReadOnlyList<FileDiff> Files);
 
 /// <summary>
+/// One file's line counts from <c>git diff --numstat</c>: a binary file carries no counts, and a rename or copy keeps its
+/// old path beside the new one.
+/// </summary>
+public sealed record GitNumStat(string Path, string? OldPath, int Added, int Deleted, bool IsBinary)
+{
+    public bool IsRename => OldPath is not null && !string.Equals(OldPath, Path, StringComparison.Ordinal);
+}
+
+/// <summary>
 /// Which tree pair a diff compares. Defaults match <c>git diff</c>: index versus working tree.
 /// <see cref="From"/>/<see cref="To"/> name commits (or a commit and the working tree when
 /// <see cref="To"/> is null), <see cref="Staged"/> compares <see cref="From"/> against the index.
