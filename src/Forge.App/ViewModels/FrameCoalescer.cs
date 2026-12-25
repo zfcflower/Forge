@@ -52,6 +52,30 @@ internal sealed class FrameCoalescer<T>
         Interlocked.Exchange(ref flushScheduled, 0);
     }
 
+    /// <summary>
+    /// Handles everything queued so far right now, on the calling thread, instead of waiting for the dispatcher pass: a
+    /// turn's end arrives as the run's normal-priority continuation, ahead of the background pass its last text delta was
+    /// posted to, and a card closed before that delta lands opens a second answer block for the rest of the sentence. The
+    /// scheduled pass stays scheduled and finds the queue empty. Same per-call bound as a pass.
+    /// </summary>
+    public void Drain()
+    {
+        if (Volatile.Read(ref disposed) != 0)
+        {
+            return;
+        }
+
+        flushOnce?.Invoke();
+        var processed = 0;
+        while (processed < MaxItemsPerFlush && queue.TryDequeue(out var item))
+        {
+            handler(item);
+            processed++;
+        }
+
+        flushOnce?.Invoke();
+    }
+
     private void Schedule()
     {
         if (Interlocked.Exchange(ref flushScheduled, 1) == 0)
