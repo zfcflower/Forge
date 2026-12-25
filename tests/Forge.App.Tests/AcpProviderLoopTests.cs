@@ -30,8 +30,9 @@ public sealed class AcpProviderLoopTests : IDisposable
         IApprovalPolicy? policy = null,
         ThinkingEffort thinking = ThinkingEffort.Off)
     {
-        var channel = CreateChannel(store, sessionId, agent);
-        await using var _ = channel;
+        var (acpHost, channel) = CreateSession(store, sessionId, agent);
+        await using var _host = acpHost;
+        await using var _handle = channel;
         using var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => new AcpProvider("acp-test", channel),
@@ -56,22 +57,35 @@ public sealed class AcpProviderLoopTests : IDisposable
         return (events, messages);
     }
 
-    private static AcpChannel CreateChannel(IProviderSessionStore? store, string sessionId, FakeAcpAgent agent, string workingDirectory) =>
-        new(
-            new AcpSessionOptions
+    private static (AcpHost Host, AcpSessionHandle Handle) CreateSession(
+        IProviderSessionStore? store,
+        string sessionId,
+        FakeAcpAgent agent,
+        string workingDirectory,
+        TimeSpan? cancelGrace = null)
+    {
+        var acpHost = new AcpHost(
+            new AcpHostOptions
             {
                 Command = "fake-agent",
                 ClientVersion = "test",
-                SessionId = sessionId,
                 ProviderId = "acp-test",
+                HostWorkingDirectory = workingDirectory,
+                CancelGrace = cancelGrace ?? TimeSpan.FromSeconds(10),
+            },
+            connect: (onMessage, ct) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, ct));
+        var handle = acpHost.OpenSession(
+            new AcpSessionHandleOptions
+            {
+                SessionId = sessionId,
                 WorkingDirectory = workingDirectory,
             },
-            store,
-            transcriptSummary: null,
-            connect: (onMessage, ct) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, ct));
+            store);
+        return (acpHost, handle);
+    }
 
-    private static AcpChannel CreateChannel(SqliteSessionStore store, string sessionId, FakeAcpAgent agent) =>
-        CreateChannel(store, sessionId, agent, Path.GetDirectoryName(store.DatabasePath)!);
+    private static (AcpHost Host, AcpSessionHandle Handle) CreateSession(SqliteSessionStore store, string sessionId, FakeAcpAgent agent) =>
+        CreateSession(store, sessionId, agent, Path.GetDirectoryName(store.DatabasePath)!);
 
     private static async Task<List<StoredMessage>> ReadMessagesAsync(SqliteSessionStore store, string sessionId, CancellationToken ct)
     {
@@ -177,7 +191,9 @@ public sealed class AcpProviderLoopTests : IDisposable
     {
         Directory.CreateDirectory(directory);
         await using var agent = new FakeAcpAgent();
-        await using var channel = CreateChannel(store: null, "stale-delivery-" + Guid.NewGuid().ToString("N"), agent, directory);
+        var (acpHost, channel) = CreateSession(store: null, "stale-delivery-" + Guid.NewGuid().ToString("N"), agent, directory);
+        await using var _host = acpHost;
+        await using var _handle = channel;
         var ct = TestContext.Current.CancellationToken;
 
         await Assert.ThrowsAsync<AcpRefusalException>(
@@ -215,7 +231,9 @@ public sealed class AcpProviderLoopTests : IDisposable
             await prompt.FinishAsync();
         };
 
-        await using var channel = CreateChannel(store, row.Id, agent);
+        var (acpHost, channel) = CreateSession(store, row.Id, agent);
+        await using var _host = acpHost;
+        await using var _handle = channel;
         using var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => new AcpProvider("acp-test", channel),
@@ -283,7 +301,9 @@ public sealed class AcpProviderLoopTests : IDisposable
             await prompt.FinishAsync();
         };
 
-        await using var channel = CreateChannel(store, row.Id, agent);
+        var (acpHost, channel) = CreateSession(store, row.Id, agent);
+        await using var _host = acpHost;
+        await using var _handle = channel;
         using var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => new AcpProvider("acp-test", channel),
@@ -353,7 +373,9 @@ public sealed class AcpProviderLoopTests : IDisposable
             await prompt.FinishAsync();
         };
 
-        await using var channel = CreateChannel(store, row.Id, agent);
+        var (acpHost, channel) = CreateSession(store, row.Id, agent);
+        await using var _host = acpHost;
+        await using var _handle = channel;
         using var host = new AgentHost(new AgentHostOptions
         {
             Providers = _ => new AcpProvider("acp-test", channel),
@@ -421,7 +443,9 @@ public sealed class AcpProviderLoopTests : IDisposable
         Directory.CreateDirectory(directory);
         var ct = TestContext.Current.CancellationToken;
         await using var agent = new FakeAcpAgent();
-        await using var channel = CreateChannel(store: null, "multi-block-" + Guid.NewGuid().ToString("N"), agent, directory);
+        var (acpHost, channel) = CreateSession(store: null, "multi-block-" + Guid.NewGuid().ToString("N"), agent, directory);
+        await using var _host = acpHost;
+        await using var _handle = channel;
         var provider = new AcpProvider("acp-test", channel);
         IReadOnlyList<ChatMessage> conversation =
         [
@@ -549,7 +573,9 @@ public sealed class AcpProviderLoopTests : IDisposable
             DateTimeOffset.UtcNow);
         await store.SaveAsync(saved, ct);
         await using var agent = new FakeAcpAgent { CrashOnNextLoad = true };
-        await using var channel = CreateChannel(store, row.Id, agent);
+        var (acpHost, channel) = CreateSession(store, row.Id, agent);
+        await using var _host = acpHost;
+        await using var _handle = channel;
 
         await Assert.ThrowsAsync<AcpConnectionClosedException>(
             () => channel.StartPromptAsync(new ModelSettings("gemini-4-neon", ProviderId: "acp-test"), "continue", ct));
@@ -625,7 +651,12 @@ public sealed class AcpProviderLoopTests : IDisposable
             await prompt.FinishAsync();
         };
 
-        await using var channel = CreateChannel(store, rootRow.Id, agent);
+        var (acpHost, channel) = CreateSession(store, rootRow.Id, agent);
+        await using var _host = acpHost;
+        await using var _rootHandle = channel;
+        await using var childHandle = acpHost.OpenSession(
+            new AcpSessionHandleOptions { SessionId = childRow.Id, WorkingDirectory = directory },
+            store: null);
         var approvals = new ByToolNameApproval(name =>
             string.Equals(name, "root edit", StringComparison.Ordinal) ? ApprovalDecision.Allow : ApprovalDecision.Deny);
         var model = new ModelSettings("gemini-4-neon", ThinkingEffort.Off, ProviderId: "acp-test");
@@ -634,7 +665,7 @@ public sealed class AcpProviderLoopTests : IDisposable
             Providers = _ => new AcpProvider("acp-test", channel),
             InstanceProviders = (instance, _) => instance.Depth == 0
                 ? new AcpProvider("acp-test", channel)
-                : channel.CreateSubAgentProvider("acp-test", instance.SessionId, instance.WorkingDirectory),
+                : new AcpProvider("acp-test", childHandle),
             Tools = [],
             Layers = new PromptLayers("sys", null, null),
             Store = store,
@@ -731,19 +762,12 @@ public sealed class AcpProviderLoopTests : IDisposable
             await prompt.FinishAsync();
         };
 
-        await using var channel = new AcpChannel(
-            new AcpSessionOptions
-            {
-                Command = "fake-agent",
-                ClientVersion = "test",
-                SessionId = rootRow.Id,
-                ProviderId = "acp-test",
-                WorkingDirectory = directory,
-                CancelGrace = TimeSpan.FromMilliseconds(50),
-            },
-            store,
-            transcriptSummary: null,
-            connect: (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token));
+        var (acpHost, channel) = CreateSession(store, rootRow.Id, agent, directory, cancelGrace: TimeSpan.FromMilliseconds(50));
+        await using var _host = acpHost;
+        await using var _rootHandle = channel;
+        await using var childHandle = acpHost.OpenSession(
+            new AcpSessionHandleOptions { SessionId = childRow.Id, WorkingDirectory = directory },
+            store: null);
 
         try
         {
@@ -753,7 +777,7 @@ public sealed class AcpProviderLoopTests : IDisposable
                 Providers = _ => new AcpProvider("acp-test", channel),
                 InstanceProviders = (instance, _) => instance.Depth == 0
                     ? new AcpProvider("acp-test", channel)
-                    : channel.CreateSubAgentProvider("acp-test", instance.SessionId, instance.WorkingDirectory),
+                    : new AcpProvider("acp-test", childHandle),
                 Tools = [],
                 Layers = new PromptLayers("sys", null, null),
                 Store = store,

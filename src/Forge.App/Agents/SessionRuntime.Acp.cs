@@ -42,9 +42,9 @@ internal sealed partial class SessionRuntime
     }
 
     /// <summary>
-    /// Instance-aware provider lookup: root turns (depth 0) use the root conversation's <see cref="AcpProvider"/>, while
-    /// spawned sub-agents (depth &gt; 0) get a multiplexed child ACP session inside the same per-provider
-    /// <see cref="AcpChannel"/> process so they share the single process and login without occupancy conflicts.
+    /// Instance-aware provider lookup: root turns (depth 0) use the root conversation's <see cref="AcpSessionHandle"/>, while
+    /// spawned sub-agents (depth &gt; 0) get their own lightweight <see cref="AcpSessionHandle"/> on the same shared
+    /// <see cref="AcpHost"/> without touching the root conversation's <c>provider_sessions</c> row.
     /// </summary>
     private IChatProvider ResolveInstanceProvider(AgentInstance instance, ModelSettings model)
     {
@@ -52,43 +52,43 @@ internal sealed partial class SessionRuntime
         var connected = catalog?.Find(model.ProviderId) ?? catalog?.Default;
         if (connected is { Protocol: ProviderProtocol.Acp } && connected.Definition.Acp is { } acp)
         {
-            var channel = EnsureAcpChannel(connected, acp);
-            return instance.Depth == 0
-                ? new AcpProvider(connected.Id, channel)
-                : channel.CreateSubAgentProvider(connected.Id, instance.SessionId, instance.WorkingDirectory);
+            var handle = instance.Depth == 0
+                ? EnsureAcpHandle(connected, acp)
+                : EnsureAcpSubAgentHandle(connected, acp, instance.SessionId, instance.WorkingDirectory);
+            return new AcpProvider(connected.Id, handle);
         }
 
         return services.ProviderFactory(model);
     }
 
     /// <summary>
-    /// The ACP provider of this session: one channel (one child process) per ACP provider id, created lazily on the first
-    /// turn or sub-agent that names it. Reused by both root and sub-agents so a provider never runs two processes in one
-    /// session.
+    /// The ACP provider of this session: a lightweight <see cref="AcpSessionHandle"/> on the shared process-level
+    /// <see cref="AcpHost"/> for <paramref name="provider"/>, created lazily on first use and rolled over automatically
+    /// if the provider's host retired after a configuration or login change.
     /// </summary>
     private AcpProvider AcpProviderFor(ConnectedProvider provider, AcpProviderConfig acp) =>
-        new(provider.Id, EnsureAcpChannel(provider, acp));
+        new(provider.Id, EnsureAcpHandle(provider, acp));
 
-    private AcpChannel EnsureAcpChannel(ConnectedProvider provider, AcpProviderConfig acp)
+    private AcpHostPool ResolveAcpHostPool()
     {
+        if (services.AcpHosts is { } shared)
+        {
+            return shared;
+        }
+
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (!acpChannels.TryGetValue(provider.Id, out var channel))
-            {
-                channel = NewAcpChannel(provider, acp);
-                acpChannels[provider.Id] = channel;
-            }
-
-            acpProviderId = provider.Id;
-            return channel;
+            return ownedAcpHosts ??= new AcpHostPool();
         }
     }
 
-    private AcpChannel NewAcpChannel(ConnectedProvider provider, AcpProviderConfig acp)
+    private AcpHostOptions BuildAcpHostOptions(ConnectedProvider provider, AcpProviderConfig acp)
     {
-        var options = new AcpSessionOptions
+        var neutralDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return new AcpHostOptions
         {
+            ProviderId = provider.Id,
             Command = acp.Command,
             Arguments = acp.Arguments,
             Environment = AcpEnvironment.Resolve(acp.Environment, provider.Id, services.AcpSecretResolver),
@@ -96,20 +96,117 @@ internal sealed partial class SessionRuntime
             AgentId = acp.AgentId,
             AgentVersion = acp.AgentVersion,
             ClientVersion = services.ClientVersion,
-            SessionId = SessionId,
-            ProviderId = provider.Id,
-            WorkingDirectory = WorkingDirectory,
-            Branch = Session.Branch,
+            HostWorkingDirectory = string.IsNullOrWhiteSpace(neutralDir) ? acp.DataDirectory : neutralDir,
         };
-        var channel = services.AcpChannelFactory is { } factory
-            ? factory(options)
-            : new AcpChannel(
-                options,
-                services.ProviderSessions ?? services.Store as IProviderSessionStore,
-                AcpTranscriptSummaryAsync);
-        channel.ConfigChanged += updated => AcpModelSurface.Shared.Observe(provider.Id, updated);
-        channel.UsageUpdated += OnAcpUsageUpdated;
-        return channel;
+    }
+
+    private AcpHost GetAcpHost(ConnectedProvider provider, AcpProviderConfig acp) =>
+        ResolveAcpHostPool().GetOrCreate(BuildAcpHostOptions(provider, acp));
+
+    private AcpSessionHandle EnsureAcpHandle(ConnectedProvider provider, AcpProviderConfig acp)
+    {
+        var pool = ResolveAcpHostPool();
+        var hostOptions = BuildAcpHostOptions(provider, acp);
+        var host = pool.GetOrCreate(hostOptions);
+        AcpSessionHandle? stale = null;
+        AcpSessionHandle selected;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (acpHandles.TryGetValue(provider.Id, out var existing)
+                && !existing.IsDisposed
+                && ReferenceEquals(existing.Host, host))
+            {
+                return existing;
+            }
+
+            stale = existing;
+            selected = OpenRootAcpHandle(pool, hostOptions);
+            acpHandles[provider.Id] = selected;
+        }
+
+        stale?.Shutdown();
+        return selected;
+    }
+
+    private AcpSessionHandle EnsureAcpSubAgentHandle(
+        ConnectedProvider provider,
+        AcpProviderConfig acp,
+        string childSessionId,
+        string? workingDirectory)
+    {
+        var pool = ResolveAcpHostPool();
+        var hostOptions = BuildAcpHostOptions(provider, acp);
+        var host = pool.GetOrCreate(hostOptions);
+        var key = string.Concat(provider.Id, "\0", childSessionId);
+        var directory = string.IsNullOrWhiteSpace(workingDirectory) ? WorkingDirectory : workingDirectory;
+        AcpSessionHandle? stale = null;
+        AcpSessionHandle selected;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (acpSubAgentHandles.TryGetValue(key, out var existing)
+                && !existing.IsDisposed
+                && ReferenceEquals(existing.Host, host))
+            {
+                return existing;
+            }
+
+            stale = existing;
+            selected = OpenSubAgentAcpHandle(pool, hostOptions, childSessionId, directory);
+            acpSubAgentHandles[key] = selected;
+        }
+
+        stale?.Shutdown();
+        return selected;
+    }
+
+    private AcpSessionHandle OpenRootAcpHandle(AcpHostPool pool, AcpHostOptions hostOptions)
+    {
+        var handle = pool.OpenSession(
+            hostOptions,
+            new AcpSessionHandleOptions
+            {
+                SessionId = SessionId,
+                WorkingDirectory = WorkingDirectory,
+                Branch = Session.Branch,
+            },
+            services.ProviderSessions ?? services.Store as IProviderSessionStore,
+            AcpTranscriptSummaryAsync);
+        handle.ConfigChanged += updated => AcpModelSurface.Shared.Observe(hostOptions.ProviderId, updated);
+        handle.UsageUpdated += OnAcpUsageUpdated;
+        return handle;
+    }
+
+    private static AcpSessionHandle OpenSubAgentAcpHandle(
+        AcpHostPool pool,
+        AcpHostOptions hostOptions,
+        string childSessionId,
+        string workingDirectory)
+    {
+        var handle = pool.OpenSession(
+            hostOptions,
+            new AcpSessionHandleOptions
+            {
+                SessionId = childSessionId,
+                WorkingDirectory = workingDirectory,
+            },
+            store: null,
+            transcriptSummary: null);
+        handle.ConfigChanged += updated => AcpModelSurface.Shared.Observe(hostOptions.ProviderId, updated);
+        return handle;
+    }
+
+    private static async Task DisposeOwnedAcpPoolAsync(AcpHostPool pool)
+    {
+        try
+        {
+            await pool.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("acp", $"the fallback ACP host pool was not released cleanly: {exception.Message}");
+        }
     }
 
     private void OnAcpUsageUpdated(Forge.Acp.Segments.AcpUsageUpdate update)

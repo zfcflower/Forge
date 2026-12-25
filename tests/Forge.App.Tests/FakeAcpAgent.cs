@@ -45,6 +45,9 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     /// <summary>What the agent does for one <c>session/prompt</c>; the default answers one chunk and ends the turn.</summary>
     public Func<FakePrompt, Task>? PromptHandler { get; set; }
 
+    /// <summary>Optional hook run before answering <c>session/load</c> (e.g., to stream replayed history updates).</summary>
+    public Func<string, Task>? OnLoadSessionAsync { get; set; }
+
     /// <summary>The model and thinking level a fresh session starts on; a session keeps its own once it exists.</summary>
     public string Model { get; set; } = "gemini-4-neon";
 
@@ -229,7 +232,25 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
 
                 var loadedSessionId = SessionIdOf(parameters);
                 State(loadedSessionId);
-                Respond(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) });
+                if (OnLoadSessionAsync is { } onLoad)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await onLoad(loadedSessionId).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            await RespondAsync(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) }).ConfigureAwait(false);
+                        }
+                    });
+                }
+                else
+                {
+                    Respond(id, new { sessionId = loadedSessionId, configOptions = ConfigOptions(loadedSessionId) });
+                }
+
                 return;
             case "authenticate":
                 Respond(id, AuthenticateResult ?? new { });
@@ -420,12 +441,15 @@ internal sealed class FakeAcpAgent : IAsyncDisposable
     internal Task SendUpdateAsync(string sessionId, object update) =>
         SendAsync(new { jsonrpc = "2.0", method = "session/update", @params = new { sessionId, update } });
 
-    internal async Task<string?> RequestPermissionAsync(string sessionId, object toolCall, object[] options)
+    internal async Task<string?> RequestPermissionAsync(string? sessionId, object toolCall, object[] options)
     {
         var id = "req-" + Interlocked.Increment(ref requestIds).ToString(System.Globalization.CultureInfo.InvariantCulture);
         var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         pending[id] = reply;
-        await SendAsync(new { jsonrpc = "2.0", id, method = "session/request_permission", @params = new { sessionId, toolCall, options } }).ConfigureAwait(false);
+        object payload = sessionId is null
+            ? new { toolCall, options }
+            : new { sessionId, toolCall, options };
+        await SendAsync(new { jsonrpc = "2.0", id, method = "session/request_permission", @params = payload }).ConfigureAwait(false);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await using var registration = timeout.Token.Register(() => reply.TrySetCanceled());
         var result = await reply.Task.ConfigureAwait(false);

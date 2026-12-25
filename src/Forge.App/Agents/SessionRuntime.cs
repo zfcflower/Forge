@@ -105,8 +105,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     private SessionQuestionHandler? questionHandler;
     private AgentHost? builtHost;
 
-    private readonly Dictionary<string, AcpChannel> acpChannels = new(StringComparer.Ordinal);
-    private string? acpProviderId;
+    private readonly Dictionary<string, AcpSessionHandle> acpHandles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpSessionHandle> acpSubAgentHandles = new(StringComparer.Ordinal);
+    private AcpHostPool? ownedAcpHosts;
     private PluginToolCatalog? listenedPlugins;
 
     /// <summary>
@@ -2880,27 +2881,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     internal ExternalTools BuildTools() => CollectExternalTools(builtHost?.AllTools.BuiltIns);
 
     /// <summary>
-    /// This session's primary ACP conversation, built on the first model request that names an ACP provider and released
-    /// with the session. It lives on the runtime rather than in the host, so a rebuilt host (prompt reload) keeps the
-    /// agent session; sub-agents multiplex inside the same per-provider channel without spawning another process.
-    /// </summary>
-    internal AcpChannel? AcpChannel
-    {
-        get
-        {
-            lock (gate)
-            {
-                if (acpProviderId is { Length: > 0 } id && acpChannels.TryGetValue(id, out var primary))
-                {
-                    return primary;
-                }
-
-                return acpChannels.Count > 0 ? acpChannels.Values.First() : null;
-            }
-        }
-    }
-
-    /// <summary>
     /// The host's currently published tool registry: a new instance exactly when a new tool set was published, so its identity
     /// can be compared across turns to prove that the prompt cache was (or was not) invalidated. Null before the first turn.
     /// </summary>
@@ -2924,7 +2904,8 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         AgentHost? hostToRelease;
         AgentHost? builtToRelease;
         AgentHost? liveRunsToRelease;
-        AcpChannel[] acpToRelease;
+        AcpSessionHandle[] acpToRelease;
+        AcpHostPool? ownedPoolToRelease;
         TaskCompletionSource? released;
         CompactionOperation[] compactions;
         CancellationTokenSource? titleCancel;
@@ -2961,9 +2942,11 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             questionHandler = null;
             pluginTools = listenedPlugins;
             listenedPlugins = null;
-            acpToRelease = [.. acpChannels.Values];
-            acpChannels.Clear();
-            acpProviderId = null;
+            acpToRelease = [.. acpHandles.Values, .. acpSubAgentHandles.Values];
+            acpHandles.Clear();
+            acpSubAgentHandles.Clear();
+            ownedPoolToRelease = ownedAcpHosts;
+            ownedAcpHosts = null;
             titleCancel = titleCancellation;
             titleWait = titleTask;
             titleCancellation = null;
@@ -3023,10 +3006,15 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         backgroundJobs.Dispose();
         backgroundJobs.MembershipChanged -= OnBackgroundJobsMembershipChanged;
 
-        // The ACP conversations go with the session too: their child process trees are killed and occupancy claims dropped.
-        foreach (var channel in acpToRelease)
+        // Detach only this session's ACP handles without stopping the shared provider host.
+        foreach (var handle in acpToRelease)
         {
-            channel.Shutdown();
+            handle.Shutdown();
+        }
+
+        if (ownedPoolToRelease is not null)
+        {
+            _ = DisposeOwnedAcpPoolAsync(ownedPoolToRelease);
         }
 
         foreach (var compaction in compactions)

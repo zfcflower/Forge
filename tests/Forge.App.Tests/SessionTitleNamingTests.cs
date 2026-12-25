@@ -582,6 +582,8 @@ public sealed class SessionTitleNamingTests : IDisposable
         var mainUsage = new TokenUsage(5, 1);
         var main = new TextProvider("done", usage: mainUsage);
         await using var agent = new FakeAcpAgent();
+        await using var acpHosts = new AcpHostPool(
+            _ => (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token));
         var runtime = new SessionRuntime(
             new AgentRuntimeServices(
                 ProviderFactory: _ => main,
@@ -593,11 +595,7 @@ public sealed class SessionTitleNamingTests : IDisposable
             {
                 SummaryModel = _ => new ModelSettings("acp-model", ProviderId: "acp"),
                 Providers = () => catalog,
-                AcpChannelFactory = options => new AcpChannel(
-                    options,
-                    store,
-                    transcriptSummary: null,
-                    connect: (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token)),
+                AcpHosts = acpHosts,
             },
             created);
         using var disposed = runtime;

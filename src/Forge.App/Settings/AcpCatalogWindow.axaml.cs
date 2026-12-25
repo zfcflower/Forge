@@ -1366,7 +1366,11 @@ internal sealed partial class AcpCatalogWindow : Window, IDisposable
         {
             var command = page.Services.AcpTerminalSignInCommand(provider, method);
             if (page.Services.RunInTerminal is { } run
-                && run(command.Program, command.Environment, () => _ = ProbeProviderAsync(provider.Id)))
+                && run(command.Program, command.Environment, () =>
+                {
+                    page.Services.InvalidateAcpHost(provider.Id);
+                    _ = ProbeProviderAsync(provider.Id);
+                }))
             {
                 Show(ProviderStrings.ProvidersAcpTerminalStarted(provider.DisplayName));
             }

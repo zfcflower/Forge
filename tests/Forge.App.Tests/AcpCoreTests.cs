@@ -194,17 +194,15 @@ public sealed class AcpCoreTests
     [InlineData("cursor", "CURSOR_CONFIG_DIR")]
     public void A_known_agent_receives_its_config_directory_variable(string agentId, string variable)
     {
-        var options = new AcpSessionOptions
+        var options = new AcpHostOptions
         {
             Command = "unrelated-agent",
-            SessionId = "s1",
             ProviderId = "p1",
-            WorkingDirectory = "/workspace",
             DataDirectory = "/data/isolated",
             AgentId = agentId,
         };
 
-        var environment = AcpChannel.ChildEnvironment(options);
+        var environment = AcpHost.ChildEnvironment(options);
 
         var pair = Assert.Single(environment);
         Assert.Equal(variable, pair.Key);
@@ -219,16 +217,14 @@ public sealed class AcpCoreTests
     [InlineData("/opt/agents/cursor-agent", "CURSOR_CONFIG_DIR")]
     public void A_known_executable_basename_isolates_the_data_directory_when_the_agent_id_is_absent(string command, string variable)
     {
-        var options = new AcpSessionOptions
+        var options = new AcpHostOptions
         {
             Command = command,
-            SessionId = "s1",
             ProviderId = "p1",
-            WorkingDirectory = "/workspace",
             DataDirectory = "/data/isolated",
         };
 
-        var environment = AcpChannel.ChildEnvironment(options);
+        var environment = AcpHost.ChildEnvironment(options);
 
         var pair = Assert.Single(environment);
         Assert.Equal(variable, pair.Key);
@@ -239,17 +235,15 @@ public sealed class AcpCoreTests
     public void An_unknown_agent_gets_the_xdg_directories_under_its_data_directory()
     {
         var dataDirectory = Path.Combine("data", "isolated");
-        var options = new AcpSessionOptions
+        var options = new AcpHostOptions
         {
             Command = "/opt/agents/goose",
-            SessionId = "s1",
             ProviderId = "p1",
-            WorkingDirectory = "/workspace",
             DataDirectory = dataDirectory,
             AgentId = "goose",
         };
 
-        var environment = AcpChannel.ChildEnvironment(options);
+        var environment = AcpHost.ChildEnvironment(options);
 
         Assert.Equal(4, environment.Count);
         Assert.Equal(Path.Combine(dataDirectory, "config"), environment["XDG_CONFIG_HOME"]);
@@ -261,17 +255,15 @@ public sealed class AcpCoreTests
     [Fact]
     public void An_explicit_agent_id_takes_precedence_over_the_executable_basename()
     {
-        var options = new AcpSessionOptions
+        var options = new AcpHostOptions
         {
             Command = "/opt/agents/claude-agent-acp",
-            SessionId = "s1",
             ProviderId = "p1",
-            WorkingDirectory = "/workspace",
             DataDirectory = Path.Combine("data", "isolated"),
             AgentId = "goose",
         };
 
-        var environment = AcpChannel.ChildEnvironment(options);
+        var environment = AcpHost.ChildEnvironment(options);
 
         Assert.False(environment.ContainsKey("CLAUDE_CONFIG_DIR"));
         Assert.Equal(Path.Combine("data", "isolated", "config"), environment["XDG_CONFIG_HOME"]);
@@ -280,22 +272,20 @@ public sealed class AcpCoreTests
     [Fact]
     public void An_explicit_environment_is_kept_and_the_data_directory_variable_wins_as_before()
     {
-        var options = new AcpSessionOptions
+        var options = new AcpHostOptions
         {
             Command = "claude-agent-acp",
-            SessionId = "s1",
             ProviderId = "p1",
-            WorkingDirectory = "/workspace",
             DataDirectory = "/data/isolated",
             AgentId = AcpAgentIds.ClaudeCode,
             Environment = new Dictionary<string, string?> { ["FOO"] = "bar", ["CLAUDE_CONFIG_DIR"] = "/explicit" },
         };
 
-        var injected = AcpChannel.ChildEnvironment(options);
+        var injected = AcpHost.ChildEnvironment(options);
         Assert.Equal("bar", injected["FOO"]);
         Assert.Equal("/data/isolated", injected["CLAUDE_CONFIG_DIR"]);
 
-        var absent = AcpChannel.ChildEnvironment(options with { DataDirectory = null });
+        var absent = AcpHost.ChildEnvironment(options with { DataDirectory = null });
         Assert.Equal(2, absent.Count);
         Assert.Equal("bar", absent["FOO"]);
         Assert.Equal("/explicit", absent["CLAUDE_CONFIG_DIR"]);
@@ -552,40 +542,6 @@ public sealed class AcpCoreTests
         finally
         {
             TempDirectories.Delete(root);
-        }
-    }
-
-    [Fact]
-    public void Occupancy_tracks_each_owner_per_session_until_the_last_owner_releases()
-    {
-        var providerId = "acp-occ-" + Guid.NewGuid().ToString("N");
-        var owner1 = new object();
-        var owner2 = new object();
-        var otherOwner = new object();
-
-        try
-        {
-            Assert.True(AcpOccupancy.TryClaim(providerId, "s1", owner1));
-            Assert.True(AcpOccupancy.TryClaim(providerId, "s1", owner2));
-            Assert.Equal("s1", AcpOccupancy.HolderOf(providerId));
-            Assert.False(AcpOccupancy.TryClaim(providerId, "s2", otherOwner));
-
-            AcpOccupancy.Release(providerId, owner1);
-
-            Assert.Equal("s1", AcpOccupancy.HolderOf(providerId));
-            Assert.False(AcpOccupancy.TryClaim(providerId, "s2", otherOwner));
-
-            AcpOccupancy.Release(providerId, owner2);
-
-            Assert.Null(AcpOccupancy.HolderOf(providerId));
-            Assert.True(AcpOccupancy.TryClaim(providerId, "s2", otherOwner));
-            Assert.Equal("s2", AcpOccupancy.HolderOf(providerId));
-        }
-        finally
-        {
-            AcpOccupancy.Release(providerId, owner1);
-            AcpOccupancy.Release(providerId, owner2);
-            AcpOccupancy.Release(providerId, otherOwner);
         }
     }
 

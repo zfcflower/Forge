@@ -32,16 +32,19 @@ internal sealed class ProviderServices
     private readonly HttpClient http;
     private readonly HttpClient metadataHttp;
     private readonly string dataDirectory;
+    private readonly AcpHostPool? acpHosts;
     private AcpInstaller? acpInstaller;
     private ProviderCatalog catalog;
 
     /// <param name="metadataHttp">Optional compressed HTTP client for non-streaming metadata requests (<c>/models</c>); defaults to <paramref name="http"/>.</param>
+    /// <param name="acpHosts">Shared application ACP host pool; invalidated when ACP provider configs or credentials change.</param>
     public ProviderServices(
         string settingsPath,
         string dataDirectory,
         HttpClient http,
         TimeProvider? time = null,
-        HttpClient? metadataHttp = null)
+        HttpClient? metadataHttp = null,
+        AcpHostPool? acpHosts = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
@@ -49,6 +52,7 @@ internal sealed class ProviderServices
         this.http = http;
         this.metadataHttp = metadataHttp ?? http;
         this.dataDirectory = dataDirectory;
+        this.acpHosts = acpHosts;
         Store = new ProviderStore(settingsPath);
         Secrets = new ProviderSecretStore(dataDirectory);
         // Both caches live beside settings.json and are read on the pool: a cold start shows unknown prices until they
@@ -162,6 +166,7 @@ internal sealed class ProviderServices
         foreach (var providerId in staleAcpProviders)
         {
             AcpModelSurface.Shared.Forget(providerId);
+            acpHosts?.Invalidate(providerId);
         }
 
         await ModelCatalog.UpdateProvidersAsync(CatalogRows(catalog)).ConfigureAwait(true);
@@ -505,9 +510,14 @@ internal sealed class ProviderServices
                 catalog.ModelCatalogSourceUrl,
                 cancellationToken)
             .ConfigureAwait(true);
+        // Secret values may change while their placeholder strings stay identical, so force a rolling host restart.
+        acpHosts?.Invalidate(providerId);
     }
 
-    /// <summary>Sends the agent's <c>authenticate</c> request for one method on a fresh channel; nothing is saved.</summary>
+    /// <summary>Triggers rolling replacement of the shared ACP host for <paramref name="providerId"/> (e.g., after sign-in).</summary>
+    internal void InvalidateAcpHost(string providerId) => acpHosts?.Invalidate(providerId);
+
+    /// <summary>Sends the agent's <c>authenticate</c> request through the shared host pool and rolls the host over on success.</summary>
     public async Task AuthenticateAcpAgentAsync(
         ConnectedProvider provider,
         string methodId,
@@ -517,8 +527,9 @@ internal sealed class ProviderServices
         ArgumentException.ThrowIfNullOrWhiteSpace(methodId);
         var config = provider.Definition.Acp
             ?? throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
-        var channel = new AcpChannel(new AcpSessionOptions
+        var hostOptions = new AcpHostOptions
         {
+            ProviderId = provider.Id,
             Command = config.Command,
             Arguments = config.Arguments,
             Environment = AcpEnvironment.Resolve(config.Environment, provider.Id, Secrets.Get),
@@ -526,13 +537,14 @@ internal sealed class ProviderServices
             AgentId = config.AgentId,
             AgentVersion = config.AgentVersion,
             ClientVersion = string.Empty,
-            SessionId = "auth-" + provider.Id,
-            ProviderId = "auth:" + provider.Id,
-            WorkingDirectory = AcpWorkingDirectory(),
-        });
+            HostWorkingDirectory = AcpWorkingDirectory(),
+        };
+        var ownsHost = acpHosts is null;
+        var host = acpHosts is not null ? acpHosts.GetOrCreate(hostOptions) : new AcpHost(hostOptions);
         try
         {
-            await channel.AuthenticateAsync(methodId, cancellationToken).ConfigureAwait(true);
+            await host.AuthenticateAsync(methodId, cancellationToken).ConfigureAwait(true);
+            acpHosts?.Invalidate(provider.Id);
         }
         catch (OperationCanceledException)
         {
@@ -546,7 +558,10 @@ internal sealed class ProviderServices
         }
         finally
         {
-            await channel.DisposeAsync().ConfigureAwait(true);
+            if (ownsHost)
+            {
+                await host.DisposeAsync().ConfigureAwait(true);
+            }
         }
     }
 
@@ -577,7 +592,7 @@ internal sealed class ProviderServices
         }
 
         var displayEnvironment = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (name, value) in AcpChannel.DataDirectoryEnvironment(config.DataDirectory, config.AgentId, config.Command))
+        foreach (var (name, value) in AcpHost.DataDirectoryEnvironment(config.DataDirectory, config.AgentId, config.Command))
         {
             environment[name] = value;
             if (value is not null)
@@ -914,7 +929,7 @@ internal sealed class ProviderServices
             throw new InvalidOperationException($"Provider '{provider.Id}' is not an ACP provider.");
         }
 
-        var result = await ProbeAcpDefinitionAsync(provider.Id, provider.Definition, cancellationToken).ConfigureAwait(true);
+        var result = await ProbeAcpCoreAsync(provider.Id, provider.Definition, reusePool: true, cancellationToken).ConfigureAwait(true);
         if (!result.Ok || result.Models.Count == 0)
         {
             return result;
@@ -938,14 +953,21 @@ internal sealed class ProviderServices
     /// Runs one probe session for a definition that need not be saved yet (the editor tests an ACP provider before saving);
     /// the answer fills <see cref="AcpModelSurface"/> under <paramref name="providerId"/> and nothing is written.
     /// </summary>
-    public Task<AcpProbeResult> ProbeAcpDefinitionAsync(string providerId, ProviderDefinition definition, CancellationToken cancellationToken = default)
+    public Task<AcpProbeResult> ProbeAcpDefinitionAsync(string providerId, ProviderDefinition definition, CancellationToken cancellationToken = default) =>
+        ProbeAcpCoreAsync(providerId, definition, reusePool: false, cancellationToken);
+
+    private Task<AcpProbeResult> ProbeAcpCoreAsync(
+        string providerId,
+        ProviderDefinition definition,
+        bool reusePool,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
         ArgumentNullException.ThrowIfNull(definition);
         var config = definition.Acp
             ?? throw new InvalidOperationException($"Provider '{definition.Id}' is not an ACP provider.");
         var resolved = config with { Environment = AcpEnvironment.Resolve(config.Environment, definition.Id, Secrets.Get) };
-        return AcpProbe.RunAsync(providerId, resolved, AcpWorkingDirectory(), string.Empty, cancellationToken);
+        return AcpProbe.RunAsync(providerId, resolved, AcpWorkingDirectory(), string.Empty, acpHosts, reusePool, cancellationToken);
     }
 
     private string AcpWorkingDirectory()

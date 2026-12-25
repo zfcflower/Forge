@@ -213,25 +213,20 @@ public sealed class SessionTitleLifecycleTests : IDisposable
             await prompt.ChunkAsync("ACP 标题").ConfigureAwait(false);
             await prompt.FinishAsync("end_turn", input: 50, output: 3, cached: 10).ConfigureAwait(false);
         };
-        await using var channel = new AcpChannel(
-            new AcpSessionOptions
+        await using var host = new AcpHost(
+            new AcpHostOptions
             {
                 Command = "fake-agent",
-                SessionId = created.Id,
                 ProviderId = "acp-title",
-                WorkingDirectory = directory,
+                HostWorkingDirectory = directory,
             },
-            store,
-            transcriptSummary: null,
             connect: (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token));
 
-        var completion = await channel.CompleteAsync(new ModelSettings("gemini-4-carbon"), "name this", ct);
+        var completion = await host.CompleteAsync(directory, new ModelSettings("gemini-4-carbon"), "name this", ct);
 
         Assert.Equal("ACP 标题", completion.Text);
         Assert.Equal(new TokenUsage(50, 5, 10), completion.Usage.ToTokenUsage());
         Assert.Equal("deny", permissionOption);
-        Assert.Null(channel.AgentSessionId);
-        Assert.Empty(channel.Config);
         Assert.Contains(agent.Received, entry => entry.Method == "session/set_config_option");
         Assert.Contains(agent.Received, entry => entry.Method == "session/close");
         Assert.Null(await ((IProviderSessionStore)store).GetAsync(created.Id, ct));

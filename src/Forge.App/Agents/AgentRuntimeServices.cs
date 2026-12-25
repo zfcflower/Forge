@@ -379,8 +379,8 @@ internal sealed record AgentRuntimeServices(
     /// <summary>Host hook consulted before a title request is sent (OpenCode's <c>session.title</c>); null when none.</summary>
     public Func<TitleHookRequest, TitleHookResult?>? TitleHook { get; set; }
 
-    /// <summary>Creates one ACP channel for this runtime's provider (tests inject a scripted peer here).</summary>
-    internal Func<AcpSessionOptions, AcpChannel>? AcpChannelFactory { get; set; }
+    /// <summary>Process-level shared ACP host pool (tests may inject a pool backed by scripted peers).</summary>
+    public AcpHostPool? AcpHosts { get; set; }
 
     /// <summary>Host override for compaction retry decisions (OpenCode's <c>session.retry</c>); null uses the built-in ModelRetry policy.</summary>
     public Func<CompactionRetryRequest, CompactionRetryDecision?>? CompactionRetry { get; set; }

@@ -6,8 +6,8 @@ using Forge.Acp.Segments;
 namespace Forge.Acp;
 
 /// <summary>
-/// Internal seam shared by the root conversation (<see cref="AcpChannel"/>) and each multiplexed sub-agent ACP session
-/// inside the same channel process so both reuse identical streaming, approval, tool-bridge, and cancellation logic.
+/// Internal seam backed by <see cref="AcpSessionHandle"/> so streaming, approval, tool-bridge, and cancellation logic stay
+/// identical for root conversations and sub-agent sessions on a shared <see cref="AcpHost"/>.
 /// </summary>
 internal interface IAcpTurnHost
 {
@@ -36,8 +36,8 @@ internal interface IAcpTurnHost
 
 /// <summary>
 /// The <see cref="IChatProvider"/> of one ACP provider in one Forge session: a thin shape over an
-/// <see cref="IAcpTurnHost"/> (either the session's root <see cref="AcpChannel"/> or a multiplexed sub-agent session
-/// sharing the same agent process) that turns committed segments into <see cref="ChatStreamEvent"/>s and hands the
+/// <see cref="AcpSessionHandle"/> (either a root session or a sub-agent session sharing the provider's
+/// <see cref="AcpHost"/>) that turns committed segments into <see cref="ChatStreamEvent"/>s and hands the
 /// agent's tool calls to the bridge.
 /// <para>
 /// Every call to <see cref="StreamAsync"/> advances one assistant message: the first call of a turn sends the turn's
@@ -51,8 +51,8 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
     private readonly IAcpTurnHost channel;
     private long activeGeneration;
 
-    public AcpProvider(string id, AcpChannel channel)
-        : this(id, (IAcpTurnHost)channel)
+    public AcpProvider(string id, AcpSessionHandle handle)
+        : this(id, (IAcpTurnHost)handle)
     {
     }
 
@@ -303,7 +303,7 @@ public sealed class AcpProvider : IChatProvider, IExternalToolBridge
     }
 }
 
-/// <summary>The discriminated delivery emitted by <see cref="AcpChannel.NextEventAsync"/> during an active prompt.</summary>
+/// <summary>The discriminated delivery emitted by <see cref="AcpSessionHandle.NextEventAsync"/> during an active prompt.</summary>
 internal enum AcpChannelEventKind
 {
     TextDelta,

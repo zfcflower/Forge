@@ -114,7 +114,7 @@ internal sealed partial class SessionRuntime
                 throw new InvalidOperationException($"Session {SessionId} could not be updated.");
             }
 
-            AcpChannel[] acpToClose;
+            AcpSessionHandle[] acpToClose;
             lock (gate)
             {
                 session = Session with { WorkingDirectory = stored };
@@ -123,14 +123,14 @@ internal sealed partial class SessionRuntime
                 reloadBuilt = false;
                 preHostSkills = null;
                 skillSnapshot = null;
-                acpToClose = [.. acpChannels.Values];
-                acpChannels.Clear();
-                acpProviderId = null;
+                acpToClose = [.. acpHandles.Values, .. acpSubAgentHandles.Values];
+                acpHandles.Clear();
+                acpSubAgentHandles.Clear();
             }
 
-            foreach (var channel in acpToClose)
+            foreach (var handle in acpToClose)
             {
-                channel.Shutdown();
+                handle.Shutdown();
             }
             return resolved;
         }

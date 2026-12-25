@@ -1326,6 +1326,8 @@ public sealed class AcpAppTests : IDisposable
         };
 
         AcpModelSurface.Shared.Set(providerId, ["gemini-4-neon", "gemini-4-carbon"], []);
+        await using var acpHosts = new AcpHostPool(
+            _ => (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token));
         try
         {
             var services = new AgentRuntimeServices(
@@ -1338,11 +1340,7 @@ public sealed class AcpAppTests : IDisposable
             {
                 Providers = () => catalog,
                 TitleHook = _ => new TitleHookResult("acp runtime"),
-                AcpChannelFactory = options => new AcpChannel(
-                    options,
-                    store,
-                    transcriptSummary: null,
-                    connect: (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token)),
+                AcpHosts = acpHosts,
             };
 
             using var runtime = new SessionRuntime(services, created);

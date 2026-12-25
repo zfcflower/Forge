@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Forge.Acp;
 using Forge.Acp.Protocol;
 using Forge.Acp.Segments;
 using Forge.Mcp;
@@ -18,6 +19,9 @@ internal static class ProtocolScenarios
 
     /// <summary>The root sessions one shared ACP connection carries in the multi-session scenario.</summary>
     private const int SharedSessions = 4;
+
+    /// <summary>Larger session count exercised to verify linear UTF-8 routing with MRU cache scales cleanly.</summary>
+    private const int EightSessions = 8;
 
     /// <summary>
     /// What one extra session on a connection costs over a turn, once: its own segment buffers and terminal segment (a
@@ -40,6 +44,7 @@ internal static class ProtocolScenarios
         yield return McpSseParse();
         yield return AcpPumpDispatch();
         yield return AcpPumpDispatchMultiSession();
+        yield return AcpPumpDispatchEightSessions();
         yield return AcpPumpDispatchBurst();
         yield return AcpTransportWrite();
     }
@@ -227,6 +232,41 @@ internal static class ProtocolScenarios
             }));
     }
 
+    private static BenchScenario AcpPumpDispatchEightSessions()
+    {
+        var sharedPayload = MultiSessionPayload(EightSessions);
+        var singlePayload = MultiSessionPayload(1);
+
+        return new BenchScenario(
+            "protocol.acp.pump-dispatch-8-sessions",
+            "protocol",
+            Heavy: false,
+            PrepareAsync: _ => Task.FromResult(new BenchCase
+            {
+                Iterations = 40,
+                BaselineName = "the same frames on one session of one connection",
+                Run = ct => DispatchAsync(sharedPayload, EightSessions, ct),
+                Baseline = ct => DispatchAsync(singlePayload, 1, ct),
+                Check = comparison =>
+                {
+                    if (comparison.Baseline is not { } baseline)
+                    {
+                        return null;
+                    }
+
+                    var sameAnswer = comparison.Implementation.Signature == baseline.Signature && baseline.Signature > 0;
+                    var allowance = baseline.AllocatedBytesPerOp + (long)(EightSessions - 1) * PerSessionTerminalBytes;
+                    var noExtraAllocation = comparison.Implementation.AllocatedBytesPerOp <= allowance;
+                    return new Verdict(
+                        $"{EightSessions} sessions on one production AcpSessionRouter allocate no per-frame routing bytes",
+                        $"{NanosPerFrame(comparison.Implementation):F0} ns/frame vs {NanosPerFrame(baseline):F0} ns/frame, "
+                        + $"{comparison.Implementation.AllocatedBytesPerOp} B/op vs {baseline.AllocatedBytesPerOp} B/op, "
+                        + $"chars {comparison.Implementation.Signature} vs {baseline.Signature}",
+                        sameAnswer && noExtraAllocation);
+                },
+            }));
+    }
+
     /// <summary>
     /// Gate ②: one session's update does not wait behind another session's burst beyond the budget. The line pump dispatches
     /// a connection's frames in order on one thread, so the wait is whatever the frames already queued cost to dispatch:
@@ -302,14 +342,14 @@ internal static class ProtocolScenarios
 
     private static async Task<OpResult> DispatchAsync(byte[] payload, int sessions, CancellationToken ct)
     {
-        var mappers = new AcpSegmentMapper[sessions];
-        var sessionIds = new byte[sessions][];
+        var router = new AcpSessionRouter();
+        var sinks = new BenchSessionSink[sessions];
         var chars = new long[sessions];
         for (var index = 0; index < sessions; index++)
         {
             var slot = index;
-            sessionIds[index] = Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"sess-{index + 1}"));
-            mappers[index] = new AcpSegmentMapper
+            var sessionId = string.Create(CultureInfo.InvariantCulture, $"sess-{index + 1}");
+            var mapper = new AcpSegmentMapper
             {
                 SegmentReady = segment =>
                 {
@@ -326,34 +366,21 @@ internal static class ProtocolScenarios
                     }
                 },
             };
+            var sink = new BenchSessionSink(mapper);
+            sinks[index] = sink;
+            router.Add(sessionId, sink);
         }
 
-        var dispatched = 0;
         await using var transport = new AcpJsonRpcTransport(Stream.Null);
-        transport.Message = message =>
-        {
-            if (message.Params.ValueKind != JsonValueKind.Object
-                || !message.Params.TryGetProperty("sessionId"u8, out var element))
-            {
-                return;
-            }
-
-            for (var slot = 0; slot < sessionIds.Length; slot++)
-            {
-                if (element.ValueEquals(sessionIds[slot]))
-                {
-                    dispatched++;
-                    mappers[slot].OnUpdate(message.Params);
-                    return;
-                }
-            }
-        };
+        transport.Message = message => router.TryDispatchUpdate(message.Params);
 
         using var input = new MemoryStream(payload, writable: false);
         await AcpLinePump.ReadAsync(input, transport.Accept, ct).ConfigureAwait(false);
-        foreach (var mapper in mappers)
+        var dispatched = 0;
+        foreach (var sink in sinks)
         {
-            mapper.OnPromptEnded();
+            dispatched += sink.Dispatched;
+            sink.Mapper.OnPromptEnded();
         }
 
         var total = chars.Sum();
@@ -361,6 +388,25 @@ internal static class ProtocolScenarios
             Items: dispatched,
             Signature: total,
             Observation: $"sessions={sessions} frames={dispatched} chars={total}");
+    }
+
+    private sealed class BenchSessionSink(AcpSegmentMapper mapper) : IAcpSessionSink
+    {
+        public AcpSegmentMapper Mapper { get; } = mapper;
+
+        public int Dispatched { get; private set; }
+
+        public void OnUpdate(JsonElement parameters)
+        {
+            Dispatched++;
+            Mapper.OnUpdate(parameters);
+        }
+
+        public Task AnswerPermissionAsync(AcpClient client, AcpServerMessage message, AcpRequestId requestId) => Task.CompletedTask;
+
+        public void OnClientLost(string reason)
+        {
+        }
     }
 
     private static double NanosPerFrame(Measurement measurement) => measurement.P50Ms * 1_000_000 / Math.Max(1, FrameCount);

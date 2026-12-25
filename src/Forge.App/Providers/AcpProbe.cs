@@ -39,22 +39,26 @@ internal static class AcpProbe
         AcpProviderConfig config,
         string workingDirectory,
         string clientVersion,
+        AcpHostPool? pool,
         CancellationToken ct) =>
-        RunAsync(providerId, config, workingDirectory, clientVersion, static options => new AcpChannel(options), ct);
+        RunAsync(providerId, config, workingDirectory, clientVersion, pool, reusePool: true, ct);
 
-    /// <summary>The probe over a supplied channel factory, so a test can drive a scripted in-memory agent.</summary>
+    /// <summary>
+    /// Runs one probe session through <paramref name="pool"/> (reusing the provider's warm shared host when matching, or
+    /// creating a transient host for an unsaved draft edit without disturbing the live provider).
+    /// </summary>
     internal static async Task<AcpProbeResult> RunAsync(
         string providerId,
         AcpProviderConfig config,
         string workingDirectory,
         string clientVersion,
-        Func<AcpSessionOptions, AcpChannel> createChannel,
+        AcpHostPool? pool,
+        bool reusePool,
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
-        ArgumentNullException.ThrowIfNull(createChannel);
 
         if (string.Equals(config.AgentId, AcpAgentIds.ClaudeCode, StringComparison.Ordinal)
             && config.Environment.TryGetValue(ClaudeExecutableVariable, out var local)
@@ -67,27 +71,42 @@ internal static class AcpProbe
             }
         }
 
-        AcpChannel? channel = null;
+        var hostOptions = new AcpHostOptions
+        {
+            ProviderId = providerId,
+            Command = config.Command,
+            Arguments = config.Arguments,
+            Environment = config.Environment,
+            DataDirectory = config.DataDirectory,
+            AgentId = config.AgentId,
+            AgentVersion = config.AgentVersion,
+            ClientVersion = clientVersion,
+            HostWorkingDirectory = workingDirectory,
+        };
+
+        AcpHost? host = null;
+        var ownsHost = false;
         try
         {
-            channel = createChannel(new AcpSessionOptions
+            if (pool is not null && reusePool)
             {
-                Command = config.Command,
-                Arguments = config.Arguments,
-                Environment = config.Environment,
-                DataDirectory = config.DataDirectory,
-                AgentId = config.AgentId,
-                AgentVersion = config.AgentVersion,
-                ClientVersion = clientVersion,
-                SessionId = "probe-" + providerId,
-                ProviderId = "probe:" + providerId,
-                WorkingDirectory = workingDirectory,
-            });
-            var options = await channel.ProbeAsync(ct).ConfigureAwait(false);
+                host = pool.GetOrCreate(hostOptions);
+            }
+            else if (pool is not null && pool.TryGetMatching(hostOptions, out var existing) && existing is not null)
+            {
+                host = existing;
+            }
+            else
+            {
+                host = pool is not null ? pool.CreateTransientHost(hostOptions) : new AcpHost(hostOptions);
+                ownsHost = true;
+            }
+
+            var options = await host.ProbeAsync(workingDirectory, ct).ConfigureAwait(false);
             var models = AcpSessionConfig.Find(options, "model")?.Values.Select(static value => value.Value).ToList() ?? [];
             AcpModelSurface.Shared.Set(providerId, models, options);
-            var loginRequired = models.Count == 0 && channel.AuthMethods.Count > 0;
-            return new AcpProbeResult(true, models, options, null, LoginRequired: loginRequired, channel.AuthMethods);
+            var loginRequired = models.Count == 0 && host.AuthMethods.Count > 0;
+            return new AcpProbeResult(true, models, options, null, LoginRequired: loginRequired, host.AuthMethods);
         }
         catch (OperationCanceledException)
         {
@@ -97,13 +116,13 @@ internal static class AcpProbe
         {
             var message = exception.Message;
             var login = exception is AcpAuthenticationRequiredException || LooksSignedOut(message);
-            return new AcpProbeResult(false, [], [], message, login, channel?.AuthMethods ?? []);
+            return new AcpProbeResult(false, [], [], message, login, host?.AuthMethods ?? []);
         }
         finally
         {
-            if (channel is not null)
+            if (ownsHost && host is not null)
             {
-                await channel.DisposeAsync().ConfigureAwait(false);
+                await host.DisposeAsync().ConfigureAwait(false);
             }
         }
     }

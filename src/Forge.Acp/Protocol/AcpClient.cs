@@ -34,6 +34,12 @@ internal sealed class AcpClient : IAsyncDisposable
     /// <summary>Whether the process ended or its output closed; the next turn then starts a new one.</summary>
     public bool IsClosed => transport.IsClosed || process is { HasExited: true };
 
+    /// <summary>Ends when the transport faults or closes (unexpected agent exit or explicit disposal).</summary>
+    public Task Completion => transport.Completion;
+
+    /// <summary>The error that ended the connection, or null while open.</summary>
+    public Exception? ClosedError => transport.ClosedError;
+
     /// <summary>The agent's capabilities as its <c>initialize</c> answer reported them (empty when it sent none).</summary>
     public JsonElement Capabilities { get; private set; }
 
@@ -419,25 +425,30 @@ internal sealed class AcpClient : IAsyncDisposable
             return;
         }
 
-        pumpCancellation.Cancel();
-        if (process is not null)
-        {
-            await process.DisposeAsync().ConfigureAwait(false);
-        }
-
         try
         {
-            if (pumps is { } running)
+            pumpCancellation.Cancel();
+            if (process is not null)
             {
-                await running.WaitAsync(PumpGrace).ConfigureAwait(false);
+                await process.DisposeAsync().ConfigureAwait(false);
+            }
+
+            try
+            {
+                if (pumps is { } running)
+                {
+                    await running.WaitAsync(PumpGrace).ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception) when (exception is TimeoutException or IOException or ObjectDisposedException or OperationCanceledException or AcpProtocolException)
+            {
+                // The connection is gone; its pump has nothing left to do.
             }
         }
-        catch (Exception exception) when (exception is TimeoutException or IOException or ObjectDisposedException or OperationCanceledException or AcpProtocolException)
+        finally
         {
-            // The connection is gone; its pump has nothing left to do.
+            await transport.DisposeAsync().ConfigureAwait(false);
+            pumpCancellation.Dispose();
         }
-
-        await transport.DisposeAsync().ConfigureAwait(false);
-        pumpCancellation.Dispose();
     }
 }

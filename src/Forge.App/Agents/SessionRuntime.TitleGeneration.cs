@@ -303,35 +303,9 @@ internal sealed partial class SessionRuntime
         var connected = catalog?.Find(request.Model.ProviderId) ?? catalog?.Default;
         if (connected is { Protocol: ProviderProtocol.Acp } && connected.Definition.Acp is { } acp)
         {
-            AcpChannel? existing;
-            string? rootProviderId;
-            lock (gate)
-            {
-                ObjectDisposedException.ThrowIf(disposed, this);
-                acpChannels.TryGetValue(connected.Id, out existing);
-                rootProviderId = selectedRootModel.ProviderId;
-            }
-
-            if (existing is not null)
-            {
-                return await SessionTitleGenerator
-                    .GenerateAsync(new AcpCompletionProvider(connected.Id, existing), request, ct)
-                    .ConfigureAwait(false);
-            }
-
-            if (string.Equals(rootProviderId, connected.Id, StringComparison.Ordinal))
-            {
-                var shared = EnsureAcpChannel(connected, acp);
-                return await SessionTitleGenerator
-                    .GenerateAsync(new AcpCompletionProvider(connected.Id, shared), request, ct)
-                    .ConfigureAwait(false);
-            }
-
-            // No established conversation channel for this provider (the session's own model is not this ACP provider, or
-            // another one already owns the channel): a title call never takes over or lingers on the conversation's channel.
-            await using var ephemeral = NewAcpChannel(connected, acp);
+            var host = GetAcpHost(connected, acp);
             return await SessionTitleGenerator
-                .GenerateAsync(new AcpCompletionProvider(connected.Id, ephemeral), request, ct)
+                .GenerateAsync(new AcpCompletionProvider(connected.Id, host, WorkingDirectory), request, ct)
                 .ConfigureAwait(false);
         }
 

@@ -5,21 +5,24 @@ using Forge.Abstractions;
 namespace Forge.Acp;
 
 /// <summary>
-/// An <see cref="IChatProvider"/> for one standalone text request through a session's ACP channel (the hidden session
-/// title call). Unlike <see cref="AcpProvider"/>, it does not use the conversation's agent session or prompt gate: the
-/// channel runs it on a fresh temporary session, so it can run alongside the main turn without touching its history.
+/// An <see cref="IChatProvider"/> for one standalone text request through a shared <see cref="AcpHost"/> (the hidden
+/// session title call). Unlike <see cref="AcpProvider"/>, it does not use any conversation handle: the host runs it on a
+/// fresh temporary session, so it can run alongside main turns without touching their history.
 /// ACP has no system field on <c>session/prompt</c>, so the request's system prompt is prefixed to the prompt text.
 /// </summary>
 public sealed class AcpCompletionProvider : IChatProvider
 {
-    private readonly AcpChannel channel;
+    private readonly AcpHost host;
+    private readonly string workingDirectory;
 
-    public AcpCompletionProvider(string id, AcpChannel channel)
+    public AcpCompletionProvider(string id, AcpHost host, string workingDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        ArgumentNullException.ThrowIfNull(channel);
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         Id = id;
-        this.channel = channel;
+        this.host = host;
+        this.workingDirectory = workingDirectory;
     }
 
     public string Id { get; }
@@ -29,7 +32,7 @@ public sealed class AcpCompletionProvider : IChatProvider
         [EnumeratorCancellation] CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var completion = await channel.CompleteAsync(request.Model, PromptText(request), ct).ConfigureAwait(false);
+        var completion = await host.CompleteAsync(workingDirectory, request.Model, PromptText(request), ct).ConfigureAwait(false);
         if (completion.Text.Length > 0)
         {
             yield return new TextDelta(completion.Text);

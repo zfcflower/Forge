@@ -101,9 +101,9 @@ public sealed class AcpAuthTests : IDisposable
             AuthMethods = [new Dictionary<string, object?> { ["id"] = "sso", ["name"] = "SSO", ["type"] = "agent" }],
             AuthenticateResult = new Dictionary<string, object?> { ["success"] = true },
         };
-        await using var channel = Channel(agent, "auth-wire", "auth-wire-provider");
+        await using var host = Host(agent, "auth-wire-provider");
 
-        var result = await channel.AuthenticateAsync("sso", ct);
+        var result = await host.AuthenticateAsync("sso", ct);
 
         var received = agent.Received;
         var initialize = Assert.Single(received, static entry => entry.Method == "initialize");
@@ -116,7 +116,7 @@ public sealed class AcpAuthTests : IDisposable
         Assert.Equal(("methodId", "sso"), (parameter.Name, parameter.Value.GetString()));
         Assert.DoesNotContain(received, static entry => entry.Method == "session/new");
         Assert.True(result.GetProperty("success").GetBoolean());
-        var method = Assert.Single(channel.AuthMethods);
+        var method = Assert.Single(host.AuthMethods);
         Assert.Equal(("sso", "SSO", AcpAuthMethodKind.Agent), (method.Id, method.Name, method.Kind));
     }
 
@@ -131,12 +131,12 @@ public sealed class AcpAuthTests : IDisposable
             NewSessionFailureCode = -32000,
             NewSessionFailureMessage = "Authentication required",
         };
-        await using var channel = Channel(agent, "auth-required", "auth-required-provider");
+        await using var host = Host(agent, "auth-required-provider");
 
-        var failure = await Assert.ThrowsAsync<AcpAuthenticationRequiredException>(() => channel.ProbeAsync(ct));
+        var failure = await Assert.ThrowsAsync<AcpAuthenticationRequiredException>(() => host.ProbeAsync(root, ct));
 
         Assert.Equal("Authentication required", failure.Message);
-        Assert.Equal("codex-login", Assert.Single(channel.AuthMethods).Id);
+        Assert.Equal("codex-login", Assert.Single(host.AuthMethods).Id);
     }
 
     [Fact]
@@ -414,30 +414,27 @@ public sealed class AcpAuthTests : IDisposable
         return (services, settingsPath, definition);
     }
 
-    private AcpChannel Channel(FakeAcpAgent agent, string sessionId, string providerId) =>
+    private AcpHost Host(FakeAcpAgent agent, string providerId) =>
         new(
-            new AcpSessionOptions
+            new AcpHostOptions
             {
                 Command = "fake-agent",
                 ClientVersion = "test",
-                SessionId = sessionId,
                 ProviderId = providerId,
-                WorkingDirectory = root,
+                HostWorkingDirectory = root,
             },
-            store: null,
-            transcriptSummary: null,
             connect: (onMessage, ct) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, ct));
 
-    private Task<AcpProbeResult> ProbeAsync(FakeAcpAgent agent, string providerId, string agentId, CancellationToken ct) =>
-        AcpProbe.RunAsync(
+    private async Task<AcpProbeResult> ProbeAsync(FakeAcpAgent agent, string providerId, string agentId, CancellationToken ct)
+    {
+        await using var pool = new AcpHostPool(
+            _ => (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token));
+        return await AcpProbe.RunAsync(
             providerId,
             new AcpProviderConfig("fake-agent", [], new Dictionary<string, string?>(), null, agentId, "1.0"),
             root,
             "test",
-            options => new AcpChannel(
-                options,
-                null,
-                null,
-                (onMessage, token) => AcpClient.ConnectAsync(agent.ClientInput, agent.ClientOutput, "test", onMessage, token)),
+            pool,
             ct);
+    }
 }
