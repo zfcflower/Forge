@@ -452,6 +452,8 @@ public sealed class ReviewBackgroundTests : IDisposable
         Assert.Equal(ReviewVerdict.RequestChanges, ledger.Find(Session, step.Id)?.Verdict);
         Assert.Equal(1, ledger.Rounds(Session, step.Id));
         Assert.Contains("Fix all reviewer findings", first.Report, StringComparison.Ordinal);
+        // The model must dispatch the re-review itself: the host no longer starts a review on its own.
+        Assert.Contains("dispatch the step review again yourself with spawn_agent", first.Report, StringComparison.Ordinal);
 
         await Review(Tool(scheduler, runner), step.Id, ct);
         var second = await secondReported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);

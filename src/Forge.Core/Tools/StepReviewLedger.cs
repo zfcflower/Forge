@@ -89,7 +89,7 @@ public sealed class StepReviewLedger
 {
     /// <summary>
     /// Rounds value for a step whose automatic fix loop has stopped (auto-fix off or the round limit was exceeded): no
-    /// further automatic re-review is owed until a later approval clears the entry.
+    /// further automatic fix round is granted until a later approval clears the entry.
     /// </summary>
     public const int TerminalRounds = -1;
 

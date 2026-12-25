@@ -152,9 +152,9 @@ public sealed class ReviewRunner
     public bool RecordsFindings => findingWriter is not null;
 
     /// <summary>
-    /// The request a review of an explicit scope runs with: no checklist step, so no ledger entry and no automatic re-review
-    /// - the scope is the range the caller named (branch, uncommitted tree, one commit, a commit range, or a step's commits),
-    /// so a scope review and a step review read one change set through one construction path.
+    /// The request a review of an explicit scope runs with: no checklist step, so no ledger entry or completion gate - the
+    /// scope is the range the caller named (branch, uncommitted tree, one commit, a commit range, or a step's commits), so a
+    /// scope review and a step review read one change set through one construction path.
     /// </summary>
     /// <param name="context">The session asking for the review; the change set is read in its working directory.</param>
     /// <param name="parentAgentId">The agent the reviewer is spawned under, which is what its report names as the parent.</param>

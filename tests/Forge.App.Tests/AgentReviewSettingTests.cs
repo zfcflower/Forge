@@ -125,7 +125,8 @@ public sealed class AgentReviewSettingTests : IDisposable
         Assert.Contains(BuiltInPrompts.ReviewGuidance, onRequest.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains("After you mark a plan step done that changed files", onRequest.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains("Skip the step review for a step that changed no files", onRequest.SystemPrompt, StringComparison.Ordinal);
-        Assert.Contains("This is how agent-triggered plan step reviews work", onRequest.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("You are the only one who starts a step review", onRequest.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("The host never starts a review on its own", onRequest.SystemPrompt, StringComparison.Ordinal);
         var onTool = Assert.Single(onRequest.Tools, static tool => tool.Name == SpawnAgentTool.Name);
         Assert.Contains("\"review\"", onTool.InputSchemaJson, StringComparison.Ordinal);
         Assert.Contains("\"stepId\"", onTool.InputSchemaJson, StringComparison.Ordinal);

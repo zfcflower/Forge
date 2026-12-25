@@ -286,61 +286,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Null(await reviews.GetLatestGuideAsync(Workspace, Session, ct));
     }
 
-    // forge-core-sessions — the auto re-review stands down while a review of the same step is already reading it: two pending
-    // marks over one content would give the step two verdicts, and the later would silently replace the earlier.
-    [Fact]
-    public async Task A_fix_is_not_re_reviewed_while_a_review_of_that_step_is_already_running()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos"));
-        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
-        await todos.UpdateAsync(step.Id, null, TodoStatus.InProgress, null, ct);
-        await todos.SetCommitResultAsync(step.Id, "aaaaaaa", null, ct);
-        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var settled = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var reviews = new Forge.Workspace.ReviewStore(Path.Combine(dir, "reviews-running"));
-        var seam = new Forge.App.Git.ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
-        using var host = new AgentHost(
-            new AgentHostOptions
-            {
-                Providers = static _ => throw new InvalidOperationException("no model is asked here"),
-                Todos = todos,
-                Tools = [],
-                Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))],
-                Layers = new PromptLayers(string.Empty, null, null),
-                Composer = new PromptComposer(),
-                Reviews = new OneFileChangeSets(),
-                ReviewFindingWriter = seam,
-                ReviewFindings = seam,
-                // The verdict a fix answers is what the store holds from an earlier run: the host loads it, the same path a
-                // restarted app takes.
-                StepReviewStore = new SeededStepReviews(new StepReviewEntry(
-                    step.Id, new StepReviewRecord(ReviewVerdict.RequestChanges, "aaaaaaa", DateTimeOffset.UtcNow), 1)),
-                ReviewFix = () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
-                ReviewCompleted = notice => settled.TrySetResult(notice),
-            });
-        host.SubAgents.Runner = async (instance, message, sink, token) =>
-        {
-            instance.Add(message, 1);
-            var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
-            instance.Add(ChatMessage.Assistant(text), 2);
-            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
-        };
-
-        // A review of the step is started by hand and is still reading: the committed fix does not start a second one.
-        Assert.Equal(ReviewStartStatus.Started, (await host.StartReviewAsync(Session, "wd", step.Id, ct)).Status);
-        Assert.False(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
-
-        // That review answers request changes, so the fix it reports is still worth its own review - and the claim was not spent
-        // by the refusal above.
-        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"summary\":\"The badge is still wrong.\",\"findings\":[{\"severity\":\"major\",\"body\":\"The badge is still wrong.\"}]}\n```");
-        // The notice is what says the report was shaped, the pending mark dropped and the ledger written; yielding instead
-        // would race the scheduler's own thread.
-        await settled.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
-
-        Assert.True(await host.StartAutoRereviewAsync(Session, "wd", step.Id, ct));
-    }
-
     //  — a review that never started still ends with a notice, and the notice says how it ended rather
     // than looking like a verdict nobody reached.
     [Fact]
@@ -443,6 +388,8 @@ public sealed class ReviewRoundClosingTests : IDisposable
 
         var first = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
         Assert.Contains("Fix all reviewer findings", first, StringComparison.Ordinal);
+        // The host never re-reviews on its own: the report tells the agent to dispatch the Reviewer again itself.
+        Assert.Contains("dispatch the step review again yourself with spawn_agent", first, StringComparison.Ordinal);
         Assert.DoesNotContain("beyond the limit", first, StringComparison.Ordinal);
 
         // The third non-approving review still delivers the third fix round; the fourth stops.
@@ -459,52 +406,15 @@ public sealed class ReviewRoundClosingTests : IDisposable
         var off = new ReviewFixPolicy(AutoFix: false, MaxRounds: 3);
         var branchOff = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
         Assert.Contains("Do not fix these findings on your own", branchOff, StringComparison.Ordinal);
+        Assert.DoesNotContain("spawn_agent", branchOff, StringComparison.Ordinal);
+        var offStep = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("do not start another review until they ask for it", offStep, StringComparison.Ordinal);
+        Assert.DoesNotContain("spawn_agent", offStep, StringComparison.Ordinal);
         var branchOn = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
         Assert.Contains("Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.", branchOn, StringComparison.Ordinal);
         var adopted = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
         Assert.Contains("belongs to no plan step", adopted, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not report the step as done", adopted, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Auto_rereview_accepts_every_delivered_fix_round_and_stops_once_terminal()
-    {
-        var ledger = new StepReviewLedger();
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "aaaaaaa");
-
-        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
-        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
-
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "bbbbbbb");
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "ccccccc");
-        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
-
-        ledger.MarkTerminal(Session, Step);
-        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
-    }
-
-    // forge-core-sessions — a fix that is committed is re-reviewed automatically, but only once per verdict and never for a
-    // step whose last review approved.
-    [Fact]
-    public async Task A_committed_fix_is_re_reviewed_once_per_verdict_and_never_after_an_approve()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var ledger = new StepReviewLedger();
-
-        // No verdict at all: nothing to re-review, and nothing claimed.
-        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
-
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "aaaaaaa");
-        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
-        // The same verdict is not worth a second review, however many commits it takes.
-        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
-
-        // A new verdict is a new fix request, so it earns its own.
-        ledger.Record(Session, Step, ReviewVerdict.RequestChanges, "bbbbbbb");
-        Assert.True(ledger.TryClaimAutoRereview(Session, Step));
-
-        ledger.Record(Session, Step, ReviewVerdict.Approve, "ccccccc");
-        Assert.False(ledger.TryClaimAutoRereview(Session, Step));
     }
 
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)

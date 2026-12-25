@@ -2,7 +2,7 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Tools;
 
-/// <summary>One commit on the current branch no plan step owns, as the plan panel and Review All see it.</summary>
+/// <summary>One commit on the current branch no plan step owns, as the plan panel sees it.</summary>
 public sealed record AdoptedCommit(string Sha, string Subject, DateTimeOffset AuthoredAt);
 
 /// <summary>

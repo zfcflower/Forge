@@ -95,7 +95,7 @@ public sealed class AdoptedCommitTests : IDisposable
     }
 
     [Fact]
-    public async Task An_adopted_commit_review_runs_through_the_starter_and_records_its_verdict_in_the_ledger()
+    public async Task An_adopted_commit_step_review_records_its_verdict_in_the_ledger()
     {
         var ct = TestContext.Current.CancellationToken;
         await InitRepoAsync(ct);
@@ -127,85 +127,20 @@ public sealed class AdoptedCommitTests : IDisposable
             ledger: ledger,
             reviewCompleted: notice => completed.TrySetResult(notice),
             adoptedCommits: source);
-        var starter = new ReviewStarter(runner, scheduler);
         var id = AdoptedCommitItem.IdPrefix + loose;
+        var step = await runner.FindStepAsync(Session, id, Repo, ct);
+        Assert.NotNull(step);
 
-        var started = await starter.StartStepReviewAsync(Session, Repo, id, ct);
-        Assert.Equal(ReviewStartStatus.Started, started.Status);
+        var started = await runner.RunAsync(
+            ReviewRunner.StepReview(new ToolContext(Session, Repo), "main", NoOpAgentEventSink.Instance, step!),
+            ct);
+        Assert.Equal(ReviewRunStatus.Started, started.Status);
         var notice = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal(id, notice.StepId);
         Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
         Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, id)?.Verdict);
         var adoptedRequest = Assert.Single(requests);
         Assert.Equal([loose], Assert.IsType<ReviewScope.CommitSet>(adoptedRequest.Scope).Revisions);
-    }
-
-    [Fact]
-    public void Adopted_commit_fix_package_does_not_tell_the_worker_to_reopen_a_plan_step()
-    {
-        var sha = new string('a', 40);
-        var step = AdoptedCommitItem.Create(Session, new AdoptedCommit(sha, "feat: loose", DateTimeOffset.UtcNow));
-        var report = new ReviewReport(
-            ReviewVerdict.RequestChanges,
-            [new ReviewFinding("src/A.cs", 1, null, ReviewFindingSeverity.Major, "wrong")],
-            ReviewGuide.Empty);
-        var changeSet = new ReviewChangeSet
-        {
-            WorkingDirectory = Repo,
-            HeadCommit = sha,
-            Commits = [new ReviewCommit(sha, "feat: loose")],
-            Files = ["src/A.cs"],
-        };
-
-        var text = ReviewFixPackageText.Build(step, changeSet, report, null);
-
-        Assert.StartsWith("verdict: request changes", text, StringComparison.Ordinal);
-        Assert.Contains("Review of commit aaaaaaaaaaaa", text, StringComparison.Ordinal);
-        Assert.Contains("belongs to no plan step", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("todo_update", text, StringComparison.Ordinal);
-        Assert.Contains("belongs to no plan step", ReviewRunner.StepBrief(step, null).Intent, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Review_all_queues_a_branch_commit_no_step_owns_and_records_its_approval()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await InitRepoAsync(ct);
-        var loose = await CommitAsync("loose.ts", "export const loose = 1;\n", "feat: loose work", ct);
-        await using var todos = new SqliteTodoStore(Path.Combine(root, "todos-review-all"));
-        var source = new AdoptedCommitSource(git, todos);
-        var completed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ledger = new StepReviewLedger();
-        var scheduler = new SubAgentScheduler(
-            new AgentCatalog(BuiltInAgents.All),
-            new PromptLayers("sys", null, null),
-            new PromptComposer(),
-            store: null,
-            new AgentOptions { MaxSubAgentDepth = 2 });
-        scheduler.Runner = async (instance, message, sink, token) =>
-        {
-            instance.Add(message, 1);
-            const string reply = "```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```";
-            instance.Add(ChatMessage.Assistant(reply), 2);
-            await Task.CompletedTask.ConfigureAwait(false);
-            return new AgentRunResult(reply, TokenUsage.Empty, StopReason.EndTurn);
-        };
-        var runner = new ReviewRunner(
-            scheduler,
-            new RecordingChangeSets([]),
-            todos,
-            ledger: ledger,
-            reviewCompleted: notice => completed.TrySetResult(notice),
-            adoptedCommits: source);
-        var starter = new ReviewStarter(runner, scheduler);
-        var id = AdoptedCommitItem.IdPrefix + loose;
-
-        var started = await starter.StartReviewAllAsync(Session, Repo, ct);
-
-        Assert.Equal(ReviewStartStatus.Started, started.Status);
-        var notice = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        Assert.Equal(id, notice.StepId);
-        Assert.Equal(ReviewVerdict.Approve, ledger.Find(Session, id)?.Verdict);
     }
 
     [Fact]

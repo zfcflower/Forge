@@ -259,8 +259,14 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var seam = new ReviewFindingSeam(reviews, todos, new Forge.Workspace.GitCli());
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        scheduler.BackgroundReports = _ =>
+        {
+            ended.TrySetResult();
+            return ValueTask.CompletedTask;
+        };
         var runner = new ReviewRunner(
-            Scheduler(reply),
+            scheduler,
             new FixedChangeSets("deadbeef1234", "src/App.cs"),
             todos: null,
             guideWriter: seam);
@@ -274,7 +280,6 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 Context = new ToolContext(Session, Workspace),
                 ParentAgentId = "main",
                 Sink = NoOpAgentEventSink.Instance,
-                OnEnded = () => ended.TrySetResult(),
             },
             ct);
 

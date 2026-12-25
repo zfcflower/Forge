@@ -42,10 +42,10 @@ public sealed class SpawnAgentTool : ITool
 
     /// <summary>
     /// The refusal of <c>review.stepId</c> while agent-triggered step reviews are switched off: the scope arguments still
-    /// work, and the plan panel can still run the step review, so the message names both ways out.
+    /// work, so the message names that way out.
     /// </summary>
     private const string StepReviewsOffText =
-        "spawn_agent cannot take 'review.stepId' while agent-triggered step reviews are switched off (agentReviewEnabled): ask the user to enable them or start the review from the plan panel, or review that work by scope with review.steps, review.commit, review.base + review.to or review.uncommitted.";
+        "spawn_agent cannot take 'review.stepId' while agent-triggered step reviews are switched off (agentReviewEnabled): ask the user to enable them, or review that work by scope with review.steps, review.commit, review.base + review.to or review.uncommitted.";
 
     /// <summary>The refusal of a <c>review</c> object on any kind but the Reviewer: a Worker must never run a review request.</summary>
     private const string ReviewKindOnlyText =
