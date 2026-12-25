@@ -211,7 +211,7 @@ internal sealed class SseEventStream : IDisposable
 
         if (field.SequenceEqual("data"u8))
         {
-            if (sawData && dataBuffer.WrittenCount > 0)
+            if (sawData)
             {
                 var nl = dataBuffer.GetSpan(1);
                 nl[0] = (byte)'\n';

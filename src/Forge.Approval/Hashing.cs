@@ -131,12 +131,12 @@ public static class Hashing
     }
 
     internal static bool ApprovalFingerprintEquals(
-        string expectedHex,
+        string? expectedHex,
         string sourceHash,
         string dependencyHash,
         string sdkVersion)
     {
-        if (expectedHex.Length != SHA256.HashSizeInBytes * 2)
+        if (expectedHex is not { Length: SHA256.HashSizeInBytes * 2 })
         {
             return false;
         }
