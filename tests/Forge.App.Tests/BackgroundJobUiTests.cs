@@ -552,6 +552,50 @@ public sealed class BackgroundJobUiTests : IDisposable
         }
     });
 
+    [Fact]
+    public Task A_background_job_keeps_the_bottom_group_visible_when_its_tab_is_floated() => SharedUi.RunAsync(async () =>
+    {
+        var session = await SessionAsync();
+        try
+        {
+            Assert.False(MainWindowViewModel.KeepsBottomGroupVisible(session.FinishedMenu, session));
+            session.OnAgentEvent(new AgentBackgroundJobStarted(
+                "root",
+                "shell-20",
+                BackgroundJobKinds.Shell,
+                "dotnet test",
+                session.SessionId,
+                session.SessionId,
+                "call-bg-20",
+                DateTimeOffset.UtcNow));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(session.HasBackgroundJobs);
+            Assert.True(MainWindowViewModel.KeepsBottomGroupVisible(session.FinishedMenu, session));
+
+            session.OnAgentEvent(new AgentBackgroundJobFinished(
+                "root",
+                "shell-20",
+                BackgroundJobKinds.Shell,
+                false,
+                "dotnet test",
+                session.SessionId,
+                session.SessionId,
+                "call-bg-20",
+                BackgroundJobState.Completed,
+                TimeSpan.FromSeconds(1),
+                "passed"));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(MainWindowViewModel.KeepsBottomGroupVisible(session.FinishedMenu, session));
+
+            session.BackgroundJobsPanel.ClearCompletedCommand.Execute(null);
+            Assert.False(MainWindowViewModel.KeepsBottomGroupVisible(session.FinishedMenu, session));
+        }
+        finally
+        {
+            session.Dispose();
+        }
+    });
+
     private async Task<SessionWorkspaceViewModel> SessionAsync()
     {
         Directory.CreateDirectory(directory);

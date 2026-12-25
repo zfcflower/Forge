@@ -206,6 +206,35 @@ public sealed class SubAgentRosterTests : IDisposable
         session.Dispose();
     });
 
+    [Fact]
+    public Task A_second_session_adopts_the_restored_layout_state_instead_of_overwriting_it() => SharedUi.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var first = await SessionAsync(clock);
+        var second = await SessionAsync(clock);
+        try
+        {
+            // A restored v6 layout is expanded: each session adopts it once, so visiting a new session does not push its
+            // minimized default over the saved manual expansion.
+            MainWindowViewModel.AdoptBottomGroupState(first, layoutMinimized: false);
+            MainWindowViewModel.AdoptBottomGroupState(second, layoutMinimized: false);
+            Assert.False(first.SubAgentsCollapsed);
+            Assert.False(second.SubAgentsCollapsed);
+            Assert.True(first.BottomMinimizeAdopted);
+            Assert.True(second.BottomMinimizeAdopted);
+
+            // After adoption the session's own manual choice wins on every later sync.
+            first.SubAgentsCollapsed = true;
+            MainWindowViewModel.AdoptBottomGroupState(first, layoutMinimized: false);
+            Assert.True(first.SubAgentsCollapsed);
+        }
+        finally
+        {
+            second.Dispose();
+            first.Dispose();
+        }
+    });
+
     private async Task<SessionWorkspaceViewModel> SessionAsync(
         TimeProvider clock,
         Func<string, IReadOnlyList<SessionInfo>>? childRows = null,

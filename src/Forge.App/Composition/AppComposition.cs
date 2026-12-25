@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Forge.Abstractions;
+using Forge.Acp;
 using Forge.App.Agents;
 using Forge.App.Appearance;
 using Forge.App.Approval;
@@ -77,6 +78,7 @@ internal sealed class AppComposition : IAsyncDisposable
     private readonly SqliteTurnCheckpointStore turnCheckpoints;
     private readonly SqliteTurnMetricsStore turnMetrics;
     private readonly TurnMetricsRecorder metricsRecorder;
+    private readonly AcpHostPool acpHosts;
     private readonly AgentRuntimeManager runtimes;
     private readonly Lazy<Agents.SessionRevertService> sessionReverts;
     private readonly PreferencesStore preferences;
@@ -111,6 +113,7 @@ internal sealed class AppComposition : IAsyncDisposable
         EditorServices? editor,
         LocText editorProblem,
         ProviderServices providers,
+        AcpHostPool acpHosts,
         GitCli git,
         SqliteSessionStore sessions,
         SqliteProjectRegistry projects,
@@ -146,6 +149,7 @@ internal sealed class AppComposition : IAsyncDisposable
         this.editor = editor;
         EditorProblem = editorProblem;
         Providers = providers;
+        this.acpHosts = acpHosts;
         Git = git;
         Prerequisites = prerequisites;
         this.sessions = sessions;
@@ -685,14 +689,21 @@ internal sealed class AppComposition : IAsyncDisposable
         // 6. Providers: the stored definitions, the encrypted secret store behind them and the credential resolvers.
         var httpClient = ProviderHttpClient.Create(network);
         var metadataHttpClient = ProviderHttpClient.CreateCompressed(network);
+        var acpHosts = new AcpHostPool();
         ProviderServices providers;
         try
         {
-            providers = new ProviderServices(paths.SettingsPath, paths.UserDataDirectory, httpClient, metadataHttp: metadataHttpClient);
+            providers = new ProviderServices(
+                paths.SettingsPath,
+                paths.UserDataDirectory,
+                httpClient,
+                metadataHttp: metadataHttpClient,
+                acpHosts: acpHosts);
         }
         catch
         {
             // The composition owns these clients only once it is built; a failure here must not leave them behind.
+            WaitForShutdown(acpHosts.DisposeAsync().AsTask());
             metadataHttpClient.Dispose();
             httpClient.Dispose();
             throw;
@@ -807,6 +818,7 @@ internal sealed class AppComposition : IAsyncDisposable
         // The ACP continuation table lives in the same forge.db the session store owns.
         runtimeServices.ProviderSessions = sessions;
         runtimeServices.AcpSecretResolver = providers.Secrets.Get;
+        runtimeServices.AcpHosts = acpHosts;
         runtimeServices.PromptTemplates = promptTemplates;
         runtimeServices.AgentDefaults = agentId => agentDefaults.Resolve(agentId, providers.Catalog);
         runtimeServices.SubAgentDefaults = agentId => agentDefaults.ResolveSubAgent(agentId, providers.Catalog);
@@ -983,6 +995,7 @@ internal sealed class AppComposition : IAsyncDisposable
             editor,
             editorProblem,
             providers,
+            acpHosts,
             git,
             sessions,
             projects,
@@ -1251,6 +1264,9 @@ internal sealed class AppComposition : IAsyncDisposable
 
         runtimes.Dispose();
 
+        // After the runtimes detached their session handles, shut down every shared ACP host process cleanly.
+        await acpHosts.DisposeAsync().ConfigureAwait(false);
+
         // After the runtimes: every session handler is released first, then the remaining cards are withdrawn as denials
         // and a pending rules write is flushed on the pool.
         if (Approvals is { } approvals)
@@ -1351,6 +1367,7 @@ internal sealed class AppComposition : IAsyncDisposable
     {
         editor?.Abort();
         pluginTools?.Dispose();
+        WaitForShutdown(acpHosts.DisposeAsync().AsTask());
         WaitForShutdown(plugins?.DisposeAsync().AsTask());
         WaitForShutdown(runCode?.DisposeAsync().AsTask());
         WaitForShutdown(scriptWorkers?.DisposeAsync().AsTask());
