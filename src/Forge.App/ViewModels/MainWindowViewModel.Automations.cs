@@ -79,10 +79,6 @@ internal sealed partial class MainWindowViewModel : IAutomationHost
         }
     }
 
-    bool IAutomationHost.IsWindowActive =>
-        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } window } &&
-        window.IsActive;
-
     Task IAutomationHost.RefreshTreesAsync() => RefreshTreesAfterLifecycleAsync();
 
     async Task IAutomationHost.OnSessionsArchivedAsync(IReadOnlyList<string> sessionIds)
@@ -147,14 +143,6 @@ internal sealed partial class MainWindowViewModel : IAutomationHost
 
     private void OnSessionQuotaExhausted(SessionWorkspaceViewModel session, ProviderQuotaExhausted quota) =>
         composition.Automations?.OnQuotaExhausted(session, quota);
-
-    private void NotifyAutomationsTurnCompleted(SessionWorkspaceViewModel session)
-    {
-        if (!session.IsReadOnlyView)
-        {
-            composition.Automations?.OnTurnCompleted(session, session.IsAutomationTurn);
-        }
-    }
 
     private void OnAutomationsChanged()
     {

@@ -1137,6 +1137,13 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <see cref="SessionRuntime.HasLiveSubAgents"/>), no outstanding background job, and no compaction, rewind, handover,
     /// local command or automatic continue under way. Derived, never stored.
     /// </summary>
+    internal bool IsQuiescent =>
+        !disposed && !isReadOnlyView
+        && CurrentBusySources() == BusySources.None
+        && scheduledNext == 0
+        && autoResumePending is null
+        && runtime is { HasOutstandingBackgroundJobs: false, HasLiveSubAgents: false };
+
     /// <summary>
     /// Whether the session has work running right now: its turn, a background job or a live sub-agent. What the shell's
     /// row state reads (<see cref="IsQuiescent"/> is the stronger "nothing left at all"): a job or child outliving the
@@ -1144,13 +1151,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// </summary>
     internal bool HasRunningWork =>
         IsRunning || (runtime is { } live && (live.HasOutstandingBackgroundJobs || live.HasLiveSubAgents));
-
-    internal bool IsQuiescent =>
-        !disposed && !isReadOnlyView
-        && CurrentBusySources() == BusySources.None
-        && scheduledNext == 0
-        && autoResumePending is null
-        && runtime is { HasOutstandingBackgroundJobs: false, HasLiveSubAgents: false };
 
     /// <summary>
     /// Reads <see cref="IsQuiescent"/> and raises <see cref="BecameQuiescent"/> on the false → true edge; called on the UI

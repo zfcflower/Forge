@@ -437,12 +437,6 @@
   <data name="automations.watch.approvalBody" feature="automation" xml:space="preserve">
     <value>An approval in "{0}" has waited {1} minutes.</value>
   </data>
-  <data name="automations.watch.finishedTitle" feature="automation" xml:space="preserve">
-    <value>Background turn finished</value>
-  </data>
-  <data name="automations.watch.finishedBody" feature="automation" xml:space="preserve">
-    <value>"{0}" finished its turn.</value>
-  </data>
   <data name="automations.housekeeping.summary" feature="automation" xml:space="preserve">
     <value>Pruned the worktree records of {0} repositories, removed {1} empty scratch folders, {2} stale session scratch folders and {3} run records, archived {4} sessions</value>
   </data>

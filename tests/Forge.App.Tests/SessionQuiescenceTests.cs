@@ -232,9 +232,14 @@ public sealed class SessionQuiescenceTests : IDisposable
                 Assert.True(runtime.HasOutstandingBackgroundJobs);
                 Assert.Equal(0, Volatile.Read(ref count));
 
+                // Its row stays "running" too: the turn flag alone would have dimmed the tree while the job still runs.
+                Assert.False(tab.IsRunning);
+                Assert.True(tab.HasRunningWork);
+
                 jobRelease.TrySetResult();
                 await quiescent.Task.WaitAsync(TimeSpan.FromMinutes(1));
                 Assert.False(runtime.HasOutstandingBackgroundJobs);
+                Assert.False(tab.HasRunningWork);
                 Assert.True(tab.IsQuiescent);
                 Assert.Equal(1, Volatile.Read(ref count));
             }

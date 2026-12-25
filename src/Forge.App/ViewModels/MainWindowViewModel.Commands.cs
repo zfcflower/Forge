@@ -184,7 +184,7 @@ internal sealed partial class MainWindowViewModel
 
         foreach (var session in sessions.Values)
         {
-            var running = session.IsRunning;
+            var running = session.HasRunningWork;
             if (!lastTreeRunning.TryGetValue(session.SessionId, out var prev) || prev != running)
             {
                 SetTreeRunning(session.SessionId, running);

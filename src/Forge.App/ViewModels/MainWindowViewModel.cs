@@ -115,11 +115,18 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     public MainWindowViewModel(AppComposition composition)
     {
         this.composition = composition;
-        turnDone = new TurnDoneNotifier(IsOnScreen, AnnounceTurnDone);
+        turnDone = new TurnDoneNotifier(IsFacingSession, AnnounceTurnDone);
         deferredReleases = new DeferredRuntimeRelease(
             sessionId => sessions.ContainsKey(sessionId),
             sessionId => composition.Runtimes.Release(sessionId),
-            sessionId => turnDone.AnnouncePending(sessionId));
+            sessionId =>
+            {
+                // The deferred runtime's last job or child settled: the closed session's row stops running and its held
+                // announcement goes out.
+                SetTreeRunning(sessionId, false);
+                lastTreeRunning.Remove(sessionId);
+                turnDone.AnnouncePending(sessionId);
+            });
         // The session hosts read this when a message_session delivery happens; installing it before any runtime exists means
         // the very first host already has the seam.
         InitializeSessionMessages();
@@ -144,7 +151,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
             TreeScope.Projects)
         {
             RunningSessions = () => new HashSet<string>(
-                sessions.Values.Where(static session => session.IsRunning).Select(static session => session.SessionId),
+                sessions.Values.Where(static session => session.HasRunningWork).Select(static session => session.SessionId),
                 StringComparer.Ordinal),
         };
         Projects.SessionArchived = OnSessionArchived;
@@ -466,6 +473,13 @@ internal sealed partial class MainWindowViewModel : ObservableObject, IDisposabl
     /// every open, restore and retire writes that field, so it says which session the shell last dealt with.
     /// </summary>
     private bool IsOnScreen(SessionWorkspaceViewModel session) => SessionsOnScreen().Contains(session);
+
+    /// <summary>
+    /// Whether the user is facing this session's transcript right now: the tab shows and the app is in front. A window in
+    /// the background (or minimized) is not facing anything - its turn-done toast is a desktop notification.
+    /// </summary>
+    private bool IsFacingSession(SessionWorkspaceViewModel session) =>
+        !composition.Notifications.IsBackground && IsOnScreen(session);
 
     /// <summary>
     /// Every session transcript showing right now: the main group's active tab, and each tab floated into a window of its

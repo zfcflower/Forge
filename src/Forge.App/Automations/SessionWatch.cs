@@ -12,7 +12,6 @@ internal enum WatchKind
 {
     Stalled,
     Approval,
-    Finished,
 
     /// <summary>No agent event for a long time, but a tool call (a build, a long command) is still executing.</summary>
     ToolRunning,
@@ -29,23 +28,30 @@ internal sealed record WatchFinding(WatchKind Kind, string SessionId, int Minute
 
     public static WatchFinding? Parse(string? detail)
     {
-        var parts = detail?.Split('\n');
-        if (parts is not { Length: >= 4 } ||
-            !Enum.TryParse<WatchKind>(parts[0], out var kind) ||
+        if (detail?.Split('\n') is not { Length: >= 4 } parts ||
             !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes))
         {
             return null;
         }
 
-        return new WatchFinding(kind, parts[1], minutes, parts[3]);
+        // The kind is read by name only: a run stored by another build, or any other text, names no finding of this one.
+        WatchKind? kind = parts[0] switch
+        {
+            nameof(WatchKind.Stalled) => WatchKind.Stalled,
+            nameof(WatchKind.ToolRunning) => WatchKind.ToolRunning,
+            nameof(WatchKind.Approval) => WatchKind.Approval,
+            _ => null,
+        };
+        return kind is { } found ? new WatchFinding(found, parts[1], minutes, parts[3]) : null;
     }
 }
 
 /// <summary>
 /// <see cref="BuiltInAutomations.SessionWatch"/>: looks at the open root sessions once a minute and records a run (with a
 /// notification) when a turn has made no progress for <see cref="StallAfter"/> (<see cref="ToolStallAfter"/> while a tool call
-/// is executing: a long build is silent, not stuck), an approval card has waited
-/// <see cref="ApprovalAfter"/>, or a turn finished while the window was in the background. It never acts on a session.
+/// is executing: a long build is silent, not stuck) or an approval card has waited <see cref="ApprovalAfter"/>. It never acts
+/// on a session. A finished turn is not its business: the shell's own turn-done announcement tells the user, once, when the
+/// session's whole work is over (see <see cref="Notifications.TurnDoneNotifier"/>).
 /// </summary>
 internal sealed class SessionWatch(
     IAutomationEngine engine,
@@ -108,20 +114,6 @@ internal sealed class SessionWatch(
         return found.ConvertAll(static entry => entry.Finding);
     }
 
-    /// <summary>A root turn ended; worth a run only while the window is in the background.</summary>
-    public void OnTurnCompleted(IAutomationSession session, bool automationTurn)
-    {
-        if (!enabled() || host.IsWindowActive || automationTurn)
-        {
-            return;
-        }
-
-        var now = time.GetUtcNow();
-        Start(
-            new WatchFinding(WatchKind.Finished, session.SessionId, 0, session.Title),
-            "watch:done:" + session.SessionId + ":" + now.UtcTicks.ToString(CultureInfo.InvariantCulture));
-    }
-
     private void Start(WatchFinding finding, string occurrence) =>
         _ = StartAsync(finding, occurrence);
 
@@ -158,14 +150,14 @@ internal sealed class SessionWatchRunner(INotifications? notifications) : IAutom
         }
 
         var minutes = finding.Minutes.ToString(CultureInfo.InvariantCulture);
-        var (level, title, body) = finding.Kind switch
+        // Every kind the parser can name is a warning; the last arm is the approval card's wait, the only kind left.
+        var (title, body) = finding.Kind switch
         {
-            WatchKind.Stalled => (NotificationLevel.Warning, AutomationStrings.AutomationsWatchStalledTitleText(), AutomationStrings.AutomationsWatchStalledBodyText(finding.Title, minutes)),
-            WatchKind.ToolRunning => (NotificationLevel.Warning, AutomationStrings.AutomationsWatchToolTitleText(), AutomationStrings.AutomationsWatchToolBodyText(finding.Title, minutes)),
-            WatchKind.Approval => (NotificationLevel.Warning, AutomationStrings.AutomationsWatchApprovalTitleText(), AutomationStrings.AutomationsWatchApprovalBodyText(finding.Title, minutes)),
-            _ => (NotificationLevel.Success, AutomationStrings.AutomationsWatchFinishedTitleText(), AutomationStrings.AutomationsWatchFinishedBodyText(finding.Title)),
+            WatchKind.Stalled => (AutomationStrings.AutomationsWatchStalledTitleText(), AutomationStrings.AutomationsWatchStalledBodyText(finding.Title, minutes)),
+            WatchKind.ToolRunning => (AutomationStrings.AutomationsWatchToolTitleText(), AutomationStrings.AutomationsWatchToolBodyText(finding.Title, minutes)),
+            _ => (AutomationStrings.AutomationsWatchApprovalTitleText(), AutomationStrings.AutomationsWatchApprovalBodyText(finding.Title, minutes)),
         };
-        notifications.Notify(level, title, body, "watch:" + finding.Kind + ":" + finding.SessionId);
+        notifications.Notify(NotificationLevel.Warning, title, body, "watch:" + finding.Kind + ":" + finding.SessionId);
         return Task.FromResult(AutomationRunOutcome.Completed());
     }
 }

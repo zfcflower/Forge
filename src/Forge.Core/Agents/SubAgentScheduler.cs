@@ -122,7 +122,8 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
     /// <summary>
     /// Child instances whose run ended and whose report is being shaped and delivered right now, by agent id. A synthetic
     /// notice arriving in that window queues in <see cref="pendingDuringReport"/> instead of driving a second round ahead of
-    /// the report that round is still owed. Guarded by <see cref="gate"/>.
+    /// the report that round is still owed. Counted as live by <see cref="HasLiveRuns"/>: the report is still work, and the
+    /// marker lasts until the round it wakes is registered. Guarded by <see cref="gate"/>.
     /// </summary>
     private readonly HashSet<string> reporting = new(StringComparer.Ordinal);
 
@@ -303,11 +304,12 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
 
     /// <summary>
     /// Whether a run of this tree is executing, waiting for a run slot, or has not handed its report over yet. A run stays
-    /// counted until its report has been shaped and delivered, so the moment between "the child ended" and "its report landed"
-    /// is covered too - by its own run number, so a second run of the same child cannot end its predecessor's count early. What a
-    /// caller that must not pull the host out from under a child asks (<see cref="AgentHost.HasLiveSubAgents"/>: a prompt hot
-    /// reload refuses while this is true) instead of looking at the instance roster - an idle child kept for reuse is not a run,
-    /// and a child whose run ended a moment ago still is.
+    /// counted until its report has been shaped and delivered, and the report-in-flight marker covers the stretch between
+    /// its run ending and the continuation round that report wakes, so no quiet read slips between them - by its own run
+    /// number, so a second run of the same child cannot end its predecessor's count early. What a caller that must not pull
+    /// the host out from under a child asks (<see cref="AgentHost.HasLiveSubAgents"/>: a prompt hot reload refuses while
+    /// this is true) instead of looking at the instance roster - an idle child kept for reuse is not a run, and a child
+    /// whose run ended a moment ago still is.
     /// </summary>
     public bool HasLiveRuns
     {
@@ -320,7 +322,7 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
 
             lock (gate)
             {
-                return runs.Count > 0 || liveBackgroundRuns.Count > 0;
+                return runs.Count > 0 || liveBackgroundRuns.Count > 0 || reporting.Count > 0;
             }
         }
     }

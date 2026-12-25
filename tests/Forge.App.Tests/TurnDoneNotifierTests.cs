@@ -83,6 +83,88 @@ public sealed class TurnDoneNotifierTests : IDisposable
         });
 
     [Fact]
+    public Task A_turn_the_user_watched_end_still_announces_once_when_the_session_finishes_off_screen() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var jobRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var (store, _, tab) = await NewJobTabAsync(jobRelease);
+            var onScreen = true;
+            var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var calls = new List<string>();
+            var notifier = new TurnDoneNotifier(
+                _ => onScreen,
+                (id, _, _) =>
+                {
+                    calls.Add(id);
+                    announced.TrySetResult();
+                });
+            notifier.Attach(tab);
+            try
+            {
+                var turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.TurnCompleted += _ => turnDone.TrySetResult();
+                tab.Draft = "start a background job";
+                tab.SendCommand.Execute(null);
+                await turnDone.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+                // The turn ended in front of the user while its job kept running: held, not dropped, so an answer the user
+                // walked away from is still announced once the work is really over.
+                Assert.True(notifier.HasPending(tab.SessionId));
+                Assert.Empty(calls);
+
+                onScreen = false;
+                jobRelease.TrySetResult();
+                await announced.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+                Assert.Equal([tab.SessionId], calls);
+                Assert.False(notifier.HasPending(tab.SessionId));
+            }
+            finally
+            {
+                jobRelease.TrySetResult();
+                notifier.Detach(tab);
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    [Fact]
+    public Task A_session_the_user_faces_until_its_last_piece_of_work_announces_nothing() =>
+        SharedUi.RunAsync(async () =>
+        {
+            var jobRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var (store, _, tab) = await NewJobTabAsync(jobRelease);
+            var calls = new List<string>();
+            var notifier = new TurnDoneNotifier(static _ => true, (id, _, _) => calls.Add(id));
+            notifier.Attach(tab);
+            try
+            {
+                var turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var quiet = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.TurnCompleted += _ => turnDone.TrySetResult();
+                tab.BecameQuiescent += _ => quiet.TrySetResult();
+                tab.Draft = "start a background job";
+                tab.SendCommand.Execute(null);
+                await turnDone.Task.WaitAsync(TimeSpan.FromMinutes(1));
+                Assert.True(notifier.HasPending(tab.SessionId));
+
+                jobRelease.TrySetResult();
+                await quiet.Task.WaitAsync(TimeSpan.FromMinutes(1));
+
+                // The user faced the transcript when the last of the work finished: the answer landed in front of them.
+                Assert.False(notifier.HasPending(tab.SessionId));
+                Assert.Empty(calls);
+            }
+            finally
+            {
+                jobRelease.TrySetResult();
+                notifier.Detach(tab);
+                tab.Dispose();
+                store.Dispose();
+            }
+        });
+
+    [Fact]
     public Task A_turn_the_user_watches_and_a_stopped_turn_leave_nothing_pending() =>
         SharedUi.RunAsync(async () =>
         {

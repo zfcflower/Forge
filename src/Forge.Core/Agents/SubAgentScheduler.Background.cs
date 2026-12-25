@@ -315,11 +315,17 @@ public sealed partial class SubAgentScheduler
     /// </summary>
     private async Task FinishReportingAsync(AgentInstance instance, ChatMessage? continuation, string parentSessionId)
     {
+        if (string.IsNullOrEmpty(parentSessionId))
+        {
+            parentSessionId = instance.OwningSession;
+        }
+
         List<ChatMessage>? messages = null;
         bool acquired;
+        var wake = false;
+        var run = 0L;
         lock (gate)
         {
-            reporting.Remove(instance.Id);
             if (continuation is not null)
             {
                 (messages ??= []).Add(continuation);
@@ -333,16 +339,22 @@ public sealed partial class SubAgentScheduler
             // Taking the gate in the same critical section that drops the reporting marker keeps a notice arriving right
             // now from starting a wake of its own ahead of the messages collected here.
             acquired = messages is not null && instance.TryAcquire();
+            if (acquired && !backgroundClosed && IsWakeGenerationCurrentLocked(instance, parentSessionId))
+            {
+                wake = true;
+                run = ++backgroundRunSequence;
+                backgroundRuns[instance.Id] = new BackgroundRun(parentSessionId, run);
+                liveBackgroundRuns.Add(run);
+            }
+
+            // The marker ends in the critical section that settles what comes next - a continuation round registered, or
+            // nothing left for this child: HasLiveRuns must never read quiet between a report and the round it wakes.
+            reporting.Remove(instance.Id);
         }
 
         if (messages is null)
         {
             return;
-        }
-
-        if (string.IsNullOrEmpty(parentSessionId))
-        {
-            parentSessionId = instance.OwningSession;
         }
 
         if (!acquired)
@@ -354,19 +366,6 @@ public sealed partial class SubAgentScheduler
 
             NotifyLiveRunsChanged();
             return;
-        }
-
-        var wake = false;
-        var run = 0L;
-        lock (gate)
-        {
-            if (!backgroundClosed && IsWakeGenerationCurrentLocked(instance, parentSessionId))
-            {
-                wake = true;
-                run = ++backgroundRunSequence;
-                backgroundRuns[instance.Id] = new BackgroundRun(parentSessionId, run);
-                liveBackgroundRuns.Add(run);
-            }
         }
 
         if (wake)

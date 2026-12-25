@@ -227,8 +227,6 @@ internal sealed class AutomationService : IAsyncDisposable
         }
     }
 
-    public void OnTurnCompleted(IAutomationSession session, bool automationTurn) => watch.OnTurnCompleted(session, automationTurn);
-
     /// <summary>The banner's cancel button.</summary>
     public bool Cancel(string runId) => Engine.Cancel(runId, AutomationStrings.AutomationsSessionCancelledByUser);
 
@@ -419,8 +417,6 @@ internal sealed class AutomationService : IAsyncDisposable
         public IAutomationHost? Target { get; set; }
 
         public IReadOnlyList<IAutomationSession> OpenSessions => Target?.OpenSessions ?? [];
-
-        public bool IsWindowActive => Target?.IsWindowActive ?? false;
 
         public IAutomationSession? FindOpen(string sessionId) => Target?.FindOpen(sessionId);
 

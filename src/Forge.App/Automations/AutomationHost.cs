@@ -53,9 +53,6 @@ internal interface IAutomationHost
     /// <summary>Live views of every loaded root session.</summary>
     IReadOnlyList<IAutomationSession> OpenSessions { get; }
 
-    /// <summary>The main window has the focus (a finished turn is worth a notification only when it has not).</summary>
-    bool IsWindowActive { get; }
-
     /// <summary>Re-reads the project tree after an automation created or archived sessions.</summary>
     Task RefreshTreesAsync();
 
