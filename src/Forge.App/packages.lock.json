@@ -123,12 +123,6 @@
           "Svg.SceneGraph": "6.0.0"
         }
       },
-      "ZLinq": {
-        "type": "Direct",
-        "requested": "[1.6.1, )",
-        "resolved": "1.6.1",
-        "contentHash": "5x/IG9xtXbzUQ7iB2qkXvOuuBy1sydA2OLC4YrNHRsRiXsKaGP8noYYQ1ihpf6mB4nVINzgquLmvPI69h9gQ/g=="
-      },
       "ZLogger": {
         "type": "Direct",
         "requested": "[2.6.2, )",

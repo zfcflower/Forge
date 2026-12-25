@@ -562,11 +562,6 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
-      "ZLinq": {
-        "type": "Transitive",
-        "resolved": "1.6.1",
-        "contentHash": "5x/IG9xtXbzUQ7iB2qkXvOuuBy1sydA2OLC4YrNHRsRiXsKaGP8noYYQ1ihpf6mB4nVINzgquLmvPI69h9gQ/g=="
-      },
       "ZLogger": {
         "type": "Transitive",
         "resolved": "2.6.2",
@@ -613,7 +608,6 @@
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "SoundFlow": "[1.4.2, )",
           "Svg.Skia": "[6.0.0, )",
-          "ZLinq": "[1.6.1, )",
           "ZLogger": "[2.6.2, )"
         }
       },
