@@ -450,6 +450,8 @@ public sealed class BackgroundJobsTests : IDisposable
 
         Assert.False(result.IsError, result.Content);
         Assert.Equal($"Cancelled {handle.Id}.\nNo running background work with id missing.", result.Content);
+        // Write, not read-only: the model is shown the real side effect and the policy's never-ask rule keeps it silent.
+        Assert.Equal(ToolSideEffect.Write, new CancelTool().SideEffect);
         await store.Removed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Empty(delivered);
         Assert.Empty(store.Rows);

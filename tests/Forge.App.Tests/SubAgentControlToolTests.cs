@@ -102,6 +102,13 @@ public sealed class SubAgentControlToolTests
     }
 
     [Fact]
+    public void The_subagent_tool_is_write_so_the_model_sees_no_read_only_label()
+    {
+        // Not asking the user is the approval policy's never-ask rule, not a read-only side effect on the tool.
+        Assert.Equal(ToolSideEffect.Write, new SubAgentControlTool(new RecordingControl()).SideEffect);
+    }
+
+    [Fact]
     public async Task The_subagent_tool_lists_running_and_continuable_children_without_an_agent_id()
     {
         var control = new RecordingControl();

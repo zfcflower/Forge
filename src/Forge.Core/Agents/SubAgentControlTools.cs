@@ -48,7 +48,11 @@ public sealed class SubAgentControlTool : ITool
 
     public ToolDefinition Definition { get; }
 
-    public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+    /// <summary>
+    /// Write: steer/follow_up/stop change this session's sub-agents (list rides the same tool), so the model is not told
+    /// it is read-only. Not asking the user is the approval policy's own rule (<see cref="DefaultApprovalPolicy"/>).
+    /// </summary>
+    public ToolSideEffect SideEffect => ToolSideEffect.Write;
 
     public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {

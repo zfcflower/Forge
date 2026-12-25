@@ -26,7 +26,11 @@ public sealed class CancelTool : ITool
 
     public ToolDefinition Definition { get; }
 
-    public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
+    /// <summary>
+    /// Write: a cancel changes this session's background work, so the model is not told it is read-only. Not asking the
+    /// user is the approval policy's own rule (<see cref="DefaultApprovalPolicy"/>).
+    /// </summary>
+    public ToolSideEffect SideEffect => ToolSideEffect.Write;
 
     public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {

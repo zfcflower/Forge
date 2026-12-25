@@ -1213,22 +1213,10 @@ public sealed class AgentHost : IDisposable
 
     private bool CanMutateWorkspace(AgentDefinition? definition, int depth)
     {
+        // The same classification as the prompt profile (holding shell or the cancel/subagent handles is no workspace
+        // capability), so a read-only child never disagrees with the tools it is sent.
         var selected = SelectTools(definition, depth);
-        return HasMutatingTool(selected.Tools) || HasMutatingTool(selected.Scripted);
-    }
-
-    private static bool HasMutatingTool(IReadOnlyList<ITool> tools)
-    {
-        foreach (var tool in tools)
-        {
-            if (tool.SideEffect != ToolSideEffect.ReadOnly
-                && !string.Equals(tool.Definition.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return PromptProfiles.Of(selected.Tools, selected.Scripted) == PromptProfile.Coding;
     }
 
     /// <summary>

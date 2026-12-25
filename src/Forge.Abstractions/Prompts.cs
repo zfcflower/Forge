@@ -81,7 +81,9 @@ public static class PromptProfiles
     /// <summary>
     /// The profile of one agent's actual selected tools: any write tool, verification tool or other external effect is
     /// mutating. <c>shell</c> and <c>run_code</c> alone are containers whose write capability is gated by the write tools
-    /// the same selection holds, so a Reviewer or Scout holding them stays read-only.
+    /// the same selection holds, and <c>cancel</c>/<c>subagent</c> only steer this session's background work and children
+    /// (Write for the approval policy's and the model's benefit, but no workspace change), so a Reviewer or Scout holding
+    /// them stays read-only.
     /// </summary>
     public static PromptProfile Of(IReadOnlyList<ITool> tools, IReadOnlyList<ITool> scripted)
     {
@@ -117,7 +119,7 @@ public static class PromptProfiles
         }
 
         var name = tool.Definition.Name;
-        return name is not ("shell" or "run_code");
+        return name is not ("shell" or "run_code" or "cancel" or "subagent");
     }
 }
 

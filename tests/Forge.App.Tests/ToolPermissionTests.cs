@@ -152,6 +152,23 @@ public sealed class ToolPermissionTests : IDisposable
             policy.Evaluate(new ApprovalRequest("todo_write", "{}", ToolSideEffect.Write, workspace, Scope: ToolCallScope.OutsideWorkspace)));
     }
 
+    /// <summary>
+    /// The background-cancel and sub-agent handles are Write and change no workspace state; not asking is the policy's
+    /// own rule (the model is shown no read-only label for them), and an explicit per-tool rule still wins over it.
+    /// </summary>
+    [Theory]
+    [InlineData(CancelTool.Name)]
+    [InlineData(SubAgentControlTool.Name)]
+    public void The_control_tools_never_ask_whatever_their_scope_and_an_explicit_rule_still_wins(string toolName)
+    {
+        var request = new ApprovalRequest(toolName, "{}", ToolSideEffect.Write, workspace, Scope: ToolCallScope.OutsideWorkspace);
+
+        Assert.Equal(ApprovalMode.Allow, new DefaultApprovalPolicy { Mode = () => ToolPermissionMode.Workspace }.Evaluate(request));
+        Assert.Equal(
+            ApprovalMode.Ask,
+            new DefaultApprovalPolicy { ToolRules = new Dictionary<string, ApprovalMode> { [toolName] = ApprovalMode.Ask } }.Evaluate(request));
+    }
+
     [Fact]
     public void A_scripts_comment_markers_and_regular_expressions_are_not_paths_but_a_share_still_is()
     {

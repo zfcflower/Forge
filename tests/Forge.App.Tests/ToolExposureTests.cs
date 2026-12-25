@@ -59,6 +59,21 @@ public sealed class ToolExposureTests
             new ModelSettings("m"),
             ToolPermissions.FromAllowList(["read", "edit"]));
         Assert.Equal(PromptProfile.Coding, host.PromptProfileOf(worker, depth: 1));
+
+        // cancel and subagent are Write (they steer background work and sub-agents, not the workspace) and never ask by
+        // policy; holding them must not move a read-only agent off the read-only prompt. A child keeps cancel through the
+        // always-allowed background rule and loses subagent (delegation is the root's), so the child set is read + cancel.
+        var controls = Host(
+            ("read", ToolSideEffect.ReadOnly),
+            (CancelTool.Name, ToolSideEffect.Write),
+            (SubAgentControlTool.Name, ToolSideEffect.Write));
+        var withControls = new AgentDefinition(
+            "Restricted",
+            "description",
+            "prompt",
+            new ModelSettings("m"),
+            ToolPermissions.FromAllowList(["read", "cancel", "subagent"]));
+        Assert.Equal(PromptProfile.ReadOnly, controls.PromptProfileOf(withControls, depth: 1));
     }
 
     [Theory]
