@@ -295,8 +295,9 @@ public sealed class ReviewToolViewTests : IDisposable
     /// <summary>
     /// A comment's body stays one line however long it is and however many paragraphs it was written in - a body far wider
     /// than the panel and one with an explicit line break render at the very same height as a three-character one - and the
-    /// body's own tooltip opens as the whole text on as many lines as it needs. The row still answers the pointer elsewhere
-    /// with the open-in-code hint; the agent's answer drops the verdict word the row's state already carries and is arrowed.
+    /// body's own tooltip opens as the whole text on as many lines as it needs. A closed row keeps its own one line the same
+    /// way. The row still answers the pointer elsewhere with the open-in-code hint; the agent's answer drops the verdict word
+    /// the row's state already carries and is arrowed.
     /// </summary>
     [Fact]
     public Task Each_comment_body_keeps_one_line_and_its_tooltip_carries_the_whole_text() => SharedUi.RunAsync(async () =>
@@ -306,10 +307,13 @@ public sealed class ReviewToolViewTests : IDisposable
         const string LongBody = "把这条很长的评审意见写满到远超面板一行的宽度：先说清正文换行为什么会把展开后的文件卡片撑高，再说清单行截断加悬停提示要保住什么，最后把窄面板这类边界也写进来。";
         const string ShortBody = "短正文";
         const string TwoParagraphsBody = "第一段写完换行。\n第二段也写在同一格里。";
+        const string ClosedBody = "已解决的一条意见也写了两段。\n第二段在这里。";
         var longComment = await store.AddAsync(Comment("src/A.cs", 2, LongBody), ct);
         var shortComment = await store.AddAsync(Comment("src/A.cs", 4, ShortBody), ct);
         var paragraphsComment = await store.AddAsync(Comment("src/A.cs", 6, TwoParagraphsBody), ct);
-        await store.MarkSentAsync([longComment.Id, shortComment.Id, paragraphsComment.Id], ct);
+        var closedComment = await store.AddAsync(Comment("src/A.cs", 8, ClosedBody), ct);
+        await store.MarkSentAsync([longComment.Id, shortComment.Id, paragraphsComment.Id, closedComment.Id], ct);
+        await store.ResolveAsync(closedComment.Id, "user", ct);
         Assert.True(await store.SetReplyAsync(longComment.Id, "push_back", "这里不该改", resolve: false, ct));
 
         using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null);
@@ -331,6 +335,11 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.True(shortBlock.Bounds.Height > 0, "正文没有完成排版，高度比较无从谈起");
         Assert.Equal(shortBlock.Bounds.Height, longBlock.Bounds.Height, 1);
         Assert.Equal(shortBlock.Bounds.Height, bodies[TwoParagraphsBody].Bounds.Height, 1);
+
+        // A resolved row is one line too, and its tip is still the whole of what it says.
+        var closedBlock = FindText(window, ClosedBody).Single(static block => block.IsEffectivelyVisible);
+        Assert.Equal(shortBlock.Bounds.Height, closedBlock.Bounds.Height, 1);
+        Assert.Equal(ClosedBody, ToolTip.GetTip(closedBlock));
 
         // The body's own tip: the whole text, laid out on every line it needs rather than through a one-line owner's trim.
         Assert.Equal(LongBody, ToolTip.GetTip(longBlock));
