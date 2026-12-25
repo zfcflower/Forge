@@ -165,6 +165,7 @@ internal sealed partial class MainWindowViewModel
         UnhookRemoteSessionEvents(view);
         view.BecameReadOnly -= OnSessionBecameReadOnly;
         view.TurnCompleted -= OnTurnCompleted;
+        view.BecameQuiescent -= OnSessionBecameQuiescent;
         view.SubAgentsChanged -= OnSubAgentsChanged;
         view.AgentTreeChanged -= OnAgentTreeChanged;
         view.TabTitleChanged -= OnSessionTabTitleChanged;
@@ -232,6 +233,7 @@ internal sealed partial class MainWindowViewModel
         turnDone.Attach(session);
         session.BecameReadOnly += OnSessionBecameReadOnly;
         session.TurnCompleted += OnTurnCompleted;
+        session.BecameQuiescent += OnSessionBecameQuiescent;
         session.WorkspaceDirectoryChanged += OnSessionWorkspaceDirectoryChanged;
         HookRemoteSessionEvents(session);
         if (!readOnly)
@@ -1224,13 +1226,10 @@ internal sealed partial class MainWindowViewModel
 
     private void OnTurnCompleted(SessionWorkspaceViewModel session)
     {
-        SetTreeRunning(session.SessionId, false);
+        // A turn end is only the row's "running" while the turn was the last of it: a job or child outliving the turn
+        // keeps the row lit, and the quietness edge (see OnSessionBecameQuiescent) dims it once the work is really over.
+        SetTreeRunning(session.SessionId, session.HasRunningWork);
         PublishTurnCompletedEvent(session);
-        NotifyAutomationsTurnCompleted(session);
-        if (!openTabs.Contains(session.SessionId))
-        {
-            ReleaseClosedSession(session);
-        }
 
         GitSync.NotifyTurnCompleted(session.SessionId);
         Todos.NotifyTurnCompleted(session.SessionId);
@@ -1248,17 +1247,23 @@ internal sealed partial class MainWindowViewModel
     /// <summary>
     /// Says the answer is waiting: unread mark (tab, tree row, stored flag), remote push and the turn-done toast. The live
     /// view is null when the announcement outlived a closed tab whose runtime kept running for its last work; the
-    /// <see cref="TurnDoneNotifier"/> has already checked the turn outcome and whether the user is looking.
+    /// <see cref="TurnDoneNotifier"/> has already checked the turn outcome and whether the user is facing the session.
     /// </summary>
     private void AnnounceTurnDone(string sessionId, string title, SessionWorkspaceViewModel? session)
     {
-        if (session is not null)
+        // A transcript on screen gets the toast alone: its tab is already the one in front, so an unread dot would only
+        // wait for a tab switch that never comes. Anywhere else the mark says which row to look at.
+        if (session is null || !IsOnScreen(session))
         {
-            session.HasUnread = true;
+            if (session is not null)
+            {
+                session.HasUnread = true;
+            }
+
+            SetSessionUnread(sessionId, unread: true);
+            PersistUnread(sessionId, unread: true, "turn");
         }
 
-        SetSessionUnread(sessionId, unread: true);
-        PersistUnread(sessionId, unread: true, "turn");
         NotifyRemoteTurnDone(sessionId, title);
         composition.Notifications.Notify(
             NotificationLevel.Success,
@@ -1266,6 +1271,19 @@ internal sealed partial class MainWindowViewModel
             NotificationsStrings.NotificationsBodyTurnDoneText(title),
             "turn-done:" + sessionId,
             sound: true);
+    }
+
+    /// <summary>
+    /// The session's last piece of work is over: its row stops running, and a view whose tab is already closed is released
+    /// here - a closed tab keeps running until its turn, jobs and children are all gone.
+    /// </summary>
+    private void OnSessionBecameQuiescent(SessionWorkspaceViewModel session)
+    {
+        SetTreeRunning(session.SessionId, false);
+        if (!openTabs.Contains(session.SessionId))
+        {
+            ReleaseClosedSession(session);
+        }
     }
 
     /// <summary>A tab closed while its turn ran keeps running; once the turn ends nothing references it any more.</summary>
@@ -1282,6 +1300,7 @@ internal sealed partial class MainWindowViewModel
         UnhookAutomations(session);
         session.BackgroundJobsChanged -= OnSessionBackgroundJobsChanged;
         session.ProviderConfigurationRequested -= OnProviderPromptRequested;
+        session.BecameQuiescent -= OnSessionBecameQuiescent;
         turnDone.Detach(session);
         session.Dispose();
         var sessionId = session.SessionId;
@@ -1296,6 +1315,8 @@ internal sealed partial class MainWindowViewModel
         }
 
         // Nothing is left that could keep the work going: a held announcement goes with the released runtime.
+        SetTreeRunning(sessionId, false);
+        lastTreeRunning.Remove(sessionId);
         turnDone.Clear(sessionId);
         composition.Runtimes.Release(sessionId);
         SyncBackgroundJobsTab();

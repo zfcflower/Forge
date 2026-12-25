@@ -89,12 +89,15 @@ internal static class EditorDocumentSwap
 
         private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
         {
-            if (!e.GetCurrentPoint(area).Properties.IsLeftButtonPressed)
+            var id = e.Pointer.Id;
+
+            // Only a fresh left press starts tracking: a second button pressed while the left one is held, or a
+            // non-left press, must neither start a drag candidate nor overwrite the left press.
+            if (pressed.Contains(id) || !e.GetCurrentPoint(area).Properties.IsLeftButtonPressed)
             {
                 return;
             }
 
-            var id = e.Pointer.Id;
             pressed.Add(id);
             if (IsDragCandidate(e))
             {
@@ -104,6 +107,12 @@ internal static class EditorDocumentSwap
 
         private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
         {
+            // Releasing another button while the left one is still held is not the left button's release.
+            if (e.GetCurrentPoint(area).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
+
             pressed.Remove(e.Pointer.Id);
             dragCandidates.Remove(e.Pointer.Id);
         }
@@ -121,12 +130,14 @@ internal static class EditorDocumentSwap
 
         /// <summary>
         /// Whether this press is the one SelectionMouseHandler turns into a text drag-and-drop (its PossibleDragStart
-        /// precondition): drag-and-drop enabled, a single unmodified click, and the press landing inside the selection.
-        /// The offset is resolved the way its own GetOffsetFromMousePosition does, from the public TextView/VisualLine API.
+        /// precondition): drag-and-drop enabled, a single click without Shift, a non-empty selection and the press landing
+        /// inside it. The offset is resolved the way its own GetOffsetFromMousePosition does, from the public
+        /// TextView/VisualLine API.
         /// </summary>
         private bool IsDragCandidate(PointerPressedEventArgs e)
         {
-            if (!area.Options.EnableTextDragDrop || e.ClickCount != 1 || e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            if (!area.Options.EnableTextDragDrop || e.ClickCount != 1 || e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+                || area.Selection.IsEmpty || area.TextView.DocumentHeight == 0)
             {
                 return false;
             }

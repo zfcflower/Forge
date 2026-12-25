@@ -531,24 +531,25 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
         // Expanding cannot be a bare flag write: a group with nothing docked folds its own body right back, so the
         // chip hands the ask to the shell, which opens the region - the empty state included - exactly as the group's
-        // own restore button does. Without a shell attached (a standalone view, a test) the flag is all there is.
+        // own restore button does. Which way the click goes follows the area the shell mirrors as open, never the wish:
+        // a group that folded itself (nothing docked) leaves the wish expanded, so reading the wish turned the first
+        // click on it into a silent rewrite of the same wish and only the second click into a reveal. Without a shell
+        // attached (a standalone view, a test) the flag is all there is.
         ToggleSubAgentsCommand = new RelayCommand(() =>
         {
-            if (SubAgentsCollapsed)
+            if (SubAgentRegionRevealRequested is null)
             {
-                if (SubAgentRegionRevealRequested is null)
-                {
-                    SubAgentsCollapsed = false;
-                }
-                else
-                {
-                    SubAgentRegionRevealRequested(this);
-                }
+                SubAgentsCollapsed = !SubAgentsCollapsed;
+                return;
             }
-            else
+
+            if (SubAgentRegionOpen)
             {
                 SubAgentsCollapsed = true;
+                return;
             }
+
+            SubAgentRegionRevealRequested(this);
         });
         Instruments = new SessionInstrumentsViewModel(
             session,
@@ -1033,9 +1034,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <summary>The root agent's turn failed because a provider quota is used up (raised on the UI thread).</summary>
     public event Action<SessionWorkspaceViewModel, ProviderQuotaExhausted>? QuotaExhausted;
 
-    /// <summary>The running (or just-ended) turn was delivered by an automation; read by <see cref="TurnCompleted"/> handlers.</summary>
-    public bool IsAutomationTurn => automationTurn;
-
     /// <summary>The automation run attached to this session (the banner above the composer); null hides the banner.</summary>
     public string? AutomationBanner
     {
@@ -1139,6 +1137,14 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     /// <see cref="SessionRuntime.HasLiveSubAgents"/>), no outstanding background job, and no compaction, rewind, handover,
     /// local command or automatic continue under way. Derived, never stored.
     /// </summary>
+    /// <summary>
+    /// Whether the session has work running right now: its turn, a background job or a live sub-agent. What the shell's
+    /// row state reads (<see cref="IsQuiescent"/> is the stronger "nothing left at all"): a job or child outliving the
+    /// turn keeps the row running.
+    /// </summary>
+    internal bool HasRunningWork =>
+        IsRunning || (runtime is { } live && (live.HasOutstandingBackgroundJobs || live.HasLiveSubAgents));
+
     internal bool IsQuiescent =>
         !disposed && !isReadOnlyView
         && CurrentBusySources() == BusySources.None
