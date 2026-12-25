@@ -66,9 +66,9 @@
       "forge.workerhost": {
         "type": "Project",
         "dependencies": {
-          "Forge.Abstractions": "[0.6.0, )",
-          "Forge.Logging": "[0.6.0, )",
-          "Forge.Worker.Contracts": "[0.6.0, )"
+          "Forge.Abstractions": "[0.7.0, )",
+          "Forge.Logging": "[0.7.0, )",
+          "Forge.Worker.Contracts": "[0.7.0, )"
         }
       }
     }
