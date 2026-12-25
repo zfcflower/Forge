@@ -137,13 +137,18 @@ public sealed class ReviewToolViewTests : IDisposable
         Assert.NotEmpty(barButtons);
         Assert.All(barButtons, button =>
         {
-            Assert.Equal(24, button.Bounds.Height);
             var top = button.TranslatePoint(new Point(0, 0), bar)!.Value.Y;
             Assert.Equal(bar.Bounds.Height / 2, top + button.Bounds.Height / 2, 2);
-            var face = button.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_Face");
-            Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(face.Background).Color);
-            Assert.Equal(new Thickness(0), face.BorderThickness);
+            AssertQuietAction(button);
         });
+
+        // A closed row's tick brings the archive batch in: it wears the same borderless 24 px look. All four actions no
+        // longer fit on the one line at this width, so the strip wraps them and only the button's own look is held here.
+        groupA.Resolved.Single().IsSelected = true;
+        SharedUi.Settle(window);
+        var archive = Assert.IsType<Button>(FindAll(window, "review-archive-selected").Single());
+        Assert.True(archive.IsEffectivelyVisible);
+        AssertQuietAction(archive);
 
         // Folding a file hides its rows while its heading stays; unfolding brings them back.
         groupA.ToggleCommand.Execute(null);
@@ -404,6 +409,15 @@ public sealed class ReviewToolViewTests : IDisposable
 
     private static List<Button> VisibleButtons(Window window) =>
         [.. window.GetVisualDescendants().OfType<Button>().Where(static button => button is not CheckBox && button.IsEffectivelyVisible)];
+
+    /// <summary>A bottom-strip action: 24 px high and drawn by the borderless tier - no fill and no edge of its own.</summary>
+    private static void AssertQuietAction(Button button)
+    {
+        Assert.Equal(24, button.Bounds.Height);
+        var face = button.GetVisualDescendants().OfType<ContentPresenter>().First(presenter => presenter.Name == "PART_Face");
+        Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(face.Background).Color);
+        Assert.Equal(new Thickness(0), face.BorderThickness);
+    }
 
     private static List<Control> FindAll(Window window, string automationId) =>
         window.GetVisualDescendants()
