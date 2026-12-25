@@ -120,57 +120,48 @@ public sealed class ApprovalStore : IDisposable
     /// <c>plugin_approval</c> table (probed in <c>sqlite_master</c> first). Any other SQLite failure propagates, so a
     /// corrupt or locked database is reported instead of being shown as "no plugins".
     /// </summary>
-    public static async Task<int> CountReadOnlyAsync(string databasePath, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-        if (!File.Exists(databasePath))
-        {
-            return 0;
-        }
-
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false,
-        }.ToString();
-
-        try
-        {
-            await using var connection = new SqliteConnection(connectionString);
-            await connection.OpenAsync(ct).ConfigureAwait(false);
-            await using var probe = connection.CreateCommand();
-            probe.CommandText = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'plugin_approval'";
-            var found = await probe.ExecuteScalarAsync(ct).ConfigureAwait(false);
-            if (found is not long tables || tables == 0)
+    public static Task<int> CountReadOnlyAsync(string databasePath, CancellationToken ct = default) =>
+        ReadOnlyWithApprovalTableAsync(
+            databasePath,
+            emptyValue: 0,
+            static async (connection, token) =>
             {
-                return 0;
-            }
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT COUNT(*) FROM plugin_approval";
-            var count = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-            return count is long records ? (int)records : 0;
-        }
-        catch (FileNotFoundException)
-        {
-            return 0;
-        }
-    }
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM plugin_approval";
+                var count = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return count is long records ? (int)records : 0;
+            },
+            ct);
 
     /// <summary>
     /// Reads every approval record for the settings page over a read-only, unpooled connection: a missing file or a
     /// database without the <c>plugin_approval</c> table is an empty list, and any other SQLite failure propagates so the
     /// page can say the database is unusable instead of showing "no plugins".
     /// </summary>
-    public static async Task<IReadOnlyList<PluginRecord>> ListReadOnlyAsync(
+    public static Task<IReadOnlyList<PluginRecord>> ListReadOnlyAsync(
         string databasePath,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        ReadOnlyWithApprovalTableAsync<IReadOnlyList<PluginRecord>>(
+            databasePath,
+            emptyValue: [],
+            (connection, _) =>
+            {
+                var records = ApprovalDatabase.ReadAll(connection, null, databasePath).Values.ToList();
+                records.Sort(OrderByPlugin);
+                return Task.FromResult<IReadOnlyList<PluginRecord>>(records);
+            },
+            ct);
+
+    private static async Task<T> ReadOnlyWithApprovalTableAsync<T>(
+        string databasePath,
+        T emptyValue,
+        Func<SqliteConnection, CancellationToken, Task<T>> read,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         if (!File.Exists(databasePath))
         {
-            return [];
+            return emptyValue;
         }
 
         var connectionString = new SqliteConnectionStringBuilder
@@ -189,16 +180,14 @@ public sealed class ApprovalStore : IDisposable
             var found = await probe.ExecuteScalarAsync(ct).ConfigureAwait(false);
             if (found is not long tables || tables == 0)
             {
-                return [];
+                return emptyValue;
             }
 
-            var records = ApprovalDatabase.ReadAll(connection, null, databasePath).Values.ToList();
-            records.Sort(OrderByPlugin);
-            return records;
+            return await read(connection, ct).ConfigureAwait(false);
         }
         catch (FileNotFoundException)
         {
-            return [];
+            return emptyValue;
         }
     }
 
