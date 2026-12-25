@@ -559,6 +559,10 @@ internal sealed class AppComposition : IAsyncDisposable
             }
         }
 
+        // The approval store is gone: its records become each plugin's own enabled switch once, then the approval files
+        //     and any staged draft left under the plugins root are removed.
+        LegacyPluginStateMigration.Run(paths.HostDataDirectory, paths.PluginsDirectory, plugins);
+
         var terminalHost = new TerminalHostAdapter();
 
         // 2a. The environment report: whether git has to be adopted onto the process PATH and the rows the settings
