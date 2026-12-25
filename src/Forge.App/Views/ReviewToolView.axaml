@@ -63,9 +63,10 @@
                          ToolTip.Tip="{Binding [review.panel.staleTitle], Source={x:Static loc:Loc.Instance}}"
                          AutomationProperties.AutomationId="review-comment-stale" />
             </StackPanel>
-            <TextBlock Classes="caption"
+            <TextBlock Classes="caption review-line"
                        Text="{Binding Reply}"
                        IsVisible="{Binding HasReply}"
+                       ToolTip.Tip="{Binding Reply}"
                        AutomationProperties.AutomationId="review-row-reply" />
           </StackPanel>
           <Button Grid.Column="2"
@@ -184,9 +185,10 @@
       <Setter Property="TextDecorations" Value="Strikethrough" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <!-- Every comment text of the panel - an open body and a closed one alike - is one line whatever it says, even a body
-         written in two paragraphs whose explicit break the line cap folds away: the text a row cannot fit lives in its own
-         tooltip, so every row of a file keeps one height and the reader scans comments instead of scrolling them. -->
+    <!-- Every comment text of the panel - an open body, a closed one and the agent's answer alike - is one line whatever it
+         says, even a text written in two paragraphs whose explicit break the line cap folds away: the text a row cannot fit
+         lives in its own tooltip, so every row of a file keeps one height and the reader scans comments instead of scrolling
+         them. -->
     <Style Selector="TextBlock.review-line">
       <Setter Property="TextWrapping" Value="NoWrap" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />

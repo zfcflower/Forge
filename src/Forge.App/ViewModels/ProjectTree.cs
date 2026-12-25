@@ -367,6 +367,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
                     : PlanStoredAgents(storedChildren, node.SessionId, node.SessionId, running);
 
                 Merge(node.Children, rows, node.Depth + 1);
+                UpdateConnector(node);
                 node.NotifyChildrenChanged();
                 continue;
             }
@@ -1565,11 +1566,16 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
     /// Tells a row which piece of the child-session connector it draws: a session whose child sessions are on screen paints
     /// the stem leaving its expand chevron, and each of those child session rows paints the run under that chevron plus its
     /// own elbow - only the last child ends the run. Called after a merge and whenever a row expands or collapses, because
-    /// collapsing hides the children the stem pointed at. A child session row never sets its own value: its parent does, so
-    /// a row that is itself a child keeps what the parent gave it.
+    /// collapsing hides the children the stem pointed at. Only a session owns child sessions: a child session row is a leaf
+    /// of the connector and hands nothing down (Forge has no grandchild sessions, and its row has no stem to hang one on).
     /// </summary>
     private static void UpdateConnector(TreeNodeViewModel node)
     {
+        if (node.Kind != TreeNodeKind.Session)
+        {
+            return;
+        }
+
         var lastChild = -1;
         for (var i = 0; i < node.Children.Count; i++)
         {
@@ -1579,10 +1585,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             }
         }
 
-        if (node.Kind != TreeNodeKind.SubAgent)
-        {
-            node.SetConnector(node.IsExpanded && lastChild >= 0 ? TreeConnector.ParentStem : TreeConnector.None);
-        }
+        node.SetConnector(node.IsExpanded && lastChild >= 0 ? TreeConnector.ParentStem : TreeConnector.None);
 
         for (var i = 0; i < node.Children.Count; i++)
         {
