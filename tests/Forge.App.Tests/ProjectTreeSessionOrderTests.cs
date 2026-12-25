@@ -9,12 +9,13 @@ namespace Forge.App.Tests;
 /// the rows over by last activity, so the tree used to re-sort a branch whenever one of its sessions was clicked or ran a
 /// turn - the row the user just opened jumped above its neighbours. The branch rows themselves are held to the same rule.
 /// </summary>
+[Collection("forge-app-ui")]
 public sealed class ProjectTreeSessionOrderTests
 {
     private static readonly DateTimeOffset At = new(2026, 12, 25, 20, 0, 0, TimeSpan.FromHours(8));
 
     [Fact]
-    public async Task A_branch_keeps_its_creation_order_when_a_session_becomes_the_most_recent_activity()
+    public Task A_branch_keeps_its_creation_order_when_a_session_becomes_the_most_recent_activity() => SharedUi.RunAsync(async () =>
     {
         var root = TempDirectories.Create("forge-tree-order-");
         try
@@ -38,10 +39,10 @@ public sealed class ProjectTreeSessionOrderTests
         {
             TempDirectories.Delete(root);
         }
-    }
+    });
 
     [Fact]
-    public async Task A_branch_row_does_not_climb_the_project_when_its_session_becomes_the_most_recent_activity()
+    public Task A_branch_row_does_not_climb_the_project_when_its_session_becomes_the_most_recent_activity() => SharedUi.RunAsync(async () =>
     {
         var root = TempDirectories.Create("forge-tree-branch-order-");
         try
@@ -50,6 +51,7 @@ public sealed class ProjectTreeSessionOrderTests
             var newer = BranchSession(root, "newer", created: At.AddHours(1), active: At.AddHours(1), branch: "feature-new");
             var sessions = new List<SessionInfo> { older, newer };
             using var tree = await ProjectTreeHarness.CreateAsync(root, sessions);
+            Assert.True(string.IsNullOrEmpty(tree.StatusText), $"the tree failed to refresh: {tree.StatusText}");
 
             Assert.Equal(["feature-new", "feature-old"], tree.Sections[0].Children.Select(static row => row.Title));
 
@@ -62,10 +64,10 @@ public sealed class ProjectTreeSessionOrderTests
         {
             TempDirectories.Delete(root);
         }
-    }
+    });
 
     [Fact]
-    public async Task Active_sessions_lead_history_and_removed_sessions_stay_last()
+    public Task Active_sessions_lead_history_and_removed_sessions_stay_last() => SharedUi.RunAsync(async () =>
     {
         var root = TempDirectories.Create("forge-tree-history-order-");
         try
@@ -83,6 +85,7 @@ public sealed class ProjectTreeSessionOrderTests
             };
             var active = BranchSession(root, "active", created: At.AddHours(1), active: At);
             using var tree = await ProjectTreeHarness.CreateAsync(root, [archived, removed, active]);
+            Assert.True(string.IsNullOrEmpty(tree.StatusText), $"the tree failed to refresh: {tree.StatusText}");
 
             var branch = Assert.Single(tree.Sections[0].Children);
             Assert.Equal([active.Id], SessionIds(branch));
@@ -94,7 +97,7 @@ public sealed class ProjectTreeSessionOrderTests
         {
             TempDirectories.Delete(root);
         }
-    }
+    });
 
     private static IReadOnlyList<string> SessionIds(TreeNodeViewModel node) =>
         [.. node.Children.Where(static row => row.Kind == TreeNodeKind.Session).Select(static row => row.SessionId)];
