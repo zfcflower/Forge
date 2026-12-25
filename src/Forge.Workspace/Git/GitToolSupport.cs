@@ -342,7 +342,7 @@ internal static class UnifiedDiffText
     }
 
     /// <summary>One <c>--stat</c>-style line per file plus a count line, for the compact <c>statOnly</c> read.</summary>
-    public static void AppendStat(StringBuilder text, IReadOnlyList<FileDiff> files)
+    public static void AppendStat(StringBuilder text, IReadOnlyList<GitNumStat> files)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(files);
@@ -351,12 +351,12 @@ internal static class UnifiedDiffText
         var removed = 0;
         foreach (var file in files)
         {
-            added += file.AddedLineCount;
-            removed += file.RemovedLineCount;
+            added += file.Added;
+            removed += file.Deleted;
             text.Append("  ");
-            if (file.IsRenameOrCopy)
+            if (file.IsRename)
             {
-                text.Append(file.OldPath).Append(" => ").Append(file.NewPath);
+                text.Append(file.OldPath).Append(" => ").Append(file.Path);
             }
             else
             {
@@ -370,8 +370,8 @@ internal static class UnifiedDiffText
             }
             else
             {
-                text.Append('+').Append(file.AddedLineCount.ToString(CultureInfo.InvariantCulture))
-                    .Append(" -").Append(file.RemovedLineCount.ToString(CultureInfo.InvariantCulture));
+                text.Append('+').Append(file.Added.ToString(CultureInfo.InvariantCulture))
+                    .Append(" -").Append(file.Deleted.ToString(CultureInfo.InvariantCulture));
             }
 
             text.Append('\n');

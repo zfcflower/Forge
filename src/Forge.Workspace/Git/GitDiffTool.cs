@@ -440,11 +440,12 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
         int lineCeiling,
         CancellationToken ct)
     {
+        // Counts only: numstat never captures diff text, so a diff above git's capture limit still shows its line counts.
         var text = new StringBuilder(512);
         if (plan.CommittedFrom is not null)
         {
             text.Append("# committed, ").Append(plan.Label ?? "committed").Append('\n');
-            UnifiedDiffText.AppendStat(text, await Git.GetDiffAsync(
+            UnifiedDiffText.AppendStat(text, await Git.GetNumStatAsync(
                 directory,
                 new GitDiffOptions { From = plan.CommittedFrom, To = plan.CommittedTo, Paths = paths },
                 ct).ConfigureAwait(false));
@@ -453,10 +454,29 @@ internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> m
         if (plan.IncludeWorktree)
         {
             text.Append(head is null ? "# uncommitted\n" : "# uncommitted, against HEAD\n");
-            UnifiedDiffText.AppendStat(text, await Git.GetDiffAsync(
+            var stats = new List<GitNumStat>();
+            if (head is null)
+            {
+                // No HEAD yet: the index has no committed baseline to diff against, so the staged side is its own read.
+                stats.AddRange(await Git.GetNumStatAsync(
+                    directory,
+                    new GitDiffOptions { Staged = true, Paths = paths },
+                    ct).ConfigureAwait(false));
+            }
+
+            stats.AddRange(await Git.GetNumStatAsync(
                 directory,
-                new GitDiffOptions { From = head, Paths = paths, IncludeUntracked = true },
+                new GitDiffOptions { From = head, Paths = paths },
                 ct).ConfigureAwait(false));
+            foreach (var untracked in await Git.GetUntrackedFilesAsync(
+                         directory,
+                         new GitDiffOptions { From = head, Paths = paths, IncludeUntracked = true },
+                         ct).ConfigureAwait(false))
+            {
+                stats.Add(new GitNumStat(untracked.Path, null, untracked.AddedLineCount, untracked.RemovedLineCount, untracked.IsBinary));
+            }
+
+            UnifiedDiffText.AppendStat(text, stats);
         }
 
         return BoundStat(text.ToString(), budget, lineCeiling);

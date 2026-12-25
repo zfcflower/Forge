@@ -316,4 +316,27 @@ public sealed class GitDiffToolTests : IDisposable
         Assert.Contains("rename from old.txt", text);
         Assert.Contains("rename to new.txt", text);
     }
+
+    [Fact]
+    public async Task Stat_only_counts_lines_even_when_the_diff_exceeds_the_capture_limit()
+    {
+        Commit("big.txt", 40);
+        var capped = new GitTools(new GitCli { MaxCapturedCharacters = 200 }, new GitToolSettings());
+
+        var stat = await capped.Diff.InvokeAsync(
+            new ToolCall("c", GitTools.DiffName, """{"statOnly":true}"""),
+            new ToolContext(Session, repo),
+            CancellationToken.None);
+        Assert.False(stat.IsError, stat.Content);
+        Assert.Contains("  big.txt | +40 -0", stat.Content);
+        Assert.Contains("  1 file(s), +40 -0", stat.Content);
+        Assert.DoesNotContain("@@", stat.Content);
+
+        var text = await capped.Diff.InvokeAsync(
+            new ToolCall("c2", GitTools.DiffName, "{}"),
+            new ToolContext(Session, repo),
+            CancellationToken.None);
+        Assert.True(text.IsError);
+        Assert.Contains("larger than git's capture limit", text.Content);
+    }
 }
