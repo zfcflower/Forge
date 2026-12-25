@@ -309,13 +309,16 @@ public sealed class ExtensionsSettingsPageTests
 
         public async Task<ExtensionSnapshot> ReadAsync(CancellationToken ct)
         {
+            // The read sees the registry as it was when it started: a slow read must carry stale data, or a superseded
+            // refresh would look identical to the newer one and the generation guard could not be observed.
+            var read = new ExtensionSnapshot([.. rows], null);
             if (ReadGate is { } gate)
             {
                 ReadGate = null;
                 await gate.Task.ConfigureAwait(true);
             }
 
-            return new ExtensionSnapshot([.. rows], null);
+            return read;
         }
 
         public Task SetEnabledAsync(string pluginId, string version, bool enabled, CancellationToken ct)
