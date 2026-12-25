@@ -21,8 +21,8 @@ public sealed class TreeActiveAgentRowTests
             var first = ProjectTreeHarness.Session(root, 0);
             var second = ProjectTreeHarness.Session(root, 1);
             using var tree = await ProjectTreeHarness.CreateAsync(root, [first, second], _ => Agents());
-            var workerOfFirst = SubAgentRow(tree, first.Id);
-            var workerOfSecond = SubAgentRow(tree, second.Id);
+            var workerOfFirst = Assert.Single(ProjectTreeHarness.SessionRow(tree, first.Id).Children);
+            var workerOfSecond = Assert.Single(ProjectTreeHarness.SessionRow(tree, second.Id).Children);
             Assert.Equal("Worker-1", workerOfFirst.AgentId);
             Assert.Equal(workerOfFirst.AgentId, workerOfSecond.AgentId);
             Assert.Equal(TreeIcons.ChatLock, workerOfFirst.Icon);
@@ -58,25 +58,4 @@ public sealed class TreeActiveAgentRowTests
         new("root", null, "root", string.Empty, IsLive: false, IsMain: true),
         new("Worker-1", "root", "Worker-1", SessionStrings.SubagentCompleted, IsLive: false, IsMain: false),
     ];
-
-    /// <summary>The single sub-agent row hanging under one session's row.</summary>
-    private static TreeNodeViewModel SubAgentRow(ProjectTreeViewModel tree, string sessionId)
-    {
-        var pending = new Stack<TreeNodeViewModel>(tree.Sections);
-        while (pending.Count > 0)
-        {
-            var node = pending.Pop();
-            if (node.Kind == TreeNodeKind.Session && node.SessionId == sessionId)
-            {
-                return Assert.Single(node.Children);
-            }
-
-            foreach (var child in node.Children)
-            {
-                pending.Push(child);
-            }
-        }
-
-        throw new InvalidOperationException($"no session row for {sessionId}");
-    }
 }

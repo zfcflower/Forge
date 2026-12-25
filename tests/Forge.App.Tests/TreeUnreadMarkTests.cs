@@ -27,7 +27,7 @@ public sealed class TreeUnreadMarkTests
         {
             var session = ProjectTreeHarness.Session(root, 0);
             using var tree = await ProjectTreeHarness.CreateAsync(root, [session]);
-            var row = SessionRow(tree, session.Id);
+            var row = ProjectTreeHarness.SessionRow(tree, session.Id);
             Assert.False(row.IsUnread);
 
             tree.MarkSessionUnread(session.Id, unread: true);
@@ -37,11 +37,11 @@ public sealed class TreeUnreadMarkTests
             // The mark is view state, so a rebuild has to re-read it from the shell's own record - not from the row's old value.
             tree.IsSessionUnread = _ => false;
             await tree.RefreshAsync(TestContext.Current.CancellationToken);
-            Assert.False(SessionRow(tree, session.Id).IsUnread);
+            Assert.False(ProjectTreeHarness.SessionRow(tree, session.Id).IsUnread);
 
             tree.IsSessionUnread = _ => true;
             await tree.RefreshAsync(TestContext.Current.CancellationToken);
-            Assert.True(SessionRow(tree, session.Id).IsUnread);
+            Assert.True(ProjectTreeHarness.SessionRow(tree, session.Id).IsUnread);
         }
         finally
         {
@@ -100,29 +100,9 @@ public sealed class TreeUnreadMarkTests
         }
     });
 
-    private static TreeNodeViewModel SessionRow(ProjectTreeViewModel tree, string sessionId)
-    {
-        var pending = new Stack<TreeNodeViewModel>(tree.Sections);
-        while (pending.Count > 0)
-        {
-            var node = pending.Pop();
-            if (node.Kind == TreeNodeKind.Session && node.SessionId == sessionId)
-            {
-                return node;
-            }
-
-            foreach (var child in node.Children)
-            {
-                pending.Push(child);
-            }
-        }
-
-        throw new InvalidOperationException($"no session row for {sessionId}");
-    }
-
     private static Control ContainerOf(ListBox list, ProjectTreeViewModel tree, string sessionId)
     {
-        var row = SessionRow(tree, sessionId);
+        var row = ProjectTreeHarness.SessionRow(tree, sessionId);
         return Assert.IsAssignableFrom<Control>(list.ContainerFromIndex(tree.Rows.IndexOf(row)));
     }
 

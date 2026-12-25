@@ -43,23 +43,23 @@ public sealed class ProjectTreeChildConnectorTests
                 ChildSession(root, "child-a", "grandchild", At.AddMinutes(3)),
             ]);
 
-            var parentRow = SessionRow(tree, parent.Id);
+            var parentRow = ProjectTreeHarness.SessionRow(tree, parent.Id);
             Assert.Equal(TreeConnector.ParentStem, parentRow.Connector);
             Assert.Equal(
                 [TreeConnector.ChildContinue, TreeConnector.ChildLast],
                 Connectors(parentRow));
 
             // One child is the last child: its row ends the run. A session without children draws no stem at all.
-            var soloRow = SessionRow(tree, solo.Id);
+            var soloRow = ProjectTreeHarness.SessionRow(tree, solo.Id);
             Assert.Equal(TreeConnector.ParentStem, soloRow.Connector);
             Assert.Equal([TreeConnector.ChildLast], Connectors(soloRow));
-            var quietRow = SessionRow(tree, quiet.Id);
+            var quietRow = ProjectTreeHarness.SessionRow(tree, quiet.Id);
             Assert.Equal(TreeConnector.None, quietRow.Connector);
             Assert.Empty(quietRow.Children);
 
             // Forge has no grandchild sessions: a child row never hands the connector down, so a stored child of a child
             // session wears none.
-            Assert.Equal(TreeConnector.None, SubAgentRow(tree, "grandchild").Connector);
+            Assert.Equal(TreeConnector.None, ProjectTreeHarness.SubAgentRow(tree, "grandchild").Connector);
 
             // The rows above a session - the project and its branch - carry no connector of their own.
             var projectRow = tree.Sections[0];
@@ -90,7 +90,7 @@ public sealed class ProjectTreeChildConnectorTests
         {
             var parent = RootSession(root, "parent", At);
             using var tree = await TreeAsync(root, [parent]);
-            var parentRow = SessionRow(tree, parent.Id);
+            var parentRow = ProjectTreeHarness.SessionRow(tree, parent.Id);
             Assert.Empty(parentRow.Children);
             Assert.Equal(TreeConnector.None, parentRow.Connector);
 
@@ -141,7 +141,7 @@ public sealed class ProjectTreeChildConnectorTests
                 var list = view.GetVisualDescendants()
                     .OfType<ListBox>()
                     .Single(box => AutomationProperties.GetAutomationId(box) == "project-tree");
-                var parentRow = SessionRow(tree, parent.Id);
+                var parentRow = ProjectTreeHarness.SessionRow(tree, parent.Id);
 
                 // The session row paints the stem; the two child rows paint the run and its end, in row order.
                 var stem = ConnectorOf(list, tree, parentRow);
@@ -200,46 +200,6 @@ public sealed class ProjectTreeChildConnectorTests
             Task = "task " + id,
             LastActiveAt = at,
         };
-
-    private static TreeNodeViewModel SessionRow(ProjectTreeViewModel tree, string sessionId)
-    {
-        var pending = new Stack<TreeNodeViewModel>(tree.Sections);
-        while (pending.Count > 0)
-        {
-            var node = pending.Pop();
-            if (node.Kind == TreeNodeKind.Session && node.SessionId == sessionId)
-            {
-                return node;
-            }
-
-            foreach (var child in node.Children)
-            {
-                pending.Push(child);
-            }
-        }
-
-        throw new InvalidOperationException($"no session row for {sessionId}");
-    }
-
-    private static TreeNodeViewModel SubAgentRow(ProjectTreeViewModel tree, string agentId)
-    {
-        var pending = new Stack<TreeNodeViewModel>(tree.Sections);
-        while (pending.Count > 0)
-        {
-            var node = pending.Pop();
-            if (node.Kind == TreeNodeKind.SubAgent && node.AgentId == agentId)
-            {
-                return node;
-            }
-
-            foreach (var child in node.Children)
-            {
-                pending.Push(child);
-            }
-        }
-
-        throw new InvalidOperationException($"no sub-agent row for {agentId}");
-    }
 
     private static TreeConnector[] Connectors(TreeNodeViewModel row) =>
         [.. row.Children.Select(static child => child.Connector)];

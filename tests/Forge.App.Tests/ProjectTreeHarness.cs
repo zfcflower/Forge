@@ -49,6 +49,49 @@ internal static class ProjectTreeHarness
             LastActiveAt = DateTimeOffset.UnixEpoch.AddMinutes(index),
         };
 
+    /// <summary>The session row naming <paramref name="sessionId"/>, found anywhere in the tree the way a reader would: by its id.</summary>
+    internal static TreeNodeViewModel SessionRow(ProjectTreeViewModel tree, string sessionId)
+    {
+        var pending = new Stack<TreeNodeViewModel>(tree.Sections);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node.Kind == TreeNodeKind.Session && node.SessionId == sessionId)
+            {
+                return node;
+            }
+
+            foreach (var child in node.Children)
+            {
+                pending.Push(child);
+            }
+        }
+
+        throw new InvalidOperationException($"no session row for {sessionId}");
+    }
+
+    /// <summary>The sub-agent row naming <paramref name="agentId"/>: an agent id is unique per session only, so a case whose
+    /// sessions share one (every session numbers its agents from 1) reaches the row through its session's child list.</summary>
+    internal static TreeNodeViewModel SubAgentRow(ProjectTreeViewModel tree, string agentId)
+    {
+        var pending = new Stack<TreeNodeViewModel>(tree.Sections);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node.Kind == TreeNodeKind.SubAgent && node.AgentId == agentId)
+            {
+                return node;
+            }
+
+            foreach (var child in node.Children)
+            {
+                pending.Push(child);
+            }
+        }
+
+        throw new InvalidOperationException($"no sub-agent row for {agentId}");
+    }
+
     private sealed class FakeProjects(string rootPath) : IProjectRegistry
     {
         /// <summary>
