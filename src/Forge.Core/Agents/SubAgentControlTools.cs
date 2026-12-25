@@ -4,13 +4,6 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
 
-/// <summary>The sub-agent tools a parent agent gets; all of them disappear once the depth limit is reached.</summary>
-public static class SubAgentTools
-{
-    public static IReadOnlyList<string> Names { get; } =
-        [SpawnAgentTool.Name, SubAgentControlTool.Name];
-}
-
 /// <summary>
 /// <c>subagent</c>: list, redirect, follow up on, or stop a sub-agent started by <c>spawn_agent</c>. One schema and one
 /// definition cover the four intents; the <c>action</c> argument selects the handle.
