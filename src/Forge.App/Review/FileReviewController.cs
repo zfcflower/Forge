@@ -561,7 +561,7 @@ internal sealed class FileReviewController : ReviewSurfaceCore, IDisposable
             }
 
             var found = resolved[i];
-            if (comment.Status != ReviewCommentStatus.Draft)
+            if (!comment.IsDraft)
             {
                 // Read-only: a lost anchor hands back the lines the comment was stored with, so it still marks the place it
                 // was written about instead of disappearing from the file.

@@ -336,6 +336,7 @@ public sealed partial class ReviewStore : IDisposable
             WorkspacePath = workspacePath,
             SessionId = sessionId,
             Status = ReviewCommentStatus.Draft,
+            IsResolved = false,
             Limit = MaxQueryLimit,
         }, ct);
 
@@ -348,11 +349,12 @@ public sealed partial class ReviewStore : IDisposable
             SessionId = sessionId,
             FilePath = filePath,
             Status = ReviewCommentStatus.Draft,
+            IsResolved = false,
             Limit = MaxQueryLimit,
         }, ct);
     }
 
-    /// <summary>Moves a draft to the lines its code now occupies; sent comments keep the lines they were sent with.</summary>
+    /// <summary>Moves an open draft to the lines its code now occupies; sent or resolved comments keep the lines they were stored with.</summary>
     public async Task<bool> UpdateLocationAsync(long id, int newLineStart, int newLineEnd, DiffAnchor? anchor, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(newLineStart, 1);
@@ -361,7 +363,7 @@ public sealed partial class ReviewStore : IDisposable
         var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "UPDATE review_comments SET new_line_start = $start, new_line_end = $end, anchor_json = $anchor, updated_at = $now WHERE id = $id AND status = $draft";
+            "UPDATE review_comments SET new_line_start = $start, new_line_end = $end, anchor_json = $anchor, updated_at = $now WHERE id = $id AND status = $draft AND is_resolved = 0";
         command.Parameters.AddWithValue("$start", newLineStart);
         command.Parameters.AddWithValue("$end", newLineEnd);
         command.Parameters.AddWithValue("$anchor", anchor is null ? DBNull.Value : JsonSerializer.Serialize(anchor, WorkspaceJsonContext.Default.DiffAnchor));
@@ -475,9 +477,10 @@ public sealed partial class ReviewStore : IDisposable
     }
 
     /// <summary>
-    /// Deletes the drafts of the batch and leaves everything else: a comment the agent was given is a record of what was
-    /// asked and answered, so only a <see cref="ReviewCommentStatus.Draft"/> row can go, and an id that is not a draft is
-    /// skipped rather than refused. Returns how many rows were removed, and raises one <see cref="Changed"/> per scope.
+    /// Deletes the open drafts of the batch and leaves everything else: a comment the agent was given, or a draft it already
+    /// resolved, is a record of what was asked and answered, so only a <see cref="ReviewCommentStatus.Draft"/> row that is
+    /// still open can go, and an id that is not one is skipped rather than refused. Returns how many rows were removed, and
+    /// raises one <see cref="Changed"/> per scope.
     /// </summary>
     public async Task<int> DeleteDraftsAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
     {
@@ -498,7 +501,7 @@ public sealed partial class ReviewStore : IDisposable
         }
 
         command.CommandText =
-            $"DELETE FROM review_comments WHERE status = $draft AND id IN ({string.Join(", ", names)}) RETURNING workspace_path, session_id";
+            $"DELETE FROM review_comments WHERE status = $draft AND is_resolved = 0 AND id IN ({string.Join(", ", names)}) RETURNING workspace_path, session_id";
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
         var scopes = new List<CommentScope>(ids.Count);
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
@@ -513,7 +516,7 @@ public sealed partial class ReviewStore : IDisposable
         return scopes.Count;
     }
 
-    /// <summary>Marks drafts as sent in one statement and returns the updated rows, in the order given.</summary>
+    /// <summary>Marks open drafts as sent in one statement and returns the rows, in the order given; a draft already resolved stays as it is.</summary>
     public async Task<IReadOnlyList<ReviewComment>> MarkSentAsync(IReadOnlyList<long> ids, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(ids);
@@ -536,7 +539,7 @@ public sealed partial class ReviewStore : IDisposable
         }
 
         command.CommandText =
-            $"UPDATE review_comments SET status = $sent, sent_at = $now, updated_at = $now WHERE status = $draft AND id IN ({string.Join(", ", names)})";
+            $"UPDATE review_comments SET status = $sent, sent_at = $now, updated_at = $now WHERE status = $draft AND is_resolved = 0 AND id IN ({string.Join(", ", names)})";
         command.Parameters.AddWithValue("$sent", StatusText(ReviewCommentStatus.Sent));
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
         command.Parameters.AddWithValue("$now", FormatTimestamp(now));
@@ -561,7 +564,7 @@ public sealed partial class ReviewStore : IDisposable
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         var scopes = await ReadScopesAsync(connection, [id], ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE review_comments SET body = $body, updated_at = $now WHERE id = $id AND status = $draft";
+        command.CommandText = "UPDATE review_comments SET body = $body, updated_at = $now WHERE id = $id AND status = $draft AND is_resolved = 0";
         command.Parameters.AddWithValue("$body", body);
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
@@ -592,7 +595,7 @@ public sealed partial class ReviewStore : IDisposable
             command.Parameters.AddWithValue(name, ids[i]);
         }
         command.CommandText =
-            $"UPDATE review_comments SET status = $draft, sent_at = NULL, updated_at = $now WHERE status = $sent AND id IN ({string.Join(", ", names)})";
+            $"UPDATE review_comments SET status = $draft, sent_at = NULL, updated_at = $now WHERE status = $sent AND is_resolved = 0 AND id IN ({string.Join(", ", names)})";
         command.Parameters.AddWithValue("$sent", StatusText(ReviewCommentStatus.Sent));
         command.Parameters.AddWithValue("$draft", StatusText(ReviewCommentStatus.Draft));
         command.Parameters.AddWithValue("$now", FormatTimestamp(DateTimeOffset.UtcNow));

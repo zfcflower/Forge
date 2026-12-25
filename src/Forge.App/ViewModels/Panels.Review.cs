@@ -155,7 +155,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     public string Body => comment.Body;
 
     /// <summary>"草稿" / "未解决" / "待裁决" / "待回答" / "已解决" / "已驳回": the one state word the row carries.</summary>
-    public string Status => InspectorStrings.ReviewPanelRowStatus(comment.Status == ReviewCommentStatus.Draft, comment.IsResolved, comment.State);
+    public string Status => InspectorStrings.ReviewPanelRowStatus(IsDraft, comment.IsResolved, comment.State);
 
     /// <summary>"我 · 严重" / "Me · Major": who wrote the comment and how heavy it is; a note adds no weight word.</summary>
     public string Meta => InspectorStrings.ReviewPanelRowMeta(Author, Severity);
@@ -176,8 +176,8 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>Still to be dealt with: not resolved and not dismissed (the store's one definition).</summary>
     public bool IsOpen => comment.IsOpen;
 
-    /// <summary>Never given to the agent: the panel's first subsection, and the only rows it sends.</summary>
-    public bool IsDraft => comment.Status == ReviewCommentStatus.Draft;
+    /// <summary>Still an unsent draft waiting for the user: the panel's first subsection, and the only rows it sends.</summary>
+    public bool IsDraft => comment.IsDraft;
 
     /// <summary>Done with: resolved by somebody or dismissed by the user. The archive batch is the only action left on it.</summary>
     public bool IsClosed => !IsDraft && !comment.IsOpen;
@@ -890,7 +890,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             for (var i = 0; i < read.Comments.Count; i++)
             {
                 var comment = read.Comments[i];
-                if (comment.Status == ReviewCommentStatus.Draft)
+                if (comment.IsDraft)
                 {
                     liveDrafts.Add(comment.Id);
                 }
@@ -905,7 +905,7 @@ internal sealed class ReviewPanelViewModel : ObservableObject, IDisposable
             for (var i = 0; i < read.Comments.Count; i++)
             {
                 var comment = read.Comments[i];
-                if (comment.Status != ReviewCommentStatus.Draft && !comment.IsOpen)
+                if (!comment.IsOpen)
                 {
                     liveClosed.Add(comment.Id);
                 }

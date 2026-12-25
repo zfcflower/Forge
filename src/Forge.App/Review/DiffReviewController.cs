@@ -665,7 +665,7 @@ internal sealed class DiffReviewController : ReviewSurfaceCore, IDisposable
                 }
             }
 
-            if (comment.Status != ReviewCommentStatus.Draft)
+            if (!comment.IsDraft)
             {
                 stored.Add(new StoredReview(comment, first, last));
                 continue;

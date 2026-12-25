@@ -35,9 +35,11 @@ internal static partial class InspectorStrings
             ? ReviewLine(TextFormat.Id(start))
             : ReviewLineRange(TextFormat.Id(start), TextFormat.Id(end));
 
-    /// <summary>"已解决 · 已发送" / "Resolved · Sent".</summary>
+    /// <summary>"已解决" / "Resolved" for a closed comment; "未解决 · 已发送/草稿" while it is still open.</summary>
     public static string ReviewStatusLine(bool resolved, bool sent) =>
-        ReviewStatus(resolved ? ReviewResolved : ReviewUnresolved, sent ? ReviewSent : ReviewDraft);
+        resolved
+            ? ReviewResolved
+            : ReviewStatus(ReviewUnresolved, sent ? ReviewSent : ReviewDraft);
 
     /// <summary>The agent's answer to a comment, "Agent(提问):…" / "Agent (asks): …"; empty when it has not answered.</summary>
     public static string ReviewReplyLine(string? verdict, string? text)

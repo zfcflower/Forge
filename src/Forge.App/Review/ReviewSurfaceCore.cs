@@ -269,7 +269,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
         var matched = 0;
         foreach (var draft in drafts)
         {
-            if (!listed.TryGetValue(draft.Id, out var comment) || comment.Status != ReviewCommentStatus.Draft
+            if (!listed.TryGetValue(draft.Id, out var comment) || !comment.IsDraft
                 || !string.Equals(draft.Body, comment.Body, StringComparison.Ordinal))
             {
                 return false;
@@ -280,7 +280,7 @@ internal abstract class ReviewSurfaceCore : IReviewSurface
 
         foreach (var item in stored)
         {
-            if (!listed.TryGetValue(item.Comment.Id, out var comment) || comment.Status == ReviewCommentStatus.Draft)
+            if (!listed.TryGetValue(item.Comment.Id, out var comment) || comment.IsDraft)
             {
                 return false;
             }

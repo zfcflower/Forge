@@ -95,7 +95,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
 
         // A step review with auto-fix off stores its findings as drafts that still gate the step's approval, so a reviewer
         // draft is answerable; only a draft the user wrote in the panel is theirs to send or dismiss.
-        if (comment.Status == ReviewCommentStatus.Draft && comment.Author == ReviewAuthor.User)
+        if (comment.IsDraft && comment.Author == ReviewAuthor.User)
         {
             return new ToolResult(
                 $"Review comment {idText} is still a draft: it was never sent to the reviewer, so there is no answer to give " +

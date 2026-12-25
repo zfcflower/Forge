@@ -1,4 +1,6 @@
 using Forge.Abstractions;
+using Forge.App.Localization;
+using Forge.App.ViewModels;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -87,5 +89,38 @@ public sealed class ReviewDraftResolveTests : IDisposable
         var untouched = (await reviews.GetAsync(userDraft.Id, ct))!;
         Assert.False(untouched.IsResolved);
         Assert.Null(untouched.ReplyVerdict);
+
+        // A resolved draft is closed history: it is not a draft row (no list, no delete, no "draft" state word) and the panel
+        // files it under resolved.
+        Assert.False(closed.IsDraft);
+        Assert.DoesNotContain(
+            await reviews.GetDraftsAsync(workspace, Session, ct),
+            draft => draft.Id == finding.Id);
+        Assert.Equal(0, await reviews.DeleteDraftsAsync([finding.Id], ct));
+        Assert.NotNull(await reviews.GetAsync(finding.Id, ct));
+
+        using var panel = new ReviewPanelViewModel(reviews, static _ => { }, static () => null);
+        panel.Attach(new PanelContext(Session, workspace, null));
+        await panel.RefreshAsync(ct);
+        var group = Assert.Single(panel.Files, static file => file.Path == "src/A.cs");
+        Assert.Equal(userDraft.Id, Assert.Single(group.Drafts).Id);
+        var resolvedRow = Assert.Single(group.Resolved);
+        Assert.Equal(finding.Id, resolvedRow.Id);
+        Assert.True(resolvedRow.IsClosed);
+        Assert.False(resolvedRow.IsDraft);
+        Assert.Equal(InspectorStrings.ReviewPanelRowStatus(false, true, ReviewCommentState.None), resolvedRow.Status);
+        Assert.Equal(1, panel.DraftCount);
+        Assert.Equal(1, panel.ResolvedCount);
+
+        var listing = Assert.Single(
+            ReviewCommentTools.Create(new GitCli(), reviews, markStale: null),
+            static tool => tool.Definition.Name == "review_comments");
+        var listed = await listing.InvokeAsync(
+            new ToolCall("c3", "review_comments", """{"all":true}"""),
+            context,
+            ct);
+        Assert.False(listed.IsError, listed.Content);
+        Assert.Contains($"Comment {finding.Id} [resolved, reviewer, blocking]", listed.Content, StringComparison.Ordinal);
+        Assert.Contains($"Comment {userDraft.Id} [open, draft, user, note]", listed.Content, StringComparison.Ordinal);
     }
 }

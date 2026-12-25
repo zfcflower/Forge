@@ -139,6 +139,13 @@ public sealed record ReviewComment(
     public bool IsOpen => !IsResolved && State != ReviewCommentState.Dismissed;
 
     /// <summary>
+    /// Still an unsent draft waiting to be sent or dismissed: never handed to the agent AND still open. An unsent comment
+    /// the agent already resolved (or the user dismissed) is closed history, not a draft row, even though the stored status
+    /// still records that it was never sent.
+    /// </summary>
+    public bool IsDraft => Status == ReviewCommentStatus.Draft && IsOpen;
+
+    /// <summary>
     /// The user filed this comment away: it left the panel's open and resolved sections but is still a row, so the history
     /// of a review round stays readable. Archiving writes nothing else, and <see cref="ReviewQuery"/> skips an archived
     /// comment until a caller asks for it.

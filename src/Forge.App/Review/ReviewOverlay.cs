@@ -645,8 +645,9 @@ internal sealed class ReviewOverlay : IDisposable
     }
 
     /// <summary>
-    /// "已解决 · 已发送 · 评审 · 阻塞 · 待裁决": the same parts the review panel prints for one comment - its status, its
-    /// author, its severity and what it waits for - built from the keys the panel already uses.
+    /// "已解决 · 评审 · 阻塞 · 待裁决" (or "未解决 · 已发送 · 评审 …" while the comment is still open): the same parts the
+    /// review panel prints for one comment - its status, its author, its severity and what it waits for - built from the
+    /// keys the panel already uses.
     /// </summary>
     private static string Describe(ReviewComment comment) =>
         InspectorStrings.ReviewPanelMeta(

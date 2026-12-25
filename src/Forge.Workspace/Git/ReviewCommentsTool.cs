@@ -18,7 +18,7 @@ internal sealed class ReviewCommentsTool(
     git,
     ReviewCommentsTool.Name,
     "List this session's local review comments (user comments + step-reviewer findings; isolated per session). " +
-    "Shows id, location, author, severity, state, sent/draft, and `stale` (a reviewer finding counts sent or draft; a user draft is the user's to send or dismiss). " +
+    "Shows id, location, author, severity, state (with `sent`/`draft` while the comment is open), and `stale` (a reviewer finding counts sent or draft; a user draft is the user's to send or dismiss). " +
     "Open non-stale step-bound reviewer findings block step approval whether sent or draft until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; stale/branch-wide findings do not gate). " +
     "Judge all open non-stale comments before editing, then resolve each with `review_comment_resolve`; a reviewer finding, draft or sent, is closed by answering it with `apply` (batch via `run_code` when resolving many).",
     """
@@ -138,8 +138,15 @@ internal sealed class ReviewCommentsTool(
         foreach (var comment in shown)
         {
             text.Append("\nComment ").Append(comment.Id.ToString(CultureInfo.InvariantCulture)).Append(" [")
-                .Append(StateText(comment)).Append(", ")
-                .Append(comment.Status == ReviewCommentStatus.Sent ? "sent" : "draft").Append(", ")
+                .Append(StateText(comment));
+            if (comment.IsOpen)
+            {
+                // The delivery word only says something while the comment still waits: a resolved or dismissed comment
+                // never reads "draft", whether or not it was ever sent.
+                text.Append(", ").Append(comment.IsDraft ? "draft" : "sent");
+            }
+
+            text.Append(", ")
                 .Append(comment.Author == ReviewAuthor.Reviewer ? "reviewer" : "user").Append(", ")
                 .Append(SeverityText(comment.Severity));
             if (comment.Stale)
