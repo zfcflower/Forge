@@ -1,11 +1,9 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using Forge.Abstractions;
 using Forge.Core.Prompts;
 using Forge.Core.Storage;
-using Forge.Core.Tools;
 using Forge.Logging;
 
 namespace Forge.Core.Agents;

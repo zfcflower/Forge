@@ -1,6 +1,5 @@
 ﻿using System.Text.Json;
 using Forge.Editor.Folding;
-using Forge.Editor.Highlighting;
 using Forge.Editor.Text;
 
 namespace Forge.Editor.Lsp;
