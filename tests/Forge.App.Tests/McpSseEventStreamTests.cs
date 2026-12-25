@@ -47,8 +47,12 @@ public sealed class McpSseEventStreamTests
     public async Task Multibyte_utf8_split_across_8192_byte_buffer_boundary_decodes_intact()
     {
         // 8190 ASCII bytes + 3-byte UTF-8 char '中' (bytes 8190, 8191, 8192) crosses the 8192-byte boundary.
-        var body = new string('x', 8190 - "data: ".Length) + "中文🚀";
-        var payload = $"event: message\nid: 42\ndata: {body}\n\n";
+        const string header = "event: message\nid: 42\ndata: ";
+        var padding = new string('x', 8190 - header.Length);
+        Assert.Equal(8190, Encoding.UTF8.GetByteCount(header + padding));
+
+        var body = padding + "中文🚀";
+        var payload = $"{header}{body}\n\n";
 
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
         using var sse = new SseEventStream(stream);
