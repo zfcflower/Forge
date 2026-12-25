@@ -158,9 +158,9 @@ public sealed record ReviewChangeSetResult(ReviewChangeSet? ChangeSet, string? E
 public interface IReviewChangeSetSource
 {
     /// <summary>
-    /// Builds the change set of <paramref name="request"/>. Expected failures (not a repository, unknown revision, a diff
-    /// over git's capture limit) come back as <see cref="ReviewChangeSetResult.Error"/>; the reviewer must never receive a
-    /// silently empty change set in their place.
+    /// Builds the change set of <paramref name="request"/>. Expected failures (not a repository, unknown revision, a change
+    /// list over git's capture limit) come back as <see cref="ReviewChangeSetResult.Error"/>; the reviewer must never
+    /// receive a silently empty change set in their place.
     /// </summary>
     Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct);
 }

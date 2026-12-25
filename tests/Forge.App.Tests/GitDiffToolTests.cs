@@ -315,6 +315,9 @@ public sealed class GitDiffToolTests : IDisposable
 
         Assert.Contains("rename from old.txt", text);
         Assert.Contains("rename to new.txt", text);
+
+        var stat = await Diff("""{"statOnly":true}""");
+        Assert.Contains("  old.txt => new.txt | +0 -0", stat);
     }
 
     [Fact]

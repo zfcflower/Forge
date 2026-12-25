@@ -89,6 +89,12 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     Commits = built.Commits,
                 });
         }
+        catch (GitOutputTruncatedException)
+        {
+            return ReviewChangeSetResult.Failed(
+                "The change list is larger than git's capture limit; narrow it with paths.",
+                canFallbackToFull: false);
+        }
         catch (GitException exception)
         {
             return ReviewChangeSetResult.Failed(exception.Message);
@@ -114,7 +120,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             new([], null, null, []) { Error = error };
     }
 
-    /// <summary>Resolves the requested scope to a diff, a start commit and a list of commits.</summary>
+    /// <summary>Resolves the requested scope to its changed paths, a start commit and a list of commits.</summary>
     private async Task<ScopeBuild> BuildScopeAsync(
         string directory,
         ReviewScope scope,
