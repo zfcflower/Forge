@@ -125,6 +125,35 @@ public static class Hashing
     /// <summary>The single hash an approval covers: source, dependencies and the SDK version they compile against.</summary>
     public static string ApprovalFingerprint(string sourceHash, string dependencyHash, string sdkVersion)
     {
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        ComputeApprovalDigest(sourceHash, dependencyHash, sdkVersion, digest);
+        return Convert.ToHexStringLower(digest);
+    }
+
+    internal static bool ApprovalFingerprintEquals(
+        string expectedHex,
+        string sourceHash,
+        string dependencyHash,
+        string sdkVersion)
+    {
+        if (expectedHex.Length != SHA256.HashSizeInBytes * 2)
+        {
+            return false;
+        }
+
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        ComputeApprovalDigest(sourceHash, dependencyHash, sdkVersion, digest);
+        Span<char> actualHex = stackalloc char[SHA256.HashSizeInBytes * 2];
+        Convert.TryToHexStringLower(digest, actualHex, out _);
+        return expectedHex.AsSpan().SequenceEqual(actualHex);
+    }
+
+    private static void ComputeApprovalDigest(
+        string sourceHash,
+        string dependencyHash,
+        string sdkVersion,
+        Span<byte> digest)
+    {
         ArgumentNullException.ThrowIfNull(sourceHash);
         ArgumentNullException.ThrowIfNull(dependencyHash);
         ArgumentNullException.ThrowIfNull(sdkVersion);
@@ -145,7 +174,7 @@ public static class Hashing
             offset += Encoding.UTF8.GetBytes(dependencyHash, buffer[offset..]);
             buffer[offset++] = (byte)'\n';
             offset += Encoding.UTF8.GetBytes(sdkVersion, buffer[offset..]);
-            return Sha256HexBytes(buffer[..offset]);
+            SHA256.HashData(buffer[..offset], digest);
         }
         finally
         {

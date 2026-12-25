@@ -37,26 +37,27 @@ public static class ApprovalEngine
             return ApprovalDecision.Block("plugin id and version are required");
         }
 
-        var label = $"{candidate.PluginId} {candidate.Version}";
+        var pluginId = candidate.PluginId;
+        var version = candidate.Version;
         if (candidate.Status == PluginStatus.Disabled)
         {
-            return ApprovalDecision.Block($"plugin {label} is disabled");
+            return ApprovalDecision.Block($"plugin {pluginId} {version} is disabled");
         }
 
         if (candidate.Status == PluginStatus.Uninstalled)
         {
-            return ApprovalDecision.Block($"plugin {label} is uninstalled");
+            return ApprovalDecision.Block($"plugin {pluginId} {version} is uninstalled");
         }
 
         if (record is null)
         {
-            return ApprovalDecision.Require($"no approval record for {label}");
+            return ApprovalDecision.Require($"no approval record for {pluginId} {version}");
         }
 
-        if (!string.Equals(record.PluginId, candidate.PluginId, StringComparison.Ordinal) ||
-            !string.Equals(record.Version, candidate.Version, StringComparison.Ordinal))
+        if (!string.Equals(record.PluginId, pluginId, StringComparison.Ordinal) ||
+            !string.Equals(record.Version, version, StringComparison.Ordinal))
         {
-            return ApprovalDecision.Block($"approval record does not belong to {label}");
+            return ApprovalDecision.Block($"approval record does not belong to {pluginId} {version}");
         }
 
         switch (record.Status)
@@ -64,48 +65,47 @@ public static class ApprovalEngine
             case PluginStatus.Approved:
                 break;
             case PluginStatus.Draft:
-                return ApprovalDecision.Require($"plugin {label} is not approved");
+                return ApprovalDecision.Require($"plugin {pluginId} {version} is not approved");
             case PluginStatus.Disabled:
-                return ApprovalDecision.Block($"plugin {label} is disabled");
+                return ApprovalDecision.Block($"plugin {pluginId} {version} is disabled");
             case PluginStatus.Uninstalled:
-                return ApprovalDecision.Block($"plugin {label} is uninstalled");
+                return ApprovalDecision.Block($"plugin {pluginId} {version} is uninstalled");
             default:
-                return ApprovalDecision.Block($"plugin {label} is in an unknown state");
+                return ApprovalDecision.Block($"plugin {pluginId} {version} is in an unknown state");
         }
 
         if (string.IsNullOrEmpty(record.ApprovedHash))
         {
-            return ApprovalDecision.Require($"plugin {label} has no approved hash");
+            return ApprovalDecision.Require($"plugin {pluginId} {version} has no approved hash");
         }
 
-        var approved = Hashing.ApprovalFingerprint(record.SourceHash, record.DependencyHash, record.SdkVersion);
-        if (!string.Equals(record.ApprovedHash, approved, StringComparison.Ordinal))
+        if (!Hashing.ApprovalFingerprintEquals(record.ApprovedHash, record.SourceHash, record.DependencyHash, record.SdkVersion))
         {
-            return ApprovalDecision.Require($"approval for {label} was invalidated by a change to the recorded plugin");
+            return ApprovalDecision.Require($"approval for {pluginId} {version} was invalidated by a change to the recorded plugin");
         }
 
         if (string.IsNullOrEmpty(candidate.SourceHash))
         {
-            return ApprovalDecision.Require($"source hash for {label} is missing");
+            return ApprovalDecision.Require($"source hash for {pluginId} {version} is missing");
         }
 
         if (!string.Equals(candidate.SourceHash, record.SourceHash, StringComparison.Ordinal))
         {
-            return ApprovalDecision.Require($"source changed since approval of {label}");
+            return ApprovalDecision.Require($"source changed since approval of {pluginId} {version}");
         }
 
         if (!string.Equals(candidate.DependencyHash, record.DependencyHash, StringComparison.Ordinal))
         {
-            return ApprovalDecision.Require($"dependencies changed since approval of {label}");
+            return ApprovalDecision.Require($"dependencies changed since approval of {pluginId} {version}");
         }
 
         if (!string.Equals(candidate.SdkVersion, record.SdkVersion, StringComparison.Ordinal))
         {
-            return ApprovalDecision.Require($"plugin SDK version changed since approval of {label}");
+            return ApprovalDecision.Require($"plugin SDK version changed since approval of {pluginId} {version}");
         }
 
         // All three inputs match the recorded plugin verbatim and record.ApprovedHash was already verified against
         // their fingerprint above, so recomputing ApprovalFingerprint(candidate.*) is redundant.
-        return ApprovalDecision.Allow($"approved hashes match for {label}");
+        return ApprovalDecision.Allow($"approved hashes match for {pluginId} {version}");
     }
 }
