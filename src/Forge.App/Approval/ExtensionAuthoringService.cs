@@ -228,9 +228,13 @@ internal sealed class ExtensionAuthoringService : IExtensionAuthoring, IExtensio
         await RefreshToolsAsync().ConfigureAwait(false);
         NotifyChanged();
 
-        // ExtensionTool.Report formats the standard Installed line from draft + ToolNames; leave Message empty so the
-        // confirmation is not repeated twice.
-        return new ExtensionSubmitResult(ExtensionSubmitOutcome.Installed, string.Empty, installed.ToolNames);
+        // ExtensionTool.Report formats the standard Installed line from draft + ToolNames and the switch; leave Message
+        // empty so the confirmation is not repeated twice.
+        return new ExtensionSubmitResult(
+            ExtensionSubmitOutcome.Installed,
+            string.Empty,
+            installed.ToolNames,
+            installed.Enabled);
     }
 
     private async Task SetEnabledCoreAsync(string pluginId, string version, bool enabled, CancellationToken ct)

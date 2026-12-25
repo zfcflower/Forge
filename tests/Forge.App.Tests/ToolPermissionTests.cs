@@ -910,6 +910,19 @@ public sealed class ToolPermissionTests : IDisposable
             "Installed: extension 'smoke' version '0.0.1' is live and registered 'forge_smoke_ping'. Its tools can be called from your next model request.",
             approved.Content);
 
+        // A switched-off plugin installs its new version but registers nothing: the model must not be told to call its tools.
+        var switchedOffTool = new ExtensionTool(
+            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Installed, string.Empty, ["forge_smoke_ping"], Enabled: false)));
+        var switchedOff = await switchedOffTool.InvokeAsync(
+            new ToolCall("installed-off", ExtensionToolNames.Extension, StageArgs),
+            new ToolContext("root", workspace),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(switchedOff.IsError, switchedOff.Content);
+        Assert.Equal(
+            "Installed: extension 'smoke' version '0.0.1' is switched off in Extensions settings, so none of its tools are registered; ask the user to switch it on there before calling them.",
+            switchedOff.Content);
+
         var detailTool = new ExtensionTool(
             new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Invalid, "plugin.cs(1,1): error CS1002: ; expected", [])));
         var withDetail = await detailTool.InvokeAsync(

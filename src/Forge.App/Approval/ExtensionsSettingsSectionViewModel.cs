@@ -179,7 +179,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             return;
         }
 
-        var current = ++generation;
+        var current = Interlocked.Increment(ref generation);
         await dispatcher.InvokeAsync(() => IsRefreshing = true).ConfigureAwait(false);
         try
         {
@@ -204,7 +204,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             await dispatcher.InvokeAsync(
                     () =>
                     {
-                        if (current == generation)
+                        if (Volatile.Read(ref generation) == current)
                         {
                             IsRefreshing = false;
                         }
@@ -245,6 +245,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             await dispatcher.InvokeAsync(
                     () =>
                     {
+                        DisposeRepository();
                         Repository.ReplaceAll(rows);
                         repositoryProblem = null;
                     })
@@ -259,6 +260,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     () =>
                     {
                         repositoryProblem = ExtensionsStrings.ExtensionsSettingsRepositoryFailed(exception.Message);
+                        DisposeRepository();
                         Repository.Clear();
                     })
                 .ConfigureAwait(false);
@@ -292,7 +294,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 })
             .ConfigureAwait(false);
         string? sourceDir = null;
-        var installed = false;
         try
         {
             sourceDir = await repository.DownloadAndExtractAsync(
@@ -304,7 +305,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
             // The runtime copied the extracted files into its own version directory; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
-            installed = true;
         }
         catch (OperationCanceledException)
         {
@@ -320,14 +320,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 ExtensionRepositoryService.TryDeleteDirectory(sourceDir);
             }
 
-            await dispatcher.InvokeAsync(() =>
-            {
-                row.EndInstall();
-                if (installed)
-                {
-                    RebuildRepository();
-                }
-            }).ConfigureAwait(false);
+            await dispatcher.InvokeAsync(row.EndInstall).ConfigureAwait(false);
         }
     }
 
@@ -370,11 +363,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
             if (installed)
             {
-                await dispatcher.InvokeAsync(() =>
-                {
-                    SetRepositoryProblem(null);
-                    RebuildRepository();
-                }).ConfigureAwait(false);
+                await dispatcher.InvokeAsync(() => SetRepositoryProblem(null)).ConfigureAwait(false);
             }
         }
     }
@@ -413,20 +402,16 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         disposed = true;
         runtime.Changed -= OnRuntimeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        foreach (var row in Repository)
-        {
-            // The section is going away (the shell is closing): an install still running must not finish into a
-            // disposed graph, so its own token is cancelled here.
-            row.Dispose();
-        }
-
+        // The section is going away (the shell is closing): an install still running must not finish into a disposed graph,
+        // so its own token is cancelled here.
+        DisposeRepository();
         repository.Dispose();
     }
 
     /// <summary>Applies one read on the UI thread; the generation guard drops a result a newer refresh superseded.</summary>
     private void Apply(ExtensionSnapshot? read, string? readProblem, int current)
     {
-        if (current != generation || disposed)
+        if (Volatile.Read(ref generation) != current || disposed)
         {
             return;
         }
@@ -438,6 +423,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
         problem = readProblem;
         RebuildInstalled();
+        RebuildRepository();
         NotifyComputedState();
     }
 
@@ -496,11 +482,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
             await dispatcher.InvokeAsync(() => SetActionProblem(string.Empty)).ConfigureAwait(false);
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
-            if (action == InstalledExtensionAction.Delete)
-            {
-                // The repository rows compare against the installed versions: re-compare after the fresh snapshot lands.
-                await dispatcher.InvokeAsync(RebuildRepository).ConfigureAwait(false);
-            }
         }
         catch (OperationCanceledException)
         {
@@ -529,26 +510,31 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     }
 
     /// <summary>
-    /// Re-compares every repository row against the installed versions: an install changes what the rows can offer, so
-    /// they are rebuilt from the fresh snapshot instead of keeping the comparison taken when the index was read.
+    /// Re-compares every repository row against the installed versions: an install, a delete or a switch changes what the
+    /// rows can offer, so they follow the fresh snapshot instead of keeping the comparison taken when the index was read.
+    /// The rows are updated in place, never replaced: a row with a download in flight keeps running.
     /// </summary>
     private void RebuildRepository()
     {
-        if (Repository.Count == 0)
+        if (disposed || Repository.Count == 0)
         {
             return;
         }
 
         var installed = InstalledVersions();
-        var rows = new List<RepositoryPackageViewModel>(Repository.Count);
+        foreach (var row in Repository)
+        {
+            row.UpdateInstalled(installed.TryGetValue(row.Package.Id, out var version) ? version : null);
+        }
+    }
+
+    /// <summary>Releases the repository rows on the UI thread: a row with a download in flight cancels it.</summary>
+    private void DisposeRepository()
+    {
         foreach (var row in Repository)
         {
             row.Dispose();
-            var installedVersion = installed.TryGetValue(row.Package.Id, out var version) ? version : null;
-            rows.Add(new RepositoryPackageViewModel(row.Package, installedVersion, InstallPackageAsync));
         }
-
-        Repository.ReplaceAll(rows);
     }
 
     private void OnCommandFailed(Exception exception)
@@ -732,9 +718,9 @@ internal sealed class RepositoryPackageViewModel : ObservableObject, IDisposable
 
     public RepositoryPackage Package { get; }
 
-    public string? InstalledVersion { get; }
+    public string? InstalledVersion { get; private set; }
 
-    public VersionComparison Comparison { get; }
+    public VersionComparison Comparison { get; private set; }
 
     public string Id => Package.Id;
 
@@ -779,6 +765,27 @@ internal sealed class RepositoryPackageViewModel : ObservableObject, IDisposable
     }
 
     public AsyncRelayCommand InstallCommand { get; }
+
+    /// <summary>
+    /// Re-compares the row against the installed version without replacing it, so a download in flight keeps running and the
+    /// row's own install button follows the fresh comparison.
+    /// </summary>
+    public void UpdateInstalled(string? installedVersion)
+    {
+        if (string.Equals(InstalledVersion, installedVersion, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        InstalledVersion = installedVersion;
+        Comparison = ExtensionRepositoryService.CompareVersions(installedVersion, Package.Version);
+        OnPropertyChanged(nameof(IsUpdate));
+        OnPropertyChanged(nameof(IsInstalled));
+        OnPropertyChanged(nameof(InstalledText));
+        OnPropertyChanged(nameof(CanInstall));
+        OnPropertyChanged(nameof(InstallText));
+        InstallCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>Cancels this row's install (download, extraction and the runtime call): separate from
     /// <see cref="InstallCommand"/> because <see cref="AsyncRelayCommand"/> has no token of its own to cancel.</summary>

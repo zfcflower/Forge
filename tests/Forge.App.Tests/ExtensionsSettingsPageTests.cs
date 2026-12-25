@@ -71,12 +71,12 @@ public sealed class ExtensionsSettingsPageTests
             Assert.Null(section.RepositoryProblem);
             Assert.Equal("greet.plugin", Assert.Single(section.Installed).Id);
             var updated = Assert.Single(section.Repository);
-            Assert.NotSame(listed, updated);
+            Assert.Same(listed, updated);
             Assert.True(updated.IsInstalled);
             Assert.False(updated.CanInstall);
             Assert.Equal(ExtensionsStrings.ExtensionsSettingsRepositoryInstalled("1.0.0"), updated.InstalledText);
 
-            Assert.Single(section.Installed).ConfirmDeleteCommand.Execute(null);
+            await Assert.Single(section.Installed).ConfirmDeleteCommand.ExecuteAsync(null);
             Assert.Empty(section.Installed);
             var afterDelete = Assert.Single(section.Repository);
             Assert.True(afterDelete.CanInstall);
@@ -87,7 +87,7 @@ public sealed class ExtensionsSettingsPageTests
         });
 
     [Fact]
-    public Task A_failed_delete_keeps_the_row_and_shows_the_error_above_the_list() => SharedUi.RunAsync(() =>
+    public Task A_failed_delete_keeps_the_row_and_shows_the_error_above_the_list() => SharedUi.RunAsync(async () =>
     {
         const string reason = "The plugin directory is locked.";
         var admin = new FakeAdmin
@@ -99,7 +99,7 @@ public sealed class ExtensionsSettingsPageTests
         var view = new ExtensionsSettingsView { DataContext = section };
         var window = Pane(view);
 
-        Assert.Single(section.Installed).ConfirmDeleteCommand.Execute(null);
+        await Assert.Single(section.Installed).ConfirmDeleteCommand.ExecuteAsync(null);
 
         var kept = Assert.Single(section.Installed);
         Assert.Equal("greet.plugin", kept.Id);
@@ -109,7 +109,6 @@ public sealed class ExtensionsSettingsPageTests
         Assert.True(notice.IsVisible);
 
         window.Close();
-        return Task.CompletedTask;
     });
 
     [Fact]
@@ -152,6 +151,59 @@ public sealed class ExtensionsSettingsPageTests
 
         window.Close();
         return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_failed_switch_rolls_the_toggle_back_and_shows_the_error_above_the_list() => SharedUi.RunAsync(() =>
+    {
+        const string reason = "Plugin 'greet.plugin' 1.0.0 is switched off and cannot be switched on right now.";
+        var admin = new FakeAdmin
+        {
+            SetEnabledFailure = _ => new PluginRuntimeException("invalid_state", reason),
+        };
+        admin.Add(Row("greet.plugin", "1.0.0"));
+        using var section = Section(admin, repositoryHttp: null);
+        var view = new ExtensionsSettingsView { DataContext = section };
+        var window = Pane(view);
+
+        var row = Assert.Single(section.Installed);
+        row.IsEnabled = false;
+
+        var kept = Assert.Single(section.Installed);
+        Assert.True(kept.IsEnabled);
+        Assert.True(section.HasActionProblem);
+        Assert.Equal(ExtensionsStrings.ExtensionsSettingsActionFailed(reason), section.ActionProblem);
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_refresh_a_newer_one_superseded_neither_wins_nor_leaves_the_repository_rows_stale() => SharedUi.RunAsync(async () =>
+    {
+        var admin = new FakeAdmin();
+        using var section = Section(admin, repositoryHttp: RepositoryHttp());
+        var view = new ExtensionsSettingsView { DataContext = section };
+        var window = Pane(view);
+
+        section.RepositoryUrl = "https://repo.test/repo.json";
+        await section.BrowseRepositoryCommand.ExecuteAsync(null);
+        Assert.True(Assert.Single(section.Repository).CanInstall);
+
+        // One refresh hangs on its read while the runtime reports an install; the newer refresh is the one that lands.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        admin.ReadGate = gate;
+        var superseded = section.RefreshAsync(CancellationToken.None);
+        admin.Install(Row("greet.plugin", "1.0.0"));
+        gate.SetResult();
+        await superseded;
+        SharedUi.Settle(window);
+
+        var row = Assert.Single(section.Repository);
+        Assert.True(row.IsInstalled);
+        Assert.False(row.CanInstall);
+
+        window.Close();
     });
 
     private static ExtensionsSettingsSectionViewModel Section(FakeAdmin admin, HttpClient? repositoryHttp) =>
@@ -222,14 +274,21 @@ public sealed class ExtensionsSettingsPageTests
         }
     }
 
-    /// <summary>The plugin runtime as the page sees it: scripted rows, no worker, no disk.</summary>
+    /// <summary>
+    /// The plugin runtime as the page sees it: scripted rows, no worker, no disk. Every mutation raises <see cref="Changed"/>,
+    /// as the real service does, so the page's reaction to a runtime change is exercised too.
+    /// </summary>
     private sealed class FakeAdmin : IExtensionsAdmin, IExtensionRuntimeState
     {
         private readonly List<ExtensionRow> rows = [];
 
         public Func<string, Exception?>? DeleteFailure { get; set; }
 
+        public Func<string, Exception?>? SetEnabledFailure { get; set; }
+
         public ExtensionRow? InstalledOnInstall { get; set; }
+
+        public TaskCompletionSource? ReadGate { get; set; }
 
         public List<(string Id, bool Enabled)> EnableCalls { get; } = [];
 
@@ -237,26 +296,43 @@ public sealed class ExtensionsSettingsPageTests
 
         public string? ExtensionsProblem => null;
 
-        public event Action? Changed
-        {
-            add { }
-            remove { }
-        }
+        public event Action? Changed;
 
         public void Add(ExtensionRow row) => rows.Add(row);
 
-        public Task<ExtensionSnapshot> ReadAsync(CancellationToken ct) =>
-            Task.FromResult(new ExtensionSnapshot([.. rows], null));
+        /// <summary>Installs one plugin the way the runtime does: the row appears and the registry change is announced.</summary>
+        public void Install(ExtensionRow row)
+        {
+            rows.Add(row);
+            Changed?.Invoke();
+        }
+
+        public async Task<ExtensionSnapshot> ReadAsync(CancellationToken ct)
+        {
+            if (ReadGate is { } gate)
+            {
+                ReadGate = null;
+                await gate.Task.ConfigureAwait(true);
+            }
+
+            return new ExtensionSnapshot([.. rows], null);
+        }
 
         public Task SetEnabledAsync(string pluginId, string version, bool enabled, CancellationToken ct)
         {
             EnableCalls.Add((pluginId, enabled));
+            if (SetEnabledFailure?.Invoke(pluginId) is { } failure)
+            {
+                return Task.FromException(failure);
+            }
+
             var index = rows.FindIndex(row => string.Equals(row.Status.PluginId, pluginId, StringComparison.Ordinal));
             if (index >= 0)
             {
                 rows[index] = rows[index] with { Status = rows[index].Status with { Enabled = enabled } };
             }
 
+            Changed?.Invoke();
             return Task.CompletedTask;
         }
 
@@ -268,6 +344,7 @@ public sealed class ExtensionsSettingsPageTests
             }
 
             rows.RemoveAll(row => string.Equals(row.Status.PluginId, pluginId, StringComparison.Ordinal));
+            Changed?.Invoke();
             return Task.CompletedTask;
         }
 
@@ -278,6 +355,7 @@ public sealed class ExtensionsSettingsPageTests
                 rows.Add(installed);
             }
 
+            Changed?.Invoke();
             return Task.CompletedTask;
         }
     }

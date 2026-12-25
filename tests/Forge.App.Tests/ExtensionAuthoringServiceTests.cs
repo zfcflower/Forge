@@ -47,6 +47,7 @@ public sealed class ExtensionAuthoringServiceTests : IDisposable
             var result = await service.SubmitAsync(draft, new ToolContext("session-1", workspace), ct);
             Assert.Equal(ExtensionSubmitOutcome.Installed, result.Outcome);
             Assert.Equal(["greet"], result.ToolNames);
+            Assert.True(result.Enabled);
             Assert.Single(refreshes);
 
             var plugin = Assert.Single(await runtime.ListInstalledAsync(ct), item => item.PluginId == "greet.plugin");
@@ -78,14 +79,22 @@ public sealed class ExtensionAuthoringServiceTests : IDisposable
             Assert.Equal((false, false), (off.Enabled, off.IsRunnable));
             Assert.Equal("Disabled", Assert.Single(await service.ListAsync(ct), item => item.Id == "greet.plugin").Status);
 
+            // An update of a switched-off plugin installs the new version and leaves it off: nothing is registered.
+            var whileOff = await service.SubmitAsync(Draft("greet.plugin", "1.2.0", isUpdate: true), new ToolContext("session-1", workspace), ct);
+            Assert.Equal(ExtensionSubmitOutcome.Installed, whileOff.Outcome);
+            Assert.False(whileOff.Enabled);
+            var stillOff = Assert.Single(await runtime.ListInstalledAsync(ct), item => item.PluginId == "greet.plugin");
+            Assert.Equal(("1.2.0", false, false), (stillOff.Version, stillOff.Enabled, stillOff.IsRunnable));
+            Assert.Empty(await runtime.ListAvailableToolsAsync(ct));
+
             var admin = (IExtensionsAdmin)service;
-            await admin.SetEnabledAsync("greet.plugin", "1.1.0", enabled: true, ct);
+            await admin.SetEnabledAsync("greet.plugin", "1.2.0", enabled: true, ct);
             var snapshot = await admin.ReadAsync(ct);
             Assert.Null(snapshot.Problem);
             Assert.True(Assert.Single(snapshot.Rows).Status.Enabled);
 
-            var deleted = await service.DeleteAsync("greet.plugin", "1.1.0", ct);
-            Assert.Contains("uninstalled 'greet.plugin' 1.1.0", deleted, StringComparison.Ordinal);
+            var deleted = await service.DeleteAsync("greet.plugin", "1.2.0", ct);
+            Assert.Contains("uninstalled 'greet.plugin' 1.2.0", deleted, StringComparison.Ordinal);
             Assert.DoesNotContain(await runtime.ListInstalledAsync(ct), item => item.PluginId == "greet.plugin");
             Assert.Empty((await admin.ReadAsync(ct)).Rows);
         }

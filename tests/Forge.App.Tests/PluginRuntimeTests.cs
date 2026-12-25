@@ -42,6 +42,26 @@ public sealed class PluginRuntimeTests : IDisposable
     }
 
     [Fact]
+    public async Task Updating_a_switched_off_plugin_skips_the_collision_check_and_switching_it_on_checks_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var runtime = CreateRuntime();
+        await InstallAsync(runtime, "alpha.plugin", "1.0.0", PluginSource("AlphaPlugin", "shared_tool", "alpha_cmd"), ct);
+        await runtime.SetEnabledAsync("alpha.plugin", enabled: false, ct);
+        await InstallAsync(runtime, "beta.plugin", "1.0.0", PluginSource("BetaPlugin", "shared_tool", "beta_cmd"), ct);
+
+        // alpha is switched off, so it claims no name: its update installs and stays off.
+        var updated = await InstallAsync(runtime, "alpha.plugin", "2.0.0", PluginSource("AlphaPlugin", "shared_tool", "alpha_cmd"), ct);
+        Assert.Equal(("2.0.0", false, false), (updated.Version, updated.Enabled, updated.IsRunnable));
+
+        // Switching it on is where the shared name is refused, and the plugin stays off.
+        var conflict = await Assert.ThrowsAsync<PluginRuntimeException>(() => runtime.SetEnabledAsync("alpha.plugin", enabled: true, ct));
+        Assert.Equal("tool_name_conflict", conflict.Code);
+        Assert.Contains("shared_tool", conflict.Message, StringComparison.Ordinal);
+        Assert.False(Assert.Single(await runtime.ListInstalledAsync(ct), item => item.PluginId == "alpha.plugin").Enabled);
+    }
+
+    [Fact]
     public async Task A_timed_out_plugin_call_terminates_its_worker_and_a_later_call_starts_a_clean_one()
     {
         var ct = TestContext.Current.CancellationToken;

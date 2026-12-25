@@ -36,8 +36,15 @@ public enum ExtensionSubmitOutcome
     Invalid,
 }
 
-/// <summary><see cref="Message"/> is model-facing text: the diagnostics of a draft that did not install.</summary>
-public sealed record ExtensionSubmitResult(ExtensionSubmitOutcome Outcome, string Message, IReadOnlyList<string> ToolNames);
+/// <summary>
+/// <see cref="Message"/> is model-facing text: the diagnostics of a draft that did not install. <see cref="Enabled"/> is false
+/// when the new version was installed into a plugin the user has switched off: it registers no tool until it is switched on.
+/// </summary>
+public sealed record ExtensionSubmitResult(
+    ExtensionSubmitOutcome Outcome,
+    string Message,
+    IReadOnlyList<string> ToolNames,
+    bool Enabled = true);
 
 /// <summary>One installed extension as <c>extension</c> action <c>list</c> reports it.</summary>
 public sealed record ExtensionSummary(

@@ -271,7 +271,7 @@ public sealed partial class PluginRuntimeService
         {
             throw new PluginRuntimeException(
                 code,
-                $"The plugin assembly hash '{actual}' no longer matches the approved hash '{expectedSha256}'.");
+                $"The plugin assembly hash '{actual}' no longer matches the recorded hash '{expectedSha256}'.");
         }
 
         return bytes!;
@@ -733,21 +733,6 @@ public sealed partial class PluginRuntimeService
         string.Equals(pointer.AssemblySha256, package.AssemblySha256, StringComparison.Ordinal) &&
         string.Equals(pointer.DependencyHash, package.DependencyHash, StringComparison.Ordinal) &&
         string.Equals(pointer.SdkVersion, package.SdkVersion, StringComparison.Ordinal);
-
-    private static PluginPackageMetadata ToMetadata(PluginPackage package) => new()
-    {
-        PluginId = package.PluginId,
-        Version = package.Version,
-        SourceHash = package.SourceHash,
-        AssemblySha256 = package.AssemblySha256,
-        DependencyHash = package.DependencyHash,
-        SdkVersion = package.SdkVersion,
-        IsPrebuilt = package.IsPrebuilt,
-        Dependencies = [.. package.Dependencies],
-        Permissions = [.. package.Permissions],
-        Diagnostics = [.. package.Diagnostics],
-        CreatedAt = package.CreatedAt,
-    };
 
     private static PluginPackage ToPluginPackage(PluginPackageMetadata metadata, PluginManifest manifest) => new()
     {

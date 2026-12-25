@@ -24,7 +24,8 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
     private const string Description =
         "Manage extensions: `action: \"list\"` lists installed extensions with status (Enabled or Disabled), tool names and last error; "
         + "`\"stage\"` compiles and installs a draft and returns its tool names (`mode`: `create` fails if id exists; `update` replaces the "
-        + "installed version; the new version is live from the next model request — outcomes Installed or Invalid); `\"disable\"` unregisters "
+        + "installed version; the new version is live from the next model request unless the plugin is switched off in settings, "
+        + "in which case it stays off — outcomes Installed or Invalid); `\"disable\"` unregisters "
         + "tools until re-enabled in settings; `\"delete\"` asks user confirmation and removes the version permanently (only when asked; the "
         + "same id and version can be installed again). "
         + "Use `list` for exact id/version. Before action \"stage\", load skill `authoring-extensions` (if disabled, re-enable in Skills settings) for the required single-file "
@@ -222,8 +223,15 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
             case ExtensionSubmitOutcome.Installed:
             {
                 var builder = new StringBuilder(192);
-                builder.Append("Installed: extension '").Append(draft.Id).Append("' version '").Append(draft.Version)
-                    .Append("' is live");
+                builder.Append("Installed: extension '").Append(draft.Id).Append("' version '").Append(draft.Version).Append('\'');
+                if (!result.Enabled)
+                {
+                    builder.Append(" is switched off in Extensions settings, so none of its tools are registered; ")
+                        .Append("ask the user to switch it on there before calling them.");
+                    return new ToolResult(Append(builder, result.Message));
+                }
+
+                builder.Append(" is live");
                 if (result.ToolNames.Count == 0)
                 {
                     builder.Append(" and registered no tool (see `extension` action \"list\")");

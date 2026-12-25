@@ -200,9 +200,14 @@ public sealed partial class PluginRuntimeService
         try
         {
             using var lease = await GetPluginGate(pluginId).EnterWriteAsync(ct).ConfigureAwait(false);
-            await EnsureNoActivationCollisionsAsync(pluginId, manifest, ct).ConfigureAwait(false);
-
             var previousState = await ReadStateAsync(pluginId, ct).ConfigureAwait(false);
+            var enabled = previousState?.Enabled ?? true;
+            if (enabled)
+            {
+                // Only an enabled plugin claims callable names; a switched-off one re-checks them when it is switched on.
+                await EnsureNoActivationCollisionsAsync(pluginId, manifest, ct).ConfigureAwait(false);
+            }
+
             var pluginDirectory = PluginDirectory(pluginId);
             var versionsDirectory = VersionsDirectory(pluginId);
             Directory.CreateDirectory(pluginDirectory);
@@ -242,7 +247,6 @@ public sealed partial class PluginRuntimeService
                     SdkVersion = metadata.SdkVersion,
                     Directory = directoryName,
                 };
-                var enabled = previousState?.Enabled ?? true;
                 var newState = new PluginRuntimeState
                 {
                     PluginId = pluginId,
