@@ -47,7 +47,7 @@ internal sealed class ForgeEditorBridge : IDisposable
         this.model = model;
         this.settings = settings;
         document = mirror.Document;
-        editor.Document = document;
+        EditorDocumentSwap.Assign(editor, document);
         EditorOptionsApplier.ApplyOptions(editor, settings);
         EditorOptionsApplier.ApplyColors(editor);
         editor.TextArea.IndentationStrategy = FoldingSyntaxTable.IsCSharp(path)
@@ -155,7 +155,7 @@ internal sealed class ForgeEditorBridge : IDisposable
         adornments.Dispose();
         folding.Dispose();
         DisposeInstallation();
-        editor.Document = new EditorDocument();
+        EditorDocumentSwap.Assign(editor, new EditorDocument());
     }
 
     private void OnSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

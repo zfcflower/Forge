@@ -504,7 +504,7 @@ internal sealed partial class DiffEditorView : UserControl
             else
             {
                 secondary.Map = DiffRowMap.Empty;
-                secondary.Editor.Document = new TextDocument();
+                EditorDocumentSwap.Assign(secondary.Editor, new TextDocument());
             }
         }
         finally
@@ -685,7 +685,7 @@ internal sealed partial class DiffEditorView : UserControl
         side.Margin.SetMap(model.Map, gutter);
         var document = new TextDocument(model.Text);
         document.UndoStack.SizeLimit = 0;
-        side.Editor.Document = document;
+        EditorDocumentSwap.Assign(side.Editor, document);
     }
 
     /// <summary>
