@@ -82,5 +82,5 @@ internal static class RemoteTlsCertificate
     }
 
     public static string Fingerprint(X509Certificate2 certificate) =>
-        Convert.ToHexString(SHA256.HashData(certificate.RawData)).ToLowerInvariant();
+        Convert.ToHexStringLower(SHA256.HashData(certificate.RawData));
 }

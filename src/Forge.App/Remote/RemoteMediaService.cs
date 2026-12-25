@@ -52,7 +52,7 @@ internal sealed class RemoteMediaService
         ValidateContentType(mediaType);
         var name = SanitizeFileName(fileName, mediaType);
         var id = Guid.NewGuid().ToString("n");
-        var sha = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+        var sha = Convert.ToHexStringLower(SHA256.HashData(data));
         var blob = new MediaBlob(id, sessionId, name, mediaType, data.LongLength, sha, DateTimeOffset.UtcNow);
         System.IO.Directory.CreateDirectory(directory);
         var path = PathFor(id);

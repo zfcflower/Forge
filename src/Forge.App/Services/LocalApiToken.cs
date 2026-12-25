@@ -39,7 +39,7 @@ internal static class LocalApiToken
             AppLogs.Shell.ZLogWarning($"local API token file '{path}' is invalid; generating a new token");
         }
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(TokenBytes)).ToLowerInvariant();
+        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(TokenBytes));
         WriteToken(path, Encoding.UTF8.GetBytes(token + "\n"));
         return token;
     }

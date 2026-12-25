@@ -148,7 +148,7 @@ internal sealed class RemoteAuthService
             return null;
         }
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var device = new RemoteDevice(
             Guid.NewGuid().ToString("n"),
             string.IsNullOrWhiteSpace(deviceName) ? info.SuggestedName : deviceName.Trim(),
@@ -162,7 +162,7 @@ internal sealed class RemoteAuthService
     }
 
     public static string HashToken(string token) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     /// <summary>Resolves a bearer token to a principal; null when the token is wrong, unknown or revoked.</summary>
     public async Task<RemotePrincipal?> AuthenticateAsync(string presentedToken, CancellationToken ct)
