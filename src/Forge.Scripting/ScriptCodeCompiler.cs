@@ -40,6 +40,7 @@ public sealed class ScriptCodeCompiler
 
     private const string MissingReferenceHint =
         "Note: run_code compiles against a fixed BCL subset (no #r/#load; System.Net, System.IO, System.Reflection, etc. are blocked by the sandbox). "
+        + "Forge script types are the request and helper structs listed in skill `codemode`. "
         + "For other .NET APIs or standalone programs, write a file app and run `dotnet run --file` (skill `csharp-file-apps`).";
 
     private const string SyncHelperHint =
@@ -358,7 +359,8 @@ public sealed class ScriptCodeCompiler
 
     /// <summary>
     /// The `Correct structure:` rows of every built-in request type whose constructor a reported error rejects: a positional
-    /// argument of the wrong type, an unknown named parameter, a wrong argument count or a missing required one. A model that
+    /// argument of the wrong type, an unknown named parameter, a wrong argument count or a missing required one, or an
+    /// unknown type written inside a request's arguments (a helper struct spelled without its real name). A model that
     /// mis-called <c>new GrepRequest(…)</c> reads the same line a runtime argument error prints, without a second lookup.
     /// The call the diagnostic belongs to must be the creation itself (see <see cref="OwnerOf"/>), the created type must
     /// come from <see cref="ScriptToolRequestNamespace"/> (a script's own type of the same name gets no hint), and a request
@@ -376,33 +378,70 @@ public sealed class ScriptCodeCompiler
         foreach (var diagnostic in diagnostics)
         {
             ct.ThrowIfCancellationRequested();
+            var isUnknownType = diagnostic.Id == "CS0246";
             if (diagnostic.Severity != DiagnosticSeverity.Error ||
                 !diagnostic.Location.IsInSource ||
                 diagnostic.Location.SourceTree != tree ||
-                !IsRequestConstructorDiagnostic(diagnostic.Id))
+                (!IsRequestConstructorDiagnostic(diagnostic.Id) && !isUnknownType))
             {
                 continue;
             }
 
             root ??= tree.GetRoot(ct);
             var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
-            if (OwnerOf(node, diagnostic.Id) is not { } creation ||
-                model.GetTypeInfo(creation, ct).Type is not INamedTypeSymbol named ||
-                named.ContainingNamespace?.ToDisplayString() != ScriptToolRequestNamespace ||
-                ToolStructures.OfRequestType(named.Name) is not { } structure ||
-                structure.EndsWith("()", StringComparison.Ordinal))
+            var structure = isUnknownType
+                ? EnclosingStructure(node, model, ct)
+                : OwnerOf(node, diagnostic.Id) is { } creation ? StructureOf(creation, model, ct) : null;
+            if (structure is not { } row)
             {
                 continue;
             }
 
             structures ??= [];
-            if (!structures.Contains(structure, StringComparer.Ordinal))
+            if (!structures.Contains(row, StringComparer.Ordinal))
             {
-                structures.Add(structure);
+                structures.Add(row);
             }
         }
 
         return structures ?? [];
+    }
+
+    /// <summary>
+    /// The structure of the innermost request creation around a node whose own type the compiler could not find: a helper
+    /// struct written with a name the script surface does not have still reads the request it builds, whose row names the
+    /// helper type it takes. The walk ends at the enclosing statement.
+    /// </summary>
+    private static string? EnclosingStructure(SyntaxNode node, SemanticModel model, CancellationToken ct)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (current is StatementSyntax)
+            {
+                return null;
+            }
+
+            if (current is BaseObjectCreationExpressionSyntax creation && StructureOf(creation, model, ct) is { } structure)
+            {
+                return structure;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The row of the request struct <paramref name="creation"/> builds, or null when it builds no built-in request.</summary>
+    private static string? StructureOf(BaseObjectCreationExpressionSyntax creation, SemanticModel model, CancellationToken ct)
+    {
+        if (model.GetTypeInfo(creation, ct).Type is not INamedTypeSymbol named ||
+            named.ContainingNamespace?.ToDisplayString() != ScriptToolRequestNamespace ||
+            ToolStructures.OfRequestType(named.Name) is not { } structure ||
+            structure.EndsWith("()", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return structure;
     }
 
     /// <summary>

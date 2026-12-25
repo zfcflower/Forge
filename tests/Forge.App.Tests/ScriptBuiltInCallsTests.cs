@@ -261,11 +261,22 @@ public sealed class ScriptBuiltInCallsTests
         Assert.Contains("`string[]`, or `List<string>`", text, StringComparison.Ordinal);
         Assert.Contains("Tools.WhenAll", text, StringComparison.Ordinal);
         Assert.Contains("ValueTask<ToolResult>", text, StringComparison.Ordinal);
+        // The batch shape: WhenAll takes the ValueTask values the call verbs return, so a list of request objects
+        // cannot stand in for it.
+        Assert.Contains("Tools.WhenAll(ValueTask<ToolResult>…)", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "await Tools.WhenAll(Tools.CallAsync(new ReadRequest(\"a.cs\")), Tools.CallAsync(new GrepRequest(\"x\")))",
+            text,
+            StringComparison.Ordinal);
         Assert.Contains("ValueOrThrow", text, StringComparison.Ordinal);
         Assert.Contains("IsSuccess", text, StringComparison.Ordinal);
         Assert.Contains("Error", text, StringComparison.Ordinal);
         Assert.Contains("ReadRequest", text, StringComparison.Ordinal);
         Assert.Contains("PascalCase(tool) + `Request`", text, StringComparison.Ordinal);
+        // Nested request structs are named after tool and field, not derived from the schema's wording.
+        Assert.Contains("TodoWriteGroupRequest", text, StringComparison.Ordinal);
+        Assert.Contains("TodoWriteItemRequest", text, StringComparison.Ordinal);
+        Assert.Contains("SpawnReviewRequest", text, StringComparison.Ordinal);
         Assert.Contains("Tools.CallAsync(new <PascalCase>Request(...))", text, StringComparison.Ordinal);
         Assert.Contains("ReadRequest(\"a.cs\", offset: 1, limit: 50)", text, StringComparison.Ordinal);
         Assert.Contains("(await Tools.CallAsync(...)).ValueOrThrow()", text, StringComparison.Ordinal);
