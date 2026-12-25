@@ -1887,21 +1887,6 @@
   <data name="git.settings.stepCommitsHint" feature="git" xml:space="preserve">
     <value>TODO 条目标记为完成时，把工作树里所有未提交的改动提交到会话分支；提交说明取自条目的提交标题与摘要。关闭后不再自动提交。</value>
   </data>
-  <data name="git.settings.reviewDiffChars" feature="git" xml:space="preserve">
-    <value>评审包 diff 字符上限</value>
-  </data>
-  <data name="git.settings.reviewCommits" feature="git" xml:space="preserve">
-    <value>评审包提交行数</value>
-  </data>
-  <data name="git.settings.reviewFiles" feature="git" xml:space="preserve">
-    <value>评审包文件行数</value>
-  </data>
-  <data name="git.settings.reviewFieldChars" feature="git" xml:space="preserve">
-    <value>评审包字段字符上限</value>
-  </data>
-  <data name="git.settings.reviewHint" feature="git" xml:space="preserve">
-    <value>评审交给 Reviewer 的材料上限：diff 字符数（1000–500000，超出会截断并注明）、列出的提交行数（5–500）、文件行数（20–2000），以及意图、步骤说明、关注点、提交标题与限定路径列表各自保留的字符数（200–20000）；改动对下一次评审生效。</value>
-  </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>托管平台</value>
   </data>

@@ -1896,21 +1896,6 @@ Try again once it is idle.</value>
   <data name="git.settings.stepCommitsHint" feature="git" xml:space="preserve">
     <value>When a TODO item is marked done, commit every uncommitted change in the worktree to the session branch; the message comes from the item's commit subject and summary. Turn off to stop committing automatically.</value>
   </data>
-  <data name="git.settings.reviewDiffChars" feature="git" xml:space="preserve">
-    <value>Review package diff characters</value>
-  </data>
-  <data name="git.settings.reviewCommits" feature="git" xml:space="preserve">
-    <value>Review package commit lines</value>
-  </data>
-  <data name="git.settings.reviewFiles" feature="git" xml:space="preserve">
-    <value>Review package file lines</value>
-  </data>
-  <data name="git.settings.reviewFieldChars" feature="git" xml:space="preserve">
-    <value>Review package field characters</value>
-  </data>
-  <data name="git.settings.reviewHint" feature="git" xml:space="preserve">
-    <value>Caps on what the review hands the Reviewer: diff characters (1000–500000, a longer diff is cut and says so), commit lines listed (5–500), file lines listed (20–2000), and the characters kept of the intent, step text, focus, commit subjects and the narrowed-to path list (200–20000); a change applies to the next review.</value>
-  </data>
   <data name="git.settings.platform" feature="git" xml:space="preserve">
     <value>Hosting platform</value>
   </data>

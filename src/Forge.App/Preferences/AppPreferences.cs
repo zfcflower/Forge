@@ -145,18 +145,6 @@ internal sealed class AppPreferences : ObservableObject
     public const int MinFilesImagePreviewMaxMegabytes = 1;
     public const int MaxFilesImagePreviewMaxMegabytes = 256;
     public const int DefaultFilesImagePreviewMaxMegabytes = 20;
-    public const int MinGitReviewDiffMaxChars = 1000;
-    public const int MaxGitReviewDiffMaxChars = 500000;
-    public const int DefaultGitReviewDiffMaxChars = 48000;
-    public const int MinGitReviewMaxCommits = 5;
-    public const int MaxGitReviewMaxCommits = 500;
-    public const int DefaultGitReviewMaxCommits = 50;
-    public const int MinGitReviewMaxFiles = 20;
-    public const int MaxGitReviewMaxFiles = 2000;
-    public const int DefaultGitReviewMaxFiles = 200;
-    public const int MinGitReviewFieldMaxChars = 200;
-    public const int MaxGitReviewFieldMaxChars = 20000;
-    public const int DefaultGitReviewFieldMaxChars = 2000;
     public const int MinMcpRequestTimeoutSeconds = 5;
     public const int MaxMcpRequestTimeoutSeconds = 600;
     public const int DefaultMcpRequestTimeoutSeconds = 60;
@@ -257,10 +245,6 @@ internal sealed class AppPreferences : ObservableObject
     private int filesCsvMaxRows = DefaultFilesCsvMaxRows;
     private int filesNotebookOutputKilobytes = DefaultFilesNotebookOutputKilobytes;
     private int filesImagePreviewMaxMegabytes = DefaultFilesImagePreviewMaxMegabytes;
-    private int gitReviewDiffMaxChars = DefaultGitReviewDiffMaxChars;
-    private int gitReviewMaxCommits = DefaultGitReviewMaxCommits;
-    private int gitReviewMaxFiles = DefaultGitReviewMaxFiles;
-    private int gitReviewFieldMaxChars = DefaultGitReviewFieldMaxChars;
     private int mcpRequestTimeoutSeconds = DefaultMcpRequestTimeoutSeconds;
     private int mcpReconnectInitialDelaySeconds = DefaultMcpReconnectInitialDelaySeconds;
     private int mcpToolSearchLimit = DefaultMcpToolSearchLimit;
@@ -660,34 +644,6 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref filesImagePreviewMaxMegabytes, Math.Clamp(value, MinFilesImagePreviewMaxMegabytes, MaxFilesImagePreviewMaxMegabytes));
     }
 
-    /// <summary>Characters of diff a review package carries before it cuts and says so (the review package; read for each review). Clamped to [<see cref="MinGitReviewDiffMaxChars"/>, <see cref="MaxGitReviewDiffMaxChars"/>].</summary>
-    public int GitReviewDiffMaxChars
-    {
-        get => gitReviewDiffMaxChars;
-        set => Set(ref gitReviewDiffMaxChars, Math.Clamp(value, MinGitReviewDiffMaxChars, MaxGitReviewDiffMaxChars));
-    }
-
-    /// <summary>Commit lines a review package lists (the review package; read for each review). Clamped to [<see cref="MinGitReviewMaxCommits"/>, <see cref="MaxGitReviewMaxCommits"/>].</summary>
-    public int GitReviewMaxCommits
-    {
-        get => gitReviewMaxCommits;
-        set => Set(ref gitReviewMaxCommits, Math.Clamp(value, MinGitReviewMaxCommits, MaxGitReviewMaxCommits));
-    }
-
-    /// <summary>File lines a review package lists (the review package; read for each review). Clamped to [<see cref="MinGitReviewMaxFiles"/>, <see cref="MaxGitReviewMaxFiles"/>].</summary>
-    public int GitReviewMaxFiles
-    {
-        get => gitReviewMaxFiles;
-        set => Set(ref gitReviewMaxFiles, Math.Clamp(value, MinGitReviewMaxFiles, MaxGitReviewMaxFiles));
-    }
-
-    /// <summary>Characters kept of each intent, step text, focus, commit subject and the narrowed-to path list in a review package (the review package; read for each review). Clamped to [<see cref="MinGitReviewFieldMaxChars"/>, <see cref="MaxGitReviewFieldMaxChars"/>].</summary>
-    public int GitReviewFieldMaxChars
-    {
-        get => gitReviewFieldMaxChars;
-        set => Set(ref gitReviewFieldMaxChars, Math.Clamp(value, MinGitReviewFieldMaxChars, MaxGitReviewFieldMaxChars));
-    }
-
     /// <summary>Default MCP request timeout; a server's own <c>timeout</c> still overrides it (wave W6). Clamped to [<see cref="MinMcpRequestTimeoutSeconds"/>, <see cref="MaxMcpRequestTimeoutSeconds"/>].</summary>
     public int McpRequestTimeoutSeconds
     {
@@ -909,18 +865,6 @@ internal sealed class AppPreferences : ObservableObject
         filesImagePreviewMaxMegabytes = section.FilesImagePreviewMaxMegabytes is { } filesImagePreviewMaxMegabytesLoaded
             ? Math.Clamp(filesImagePreviewMaxMegabytesLoaded, MinFilesImagePreviewMaxMegabytes, MaxFilesImagePreviewMaxMegabytes)
             : DefaultFilesImagePreviewMaxMegabytes;
-        gitReviewDiffMaxChars = section.GitReviewDiffMaxChars is { } gitReviewDiffMaxCharsLoaded
-            ? Math.Clamp(gitReviewDiffMaxCharsLoaded, MinGitReviewDiffMaxChars, MaxGitReviewDiffMaxChars)
-            : DefaultGitReviewDiffMaxChars;
-        gitReviewMaxCommits = section.GitReviewMaxCommits is { } gitReviewMaxCommitsLoaded
-            ? Math.Clamp(gitReviewMaxCommitsLoaded, MinGitReviewMaxCommits, MaxGitReviewMaxCommits)
-            : DefaultGitReviewMaxCommits;
-        gitReviewMaxFiles = section.GitReviewMaxFiles is { } gitReviewMaxFilesLoaded
-            ? Math.Clamp(gitReviewMaxFilesLoaded, MinGitReviewMaxFiles, MaxGitReviewMaxFiles)
-            : DefaultGitReviewMaxFiles;
-        gitReviewFieldMaxChars = section.GitReviewFieldMaxChars is { } gitReviewFieldMaxCharsLoaded
-            ? Math.Clamp(gitReviewFieldMaxCharsLoaded, MinGitReviewFieldMaxChars, MaxGitReviewFieldMaxChars)
-            : DefaultGitReviewFieldMaxChars;
         mcpRequestTimeoutSeconds = section.McpRequestTimeoutSeconds is { } mcpRequestTimeoutSecondsLoaded
             ? Math.Clamp(mcpRequestTimeoutSecondsLoaded, MinMcpRequestTimeoutSeconds, MaxMcpRequestTimeoutSeconds)
             : DefaultMcpRequestTimeoutSeconds;
@@ -1018,10 +962,6 @@ internal sealed class AppPreferences : ObservableObject
             FilesCsvMaxRows = filesCsvMaxRows,
             FilesNotebookOutputKilobytes = filesNotebookOutputKilobytes,
             FilesImagePreviewMaxMegabytes = filesImagePreviewMaxMegabytes,
-            GitReviewDiffMaxChars = gitReviewDiffMaxChars,
-            GitReviewMaxCommits = gitReviewMaxCommits,
-            GitReviewMaxFiles = gitReviewMaxFiles,
-            GitReviewFieldMaxChars = gitReviewFieldMaxChars,
             McpRequestTimeoutSeconds = mcpRequestTimeoutSeconds,
             McpReconnectInitialDelaySeconds = mcpReconnectInitialDelaySeconds,
             McpToolSearchLimit = mcpToolSearchLimit,
@@ -1399,18 +1339,6 @@ internal sealed class PreferencesSection
 
     [JsonPropertyName("filesImagePreviewMaxMegabytes")]
     public int? FilesImagePreviewMaxMegabytes { get; set; }
-
-    [JsonPropertyName("gitReviewDiffMaxChars")]
-    public int? GitReviewDiffMaxChars { get; set; }
-
-    [JsonPropertyName("gitReviewMaxCommits")]
-    public int? GitReviewMaxCommits { get; set; }
-
-    [JsonPropertyName("gitReviewMaxFiles")]
-    public int? GitReviewMaxFiles { get; set; }
-
-    [JsonPropertyName("gitReviewFieldMaxChars")]
-    public int? GitReviewFieldMaxChars { get; set; }
 
     [JsonPropertyName("mcpRequestTimeoutSeconds")]
     public int? McpRequestTimeoutSeconds { get; set; }

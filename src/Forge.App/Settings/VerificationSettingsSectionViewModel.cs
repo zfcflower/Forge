@@ -165,7 +165,7 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
 
     public RelayCommand ClearWorkspaceOverrideCommand { get; }
 
-    // ---- Review workflow gates & package limits (migrated from Agents & Git) ----
+    // ---- Review workflow gates (migrated from Agents) ----
 
     public bool HasReviewPreferences => preferences is not null;
 
@@ -206,50 +206,6 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         }
     }
 
-    public int ReviewDiffMaxChars
-    {
-        get => preferences?.GitReviewDiffMaxChars ?? 48_000;
-        set
-        {
-            if (preferences is null) return;
-            preferences.GitReviewDiffMaxChars = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public int ReviewMaxCommits
-    {
-        get => preferences?.GitReviewMaxCommits ?? 50;
-        set
-        {
-            if (preferences is null) return;
-            preferences.GitReviewMaxCommits = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public int ReviewMaxFiles
-    {
-        get => preferences?.GitReviewMaxFiles ?? 200;
-        set
-        {
-            if (preferences is null) return;
-            preferences.GitReviewMaxFiles = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public int ReviewFieldMaxChars
-    {
-        get => preferences?.GitReviewFieldMaxChars ?? 2_000;
-        set
-        {
-            if (preferences is null) return;
-            preferences.GitReviewFieldMaxChars = value;
-            OnPropertyChanged();
-        }
-    }
-
     /// <summary>Re-reads hand edits from disk and reloads the active scope; called when the section is shown.</summary>
     public void Reload()
     {
@@ -264,10 +220,6 @@ internal sealed class VerificationSettingsSectionViewModel : ObservableObject, I
         OnPropertyChanged(nameof(AgentReviewEnabled));
         OnPropertyChanged(nameof(ReviewAutoFix));
         OnPropertyChanged(nameof(ReviewAutoFixRounds));
-        OnPropertyChanged(nameof(ReviewDiffMaxChars));
-        OnPropertyChanged(nameof(ReviewMaxCommits));
-        OnPropertyChanged(nameof(ReviewMaxFiles));
-        OnPropertyChanged(nameof(ReviewFieldMaxChars));
     }
 
     public void Dispose()
