@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Forge.App.Changes.Markdown;
 using Forge.App.Views;
 using Xunit;
@@ -431,6 +432,38 @@ public sealed class TranscriptSelectionTests
         var copied = card.SelectedText();
         Assert.NotNull(copied);
         Assert.Contains(middle.Text, copied, StringComparison.Ordinal);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>
+    /// A highlighted code block draws runs whose line breaks are folded to <c>\n</c>, so the block's own plain text must not
+    /// stay beside them: a Windows-written JSON argument still carries <c>\r\n</c>, and the selection reads the block's length
+    /// from the text while the layout paints the runs - every offset a drag asked for then landed three characters behind the
+    /// pointer, and the drawer's argument block could not be taken past its last line.
+    /// </summary>
+    [Fact]
+    public Task A_highlighted_code_block_selects_its_whole_text() => SharedUi.RunAsync(() =>
+    {
+        var code = new DrawerCodeView { Language = "json", Text = "{\r\n  \"path\": \"a.cs\",\r\n  \"limit\": 40\r\n}" };
+        var card = new SelectableCard { Background = Brushes.Transparent, Child = code };
+        var window = new Window
+        {
+            Width = 520,
+            Height = 220,
+            Content = new Panel { Background = Brushes.Transparent, Children = { card } },
+        };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var block = Assert.Single(card.GetVisualDescendants().OfType<MarkdownCodeTextBlock>());
+        var whole = ((ISelectableBlock)block).Text;
+        Assert.Equal("{\n  \"path\": \"a.cs\",\n  \"limit\": 40\n}", whole);
+
+        card.SelectAll();
+
+        Assert.Equal(whole!.Length, ((ISelectableBlock)block).TextLength);
+        Assert.Equal(whole, block.SelectedText);
+        Assert.Equal("```\n" + whole + "\n```", card.SelectedText());
         return Task.CompletedTask;
     });
 

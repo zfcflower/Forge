@@ -102,6 +102,31 @@ public sealed class PlanPanelViewTests : IDisposable
         window.Close();
     });
 
+    /// <summary>
+    /// The summary is the Markdown the reader copies from - a command inside a code block, a line of prose - so it renders
+    /// through the transcript's Markdown view: one selection region over every block, code fenced when it is copied.
+    /// Rendering the blocks into a plain panel instead left each block, the code blocks above all, answering a drag on its own.
+    /// </summary>
+    [Fact]
+    public Task The_summary_selects_as_one_region_over_its_blocks() => SharedUi.RunAsync(async () =>
+    {
+        var store = TempDirectories.Todos(dir);
+        await store.SetPlanSummaryAsync(SessionId, "摘要第一段。\n\n```bash\ndotnet build Forge.slnx\n```", CancellationToken.None);
+        using var panel = new PlanPanelViewModel(store, new FakeHost());
+        await panel.RefreshAsync(CancellationToken.None);
+
+        var window = new Window { Width = 1120, Height = 760, Content = new PlanPanelView { DataContext = panel } };
+        window.Show();
+        SharedUi.Settle(window);
+
+        var summary = Assert.Single(window.GetVisualDescendants().OfType<MarkdownTextView>());
+        summary.Selection.SelectAll();
+
+        Assert.Equal("摘要第一段。\n\n```\ndotnet build Forge.slnx\n```", summary.Selection.SelectedText());
+
+        window.Close();
+    });
+
     /// <summary>The texts of one automation id that the row is actually drawing.</summary>
     private static List<string> Texts(Visual row, string automationId) =>
         row.GetVisualDescendants()

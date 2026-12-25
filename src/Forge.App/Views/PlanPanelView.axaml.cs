@@ -4,7 +4,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using Forge.App.Changes.Markdown;
 using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.ViewModels;
@@ -13,16 +12,16 @@ using ZLogger;
 namespace Forge.App.Views;
 
 /// <summary>
-/// The plan panel's view: the scrim that closes it, the card, the Markdown summary rendered into <c>SummaryHost</c>, and the
+/// The plan panel's view: the scrim that closes it, the card, the Markdown summary shown in <c>SummaryHost</c>, and the
 /// save-file dialog the export needs.
-/// <para>The Markdown tree is built here rather than in the view model - the view model hands over the text, the view parses
-/// and renders it - so the panel's state machine stays testable without a window. It is rebuilt only when the text actually
-/// changes: a refresh that re-reads the same summary re-renders nothing.</para>
+/// <para>The summary renders through <see cref="MarkdownTextView"/>, the view a reply uses, so its paragraphs, lists and code
+/// blocks select as one run through the shared region instead of each block answering a drag on its own. The view model
+/// hands over text only, so the panel's state machine stays testable without a window, and a refresh that re-reads the same
+/// summary re-renders nothing.</para>
 /// </summary>
 public partial class PlanPanelView : UserControl
 {
     private PlanPanelViewModel? model;
-    private string rendered = string.Empty;
 
     public PlanPanelView()
     {
@@ -89,37 +88,12 @@ public partial class PlanPanelView : UserControl
         }
     }
 
-    /// <summary>Parses the summary text and puts the rendered blocks into the panel; no-op while the text is unchanged.</summary>
+    /// <summary>Hands the summary text to the shared Markdown view, which re-renders nothing while the text is unchanged.</summary>
     private void RenderSummary()
     {
-        if (SummaryHost is null)
+        if (SummaryHost is not null)
         {
-            return;
-        }
-
-        var text = model?.SummaryText ?? string.Empty;
-        if (string.Equals(text, rendered, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        rendered = text;
-        SummaryHost.Children.Clear();
-        if (text.Length == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            var blocks = MarkdownBlockParser.Parse(text.ReplaceLineEndings("\n").Split('\n'));
-            SummaryHost.Children.Add(MarkdownRenderer.RenderBlocks(blocks));
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // The summary is agent-written text; a parse failure shows it as plain text instead of an empty area.
-            AppLogs.Markdown.ZLogWarning($"could not render the plan summary: {exception.Message}");
-            SummaryHost.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+            SummaryHost.Text = model?.SummaryText ?? string.Empty;
         }
     }
 

@@ -363,6 +363,10 @@ internal sealed class MarkdownCodeTextView : ScrollViewer
         }
 
         FlushRun();
+        // The runs fold every line break into "\n", so the plain text has to let go: a Text left beside the Inlines (it still
+        // carries the "\r\n" a Windows-written JSON argument or tool output arrives with) is what the selection reads its
+        // block length from, while the layout paints the runs - a drag then selected a few characters short of the pointer.
+        text.Text = null;
         text.Inlines = runs;
     }
 }

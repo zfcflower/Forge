@@ -9,8 +9,8 @@
              AutomationProperties.AutomationId="plan-panel">
 
   <UserControl.Styles>
-    <!-- Markdown presentation is shared with the diff preview; this control only adds the panel's own frame. -->
-    <StyleInclude Source="avares://Forge.App/Resources/MarkdownStyles.axaml" />
+    <!-- The summary renders through the shared Markdown view, which brings its own Markdown presentation with it; this
+         control only adds the panel's own frame. -->
     <StyleInclude Source="avares://Forge.App/Resources/GroupedCards.axaml" />
 
     <!-- The card's frame (radius, one shadow, 1 px rule) is the shell's; the grid behind it takes the click that dismisses
@@ -215,7 +215,10 @@
                           HorizontalScrollBarVisibility="Disabled"
                           Margin="0,0,0,8">
               <Panel>
-                <StackPanel x:Name="SummaryHost" Spacing="6" />
+                <!-- The transcript's own Markdown view: the summary selects like a reply - a drag runs through paragraphs,
+                     lists and code blocks, Ctrl+A takes it whole and a right-click copies the selection - instead of each
+                     block answering a drag on its own. -->
+                <views:MarkdownTextView x:Name="SummaryHost" />
                 <TextBlock Classes="caption"
                            IsVisible="{Binding !HasSummary}"
                            Foreground="{DynamicResource TextMutedBrush}"
