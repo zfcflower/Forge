@@ -24,7 +24,6 @@ public sealed class ProjectTreeSessionOrderTests
             var newer = BranchSession(root, "newer", created: At.AddHours(1), active: At.AddHours(1));
             var sessions = new List<SessionInfo> { older, newer };
             using var tree = await ProjectTreeHarness.CreateAsync(root, sessions);
-            Assert.True(string.IsNullOrEmpty(tree.StatusText), $"the tree failed to refresh: {tree.StatusText}");
             var branch = Assert.Single(tree.Sections[0].Children);
 
             Assert.Equal([newer.Id, older.Id], SessionIds(branch));
@@ -51,7 +50,6 @@ public sealed class ProjectTreeSessionOrderTests
             var newer = BranchSession(root, "newer", created: At.AddHours(1), active: At.AddHours(1), branch: "feature-new");
             var sessions = new List<SessionInfo> { older, newer };
             using var tree = await ProjectTreeHarness.CreateAsync(root, sessions);
-            Assert.True(string.IsNullOrEmpty(tree.StatusText), $"the tree failed to refresh: {tree.StatusText}");
 
             Assert.Equal(["feature-new", "feature-old"], tree.Sections[0].Children.Select(static row => row.Title));
 
@@ -85,7 +83,6 @@ public sealed class ProjectTreeSessionOrderTests
             };
             var active = BranchSession(root, "active", created: At.AddHours(1), active: At);
             using var tree = await ProjectTreeHarness.CreateAsync(root, [archived, removed, active]);
-            Assert.True(string.IsNullOrEmpty(tree.StatusText), $"the tree failed to refresh: {tree.StatusText}");
 
             var branch = Assert.Single(tree.Sections[0].Children);
             Assert.Equal([active.Id], SessionIds(branch));

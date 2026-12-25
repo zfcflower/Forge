@@ -30,9 +30,9 @@ public sealed class ProjectTreeScrollAnchorTests
         var (list, scroll) = ListOf(tree.View);
         Assert.True(scroll.Extent.Height > scroll.Viewport.Height, $"the list has to overflow: extent {scroll.Extent}, viewport {scroll.Viewport}");
 
-        // The shell moves to an older conversation: its row sits far below the first screen, and the reader then scrolls back
-        // to the top to look at the projects.
-        tree.ViewModel.SetActiveSession(tree.Sessions[^1].Id);
+        // The shell moves to the oldest conversation, whose row is the last of the branch and sits far below the first
+        // screen: the rows run newest created first. The reader then scrolls back to the top to look at the projects.
+        tree.ViewModel.SetActiveSession(tree.Sessions[0].Id);
         SharedUi.Settle(tree.Window);
         scroll.Offset = default;
         SharedUi.Settle(tree.Window);
@@ -60,8 +60,9 @@ public sealed class ProjectTreeScrollAnchorTests
 
         var (list, scroll) = ListOf(tree.View);
 
-        // The session on screen is the first row, so the cursor starts inside the viewport and the presses below cross its edge.
-        tree.ViewModel.SetActiveSession(tree.Sessions[0].Id);
+        // The session on screen is the first row (the newest created), so the cursor starts inside the viewport and the
+        // presses below cross its edge.
+        tree.ViewModel.SetActiveSession(tree.Sessions[^1].Id);
         list.Focus();
         SharedUi.Settle(tree.Window);
         var start = list.SelectedIndex;
