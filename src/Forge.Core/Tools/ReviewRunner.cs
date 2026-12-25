@@ -404,12 +404,23 @@ public sealed class ReviewRunner
                 else
                 {
                     token = Guid.NewGuid().ToString("n");
-                    if (!ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token))
+                    if (!ledger.TryReserveReviewPending(
+                            context.SessionId,
+                            pendingStep.Id,
+                            token,
+                            reportsToConversation: !request.DeliverFix))
                     {
                         token = null;
-                        return new ReviewRunResult(
-                            ReviewRunStatus.Failed,
-                            $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review.");
+                        // Only a model's own spawn reports its verdict back here as a background-result; a host-started review
+                        // (the plan's review, Review All, the automatic re-review after a fix commit) records it in the plan and
+                        // review panel and suppresses the conversation report, so telling the model to wait for one would
+                        // leave it waiting for a message that never arrives.
+                        var reportsHere = ledger.TryGetReviewPending(context.SessionId, pendingStep.Id, out var pendingReview)
+                            && pendingReview.ReportsToConversation;
+                        var reserveRefusal = reportsHere
+                            ? $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review."
+                            : $"Step '{pendingStep.Id}' already has a review in flight that the host started (the plan's review or the automatic re-review after the step's commit): its verdict lands in the plan and review panel, not in this conversation, so no `<background-result kind=\"subagent\">` report will arrive here. Do not wait for one; check the step's review state before starting another review.";
+                        return new ReviewRunResult(ReviewRunStatus.Failed, reserveRefusal);
                     }
                 }
             }

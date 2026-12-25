@@ -124,7 +124,7 @@ internal sealed partial class MainWindowViewModel : IAutomationHost
         composition.AutomationUi.Confirm = null;
     }
 
-    /// <summary>Hooks one live session to the service (quota failures, user turns, background completions).</summary>
+    /// <summary>Hooks one live session to the service (quota failures, user turns).</summary>
     private void HookAutomations(SessionWorkspaceViewModel session)
     {
         session.TurnStarted += OnSessionTurnStarted;
