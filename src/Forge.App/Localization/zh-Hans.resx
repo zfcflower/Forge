@@ -341,12 +341,6 @@
   <data name="automations.quota.waitingProbeBody" feature="automation" xml:space="preserve">
     <value>「{0}」将在额度恢复后自动继续（定期探测）。</value>
   </data>
-  <data name="automations.quota.resumedTitle" feature="automation" xml:space="preserve">
-    <value>额度已恢复</value>
-  </data>
-  <data name="automations.quota.resumedBody" feature="automation" xml:space="preserve">
-    <value>「{0}」已自动继续。</value>
-  </data>
   <data name="automations.quota.again" feature="automation" xml:space="preserve">
     <value>额度再次用尽：{0}</value>
   </data>

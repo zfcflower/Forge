@@ -73,7 +73,6 @@ internal sealed class AutomationService : IAsyncDisposable
             probe,
             schedule,
             this.rateLimits,
-            notifications,
             this.time,
             shuttingDown: () => stopping.IsCancellationRequested,
             sessions: store,

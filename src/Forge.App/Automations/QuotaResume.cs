@@ -1,7 +1,6 @@
 ﻿using System.Globalization;
 using Forge.Abstractions;
 using Forge.App.Localization;
-using Forge.App.Notifications;
 using Forge.Core.Prompts.Templates;
 using Forge.Core.Providers;
 
@@ -79,7 +78,6 @@ internal sealed class QuotaResumeRunner(
     IProviderQuotaProbe probe,
     QuotaProbeSchedule schedule,
     ProviderRateLimiter rateLimits,
-    INotifications? notifications,
     TimeProvider time,
     Func<double>? random = null,
     Func<bool>? shuttingDown = null,
@@ -144,11 +142,8 @@ internal sealed class QuotaResumeRunner(
                 switch (result.Status)
                 {
                     case MailboxStatus.Completed:
-                        notifications.Notify(
-                            NotificationLevel.Success,
-                            AutomationStrings.AutomationsQuotaResumedTitleText(),
-                            AutomationStrings.AutomationsQuotaResumedBodyText(note.Title),
-                            "quota-resumed:" + sessionId);
+                        // The session's own turn-done announcement reports the end of that turn - once, and only after its
+                        // whole work is over - so a line here would be the same news twice.
                         return AutomationRunOutcome.Completed();
                     case MailboxStatus.Withdrawn:
                     case MailboxStatus.Cancelled:

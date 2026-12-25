@@ -341,12 +341,6 @@
   <data name="automations.quota.waitingProbeBody" feature="automation" xml:space="preserve">
     <value>"{0}" continues automatically once the quota is back (checked periodically).</value>
   </data>
-  <data name="automations.quota.resumedTitle" feature="automation" xml:space="preserve">
-    <value>Quota restored</value>
-  </data>
-  <data name="automations.quota.resumedBody" feature="automation" xml:space="preserve">
-    <value>"{0}" continued automatically.</value>
-  </data>
   <data name="automations.quota.again" feature="automation" xml:space="preserve">
     <value>The quota ran out again: {0}</value>
   </data>

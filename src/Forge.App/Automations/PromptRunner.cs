@@ -117,7 +117,7 @@ internal sealed class PromptRunner(
         }).ConfigureAwait(false);
         if (!opened)
         {
-            return Finish(context, name, session.Title, new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionUnavailable));
+            return Finish(context, name, new MailboxResult(MailboxStatus.Withdrawn, AutomationStrings.AutomationsSessionUnavailable));
         }
 
         // The agent (read-only tools, model) travels with the message: it applies to this one turn only, so a reused
@@ -132,7 +132,7 @@ internal sealed class PromptRunner(
                 ct)
             .ConfigureAwait(false);
         await progress.DrainAsync().ConfigureAwait(false);
-        return Finish(context, name, session.Title, result);
+        return Finish(context, name, result);
     }
 
     private async Task<AutomationRunOutcome> RunScoutAsync(IAutomationRunContext context, string name, CancellationToken ct)
@@ -171,16 +171,13 @@ internal sealed class PromptRunner(
         return AutomationRunOutcome.Completed();
     }
 
-    private AutomationRunOutcome Finish(IAutomationRunContext context, string name, string sessionTitle, MailboxResult result)
+    private AutomationRunOutcome Finish(IAutomationRunContext context, string name, MailboxResult result)
     {
         switch (result.Status)
         {
             case MailboxStatus.Completed:
-                notifications.Notify(
-                    NotificationLevel.Success,
-                    AutomationStrings.AutomationsRunCompletedTitleText(),
-                    AutomationStrings.AutomationsRunCompletedBodyText(name, sessionTitle),
-                    "automation-done:" + context.Run.Id);
+                // The session's own turn-done announcement reports the end of that turn - once, and only after its whole
+                // work is over - so a line here would be the same news twice.
                 return AutomationRunOutcome.Completed();
             case MailboxStatus.Withdrawn:
                 notifications.Notify(
