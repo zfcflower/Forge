@@ -190,6 +190,97 @@ public sealed class SubAgentBackgroundWakeTests : IDisposable
     }
 
     [Fact]
+    public async Task The_live_run_set_never_reads_quiet_while_a_finished_child_hands_over_to_its_next_round()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await using var store = new SqliteSessionStore(directory);
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero));
+        var root = await store.CreateSessionAsync(directory, "root", ct);
+        var child = await SeedChildAsync(store, root.Id, "Worker-1", clock.GetUtcNow(), ct);
+        var scheduler = Scheduler(store, root.Id, clock, maxDepth: 2);
+        await scheduler.RestoreAsync(root.Id, ct);
+
+        // Every announcement of a possible change records what the tree's live-run check reads at that moment: a quiet
+        // reading before the work is really over is what makes a still-working session announce itself as finished.
+        var observed = new List<bool>();
+        var quiet = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.LiveRunsChanged += () =>
+        {
+            var live = scheduler.HasLiveRuns;
+            lock (observed)
+            {
+                observed.Add(live);
+            }
+
+            if (!live)
+            {
+                quiet.TrySetResult();
+            }
+        };
+
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        scheduler.Runner = async (_, _, _, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                firstStarted.TrySetResult();
+                await releaseFirst.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+                return new AgentRunResult("round 1", TokenUsage.Empty, StopReason.EndTurn);
+            }
+
+            return new AgentRunResult("round 2", TokenUsage.Empty, StopReason.EndTurn);
+        };
+        var reports = new List<string>();
+        scheduler.BackgroundReports = report =>
+        {
+            lock (reports)
+            {
+                reports.Add(report.Report);
+                if (reports.Count == 2)
+                {
+                    secondReported.TrySetResult();
+                }
+            }
+
+            return ValueTask.CompletedTask;
+        };
+
+        var first = ChatMessage.Synthetic(
+            "&lt;background-result kind=\"shell\" id=\"shell-1\" state=\"completed\"&gt;\none\n&lt;/background-result&gt;",
+            description: "first job",
+            source: SyntheticSources.Shell);
+        var late = ChatMessage.Synthetic(
+            "&lt;background-result kind=\"shell\" id=\"shell-2\" state=\"completed\"&gt;\ntwo\n&lt;/background-result&gt;",
+            description: "late job",
+            source: SyntheticSources.Shell);
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(child.Id, first));
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.True(await scheduler.TryDeliverSyntheticToChildAsync(child.Id, late));
+        releaseFirst.TrySetResult();
+
+        await secondReported.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await quiet.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        lock (reports)
+        {
+            Assert.Equal(["round 1", "round 2"], reports);
+        }
+
+        // Two rounds ran, and the reading stayed live from the first spawn until the last round was over: the stretch
+        // between a run leaving the live set and the continuation round it wakes being registered must not read quiet.
+        lock (observed)
+        {
+            var quietAt = observed.IndexOf(false);
+            Assert.True(quietAt >= 0, "the run set must read quiet once the last round is over");
+            Assert.DoesNotContain(true, observed.Skip(quietAt));
+        }
+    }
+
+    [Fact]
     public async Task A_nested_wake_is_registered_under_its_direct_parent_session()
     {
         var ct = TestContext.Current.CancellationToken;
