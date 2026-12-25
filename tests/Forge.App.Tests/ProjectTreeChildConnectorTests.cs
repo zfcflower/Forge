@@ -53,13 +53,11 @@ public sealed class ProjectTreeChildConnectorTests
             Assert.Equal(TreeConnector.None, quietRow.Connector);
             Assert.Empty(quietRow.Children);
 
-            // The rows above a session - the project, its branch and its history group - carry no connector of their own.
+            // The rows above a session - the project and its branch - carry no connector of their own.
             var projectRow = tree.Sections[0];
             var branch = Assert.Single(projectRow.Children);
-            var history = Assert.Single(branch.Children, static row => row.Kind == TreeNodeKind.History);
             Assert.Equal(TreeConnector.None, projectRow.Connector);
             Assert.Equal(TreeConnector.None, branch.Connector);
-            Assert.Equal(TreeConnector.None, history.Connector);
 
             // Collapsing the session hides the children the stem pointed at, so the stem goes with them; expanding it again
             // brings both back.
