@@ -26,8 +26,8 @@ internal sealed record PluginRuntimeState
 
     public string PluginId { get; init; } = string.Empty;
 
-    /// <summary>The user's switch; a state file written before the switch existed reads as enabled.</summary>
-    public bool Enabled { get; init; } = true;
+    /// <summary>The user's switch.</summary>
+    public bool Enabled { get; init; }
 
     public PluginVersionPointer? Active { get; init; }
 }

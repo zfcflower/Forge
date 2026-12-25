@@ -309,7 +309,7 @@ public sealed partial class PluginRuntimeService
                 if (state?.Active is not { } active)
                 {
                     // A directory under the plugins root without a state file is not an installed plugin: a half-finished
-                    // install or a leftover of an older layout. Removing it keeps the root equal to the registry.
+                    // install. Removing it keeps the root equal to the registry.
                     DeleteTreeStrict(directory, "invalid_state", $"The plugin directory '{pluginId}'");
                     ForgeLog.Warn("plugin.runtime.list", $"The plugin directory '{pluginId}' has no state file and was removed.");
                     continue;
