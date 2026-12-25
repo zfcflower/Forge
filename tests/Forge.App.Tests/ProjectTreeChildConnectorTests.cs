@@ -20,6 +20,9 @@ public sealed class ProjectTreeChildConnectorTests
 {
     private static readonly DateTimeOffset At = new(2026, 12, 25, 20, 0, 0, TimeSpan.FromHours(8));
 
+    /// <summary>A tree row's pitch (Border.tree-row's 26 px): the connector is anchored to it, so an overlay that pushed the row taller would show here.</summary>
+    private const double RowHeight = 26;
+
     [Fact]
     public Task Child_sessions_hang_on_a_connector_that_ends_at_the_last_one() => SharedUi.RunAsync(async () =>
     {
@@ -117,7 +120,7 @@ public sealed class ProjectTreeChildConnectorTests
                     var connector = ConnectorOf(list, tree, child);
                     var row = RowControlOf(list, tree, child);
                     Assert.False(connector.IsHitTestVisible);
-                    Assert.Equal(26, row.Bounds.Height);
+                    Assert.Equal(RowHeight, row.Bounds.Height);
                     Assert.Equal(row.Bounds.Width, connector.Bounds.Width);
                     Assert.Equal(row.Bounds.Height, connector.Bounds.Height);
                 }
