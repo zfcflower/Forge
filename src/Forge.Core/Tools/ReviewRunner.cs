@@ -23,7 +23,7 @@ public enum ReviewRunStatus
 /// <summary>
 /// What one <see cref="ReviewRunner.RunAsync"/> answered. <see cref="Text"/> is what the caller shows when no reviewer is
 /// running (why the review is over, or why it never started); when it <em>is</em> running, the ids name it and the caller words
-/// its own "it is running" line - the tool's line speaks to a model, the host's to a window.
+/// its own "it is running" line - the tool's line speaks to a model.
 /// </summary>
 public sealed record ReviewRunResult(
     ReviewRunStatus Status,
@@ -36,8 +36,8 @@ public sealed record ReviewRunResult(
 
 /// <summary>
 /// One review a caller has already settled: what it is about, which change set to read, whose report it is and where the
-/// reviewer's events go. The runner adds what its callers must not each decide (the delta base, the worktree fingerprint, the
-/// ledger's pending mark), so a model's review and the host's starter cannot drift apart.
+/// reviewer's events go. The runner adds what its callers must not each decide (the delta base, the ledger's pending mark),
+/// so every review entry point reads one pipeline.
 /// </summary>
 public sealed record ReviewRunRequest
 {
@@ -60,12 +60,6 @@ public sealed record ReviewRunRequest
     public required IAgentEventSink Sink { get; init; }
 
     /// <summary>
-    /// Called exactly once when this review is over - its report has been shaped and is being handed over, or it never
-    /// started at all - so a queued caller can advance to its next target. Null counts nothing.
-    /// </summary>
-    public Action? OnEnded { get; init; }
-
-    /// <summary>
     /// The model and thinking step this one review runs on, when its caller names one (a <c>spawn_agent</c> override). Null
     /// keeps the Reviewer kind's definition, which the scheduler resolves from the host's current definitions - so a settings
     /// change reaches the next review without a rebuild. Auto-reuse only matches an earlier reviewer running on the exact
@@ -78,30 +72,16 @@ public sealed record ReviewRunRequest
 
     /// <summary>Whether this spawn may auto-reuse an idle matching Reviewer within the reuse window (false when <c>fresh: true</c>).</summary>
     public bool AllowAutoReuse { get; init; } = true;
-
-    /// <summary>
-    /// True for a person/host-triggered step review (the Review button, Review All, automatic re-review): on request changes
-    /// with a live auto-fix budget the fix package is delivered to the session, and a failed delivery rolls the optimistic
-    /// round back to terminal with the findings kept as drafts. False for a model's <c>spawn_agent</c> review, whose report is
-    /// delivered to the model instead.
-    /// </summary>
-    public bool DeliverFix { get; init; }
-
-    /// <summary>A pending mark already reserved by the queued starter, so the step reads as checking the moment it is queued.</summary>
-    internal string? PendingToken { get; init; }
 }
 
 /// <summary>
 /// One review from change set to verdict, beyond what its caller settles: renders the package, starts the read-only
 /// <c>Reviewer</c> in the background, and when the report arrives parses it, stores the findings, records the ledger entry and
-/// the conclusion, and hands the parent a shaped report. It is the same run whether a model asked for it (<c>spawn_agent</c>'s
-/// Reviewer kind) or a person did (the host's starter) - the difference stays in the callers, which is what keeps the review
-/// entry from growing a second, slightly different copy of this.
+/// the conclusion, and hands the parent a shaped report. It is the one pipeline behind <c>spawn_agent</c>'s Reviewer kind.
 /// <para>A review started from a tool call belongs to the session's background, not to the turn: nothing here is linked to the
 /// caller's token once the reviewer is read, and the report arrives through
-/// <see cref="SubAgentScheduler.BackgroundReports"/> whenever the reviewer ends. A user/host-started step review
-/// (<see cref="ReviewRunRequest.DeliverFix"/>) instead delivers a fix package on request changes, rolling its optimistic
-/// round back to terminal and findings to drafts when delivery fails.</para>
+/// <see cref="SubAgentScheduler.BackgroundReports"/> whenever the reviewer ends. The model re-dispatches the Reviewer itself
+/// after a fix; the report's next step says so when the configured policy allows it.</para>
 /// </summary>
 public sealed class ReviewRunner
 {
@@ -116,7 +96,7 @@ public sealed class ReviewRunner
 
     private const string ResultSeparator = "\n\n---\n\n";
 
-    // One review per plan/session at a time, shared by the model Reviewer path, the review panel and automatic re-review.
+    // One review per plan/session at a time: a second review of another step queues behind the active one.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> planGates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly SubAgentScheduler scheduler;
@@ -129,7 +109,6 @@ public sealed class ReviewRunner
     private readonly IReviewGuideWriter? guideWriter;
     private readonly Action<ReviewCompletion>? reviewCompleted;
     private readonly IReviewFindings? openFindings;
-    private readonly Func<ReviewFixPackage, CancellationToken, ValueTask<bool>>? deliverFix;
     private readonly IAdoptedCommitSource? adoptedCommits;
 
     /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
@@ -152,7 +131,6 @@ public sealed class ReviewRunner
         IReviewGuideWriter? guideWriter = null,
         Action<ReviewCompletion>? reviewCompleted = null,
         IReviewFindings? openFindings = null,
-        Func<ReviewFixPackage, CancellationToken, ValueTask<bool>>? deliverFix = null,
         IAdoptedCommitSource? adoptedCommits = null)
     {
         ArgumentNullException.ThrowIfNull(scheduler);
@@ -167,11 +145,8 @@ public sealed class ReviewRunner
         this.guideWriter = guideWriter;
         this.reviewCompleted = reviewCompleted;
         this.openFindings = openFindings;
-        this.deliverFix = deliverFix;
         this.adoptedCommits = adoptedCommits;
     }
-
-    internal IAdoptedCommitSource? AdoptedCommits => adoptedCommits;
 
     /// <summary>Whether a finished step review's findings are stored as review comments at all (the tool's start line says so).</summary>
     public bool RecordsFindings => findingWriter is not null;
@@ -379,15 +354,12 @@ public sealed class ReviewRunner
         var context = request.Context;
         SemaphoreSlim? planGate = null;
         var gateHeld = 0;
-        var originalEnded = Once(request.OnEnded);
         var ended = Once(() =>
         {
             if (Interlocked.Exchange(ref gateHeld, 0) == 1)
             {
                 planGate!.Release();
             }
-
-            originalEnded();
         });
         var running = false;
         string? token = null;
@@ -397,31 +369,13 @@ public sealed class ReviewRunner
             // concurrent calls for the same (session, step) cannot both slip past a check-then-act window.
             if (request.Step is { } pendingStep && ledger is not null)
             {
-                if (request.PendingToken is { Length: > 0 } reserved)
+                token = Guid.NewGuid().ToString("n");
+                if (!ledger.TryReserveReviewPending(context.SessionId, pendingStep.Id, token))
                 {
-                    token = reserved;
-                }
-                else
-                {
-                    token = Guid.NewGuid().ToString("n");
-                    if (!ledger.TryReserveReviewPending(
-                            context.SessionId,
-                            pendingStep.Id,
-                            token,
-                            reportsToConversation: !request.DeliverFix))
-                    {
-                        token = null;
-                        // Only a model's own spawn reports its verdict back here as a background-result; a host-started review
-                        // (the plan's review, Review All, the automatic re-review after a fix commit) records it in the plan and
-                        // review panel and suppresses the conversation report, so telling the model to wait for one would
-                        // leave it waiting for a message that never arrives.
-                        var reportsHere = ledger.TryGetReviewPending(context.SessionId, pendingStep.Id, out var pendingReview)
-                            && pendingReview.ReportsToConversation;
-                        var reserveRefusal = reportsHere
-                            ? $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review."
-                            : $"Step '{pendingStep.Id}' already has a review in flight that the host started (the plan's review or the automatic re-review after the step's commit): its verdict lands in the plan and review panel, not in this conversation, so no `<background-result kind=\"subagent\">` report will arrive here. Do not wait for one; check the step's review state before starting another review.";
-                        return new ReviewRunResult(ReviewRunStatus.Failed, reserveRefusal);
-                    }
+                    token = null;
+                    return new ReviewRunResult(
+                        ReviewRunStatus.Failed,
+                        $"Step '{pendingStep.Id}' already has a review in flight. Wait for its `<background-result kind=\"subagent\">` report before starting another review.");
                 }
             }
 
@@ -524,7 +478,7 @@ public sealed class ReviewRunner
                         request.Sink,
                         request.ParentAgentId,
                         shapeReport: outcome => ReviewReportAsync(
-                            context, request.Step, changeSet, token, outcome, ended, request.DeliverFix, request.ParentAgentId),
+                            context, request.Step, changeSet, token, outcome, ended),
 
                         model: request.Model,
 
@@ -714,10 +668,6 @@ public sealed class ReviewRunner
         }, covered, null);
     }
 
-    internal ITodoStore? Todos => todos;
-
-    internal StepReviewLedger? Ledger => ledger;
-
     /// <summary>
     /// What a step review is told: the step's own record, and what the caller wants concentrated on. A step whose commit never
     /// landed (step commits switched off, or nothing to commit) is reviewed as the branch plus the working tree, and the intent
@@ -838,9 +788,7 @@ public sealed class ReviewRunner
         ReviewChangeSet changeSet,
         string? token,
         SubAgentOutcome outcome,
-        Action ended,
-        bool requestDeliverFix,
-        string parentAgentId)
+        Action ended)
     {
         try
         {
@@ -855,7 +803,7 @@ public sealed class ReviewRunner
                     .ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
-                return requestDeliverFix ? null : "The review could not be run to a verdict: " + outcome.Text;
+                return "The review could not be run to a verdict: " + outcome.Text;
             }
 
             if (outcome.Stopped)
@@ -865,11 +813,6 @@ public sealed class ReviewRunner
                 await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Stopped, outcome.Text).ConfigureAwait(false);
                 ended();
                 NotifyCompleted(context, step, ReviewCompletionStatus.Stopped, ReviewVerdict.Unstructured, outcome.Text);
-                if (requestDeliverFix)
-                {
-                    return null;
-                }
-
                 return new StringBuilder(160 + Math.Min(outcome.Text.Length, ReviewReportText.MaxReviewChars))
                     .Append("The review was stopped before it finished, so it has no verdict and is not an approval: ask for another review before relying on it.")
                     .Append(ResultSeparator)
@@ -903,7 +846,6 @@ public sealed class ReviewRunner
                 && verdict == ReviewVerdict.RequestChanges
                 && ownsStep
                 && findingWriter is not null
-                && (!requestDeliverFix || deliverFix is not null)
                 && policy.AutoFix
                 && (step is null || (reviewRound != StepReviewLedger.TerminalRounds && reviewRound <= Math.Max(1, policy.MaxRounds)));
             var sentFindings = autoFixAllowed;
@@ -952,7 +894,7 @@ public sealed class ReviewRunner
                             await RecordAsync(context, step, changeSet, ReviewConclusionOutcome.Failed, failed).ConfigureAwait(false);
                             ended();
                             NotifyCompleted(context, step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, failed);
-                            return requestDeliverFix ? null : failed;
+                            return failed;
                         }
                     }
                 }
@@ -1006,83 +948,21 @@ public sealed class ReviewRunner
                 }
             }
 
-            var fixDeliveryFailed = false;
-            string? failureDetail = null;
-            if (requestDeliverFix && deliverFix is not null && step is not null && autoFixAllowed)
-            {
-                var fixText = ReviewFixPackageText.Build(step, changeSet, report, findings.Recorded);
-                bool delivered;
-                try
-                {
-                    delivered = await deliverFix(
-                            new ReviewFixPackage(context.SessionId, parentAgentId, step.Id, fixText),
-                            CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    ForgeLog.Warn("review", $"the fix request for step '{step.Id}' could not be delivered: {exception.Message}");
-                    delivered = false;
-                }
-
-                if (delivered)
-                {
-                    if (ownsStep)
-                    {
-                        ended();
-                        NotifyCompleted(context, step, ReviewCompletionStatus.Finished, verdict);
-                    }
-
-                    // The fix package is the worker-facing message of a button-path review; the generic reviewer report
-                    // would deliver the same findings twice and start a second turn.
-                    return null;
-                }
-
-                if (findings.Recorded is { Count: > 0 } recorded && findingWriter is not null)
-                {
-                    try
-                    {
-                        await findingWriter
-                            .RestoreDraftsAsync(recorded.Select(static finding => finding.Id).ToArray(), CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                    catch (Exception exception) when (exception is not OutOfMemoryException)
-                    {
-                        ForgeLog.Warn("review", $"findings of step '{step.Id}' could not be rolled back to drafts: {exception.Message}");
-                    }
-                }
-
-                ledger?.MarkTerminal(context.SessionId, step.Id);
-                round = StepReviewLedger.TerminalRounds;
-                fixDeliveryFailed = true;
-                failureDetail = "The fix request could not be delivered to the session; the findings stay in Review as drafts.";
-                findingsNote = string.IsNullOrWhiteSpace(findingsNote) ? failureDetail : findingsNote + " " + failureDetail;
-            }
-
             if (ownsStep && step is not null)
             {
-                // Release the plan gate before announcing completion so any listener (such as an auto re-review or the next
-                // queued target) never races the release. `ended` is once-only.
+                // Release the plan gate before announcing completion so any listener never races the release. `ended` is
+                // once-only.
                 ended();
                 // One signal per finished step review, after the ledger is written: the window turns it into a notice, and a
                 // notice that arrives before the verdict would be reporting the wrong round.
                 var completionStatus = approveBlocked
                     ? ReviewCompletionStatus.ApproveBlocked
-                    : !readable || fixDeliveryFailed
+                    : !readable
                         ? ReviewCompletionStatus.Failed
                         : ReviewCompletionStatus.Finished;
-                var completionVerdict = !readable || fixDeliveryFailed
-                    ? ReviewVerdict.Unstructured
-                    : verdict;
-                var completionDetail = fixDeliveryFailed ? failureDetail : !readable ? reportError : null;
+                var completionVerdict = !readable ? ReviewVerdict.Unstructured : verdict;
+                var completionDetail = !readable ? reportError : null;
                 NotifyCompleted(context, step, completionStatus, completionVerdict, completionDetail);
-            }
-
-            if (requestDeliverFix)
-            {
-                // A button/auto review never wakes the worker with a generic reviewer report, whatever its outcome: the
-                // plan/review state and completion notice carry it (plus the fix package when one was sent).
-                return null;
             }
 
             var builder = new StringBuilder(640);

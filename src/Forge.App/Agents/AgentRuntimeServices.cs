@@ -139,8 +139,8 @@ internal sealed record AgentRuntimeServices(
 
     /// <summary>
     /// Whether the agent may trigger step reviews itself (<c>preferences.agentReviewEnabled</c>). Gates the model-side review
-    /// entry and its system-prompt guidance live; the review pipeline, auto-fix, automatic re-review and the review panel stay
-    /// independent. Null = off (matching the settings default).
+    /// entry and its system-prompt guidance live; the review pipeline, auto-fix and the review panel stay independent. Null =
+    /// off (matching the settings default).
     /// </summary>
     public Func<bool>? AgentReviewEnabled { get; set; }
 

@@ -479,8 +479,7 @@
                                   </StackPanel>
                                 </Grid>
 
-                                <!-- The two things a step offers: hand it to the agent (the accent button) or have it reviewed
-                                     without a turn. A review changes nothing, so it is the quiet one. -->
+                                <!-- The thing a step offers: hand it to the agent (the accent button). -->
                                 <StackPanel Orientation="Horizontal" Spacing="10">
                                   <Button Classes="plan-handoff"
                                           HorizontalAlignment="Left"
@@ -489,14 +488,6 @@
                                           Content="{Binding [plan.handoff], Source={x:Static loc:Loc.Instance}}"
                                           AutomationProperties.AutomationId="plan-handoff"
                                           AutomationProperties.Name="{Binding [plan.handoff], Source={x:Static loc:Loc.Instance}}" />
-                                  <Button Classes="link"
-                                          VerticalAlignment="Center"
-                                          IsVisible="{Binding CanReview}"
-                                          Command="{Binding ReviewCommand}"
-                                          Content="{Binding [plan.stepReview], Source={x:Static loc:Loc.Instance}}"
-                                          ToolTip.Tip="{Binding [plan.stepReview.tip], Source={x:Static loc:Loc.Instance}}"
-                                          AutomationProperties.AutomationId="plan-step-review-start"
-                                          AutomationProperties.Name="{Binding [plan.stepReview.tip], Source={x:Static loc:Loc.Instance}}" />
                                 </StackPanel>
                               </StackPanel>
                             </Border>

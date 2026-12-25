@@ -67,7 +67,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
         IsAdopted = item.Id.StartsWith(Forge.Core.Tools.AdoptedCommitItem.IdPrefix, StringComparison.Ordinal);
         GroupTitle = groupTitle;
         HandoffCommand = new RelayCommand(() => owner.Handoff(this), () => !IsDone);
-        ReviewCommand = new AsyncRelayCommand(ct => owner.ReviewAsync(this, ct), () => CanReview && owner.IsReviewingAny != true);
         OpenReviewCommand = new RelayCommand(owner.OpenReview);
         ToggleCommand = new RelayCommand(Toggle);
         Source = item;
@@ -185,14 +184,11 @@ internal sealed class PlanRowViewModel : NotifyingObject
     public bool CanHandoff => IsStepRow && !IsDone;
 
     /// <summary>
-    /// True while the row offers "review this step": a done or in-progress step with a reviewable change set (a commit or
-    /// changed-path artifact). A step that changed nothing has nothing to show a reviewer and is not counted as awaiting review.
+    /// True when the row is a reviewable planned step or adopted commit: a done or in-progress step with a reviewable change
+    /// set (a commit or changed-path artifact). A step that changed nothing has nothing to show a reviewer.
     /// </summary>
-    public bool CanReview =>
+    public bool IsReviewable =>
         IsStepRow && Id is { Length: > 0 } && (IsDone || IsInProgress) && Source is { HasReviewableChange: true };
-
-    /// <summary>True when the row is a reviewable planned step or adopted commit.</summary>
-    public bool IsReviewable => IsStepRow && CanReview;
 
     /// <summary>True while a review of this row is in flight (or queued behind the plan gate).</summary>
     public bool IsReviewing
@@ -213,7 +209,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
             OnPropertyChanged(nameof(IsReviewSettled));
             OnPropertyChanged(nameof(NeedsReview));
             OnPropertyChanged(nameof(HasResults));
-            ReviewCommand?.NotifyCanExecuteChanged();
         }
     }
 
@@ -339,12 +334,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     /// <summary>Hands this step to the agent; the panel writes the report of that attempt into its status line.</summary>
     public RelayCommand? HandoffCommand { get; }
-
-    /// <summary>
-    /// Starts one review of this step without a turn (the reviewer reads the step's change set in the background and reports into
-    /// the session); the panel writes the answer into its status line.
-    /// </summary>
-    public AsyncRelayCommand? ReviewCommand { get; }
 
     /// <summary>Opens the Review panel where the findings are.</summary>
     public RelayCommand? OpenReviewCommand { get; }
@@ -638,9 +627,8 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(IsPending));
         OnPropertyChanged(nameof(StatusName));
         OnPropertyChanged(nameof(CanHandoff));
-        OnPropertyChanged(nameof(CanReview));
+        OnPropertyChanged(nameof(IsReviewable));
         HandoffCommand?.NotifyCanExecuteChanged();
-        ReviewCommand?.NotifyCanExecuteChanged();
     }
 
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

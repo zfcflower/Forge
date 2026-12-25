@@ -449,6 +449,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
         var second = await runner.RunAsync(MakeRequest(), ct);
         Assert.Equal(ReviewRunStatus.Failed, second.Status);
         Assert.Contains("already has a review in flight", second.Text, StringComparison.Ordinal);
+        // A model's own in-flight review does deliver its report here, so the refusal still says to wait for it.
+        Assert.Contains("Wait for its `<background-result kind=\"subagent\">` report", second.Text, StringComparison.Ordinal);
 
         releaseProbe.SetResult();
         var first = await firstTask;

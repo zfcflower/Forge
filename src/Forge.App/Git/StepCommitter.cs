@@ -62,7 +62,6 @@ internal sealed class StepCommitter : IStepCommitter
     private readonly ISessionCommitScopeSource scopes;
     private readonly Func<bool> isEnabled;
     private readonly INotifications? notifications;
-    private readonly IStepReviewStarter? starter;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="git">The git wrapper every command goes through.</param>
@@ -70,17 +69,12 @@ internal sealed class StepCommitter : IStepCommitter
     /// <param name="scopes">Session id to the worktree it may commit into and the paths of it that are its own.</param>
     /// <param name="isEnabled">Reads the <c>gitStepCommits</c> preference at the start of every commit.</param>
     /// <param name="notifications">Where a refused commit is announced.</param>
-    /// <param name="starter">
-    /// Starts the one delta re-review a completed fix is worth (the host's own review, no turn), committed or left in the
-    /// worktree; null means a completed fix is not re-reviewed automatically.
-    /// </param>
     public StepCommitter(
         GitCli git,
         ITodoStore store,
         ISessionCommitScopeSource scopes,
         Func<bool> isEnabled,
-        INotifications? notifications = null,
-        IStepReviewStarter? starter = null)
+        INotifications? notifications = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         ArgumentNullException.ThrowIfNull(store);
@@ -91,7 +85,6 @@ internal sealed class StepCommitter : IStepCommitter
         this.scopes = scopes;
         this.isEnabled = isEnabled;
         this.notifications = notifications;
-        this.starter = starter;
     }
 
     public async Task<StepCommitResult> CommitStepAsync(TodoItem item, CancellationToken ct)
@@ -103,11 +96,7 @@ internal sealed class StepCommitter : IStepCommitter
             await TryRecordSkippedChangesAsync(item, ct).ConfigureAwait(false);
         }
 
-        // Deliberately outside the commit gate: starting an auto re-review must not hold the commit gate, and it follows
-        // step completion only when the outcome is Committed or Skipped (the uncommitted change fallback is reviewable too).
-        return result.Outcome is StepCommitOutcome.Committed or StepCommitOutcome.Skipped
-            ? await WithAutoRereviewAsync(item, result).ConfigureAwait(false)
-            : result;
+        return result;
     }
 
     private async Task<StepCommitResult> CommitCoreAsync(TodoItem item, CancellationToken ct)
@@ -178,36 +167,6 @@ internal sealed class StepCommitter : IStepCommitter
         finally
         {
             gate.Release();
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Re-reviews a fix that was just committed: the review found problems, the agent acted on them, and this commit is the fix.
-    /// It is the host's own review of the delta - no turn, no message to the agent - and it runs at most once per verdict
-    /// (<c>StartAutoRereviewAsync</c> claims that), so a fix committed twice is reviewed once and an approved step is not
-    /// reviewed again. Nothing here can change the commit result: a failure is traced and the commit still returns as committed.
-    /// </summary>
-    private async Task<StepCommitResult> WithAutoRereviewAsync(TodoItem item, StepCommitResult result)
-    {
-        if (item.Status != TodoStatus.Done
-            || starter is null
-            || string.IsNullOrWhiteSpace(item.SessionId))
-        {
-            return result;
-        }
-
-        try
-        {
-            if (await starter.StartAsync(item.SessionId, item.Id, CancellationToken.None).ConfigureAwait(false))
-            {
-                AppLogs.StepCommit.ZLogInformation($"re-reviewing step '{item.Id}' after its completed fix");
-            }
-        }
-        catch (Exception exception) when (IsExpected(exception))
-        {
-            AppLogs.StepCommit.ZLogWarning($"could not re-review step '{item.Id}' after its completion: {exception.Message}");
         }
 
         return result;
@@ -566,32 +525,5 @@ internal sealed class StepCommitter : IStepCommitter
     /// <summary>Everything except cancellation and process-fatal errors is an expected failure of the environment.</summary>
     private static bool IsExpected(Exception exception) =>
         exception is not (OperationCanceledException or OutOfMemoryException);
-}
-
-/// <summary>
-/// Starts the host's own re-review of a step whose fix was just committed: nothing is asked of the agent, no turn runs, and
-/// the review is the same one a person's press starts.
-/// </summary>
-internal interface IStepReviewStarter
-{
-    /// <summary>True when a review started; false when the step had nothing to re-review or the session cannot review.</summary>
-    Task<bool> StartAsync(string sessionId, string stepId, CancellationToken ct);
-}
-
-/// <summary>
-/// The product <see cref="IStepReviewStarter"/>: a step commit runs off the UI thread and starting a review touches the
-/// window's runtime, so the hop is explicit. A session the window does not hold (its tab closed) answers false, and the commit
-/// simply returns as committed - a fix nobody re-reviewed is not a failed commit.
-/// </summary>
-internal sealed class StepReviewHostStarter(
-    Func<string, string, CancellationToken, Task<bool>> start,
-    IUiThread ui) : IStepReviewStarter
-{
-    public Task<bool> StartAsync(string sessionId, string stepId, CancellationToken ct)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(stepId);
-        return ui.InvokeAsync(() => start(sessionId, stepId, ct));
-    }
 }
 

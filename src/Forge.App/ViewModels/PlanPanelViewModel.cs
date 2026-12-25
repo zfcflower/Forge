@@ -63,14 +63,13 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     private PlanRowViewModel? nextActionTarget;
     private int reviewSettledCount;
     private int reviewTotalCount;
-    private bool isReviewingAny;
     private int generation;
     private bool refreshing;
     private bool refreshQueued;
     private bool isLoading;
     private bool disposed;
 
-    internal enum PlanNextActionKind { None, Fix, Review }
+    internal enum PlanNextActionKind { None, Fix }
 
     /// <summary>The thread the panel was built on (the UI thread); a language notification from another one is not ours.</summary>
     private readonly int uiThread = Environment.CurrentManagedThreadId;
@@ -96,7 +95,7 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         OpenPullRequestCommand = new RelayCommand(
             () => this.host.OpenPlanPullRequest(),
             () => this.host.CanOpenPlanPullRequest);
-        NextActionCommand = new AsyncRelayCommand(NextActionAsync, () => CanRunNextAction, exception => SetStatus(LocText.Literal(exception.Message), failure: true));
+        NextActionCommand = new RelayCommand(NextAction, () => CanRunNextAction);
         this.store.Changed += OnStoreChanged;
         if (this.reviewComments is { } comments)
         {
@@ -118,8 +117,8 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
     /// <summary>Opens the pull-request compose dialog, whose body already starts with this plan.</summary>
     public RelayCommand OpenPullRequestCommand { get; }
 
-    /// <summary>The banner's one button: "Show step" for changes requested, otherwise "Check All".</summary>
-    public AsyncRelayCommand NextActionCommand { get; }
+    /// <summary>The banner's one button: "Show step" for changes requested.</summary>
+    public RelayCommand NextActionCommand { get; }
 
     /// <summary>Raised when the fix banner asks the view to scroll one row into view.</summary>
     public event Action<PlanRowViewModel>? FocusRowRequested;
@@ -128,24 +127,18 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
     public bool NextActionIsFix => nextActionKind == PlanNextActionKind.Fix;
 
-    public bool NextActionIsReview => nextActionKind == PlanNextActionKind.Review;
-
-    /// <summary>"2 steps need fixes — the review requested changes." / "1 step awaits review — run the agent reviewer."</summary>
+    /// <summary>"2 steps need fixes — the review requested changes."</summary>
     public string NextActionText => nextActionKind switch
     {
         PlanNextActionKind.Fix => PlanStrings.PlanNextFix(nextActionCount),
-        PlanNextActionKind.Review => PlanStrings.PlanNextReview(nextActionCount),
         _ => string.Empty,
     };
 
-    public string NextActionButtonText => nextActionKind == PlanNextActionKind.Fix
-        ? PlanStrings.PlanNextShowStep
-        : PlanStrings.PlanReviewAll;
+    public string NextActionButtonText => PlanStrings.PlanNextShowStep;
 
     private bool CanRunNextAction => nextActionKind switch
     {
         PlanNextActionKind.Fix => nextActionTarget is not null,
-        PlanNextActionKind.Review => !isReviewingAny,
         _ => false,
     };
 
@@ -155,9 +148,6 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         : PlanStrings.ReviewProgress(reviewSettledCount, reviewTotalCount);
 
     public bool HasReviewProgress => reviewTotalCount > 0;
-
-    /// <summary>True while any reviewable row is being reviewed (Review All and per-row buttons stand down).</summary>
-    public bool IsReviewingAny => isReviewingAny;
 
     /// <summary>The session the panel shows, for its header; empty when the window has none.</summary>
     public string SessionTitle => session is { } current
@@ -310,111 +300,15 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             failure: outcome is not (AgentHandoff.Sent or AgentHandoff.Queued));
     }
 
-    /// <summary>
-    /// Starts one review of <paramref name="step"/> without a turn: Core's reviewer reads the step's change set in the
-    /// background and its report reaches the session as a reply, so nothing here starts a turn or waits for the reviewer. The
-    /// three answers land in the status line - who is reading, that this working directory already has one, or why it could
-    /// not start - and the refusal's own words are shown as they came, because they name the step or the missing change set.
-    /// </summary>
-    internal async Task ReviewAsync(PlanRowViewModel step, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(step);
-        if (step.Id is not { Length: > 0 } stepId)
-        {
-            return;
-        }
-
-        if (host.PlanSession is { IsReadOnly: true })
-        {
-            SetStatus(PlanStrings.PlanStepReviewReadOnlyText(), failure: true);
-            return;
-        }
-
-        ReviewStartResult result;
-        try
-        {
-            result = await host.StartStepReviewAsync(stepId, ct).ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
-        {
-            AppLogs.Session.ZLogWarning($"could not start the review of step '{stepId}': {exception.Message}");
-            SetStatus(LocText.Literal(exception.Message), failure: true);
-            return;
-        }
-
-        switch (result.Status)
-        {
-            case ReviewStartStatus.Started:
-                SetStatus(PlanStrings.PlanStepReviewStartedText(result.AgentId ?? string.Empty));
-                await RefreshAsync(ct).ConfigureAwait(true);
-                break;
-            case ReviewStartStatus.Busy:
-                SetStatus(PlanStrings.PlanStepReviewBusyText(), failure: true);
-                break;
-            case ReviewStartStatus.NothingToReview:
-                // Nothing changed since the last look: an ordinary answer, not a failure (forge-core-sessions).
-                SetStatus(PlanStrings.PlanStepReviewNothingText());
-                break;
-            default:
-                SetStatus(
-                    result.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : PlanStrings.PlanStepReviewRefusedText(),
-                    failure: true);
-                break;
-        }
-    }
-
     /// <summary>Switches to the Review panel where the findings are.</summary>
     internal void OpenReview() => host.OpenReviewPanel();
 
-    /// <summary>Starts one serial Review All pass (the review banner's action) and reports its outcome in the status line.</summary>
-    internal async Task ReviewAllAsync(CancellationToken ct)
+    private void NextAction()
     {
-        if (host.PlanSession is { IsReadOnly: true })
+        if (nextActionKind == PlanNextActionKind.Fix && nextActionTarget is { } row)
         {
-            SetStatus(PlanStrings.PlanStepReviewReadOnlyText(), failure: true);
-            return;
-        }
-
-        var result = await host.StartReviewAllAsync(ct).ConfigureAwait(true);
-        switch (result.Status)
-        {
-            case ReviewStartStatus.Started:
-                SetStatus(PlanStrings.PlanReviewAllStartedText(
-                    result.QueuedCount > 0
-                        ? result.QueuedCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        : result.AgentId ?? string.Empty));
-                await RefreshAsync(ct).ConfigureAwait(true);
-                break;
-            case ReviewStartStatus.Busy:
-                SetStatus(PlanStrings.PlanStepReviewBusyText(), failure: true);
-                break;
-            case ReviewStartStatus.NothingToReview:
-                SetStatus(PlanStrings.PlanReviewAllNoneText());
-                break;
-            default:
-                SetStatus(
-                    result.Reason is { Length: > 0 } reason ? LocText.Literal(reason) : PlanStrings.PlanStepReviewRefusedText(),
-                    failure: true);
-                break;
-        }
-    }
-
-    private async Task NextActionAsync(CancellationToken ct)
-    {
-        if (nextActionKind == PlanNextActionKind.Fix)
-        {
-            if (nextActionTarget is { } row)
-            {
-                row.Expand();
-                FocusRowRequested?.Invoke(row);
-            }
-
-            return;
-        }
-
-        if (nextActionKind == PlanNextActionKind.Review)
-        {
-            await ReviewAllAsync(ct).ConfigureAwait(true);
+            row.Expand();
+            FocusRowRequested?.Invoke(row);
         }
     }
 
@@ -896,22 +790,11 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         var settled = 0;
         var flagged = new List<PlanRowViewModel>();
-        var unsettled = new List<PlanRowViewModel>();
-        var reviewingAny = false;
         foreach (var row in reviewable)
         {
             if (row.IsReviewSettled)
             {
                 settled++;
-            }
-            else
-            {
-                unsettled.Add(row);
-            }
-
-            if (row.IsReviewing)
-            {
-                reviewingAny = true;
             }
 
             if (row.NeedsFix)
@@ -922,19 +805,12 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
 
         reviewSettledCount = settled;
         reviewTotalCount = reviewable.Count;
-        isReviewingAny = reviewingAny;
 
         if (flagged.Count > 0)
         {
             nextActionKind = PlanNextActionKind.Fix;
             nextActionCount = flagged.Count;
             nextActionTarget = flagged[0];
-        }
-        else if (unsettled.Count > 0)
-        {
-            nextActionKind = PlanNextActionKind.Review;
-            nextActionCount = unsettled.Count;
-            nextActionTarget = null;
         }
         else
         {
@@ -943,19 +819,12 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
             nextActionTarget = null;
         }
 
-        foreach (var row in Rows)
-        {
-            row.ReviewCommand?.NotifyCanExecuteChanged();
-        }
-
         OnPropertyChanged(nameof(HasNextAction));
         OnPropertyChanged(nameof(NextActionIsFix));
-        OnPropertyChanged(nameof(NextActionIsReview));
         OnPropertyChanged(nameof(NextActionText));
         OnPropertyChanged(nameof(NextActionButtonText));
         OnPropertyChanged(nameof(ReviewProgressText));
         OnPropertyChanged(nameof(HasReviewProgress));
-        OnPropertyChanged(nameof(IsReviewingAny));
         NextActionCommand.NotifyCanExecuteChanged();
     }
 

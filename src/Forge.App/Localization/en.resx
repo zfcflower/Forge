@@ -49,7 +49,7 @@
     <value>Agent-triggered review</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents can review completed steps themselves and see the step-review guidance in their system prompt. Off (default): the step-review field (review.stepId) and its guidance are not offered; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), the Review panel still reviews a step and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
+    <value>On: agents can review completed steps themselves and see the step-review guidance in their system prompt. Off (default): the step-review field (review.stepId) and its guidance are not offered; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
   </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>Fix review findings automatically</value>
@@ -4809,32 +4809,6 @@ Try again once it is idle.</value>
   <data name="plan.handoff.unavailable" feature="plan" xml:space="preserve">
     <value>The agent cannot take this step right now: the session is handing over, compacting or waiting for something else. Try again in a moment.</value>
   </data>
-  <data name="plan.stepReview" feature="plan" xml:space="preserve">
-    <value>Review this step</value>
-    <comment>A step row's second action: starts one review of that step without a turn.</comment>
-  </data>
-  <data name="plan.stepReview.tip" feature="plan" xml:space="preserve">
-    <value>Has a reviewer read this step's change set now; it reports into the session, and no turn is started</value>
-    <comment>Offered for a done step and the one being worked on - a pending step has no change set to review.</comment>
-  </data>
-  <data name="plan.stepReview.started" feature="plan" xml:space="preserve">
-    <value>Review started: {0}</value>
-    <comment>The reviewer's agent id: who is reading, not a translated word.</comment>
-  </data>
-  <data name="plan.stepReview.busy" feature="plan" xml:space="preserve">
-    <value>This step or plan already has a review running: wait for it to finish.</value>
-  </data>
-  <data name="plan.stepReview.nothing" feature="plan" xml:space="preserve">
-    <value>Nothing to review: nothing changed since the last review.</value>
-    <comment>An ordinary answer, not a failure: the change set came back empty.</comment>
-  </data>
-  <data name="plan.stepReview.readOnly" feature="plan" xml:space="preserve">
-    <value>This session is read-only, so its steps cannot be reviewed.</value>
-  </data>
-  <data name="plan.stepReview.refused" feature="plan" xml:space="preserve">
-    <value>The review could not be started.</value>
-    <comment>Stands in for the reason when Core refuses the review without one.</comment>
-  </data>
   <data name="plan.copy" feature="plan" xml:space="preserve">
     <value>Copy Markdown</value>
   </data>
@@ -4937,23 +4911,8 @@ Try again once it is idle.</value>
   <data name="plan.next.fix.other" feature="plan" xml:space="preserve">
     <value>{0} steps need fixes — the review requested changes.</value>
   </data>
-  <data name="plan.next.review.one" feature="plan" xml:space="preserve">
-    <value>{0} step awaits review — run the agent reviewer.</value>
-  </data>
-  <data name="plan.next.review.other" feature="plan" xml:space="preserve">
-    <value>{0} steps await review — run the agent reviewer.</value>
-  </data>
   <data name="plan.next.showStep" feature="plan" xml:space="preserve">
     <value>Show step</value>
-  </data>
-  <data name="plan.reviewAll" feature="plan" xml:space="preserve">
-    <value>Review all</value>
-  </data>
-  <data name="plan.reviewAll.started" feature="plan" xml:space="preserve">
-    <value>Review started: {0}</value>
-  </data>
-  <data name="plan.reviewAll.none" feature="plan" xml:space="preserve">
-    <value>Every reviewable step is already reviewed.</value>
   </data>
   <data name="files.preview.region.title" feature="preview" xml:space="preserve">
     <value>Comment on a region</value>

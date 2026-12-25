@@ -127,9 +127,6 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos, G
         return recorded;
     }
 
-    public Task RestoreDraftsAsync(IReadOnlyList<long> commentIds, CancellationToken ct) =>
-        reviews.RestoreDraftsAsync(commentIds, ct);
-
     private const long MaxFindingFileBytes = 2 * 1024 * 1024;
 
     private async Task<StoredFinding> ToStoredAsync(

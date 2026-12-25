@@ -145,11 +145,6 @@ public interface IReviewFindingWriter
         string? reviewedSha,
         bool sent,
         CancellationToken ct);
-
-    /// <summary>Turns sent findings back into drafts (displayed as stale/draft for the user after a fix delivery failed).</summary>
-    /// <param name="commentIds">The persisted comment ids to restore.</param>
-    /// <param name="ct">Cancels the write.</param>
-    Task RestoreDraftsAsync(IReadOnlyList<long> commentIds, CancellationToken ct);
 }
 
 /// <summary>

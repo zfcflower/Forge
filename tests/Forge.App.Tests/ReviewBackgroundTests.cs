@@ -109,6 +109,47 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     [Fact]
+    public async Task A_model_review_refused_while_a_host_review_runs_does_not_promise_a_background_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-host-collision"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var completed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            ledger: ledger,
+            reviewCompleted: notice => completed.TrySetResult(notice));
+        var starter = new ReviewStarter(runner, scheduler);
+        var tool = Tool(scheduler, runner);
+
+        // The host's own step review (the plan's button, Review All, or the automatic re-review after a commit) holds the
+        // step's single review slot; its verdict lands in the plan and review panel, never as a report in the conversation.
+        var host = await starter.StartStepReviewAsync(Session, "wd", step.Id, ct);
+        Assert.Equal(ReviewStartStatus.Started, host.Status);
+        Assert.True(ledger.TryGetReviewPending(Session, step.Id, out var pending));
+        Assert.False(pending.ReportsToConversation);
+
+        var refused = await Review(tool, step.Id, ct);
+
+        Assert.True(refused.IsError, refused.Content);
+        Assert.Contains("already has a review in flight", refused.Content, StringComparison.Ordinal);
+        Assert.Contains("no `<background-result kind=\"subagent\">` report will arrive here", refused.Content, StringComparison.Ordinal);
+        Assert.Contains("Do not wait for one", refused.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("Wait for its", refused.Content, StringComparison.Ordinal);
+        Assert.Single(scheduler.Instances);
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var notice = await completed.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+    }
+
+    [Fact]
     public async Task A_stopped_review_reports_that_it_has_no_verdict_and_keeps_no_mark()
     {
         var ct = TestContext.Current.CancellationToken;

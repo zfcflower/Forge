@@ -106,7 +106,7 @@ public static class ReviewReportText
                 return $"This was review round {round}, beyond the limit of {Math.Max(1, policy.MaxRounds)} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed. Do not report the step as done.";
             }
 
-            return "Fix all reviewer findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then review the change set again with spawn_agent (kind Reviewer and the same review request)"
+            return "Fix all reviewer findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then dispatch the step review again yourself with spawn_agent (kind Reviewer and the same review request)"
                 + (round > 0 ? $" (round {round} of {Math.Max(1, policy.MaxRounds)} used)" : string.Empty)
                 + ". Do not report the step as done while any reviewer finding on it remains open.";
         }

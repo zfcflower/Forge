@@ -112,7 +112,7 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var ledger = new StepReviewLedger();
         ledger.Record(Session, doneStep.Id, ReviewVerdict.Approve, "sha-done", ["sha-done"]);
         ledger.Record(Session, reviewingStep.Id, ReviewVerdict.RequestChanges, "sha-review", ["sha-review"]);
-        ledger.TryReserveReviewPending(Session, reviewingStep.Id, "tok-1");
+        ledger.TryReserveReviewPending(Session, reviewingStep.Id, "tok-1", reportsToConversation: false);
         var tool = new TodoRemoveTool(todos, ledger);
 
         var removeDone = await tool.InvokeAsync(
@@ -896,14 +896,16 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         var changed = new List<string>();
         ledger.ReviewingChanged += changed.Add;
 
-        Assert.True(ledger.TryReserveReviewPending(Session, "s1", "t1"));
+        Assert.True(ledger.TryReserveReviewPending(Session, "s1", "t1", reportsToConversation: true));
+        Assert.True(ledger.TryGetReviewPending(Session, "s1", out var modelReview) && modelReview.ReportsToConversation);
         Assert.Equal([Session], changed);
-        Assert.False(ledger.TryReserveReviewPending(Session, "s1", "t2"));
+        Assert.False(ledger.TryReserveReviewPending(Session, "s1", "t2", reportsToConversation: true));
         Assert.Equal([Session], changed);
         Assert.True(ledger.TryCompleteReview(Session, "s1", "t1"));
         Assert.Equal([Session, Session], changed);
 
-        Assert.True(ledger.TryReserveReviewPending(Session, "s2", "t3"));
+        Assert.True(ledger.TryReserveReviewPending(Session, "s2", "t3", reportsToConversation: false));
+        Assert.True(ledger.TryGetReviewPending(Session, "s2", out var hostReview) && !hostReview.ReportsToConversation);
         ledger.Forget(Session, "s2");
         Assert.Equal([Session, Session, Session, Session], changed);
     }

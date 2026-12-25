@@ -763,52 +763,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
     }
 
     /// <summary>
-    /// Starts one review of a checklist step outside a turn (forge-core <see cref="ReviewStarter"/>): the Reviewer reads the
-    /// step's change set in the background and its report reaches this session as a reply, exactly as the one a model's
-    /// Reviewer spawn leaves behind - no turn is started, nothing is queued, and the caller gets the three
-    /// answers <see cref="ReviewStartResult"/> has.
-    /// <para>The session's host is resolved first, building it (and resuming the root) when no turn has needed it yet - the
-    /// same entry the automations use. A runtime that is gone answers <see cref="ReviewStartResult.Refused(string)"/> rather
-    /// than throwing into a button's click handler.</para>
-    /// </summary>
-    /// <summary>
-    /// The host's own re-review of a step whose fix was just committed: the same runner a person's
-    /// press starts, no turn, and the host decides whether a review is owed. False when this session cannot review at all or
-    /// nothing needed one.
-    /// </summary>
-    public async Task<bool> StartAutoRereviewAsync(string stepId, CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(stepId) || string.IsNullOrWhiteSpace(WorkingDirectory))
-        {
-            return false;
-        }
-
-        Interlocked.Increment(ref outsideChildren);
-        NotifyLiveSubAgentsChanged();
-        try
-        {
-            AgentHost host;
-            try
-            {
-                host = await ResolveHostAsync(ct).ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                return false;
-            }
-
-            return await host
-                .StartAutoRereviewAsync(SessionId, WorkingDirectory, stepId, ct)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            Interlocked.Decrement(ref outsideChildren);
-            NotifyLiveSubAgentsChanged();
-        }
-    }
-
-    /// <summary>
     /// Step ids of this session that currently have a review in flight; empty when the host is not built or gone. Reads the
     /// already-built host only: a host that was never built cannot have a review in flight, and reading plan state must not
     /// resume a session just to ask.
@@ -825,80 +779,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             ? new HashSet<string>(StringComparer.Ordinal)
             : live.ReviewingStepIds(SessionId).ToHashSet(StringComparer.Ordinal);
         return Task.FromResult(ids);
-    }
-
-    /// <summary>Starts a serial Review All queue over every unapproved / unreviewed step of this session through its host.</summary>
-    public async Task<ReviewStartResult> StartReviewAllAsync(CancellationToken ct = default)
-    {
-        if (WorkingDirectory is not { Length: > 0 } workingDirectory)
-        {
-            return ReviewStartResult.Refused("The session has no working directory, so there is nothing to review.");
-        }
-
-        Interlocked.Increment(ref outsideChildren);
-        NotifyLiveSubAgentsChanged();
-        try
-        {
-            AgentHost? live;
-            try
-            {
-                live = await ResolveHostAsync(ct).ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                live = null;
-            }
-
-            return live is null
-                ? ReviewStartResult.Refused("This session's agent runtime is gone, so no reviewer can be started for it.")
-                : await live.StartReviewAllAsync(SessionId, workingDirectory, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            Interlocked.Decrement(ref outsideChildren);
-            NotifyLiveSubAgentsChanged();
-        }
-    }
-
-    public async Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(stepId))
-        {
-            return ReviewStartResult.Refused("The review names no checklist step.");
-        }
-
-        if (WorkingDirectory is not { Length: > 0 } workingDirectory)
-        {
-            return ReviewStartResult.Refused("The session has no working directory, so there is nothing to review.");
-        }
-
-        // Counted before the host is resolved, exactly like SpawnChildAsync: the reviewer asks for approvals in the background,
-        // so a prompt reload must not swap the host (and dispose its approval handlers) while it is being started. Once it is
-        // running, the host's own live-sub-agent count keeps the reload off for as long as it reads.
-        Interlocked.Increment(ref outsideChildren);
-        NotifyLiveSubAgentsChanged();
-
-        try
-        {
-            AgentHost? live;
-            try
-            {
-                live = await ResolveHostAsync(ct).ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                live = null;
-            }
-
-            return live is null
-                ? ReviewStartResult.Refused("This session's agent runtime is gone, so no reviewer can be started for it.")
-                : await live.StartReviewAsync(SessionId, workingDirectory, stepId, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            Interlocked.Decrement(ref outsideChildren);
-            NotifyLiveSubAgentsChanged();
-        }
     }
 
     /// <summary>

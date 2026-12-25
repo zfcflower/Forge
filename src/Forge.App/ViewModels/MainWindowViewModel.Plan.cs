@@ -211,13 +211,8 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
     }
 
     /// <summary>
-    /// Starts one review of a step of the plan the panel shows, on the active session's runtime (see
-    /// <see cref="StartStepReviewAsync(string?, string, CancellationToken)"/>). The panel names the step and nothing else: the
-    /// session is the one it reads, because that is the one whose checklist the step belongs to.
+    /// Step ids currently being reviewed in the session the panel shows.
     /// </summary>
-    Task<ReviewStartResult> IPlanPanelHost.StartStepReviewAsync(string stepId, CancellationToken ct) =>
-        StartStepReviewAsync(activeSession?.SessionId, stepId, ct);
-
     async Task<IReadOnlySet<string>> IPlanPanelHost.ReviewingStepIdsAsync(CancellationToken ct)
     {
         if (activeSession?.SessionId is not { Length: > 0 } sessionId)
@@ -270,48 +265,10 @@ internal sealed partial class MainWindowViewModel : IPlanPanelHost, ITodoPanelHo
         return await composition.AdoptedCommits.ListAsync(sessionId, workDir, ct).ConfigureAwait(false);
     }
 
-    Task<ReviewStartResult> IPlanPanelHost.StartReviewAllAsync(CancellationToken ct) =>
-        StartReviewAllForSessionAsync(activeSession?.SessionId, ct);
-
-    /// <summary>Starts the serial Review All queue of one session's plan, through its runtime's host.</summary>
-    private async Task<ReviewStartResult> StartReviewAllForSessionAsync(string? sessionId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            return ReviewStartResult.Refused("This window shows no session, so there are no steps to review.");
-        }
-
-        var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
-        return runtime is null
-            ? ReviewStartResult.Refused($"Session '{sessionId}' has no runtime in this window, so its steps cannot be reviewed.")
-            : await runtime.StartReviewAllAsync(ct).ConfigureAwait(true);
-    }
-
     void IPlanPanelHost.OpenReviewPanel()
     {
         ClosePlan();
         ActivateWorkbenchTab(WorkbenchIds.ReviewTab);
-    }
-
-    /// <summary>
-    /// The one entry both UI doors use for a step review without a turn: the plan panel's row and the review panel's "review
-    /// all". The session's runtime is resolved (never built here) and asked; everything else - the checklist lookup, the plan
-    /// queue, the package - is Core's, so a review started by a person cannot disagree with one the model asked for. A session
-    /// this window cannot run answers <see cref="ReviewStartResult.Refused(string)"/> instead of throwing into a click
-    /// handler.
-    /// </summary>
-    private async Task<ReviewStartResult> StartStepReviewAsync(string? sessionId, string stepId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            return ReviewStartResult.Refused("This window shows no session, so there is no step to review.");
-        }
-
-        // Archived and deleted sessions have no runtime left to review anything (RuntimeOfAsync answers null for them).
-        var runtime = await RuntimeOfAsync(sessionId).ConfigureAwait(true);
-        return runtime is null
-            ? ReviewStartResult.Refused($"Session '{sessionId}' has no runtime in this window, so its steps cannot be reviewed.")
-            : await runtime.StartStepReviewAsync(stepId, ct).ConfigureAwait(true);
     }
 
     // ---------------------------------------------------------------- ITodoPanelHost

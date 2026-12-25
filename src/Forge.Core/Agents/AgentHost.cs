@@ -107,10 +107,8 @@ public sealed record AgentHostOptions
 
     /// <summary>Provides the review pipeline when set; the app implements it over its git layer (Core has no git).</summary>
     /// <remarks>
-    /// This is the whole review pipeline, not only the agent's way in: the host's <see cref="IReviewStarter"/> (the panel's
-    /// "review this step") and <c>spawn_agent</c>'s Reviewer kind read it too, so a host whose agent is not offered
-    /// agent-triggered step reviews still reviews a step when a person asks for it, and the agent can still review any scope
-    /// with the <c>review</c> object's scope fields. Whether the model gets <c>review.stepId</c> is <see cref="AgentReview"/>.
+    /// The pipeline behind <c>spawn_agent</c>'s Reviewer kind: a host without it offers no Reviewer at all. Whether the model
+    /// gets <c>review.stepId</c> is <see cref="AgentReview"/>.
     /// </remarks>
     public IReviewChangeSetSource? Reviews { get; init; }
 
@@ -246,13 +244,6 @@ public sealed class AgentHost : IDisposable
     private readonly BackgroundJobTracker backgroundJobs;
     private readonly bool ownsBackgroundJobs;
 
-    /// <summary>
-    /// The way in for a review a person starts (the review panel's "review this step"): the same reviewer the Reviewer kind
-    /// starts, without an agent turn. Null when the host has no review change set source, which is also when
-    /// <c>spawn_agent</c> offers no <c>review</c> object at all.
-    /// </summary>
-    private readonly ReviewStarter? reviewStarter;
-    private readonly Func<ReviewFixPolicy>? reviewFix;
     private readonly StepReviewLedger? stepLedger;
     private readonly SpawnAgentTool? spawnAgentTool;
     private readonly bool hasReviewPipeline;
@@ -356,11 +347,9 @@ public sealed class AgentHost : IDisposable
         scheduler.CanMutateWorkspace = instance => CanMutateWorkspace(instance.Definition, instance.Depth);
         scheduler.PromptProfile = (definition, depth) => PromptProfileOf(definition, depth);
 
-        // One runner behind every way a review starts: the tool a model calls, the starter the window uses to review a step
-        // without running a turn, and spawn_agent's reviewer kind. The package, the delta base, the ledger rule and the report
-        // text live there once, so no two of them can drift apart. Built here so SpawnAgentTool can hold it: a spawn that names
-        // the reviewer kind must run this pipeline, never a bare read-only child whose text nobody would parse.
-        reviewFix = options.ReviewFix;
+        // One runner behind the model's spawn_agent Reviewer kind. The package, the delta base, the ledger rule and the report
+        // text live there once. Built here so SpawnAgentTool can hold it: a spawn that names the reviewer kind must run this
+        // pipeline, never a bare read-only child whose text nobody would parse.
         ReviewRunner? runner = null;
         if (options.Reviews is { } reviews)
         {
@@ -375,12 +364,7 @@ public sealed class AgentHost : IDisposable
                 options.ReviewGuideWriter,
                 options.ReviewCompleted,
                 options.ReviewFindings,
-                DeliverReviewFixAsync,
                 options.AdoptedCommits);
-
-            // The starter exists either way: the panel reviews a step without the agent's tool, and that review's verdict is
-            // the same ledger row the agent's own review writes.
-            reviewStarter = new ReviewStarter(runner, scheduler);
         }
 
         // No pipeline, no runner: a spawned reviewer has nothing to run through and is refused rather than started bare.
@@ -607,83 +591,9 @@ public sealed class AgentHost : IDisposable
         return new ChildAgentResult(string.Empty, outcome.Text, outcome.IsError, TokenUsage.Empty);
     }
 
-    /// <summary>
-    /// Host side of a step review started without an agent turn: the review panel's "review this step", and an automatic
-    /// re-review after a fix. It runs the same <see cref="ReviewRunner"/> the Reviewer kind runs - the same package, the same
-    /// delta base, the same ledger entry and findings - and returns as soon as the reviewer is reading; a changes-requested
-    /// review with a live auto-fix budget delivers its fix package to the session instead of a generic report.
-    /// <para>Reviews of one plan serialize on the runner's plan gate, and a step with a pending mark already answers
-    /// <see cref="ReviewStartStatus.Busy"/> instead of starting a second reviewer.</para>
-    /// <para>A host without a review change set source has no review arguments either, and refuses instead of throwing: the
-    /// caller is a window whose button may still be there after a prompt reload dropped the seam.</para>
-    /// </summary>
-    /// <param name="sessionId">The session whose checklist the step belongs to; its report lands there.</param>
-    /// <param name="workingDirectory">The session's worktree, which is the plan/session queue key together with <paramref name="sessionId"/>.</param>
-    /// <param name="stepId">The checklist step to review.</param>
-    /// <param name="ct">Cancels the start, never a reviewer already running.</param>
-    public Task<ReviewStartResult> StartReviewAsync(
-        string sessionId,
-        string workingDirectory,
-        string stepId,
-        CancellationToken ct = default) =>
-        reviewStarter is { } starter
-            ? starter.StartStepReviewAsync(sessionId, workingDirectory, stepId, ct)
-            : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review a step."));
-
-    /// <summary>Starts a serial "Review All" queue over every completed step with unreviewed or unapproved work.</summary>
-    public Task<ReviewStartResult> StartReviewAllAsync(
-        string sessionId,
-        string workingDirectory,
-        CancellationToken ct = default) =>
-        reviewStarter is { } starter
-            ? starter.StartReviewAllAsync(sessionId, workingDirectory, ct)
-            : Task.FromResult(ReviewStartResult.Refused("This host has no review change set source, so it cannot review steps."));
-
     /// <summary>Step ids of <paramref name="sessionId"/> that currently have a review in flight (the plan row shows "Checking…").</summary>
     public IReadOnlyList<string> ReviewingStepIds(string sessionId) =>
         stepLedger?.ReviewingStepIds(sessionId) ?? [];
-
-    /// <summary>
-    /// The one automatic re-review a completed fix is worth: after a fix hand-off the step is committed (or left in the
-    /// worktree when the commit is skipped), and one delta review of what changed since the last one is what says whether the
-    /// fix answered the findings. It queues only when auto-fix is on and the step's last recorded verdict was a delivered,
-    /// non-terminal fix round - an approved or terminal step has nothing to re-review - and only once per verdict
-    /// (<see cref="StepReviewLedger.TryClaimAutoRereview"/>), so completing a fix twice reviews it once. The review itself is
-    /// the same runner a person's press starts; it waits behind any review in flight on the plan and its report arrives like
-    /// any other.
-    /// </summary>
-    /// <returns>True when a review was queued; false when nothing needed one or the host cannot review.</returns>
-    public async Task<bool> StartAutoRereviewAsync(
-        string sessionId,
-        string workingDirectory,
-        string stepId,
-        CancellationToken ct = default)
-    {
-        if (reviewStarter is null || stepLedger is null)
-        {
-            return false;
-        }
-
-        await stepLedger.EnsureLoadedAsync(sessionId, ct).ConfigureAwait(false);
-        // A review of this step is already reading it - the agent asked for one, or a person pressed review. Starting a second
-        // would give the step two pending marks and two verdicts for the same content, and the later would silently replace the
-        // earlier. The claim is therefore not spent: the fix is reviewed by the one already running.
-        if (stepLedger.TryGetReviewPending(sessionId, stepId, out _))
-        {
-            return false;
-        }
-
-        // The claim is taken before the review is queued so two completions racing each other cannot both queue one; a queued
-        // review that later cannot start leaves the claim spent, which costs at most one skipped re-review rather than a
-        // second review of the fix.
-        var policy = reviewFix?.Invoke() ?? ReviewFixPolicy.Default;
-        if (!policy.AutoFix || !stepLedger.TryClaimAutoRereview(sessionId, stepId))
-        {
-            return false;
-        }
-
-        return reviewStarter.EnqueueStepReview(sessionId, workingDirectory, stepId);
-    }
 
     /// <summary>
     /// Reports the background jobs a previous process left running to the resumed root session as restart-cancelled
@@ -874,75 +784,6 @@ public sealed class AgentHost : IDisposable
             ? 0
             : await store.AppendAsync(report.ParentSessionId, message, null, CancellationToken.None).ConfigureAwait(false);
         parent?.Add(message, seq);
-    }
-
-    /// <summary>
-    /// Delivers one button-path fix package to the session whose step was reviewed, answering whether the session kept it
-    /// (inbox receipt, an injected turn, the nested child inbox, or the history store). False lets the runner roll the
-    /// optimistic fix round back to terminal and leave the findings as drafts.
-    /// </summary>
-    private async ValueTask<bool> DeliverReviewFixAsync(ReviewFixPackage package, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(package);
-        var message = ChatMessage.Synthetic(
-            package.Text,
-            description: BuiltInAgents.Reviewer.Name,
-            source: SyntheticSources.Subagent);
-        if (await messenger.TryDeliverReceiptAsync(package.SessionId, message, null).ConfigureAwait(false))
-        {
-            return true;
-        }
-
-        var root = Volatile.Read(ref rootSession);
-        if (root is not null && string.Equals(package.SessionId, root.SessionId, StringComparison.Ordinal))
-        {
-            try
-            {
-                await AppendMessageToSessionAsync(package.SessionId, message, ct).ConfigureAwait(false);
-                return true;
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
-            {
-                ForgeLog.Warn("review", $"the fix request for session '{package.SessionId}' could not be stored: {exception.Message}");
-                return false;
-            }
-        }
-
-        if (await scheduler.TryDeliverSyntheticToChildAsync(package.SessionId, message).ConfigureAwait(false))
-        {
-            return true;
-        }
-
-        var parent = scheduler.TryGetInstance(package.ParentAgentId, out var held) ? held : null;
-        if (parent is not null && parent.IsRunning)
-        {
-            parent.Interject(message);
-            return true;
-        }
-
-        if (store is not null)
-        {
-            try
-            {
-                var seq = await store.AppendAsync(package.SessionId, message, null, ct).ConfigureAwait(false);
-                parent?.Add(message, seq);
-                return true;
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
-            {
-                ForgeLog.Warn("review", $"the fix request for session '{package.SessionId}' could not be stored: {exception.Message}");
-                return false;
-            }
-        }
-
-        if (parent is not null)
-        {
-            parent.Add(message, 0);
-            return true;
-        }
-
-        // A Core-only host has no session inbox to fail; keep the optimistic state (matching its report delivery no-op).
-        return !messenger.HasEndpoint;
     }
 
     /// <summary>

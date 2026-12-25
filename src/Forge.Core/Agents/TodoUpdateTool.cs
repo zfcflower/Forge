@@ -99,8 +99,8 @@ public sealed class TodoUpdateTool : ITool
             }
 
             // A step that leaves done loses an existing approval (code is changing again), while preserving a
-            // RequestChanges record, Rounds count, and ReviewedShas watermark so fixing + re-marking done triggers
-            // delta auto re-review.
+            // RequestChanges record, Rounds count, and ReviewedShas watermark so the agent's next review diffs only the
+            // unreviewed fix commits.
             if (ledger is not null && before.Status == TodoStatus.Done && status is not null && status != TodoStatus.Done)
             {
                 var existingVerdict = ledger.Find(context.SessionId, outcome.Item.Id);

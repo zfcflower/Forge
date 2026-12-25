@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using Forge.Abstractions;
 using Forge.Logging;
 
@@ -97,9 +96,6 @@ public sealed class StepReviewLedger
     private readonly ConcurrentDictionary<(string SessionId, string StepId), StepReviewRecord> records = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> rounds = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId, string Token), StepReviewPending> pending = new();
-
-    /// <summary>The verdict each step's one automatic re-review was already spent on (<see cref="TryClaimAutoRereview"/>).</summary>
-    private readonly ConcurrentDictionary<(string SessionId, string StepId), string> autoRereviewed = new();
     private readonly IStepReviewStore? store;
     private readonly Dictionary<string, Task> loads = new(StringComparer.Ordinal);
     private readonly HashSet<(string SessionId, string StepId)> touched = [];
@@ -391,21 +387,6 @@ public sealed class StepReviewLedger
     public int Rounds(string sessionId, string stepId) =>
         IsUsable(sessionId) && IsUsable(stepId) && rounds.TryGetValue((sessionId, stepId), out var count) ? count : 0;
 
-    /// <summary>
-    /// Notes that a review of that step is running, under the token its report will bring back. A blank session, step or token
-    /// is ignored.
-    /// </summary>
-    public void MarkReviewPending(string sessionId, string stepId, string token)
-    {
-        if (!IsUsable(sessionId) || !IsUsable(stepId) || !IsUsable(token))
-        {
-            return;
-        }
-
-        pending[(sessionId, stepId, token)] = new StepReviewPending();
-        OnReviewingChanged(sessionId);
-    }
-
     /// <summary>Drops one running review's mark, whether it reported, failed or was stopped; unknown tokens are not an error.</summary>
     public void ClearReviewPending(string sessionId, string stepId, string token)
     {
@@ -547,46 +528,6 @@ public sealed class StepReviewLedger
         if (clearedPending)
         {
             OnReviewingChanged(sessionId);
-        }
-    }
-
-    /// <summary>
-    /// Claims the one automatic re-review the last recorded verdict of that step is worth: true the first time for that verdict
-    /// and false after, so a step whose fix is committed twice is re-reviewed once. A verdict is identified by the commit it was
-    /// recorded against plus the moment it was recorded, which is what tells one request-changes round from the next.
-    /// <para>Only a delivered, non-terminal fix round earns a re-review (<see cref="Rounds"/> is positive). The limit is read
-    /// when the verdict grants the round, so lowering it later never strands a fix already asked for, while a terminal mark
-    /// stays terminal when the limit is raised; an approval and a step with no rounds claim nothing.</para>
-    /// <para>In memory only: a restart forgets the claim, and the cost of that is one extra review rather than a loop.</para>
-    /// </summary>
-    public bool TryClaimAutoRereview(string sessionId, string stepId)
-    {
-        if (!IsUsable(sessionId) || !IsUsable(stepId))
-        {
-            return false;
-        }
-
-        lock (chainLock)
-        {
-            if (!records.TryGetValue((sessionId, stepId), out var record) || record.Verdict == ReviewVerdict.Approve)
-            {
-                return false;
-            }
-
-            if (!rounds.TryGetValue((sessionId, stepId), out var usedRounds) || usedRounds <= 0)
-            {
-                return false;
-            }
-
-            var marker = (record.CommitId ?? string.Empty) + "@" + record.At.UtcTicks.ToString(CultureInfo.InvariantCulture);
-            var key = (sessionId, stepId);
-            if (autoRereviewed.TryGetValue(key, out var existing) && string.Equals(existing, marker, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            autoRereviewed[key] = marker;
-            return true;
         }
     }
 

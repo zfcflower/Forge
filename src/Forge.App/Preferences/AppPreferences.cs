@@ -567,8 +567,7 @@ internal sealed class AppPreferences : ObservableObject
     /// </summary>
     /// <summary>
     /// Whether the agent may trigger step reviews itself (<c>agentReviewEnabled</c>, ThinkRail-aligned). Default off. Gates
-    /// the model-side review entry and its system-prompt guidance live; the review panel, auto-fix and automatic re-review
-    /// stay independent.
+    /// the model-side review entry and its system-prompt guidance live; the review panel and auto-fix stay independent.
     /// </summary>
     public bool AgentReviewEnabled { get => agentReviewEnabled; set => Set(ref agentReviewEnabled, value); }
 

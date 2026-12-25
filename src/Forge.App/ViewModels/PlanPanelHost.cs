@@ -37,16 +37,6 @@ internal interface IPlanPanelHost
     /// </summary>
     Task<int?> StepCommitFileCountAsync(string commitId, CancellationToken ct);
 
-    /// <summary>
-    /// Starts one review of a checklist step of the session the panel shows, without a turn (Core
-    /// <c>AgentHost.StartReviewAsync</c>): the reviewer reads the step's change set in the background and its report lands in
-    /// the session. The three answers are the panel's whole vocabulary for the press - started, busy in this working
-    /// directory, or refused with a reason in English. The default body serves a host that has no runtime behind it (a plan
-    /// panel on its own, an alternate implementation): such a host cannot start a review at all.
-    /// </summary>
-    Task<ReviewStartResult> StartStepReviewAsync(string stepId, CancellationToken ct) =>
-        Task.FromResult(ReviewStartResult.Refused("This window has no session runtime, so no reviewer can be started."));
-
     /// <summary>Step ids currently being reviewed in the session the panel shows.</summary>
     Task<IReadOnlySet<string>> ReviewingStepIdsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
@@ -54,10 +44,6 @@ internal interface IPlanPanelHost
     /// <summary>Branch commits no step owns (the panel lists them as reviewable adopted rows).</summary>
     Task<IReadOnlyList<Forge.Core.Tools.AdoptedCommit>> AdoptedCommitsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<Forge.Core.Tools.AdoptedCommit>>([]);
-
-    /// <summary>Starts the serial Review All queue over every unsettled reviewable step of the session the panel shows.</summary>
-    Task<ReviewStartResult> StartReviewAllAsync(CancellationToken ct) =>
-        Task.FromResult(ReviewStartResult.Refused("This window has no session runtime, so steps cannot be reviewed."));
 
     /// <summary>Opens the Review panel (the findings place a "needs a fix" row points at).</summary>
     void OpenReviewPanel()
