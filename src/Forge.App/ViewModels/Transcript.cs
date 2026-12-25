@@ -1490,11 +1490,11 @@ internal sealed class TranscriptViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The turn boundary a sub-agent's own event stream reports: closes the turn like <see cref="EndTurn"/> and then forgets
-    /// the card, so the next content begins a fresh one instead of appending to the closed one. The root must <em>not</em>
-    /// use this - its trailing Background flush still owes the just-closed card its text - but a child's boundary arrives as
-    /// <c>AgentTurnCompleted</c>, and the coalescer has already drained that turn's text ahead of the event, so nothing of
-    /// the closed turn can follow it.
+    /// The turn boundary a sub-agent's own event stream reports: closes the turn like <see cref="EndTurn"/> - which already
+    /// applied whatever that turn still had queued - and then forgets the card, so a resumed child's next task opens a fresh
+    /// card instead of piling into the closed one. A child's boundary arrives as <c>AgentTurnCompleted</c>, behind that
+    /// turn's own text in the coalescer's order; the root leaves its card as <see cref="Current"/> instead, since the next
+    /// root turn begins a card of its own.
     /// </summary>
     public void EndIsolatedTurn(TimeSpan? elapsed, LocText? error, DateTimeOffset? at = null)
     {
