@@ -160,7 +160,7 @@ internal sealed class ReviewEntryViewModel : ObservableObject
     /// <summary>"我 · 严重" / "Me · Major": who wrote the comment and how heavy it is; a note adds no weight word.</summary>
     public string Meta => InspectorStrings.ReviewPanelRowMeta(Author, Severity);
 
-    /// <summary>The agent's answer (apply, push back or a clarifying question); empty until it has answered.</summary>
+    /// <summary>The agent's answer, arrowed "↳ …"; empty until it has answered.</summary>
     public string Reply => InspectorStrings.ReviewReplyLine(comment.ReplyVerdict, comment.ReplyText);
 
     public bool HasReply => !string.IsNullOrWhiteSpace(comment.ReplyVerdict);

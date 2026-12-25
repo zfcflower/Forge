@@ -41,23 +41,13 @@ internal static partial class InspectorStrings
             ? ReviewResolved
             : ReviewStatus(ReviewUnresolved, sent ? ReviewSent : ReviewDraft);
 
-    /// <summary>The agent's answer to a comment, "Agent(提问):…" / "Agent (asks): …"; empty when it has not answered.</summary>
-    public static string ReviewReplyLine(string? verdict, string? text)
-    {
-        if (string.IsNullOrWhiteSpace(verdict))
-        {
-            return string.Empty;
-        }
-
-        var name = verdict switch
-        {
-            "apply" => ReviewReplyApply,
-            "push_back" => ReviewReplyPushBack,
-            "clarify" => ReviewReplyClarify,
-            _ => verdict,
-        };
-        return ReviewReply(name, text ?? string.Empty);
-    }
+    /// <summary>
+    /// The agent's answer to a comment, "↳ …": the row carries only what it wrote, because its own state word already says
+    /// what the answer decided (a dispute waits for adjudication, a question for an answer) and that an answer exists at all;
+    /// empty when it has not answered.
+    /// </summary>
+    public static string ReviewReplyLine(string? verdict, string? text) =>
+        string.IsNullOrWhiteSpace(verdict) ? string.Empty : ReviewReply(text ?? string.Empty);
 
     /// <summary>
     /// "评审 · 阻塞 · 有争议" / "Reviewer · Blocking · Disputed": who wrote a review comment, how heavy it is and what it waits

@@ -3028,16 +3028,7 @@ Try again once it is idle.</value>
     <value>Resolved</value>
   </data>
   <data name="review.reply" feature="inspector" xml:space="preserve">
-    <value>Agent ({0}): {1}</value>
-  </data>
-  <data name="review.reply.apply" feature="inspector" xml:space="preserve">
-    <value>applied</value>
-  </data>
-  <data name="review.reply.pushBack" feature="inspector" xml:space="preserve">
-    <value>disagrees</value>
-  </data>
-  <data name="review.reply.clarify" feature="inspector" xml:space="preserve">
-    <value>asks</value>
+    <value>↳ {0}</value>
   </data>
   <data name="review.unresolved" feature="inspector" xml:space="preserve">
     <value>Unresolved</value>

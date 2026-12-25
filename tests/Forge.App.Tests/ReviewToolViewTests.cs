@@ -291,6 +291,48 @@ public sealed class ReviewToolViewTests : IDisposable
         window.Close();
     });
 
+    /// <summary>
+    /// A comment's body stays one line however long it is - a body far wider than the panel renders at the very same height as
+    /// a three-character one - and the body's own tooltip is the whole text. The agent's answer drops the verdict word the
+    /// row's state already carries and is arrowed instead.
+    /// </summary>
+    [Fact]
+    public Task Each_comment_body_keeps_one_line_and_its_tooltip_carries_the_whole_text() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new ReviewStore(Path.Combine(root, "data-one-line"));
+        const string LongBody = "把这条很长的评审意见写满到远超面板一行的宽度：先说清正文换行为什么会把展开后的文件卡片撑高，再说清单行截断加悬停提示要保住什么，最后把窄面板这类边界也写进来。";
+        const string ShortBody = "短正文";
+        var longComment = await store.AddAsync(Comment("src/A.cs", 2, LongBody), ct);
+        var shortComment = await store.AddAsync(Comment("src/A.cs", 4, ShortBody), ct);
+        await store.MarkSentAsync([longComment.Id, shortComment.Id], ct);
+        Assert.True(await store.SetReplyAsync(longComment.Id, "push_back", "这里不该改", resolve: false, ct));
+
+        using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null);
+        panel.Attach(new PanelContext(SessionId, workspace, null));
+        await panel.RefreshAsync(ct);
+        var view = new ReviewToolView { DataContext = panel };
+        var window = new Window { Width = 440, Height = 640, Content = view };
+        window.Show();
+        SharedUi.Settle(window);
+        panel.Files.Single(group => group.Path == "src/A.cs").ToggleCommand.Execute(null);
+        SharedUi.Settle(window);
+
+        var bodies = FindAll(window, "review-row-body")
+            .OfType<TextBlock>()
+            .Where(static block => block.IsEffectivelyVisible)
+            .ToDictionary(static block => block.Text ?? string.Empty);
+        var longBlock = bodies[LongBody];
+        var shortBlock = bodies[ShortBody];
+        Assert.True(shortBlock.Bounds.Height > 0, "正文没有完成排版，高度比较无从谈起");
+        Assert.Equal(shortBlock.Bounds.Height, longBlock.Bounds.Height, 1);
+        Assert.Equal(LongBody, ToolTip.GetTip(longBlock));
+
+        var reply = FindAll(window, "review-row-reply").OfType<TextBlock>().Single(static block => block.IsEffectivelyVisible);
+        Assert.Equal("↳ 这里不该改", reply.Text);
+        window.Close();
+    });
+
     private NewReviewComment Comment(
         string path,
         int line,

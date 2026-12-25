@@ -3052,16 +3052,7 @@
     <value>已解决</value>
   </data>
   <data name="review.reply" feature="inspector" xml:space="preserve">
-    <value>Agent({0}):{1}</value>
-  </data>
-  <data name="review.reply.apply" feature="inspector" xml:space="preserve">
-    <value>已修改</value>
-  </data>
-  <data name="review.reply.pushBack" feature="inspector" xml:space="preserve">
-    <value>不同意</value>
-  </data>
-  <data name="review.reply.clarify" feature="inspector" xml:space="preserve">
-    <value>提问</value>
+    <value>↳ {0}</value>
   </data>
   <data name="review.unresolved" feature="inspector" xml:space="preserve">
     <value>未解决</value>
