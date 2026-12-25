@@ -8,10 +8,12 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using Forge.App.Changes;
+using Forge.App.Editing;
 using Forge.App.Review;
 using Forge.App.ViewModels;
 using Forge.Workspace;
 using Xunit;
+using EditorDocument = AvaloniaEdit.Document.TextDocument;
 
 namespace Forge.App.Tests;
 
@@ -92,6 +94,60 @@ public sealed class EditorDocumentSwapTests
             SharedUi.Settle(window);
             Assert.Equal(caret, editor.TextArea.Caret.Offset);
             window.MouseUp(point, MouseButton.Left);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Dropping_a_dragged_selection_on_itself_leaves_the_text_unchanged() => SharedUi.RunAsync(() =>
+    {
+        const string Text = "alpha beta gamma\nsecond line\nthird line\n";
+        var editor = new TextEditor { Width = 600, Height = 300 };
+        EditorDocumentSwap.Assign(editor, new EditorDocument(Text));
+        var window = new Window { Width = 600, Height = 400, Content = editor };
+        window.Show();
+        try
+        {
+            SharedUi.Settle(window);
+            var area = editor.TextArea;
+            var textView = area.TextView;
+
+            var first = textView.TranslatePoint(new Point(8, 4), window)!.Value;
+            DragSelect(window, first, first + new Vector(120, 0));
+            window.MouseUp(first + new Vector(120, 0), MouseButton.Left);
+            SharedUi.Settle(window);
+            Assert.False(area.Selection.IsEmpty, "no selection to drag");
+
+            // A press inside the selection arms AvaloniaEdit's text drag-and-drop; moving starts StartDrag, which releases
+            // the pointer capture while the button is still down.
+            var inside = textView.TranslatePoint(new Point(30, 4), window)!.Value;
+            window.MouseMove(inside);
+            window.MouseDown(inside, MouseButton.Left);
+            window.MouseMove(inside + new Vector(30, 0), RawInputModifiers.LeftMouseButton);
+
+            // Headless has no platform drag source, so raise the drop the platform would deliver back on the selection.
+            var drop = textView.TranslatePoint(new Point(30, 4), area)!.Value;
+            using var transfer = new DataTransfer();
+            transfer.Add(DataTransferItem.CreateText(editor.SelectedText));
+            area.RaiseEvent(new DragEventArgs(DragDrop.DropEvent, transfer, area, drop, KeyModifiers.None)
+            {
+                DragEffects = DragDropEffects.Move,
+            });
+            window.MouseUp(inside + new Vector(30, 0), MouseButton.Left);
+            SharedUi.Settle(window);
+
+            Assert.Equal(Text, editor.Text);
+
+            // The editor still takes a fresh drag selection after the cancelled drag.
+            var second = textView.TranslatePoint(new Point(8, textView.GetVisualTopByDocumentLine(2) + 4), window)!.Value;
+            DragSelect(window, second, second + new Vector(60, 0));
+            Assert.False(area.Selection.IsEmpty, "the editor stops selecting after a drag that stayed in place");
+            window.MouseUp(second + new Vector(60, 0), MouseButton.Left);
         }
         finally
         {

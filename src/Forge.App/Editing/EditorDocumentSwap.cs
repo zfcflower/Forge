@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using AvaloniaEdit;
@@ -15,19 +16,21 @@ namespace Forge.App.Editing;
 /// recurses ExtendSelectionToMouse → Caret.BringCaretToView → TextView.MakeVisible → TextView.SetScrollOffset until the
 /// stack overflows (the 2026-12-26 crash) or the layout throws inside the half-swapped view.</para>
 /// <para>It also resets its drag mode only on <c>PointerReleased</c> or <c>Detach</c>, so losing the pointer capture with
-/// no release (focus taken elsewhere, a text drag-and-drop, the release landing outside) leaves it armed and every later
-/// scroll drags the caret back to the stale mouse point.</para>
+/// no release (focus taken elsewhere, the release landing outside) leaves it armed and every later scroll drags the caret
+/// back to the stale mouse point.</para>
 /// </summary>
 internal static class EditorDocumentSwap
 {
     private static readonly ConditionalWeakTable<TextArea, CaptureWatcher> Watchers = [];
 
     /// <summary>
-    /// Replaces <paramref name="editor"/>'s document with an armed mouse selection detached for the swap: the nested
-    /// input-handler collection calls <c>Detach</c> (which clears the drag mode and drops the ScrollOffsetChanged
-    /// subscription) on removal and <c>Attach</c> on re-insertion, so no handler sees the half-swapped view and the
-    /// re-entrancy guard of the parent handler keeps a nested swap from double-subscribing. MouseSelection is the last
-    /// nested handler the default handler adds, so re-adding it after the assignment keeps the original order.
+    /// Replaces <paramref name="editor"/>'s document with an armed mouse selection detached for the swap: removing
+    /// MouseSelection from the nested input handlers calls <c>Detach</c> (which clears the drag mode and drops the
+    /// ScrollOffsetChanged subscription) and re-inserting calls <c>Attach</c>, so no handler sees the half-swapped view.
+    /// A nested <see cref="Assign"/> during the assignment finds MouseSelection already removed (the removal returns
+    /// false) and only assigns, so the outer call re-inserts it once; the parent handler's <c>Attach</c> would throw on a
+    /// second attach. MouseSelection is the last nested handler the default handler adds, so re-adding it after the
+    /// assignment keeps the original order.
     /// </summary>
     public static void Assign(TextEditor editor, TextDocument? document)
     {
@@ -63,14 +66,18 @@ internal static class EditorDocumentSwap
     }
 
     /// <summary>
-    /// Tracks the left button on the tunnel route so an ordinary release (which AvaloniaEdit follows with
-    /// <c>ReleasePointerCapture</c>) is recorded before the capture-lost event arrives and never re-attaches the handler on
-    /// a click; only a capture lost while the button is still down resets it.
+    /// Resets the selection handler when capture is lost with the left button still down, except for a press inside the
+    /// current selection: that press is AvaloniaEdit's own text drag-and-drop, which releases the pointer capture in
+    /// <c>StartDrag</c> while the button is still down, and resetting there clears its Drag mode so a drop back onto the
+    /// selection inserts a copy instead of doing nothing. State is kept per pointer id so another pointer's press or
+    /// release cannot mask or fake the mouse's. An ordinary release reaches the tunnel handler before the capture-lost
+    /// event that follows it, so a plain click never resets the handler.
     /// </summary>
     private sealed class CaptureWatcher
     {
         private readonly TextArea area;
-        private bool pressed;
+        private readonly HashSet<int> pressed = [];
+        private readonly HashSet<int> dragCandidates = [];
 
         public CaptureWatcher(TextArea area)
         {
@@ -80,20 +87,72 @@ internal static class EditorDocumentSwap
             area.AddHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost, handledEventsToo: true);
         }
 
-        private void OnPointerPressed(object? sender, PointerPressedEventArgs e) =>
-            pressed = e.GetCurrentPoint(area).Properties.IsLeftButtonPressed;
-
-        private void OnPointerReleased(object? sender, PointerReleasedEventArgs e) => pressed = false;
-
-        private void OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+        private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
         {
-            if (!pressed)
+            if (!e.GetCurrentPoint(area).Properties.IsLeftButtonPressed)
             {
                 return;
             }
 
-            pressed = false;
-            Reset(area);
+            var id = e.Pointer.Id;
+            pressed.Add(id);
+            if (IsDragCandidate(e))
+            {
+                dragCandidates.Add(id);
+            }
+        }
+
+        private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+        {
+            pressed.Remove(e.Pointer.Id);
+            dragCandidates.Remove(e.Pointer.Id);
+        }
+
+        private void OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+        {
+            var id = e.Pointer.Id;
+            var wasDown = pressed.Remove(id);
+            var dragCandidate = dragCandidates.Remove(id);
+            if (wasDown && !dragCandidate && pressed.Count == 0)
+            {
+                Reset(area);
+            }
+        }
+
+        /// <summary>
+        /// Whether this press is the one SelectionMouseHandler turns into a text drag-and-drop (its PossibleDragStart
+        /// precondition): drag-and-drop enabled, a single unmodified click, and the press landing inside the selection.
+        /// The offset is resolved the way its own GetOffsetFromMousePosition does, from the public TextView/VisualLine API.
+        /// </summary>
+        private bool IsDragCandidate(PointerPressedEventArgs e)
+        {
+            if (!area.Options.EnableTextDragDrop || e.ClickCount != 1 || e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                return false;
+            }
+
+            var offset = OffsetAt(e.GetPosition(area.TextView));
+            return offset >= 0 && area.Selection.Contains(offset);
+        }
+
+        private int OffsetAt(Point point)
+        {
+            var textView = area.TextView;
+            point = new Point(point.X, Math.Clamp(point.Y, 0, textView.Bounds.Height));
+            point += textView.ScrollOffset;
+            if (point.Y >= textView.DocumentHeight)
+            {
+                point = new Point(point.X, textView.DocumentHeight - 0.01);
+            }
+
+            var line = textView.GetVisualLineFromVisualTop(point.Y);
+            if (line is null || line.TextLines is null)
+            {
+                return -1;
+            }
+
+            var column = line.GetVisualColumn(point, area.Selection.EnableVirtualSpace);
+            return line.GetRelativeOffset(column) + line.FirstDocumentLine.Offset;
         }
     }
 }
