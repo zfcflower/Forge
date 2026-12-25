@@ -1,120 +1,290 @@
+using System.Buffers;
 using System.Text;
 
 namespace Forge.Mcp;
 
 internal readonly record struct SseEvent(string? Id, string? Name, string Data);
 
-/// <summary>Reads server-sent events until the stream ends; blank lines terminate an event.</summary>
+/// <summary>
+/// Reads server-sent events from a UTF-8 byte stream without materializing per-line strings; blank lines terminate an event.
+/// </summary>
 internal sealed class SseEventStream : IDisposable
 {
+    private const int BufferSize = 8192;
     private static readonly UTF8Encoding SharedUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
-    private readonly StreamReader reader;
-    private StringBuilder? data;
+    private readonly Stream stream;
+    private byte[]? buffer;
+    private readonly ArrayBufferWriter<byte> lineBuffer = new(256);
+    private readonly ArrayBufferWriter<byte> dataBuffer = new(512);
+
+    private int offset;
+    private int available;
+    private bool endOfStream;
+    private bool finished;
+    private bool skipLineFeed;
+
+    private string? eventId;
+    private string? eventName;
+    private bool sawData;
 
     public SseEventStream(Stream stream)
     {
-        reader = new StreamReader(stream, SharedUtf8, detectEncodingFromByteOrderMarks: false, bufferSize: 8192, leaveOpen: false);
+        ArgumentNullException.ThrowIfNull(stream);
+        this.stream = stream;
+        buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
     }
 
-    public async ValueTask<SseEvent?> ReadAsync(CancellationToken ct)
+    public ValueTask<SseEvent?> ReadAsync(CancellationToken ct)
     {
-        data?.Clear();
-        string? singleData = null;
-        string? id = null;
-        string? name = null;
-        var sawData = false;
-        while (true)
+        if (ct.IsCancellationRequested)
         {
-            var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null)
+            return ValueTask.FromCanceled<SseEvent?>(ct);
+        }
+
+        if (finished)
+        {
+            return default;
+        }
+
+        if (TryReadBuffered(out var evt))
+        {
+            return new ValueTask<SseEvent?>(evt);
+        }
+
+        return ReadSlowAsync(ct);
+    }
+
+    private async ValueTask<SseEvent?> ReadSlowAsync(CancellationToken ct)
+    {
+        while (!finished)
+        {
+            if (TryReadBuffered(out var evt))
             {
-                return BuildEvent(id, name, singleData, data, sawData);
+                return evt;
             }
 
-            if (line.Length == 0)
+            if (endOfStream)
             {
-                var finished = BuildEvent(id, name, singleData, data, sawData);
-                if (finished is not null)
+                return FinishStream();
+            }
+
+            var buf = buffer;
+            if (buf is null)
+            {
+                finished = true;
+                return null;
+            }
+
+            var read = await stream.ReadAsync(buf.AsMemory(0, BufferSize), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                endOfStream = true;
+                return FinishStream();
+            }
+
+            offset = 0;
+            available = read;
+        }
+
+        return null;
+    }
+
+    private bool TryReadBuffered(out SseEvent? dispatched)
+    {
+        var buf = buffer;
+        if (buf is null)
+        {
+            finished = true;
+            dispatched = null;
+            return true;
+        }
+
+        while (offset < available)
+        {
+            if (skipLineFeed)
+            {
+                skipLineFeed = false;
+                if (buf[offset] == (byte)'\n')
                 {
-                    return finished;
+                    offset++;
+                    continue;
                 }
-
-                id = null;
-                name = null;
-                sawData = false;
-                continue;
             }
 
-            if (line[0] == ':')
+            var span = buf.AsSpan(offset, available - offset);
+            var terminator = span.IndexOfAny((byte)'\r', (byte)'\n');
+            if (terminator < 0)
             {
-                continue;
+                lineBuffer.Write(span);
+                offset = available;
+                dispatched = null;
+                return false;
             }
 
-            var span = line.AsSpan();
-            var colon = span.IndexOf(':');
-            ReadOnlySpan<char> field;
-            ReadOnlySpan<char> value;
-            if (colon < 0)
+            offset += terminator + 1;
+            skipLineFeed = span[terminator] == (byte)'\r';
+
+            ReadOnlySpan<byte> line;
+            if (lineBuffer.WrittenCount == 0)
             {
-                field = span;
-                value = default;
+                line = span[..terminator];
             }
             else
             {
-                field = span[..colon];
-                value = span[(colon + 1)..];
-                if (!value.IsEmpty && value[0] == ' ')
+                if (terminator > 0)
                 {
-                    value = value[1..];
+                    lineBuffer.Write(span[..terminator]);
                 }
+
+                line = lineBuffer.WrittenSpan;
             }
 
-            // Span-based field dispatch plus a single-line data fast path avoids 3 substring allocations per line and
-            // bypasses StringBuilder copying on single-data JSON-RPC SSE events.
-            if (field.SequenceEqual("data"))
+            var evt = AcceptLine(line);
+            if (lineBuffer.WrittenCount > 0)
             {
-                sawData = true;
-                if (data is not null && data.Length > 0)
-                {
-                    data.Append('\n').Append(value);
-                }
-                else if (singleData is not null)
-                {
-                    data ??= new StringBuilder(singleData.Length + value.Length + 1);
-                    data.Append(singleData).Append('\n').Append(value);
-                    singleData = null;
-                }
-                else if (!value.IsEmpty)
-                {
-                    singleData = value.ToString();
-                }
+                lineBuffer.ResetWrittenCount();
             }
-            else if (field.SequenceEqual("id"))
+
+            if (evt is not null)
             {
-                id = value.IsEmpty ? string.Empty : value.ToString();
-            }
-            else if (field.SequenceEqual("event"))
-            {
-                name = value.IsEmpty ? string.Empty : value.ToString();
+                dispatched = evt;
+                return true;
             }
         }
+
+        if (endOfStream)
+        {
+            dispatched = FinishStream();
+            return true;
+        }
+
+        dispatched = null;
+        return false;
     }
 
-    private static SseEvent? BuildEvent(string? id, string? name, string? singleData, StringBuilder? multiData, bool sawData)
+    private SseEvent? FinishStream()
     {
-        if (multiData is not null && multiData.Length > 0)
+        finished = true;
+        if (lineBuffer.WrittenCount > 0)
         {
-            return new SseEvent(id, name, multiData.ToString());
+            var flushed = AcceptLine(lineBuffer.WrittenSpan);
+            lineBuffer.ResetWrittenCount();
+            if (flushed is not null)
+            {
+                return flushed;
+            }
         }
 
-        if (singleData is not null)
-        {
-            return new SseEvent(id, name, singleData);
-        }
-
-        return sawData || id is not null ? new SseEvent(id, name, string.Empty) : null;
+        return BuildAndResetEvent();
     }
 
-    public void Dispose() => reader.Dispose();
+    private SseEvent? AcceptLine(ReadOnlySpan<byte> line)
+    {
+        if (line.IsEmpty)
+        {
+            return BuildAndResetEvent();
+        }
+
+        if (line[0] == (byte)':')
+        {
+            return null;
+        }
+
+        var colon = line.IndexOf((byte)':');
+        ReadOnlySpan<byte> field;
+        ReadOnlySpan<byte> value;
+        if (colon < 0)
+        {
+            field = line;
+            value = default;
+        }
+        else
+        {
+            field = line[..colon];
+            value = line[(colon + 1)..];
+            if (!value.IsEmpty && value[0] == (byte)' ')
+            {
+                value = value[1..];
+            }
+        }
+
+        if (field.SequenceEqual("data"u8))
+        {
+            if (sawData && dataBuffer.WrittenCount > 0)
+            {
+                var nl = dataBuffer.GetSpan(1);
+                nl[0] = (byte)'\n';
+                dataBuffer.Advance(1);
+            }
+
+            sawData = true;
+            if (!value.IsEmpty)
+            {
+                dataBuffer.Write(value);
+            }
+        }
+        else if (field.SequenceEqual("id"u8))
+        {
+            eventId = value.IsEmpty ? string.Empty : SharedUtf8.GetString(value);
+        }
+        else if (field.SequenceEqual("event"u8))
+        {
+            eventName = DecodeEventName(value);
+        }
+
+        return null;
+    }
+
+    private SseEvent? BuildAndResetEvent()
+    {
+        var id = eventId;
+        var name = eventName;
+        var hadData = sawData;
+
+        eventId = null;
+        eventName = null;
+        sawData = false;
+
+        if (dataBuffer.WrittenCount > 0)
+        {
+            var payload = SharedUtf8.GetString(dataBuffer.WrittenSpan);
+            dataBuffer.ResetWrittenCount();
+            return new SseEvent(id, name, payload);
+        }
+
+        return hadData || id is not null ? new SseEvent(id, name, string.Empty) : null;
+    }
+
+    private static string DecodeEventName(ReadOnlySpan<byte> value)
+    {
+        if (value.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        if (value.SequenceEqual("message"u8))
+        {
+            return "message";
+        }
+
+        if (value.SequenceEqual("endpoint"u8))
+        {
+            return "endpoint";
+        }
+
+        return SharedUtf8.GetString(value);
+    }
+
+    public void Dispose()
+    {
+        var buf = buffer;
+        if (buf is not null)
+        {
+            buffer = null;
+            ArrayPool<byte>.Shared.Return(buf);
+        }
+
+        stream.Dispose();
+    }
 }
