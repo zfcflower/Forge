@@ -17,9 +17,6 @@ public sealed class AskUserTool : ITool
 
     public const int MinOptions = 1;
     public const int MaxOptions = 4;
-    public const int MaxHeaderLength = 16;
-    public const int MaxLabelLength = 60;
-    public const int MaxRecommendedReasonLength = 160;
 
     public const string OtherLabel = "Other";
     public const string ChatLabel = "Chat about this";
@@ -33,7 +30,7 @@ public sealed class AskUserTool : ITool
 
     private static readonly string SchemaJson =
         """
-        {"type":"object","properties":{"questions":{"type":"array","minItems":1,"description":"Independent questions for this round.","items":{"type":"object","properties":{"question":{"type":"string","description":"Complete question, or the inferred statement when confirming with one option."},"header":{"type":"string","description":"Short tab label, max 16 chars."},"preview":{"type":"string","description":"Inline markdown above the options (context, current state, design to approve)."},"previewFile":{"type":"string","description":"Workspace-relative file shown above the options (.md inline, others as a link)."},"previewBefore":{"type":"string","description":"Existing workspace-relative \u0027before\u0027 file: the label reads before \u2192 file and only the previewFile\u0027s content is shown."},"multiSelect":{"type":"boolean","default":false,"description":"Allow multiple options; free-text Other adds to them."},"options":{"type":"array","minItems":1,"maxItems":4,"description":"2-4 distinct choices, or 1 \u0022Looks right\u0022 to confirm an inference.","items":{"type":"object","properties":{"label":{"type":"string","description":"1-5 words, max 60 chars."},"description":{"type":"string","description":"Meaning, outcome, or trade-off of this choice."},"preview":{"type":"string","description":"Inline markdown preview (single-select only)."},"previewFile":{"type":"string","description":"Workspace-relative file preview (single-select only)."},"previewBefore":{"type":"string","description":"Existing \u0027before\u0027 file for this option\u0027s previewFile: labelled before \u2192 file and only the previewFile\u0027s content is shown (single-select only)."},"recommendedReason":{"type":"string","description":"Why recommended, max 160 chars, rendered as \u0027Why:\u0027; only on the (Recommended) option."}},"required":["label","description"]}}},"required":["question","header","options"]}}},"required":["questions"]}
+        {"type":"object","properties":{"questions":{"type":"array","minItems":1,"description":"Independent questions for this round.","items":{"type":"object","properties":{"question":{"type":"string","description":"Complete question, or the inferred statement when confirming with one option."},"header":{"type":"string","description":"Short tab label."},"preview":{"type":"string","description":"Inline markdown above the options (context, current state, design to approve)."},"previewFile":{"type":"string","description":"Workspace-relative file shown above the options (.md inline, others as a link)."},"previewBefore":{"type":"string","description":"Existing workspace-relative \u0027before\u0027 file: the label reads before \u2192 file and only the previewFile\u0027s content is shown."},"multiSelect":{"type":"boolean","default":false,"description":"Allow multiple options; free-text Other adds to them."},"options":{"type":"array","minItems":1,"maxItems":4,"description":"2-4 distinct choices, or 1 \u0022Looks right\u0022 to confirm an inference.","items":{"type":"object","properties":{"label":{"type":"string","description":"1-5 words."},"description":{"type":"string","description":"Meaning, outcome, or trade-off of this choice."},"preview":{"type":"string","description":"Inline markdown preview (single-select only)."},"previewFile":{"type":"string","description":"Workspace-relative file preview (single-select only)."},"previewBefore":{"type":"string","description":"Existing \u0027before\u0027 file for this option\u0027s previewFile: labelled before \u2192 file and only the previewFile\u0027s content is shown (single-select only)."},"recommendedReason":{"type":"string","description":"Why recommended, rendered as \u0027Why:\u0027; only on the (Recommended) option."}},"required":["label","description"]}}},"required":["question","header","options"]}}},"required":["questions"]}
         """;
 
     public AskUserTool(IUserQuestionHandler handler, TimeProvider? time = null)
@@ -238,11 +235,6 @@ public sealed class AskUserTool : ITool
             return Problem(at + "requires a 'header' string");
         }
 
-        if (header.Length > MaxHeaderLength)
-        {
-            return Problem(at + $"header is {header.Length} characters; the limit is {MaxHeaderLength}");
-        }
-
         if (!TryGetString(item, "preview", required: false, out var preview)
             || !TryGetString(item, "previewFile", required: false, out var previewFile)
             || !TryGetString(item, "previewBefore", required: false, out var previewBefore))
@@ -281,11 +273,6 @@ public sealed class AskUserTool : ITool
                 return Problem(at + "each option requires a 'label' string");
             }
 
-            if (label.Length > MaxLabelLength)
-            {
-                return Problem(at + $"option label is {label.Length} characters; the limit is {MaxLabelLength}");
-            }
-
             if (reserved.Contains(label))
             {
                 return Problem($"Option label is reserved ({string.Join(", ", ReservedLabels)})");
@@ -307,11 +294,6 @@ public sealed class AskUserTool : ITool
                 || !TryGetString(option, "recommendedReason", required: false, out var recommendedReason))
             {
                 return Problem(at + "option preview fields and 'recommendedReason' must be strings");
-            }
-
-            if (recommendedReason is { Length: > MaxRecommendedReasonLength } reason)
-            {
-                return Problem(at + $"'recommendedReason' is {reason.Length} characters; the limit is {MaxRecommendedReasonLength}");
             }
 
             options.Add(new UserQuestionOption(label, description, optionPreview, optionPreviewFile, optionPreviewBefore, recommendedReason));

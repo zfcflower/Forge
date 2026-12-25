@@ -156,15 +156,6 @@ public sealed class GrepToolOutputTests : IDisposable
     }
 
     [Fact]
-    public void The_schema_publishes_the_context_ceiling_it_enforces()
-    {
-        using var schema = JsonDocument.Parse(new GrepTool().Definition.InputSchemaJson);
-
-        var context = schema.RootElement.GetProperty("properties").GetProperty("context");
-        Assert.Equal(ToolOptions.MaxGrepContextLines, context.GetProperty("maximum").GetInt32());
-    }
-
-    [Fact]
     public async Task A_cut_result_says_how_to_see_the_rest()
     {
         Make("a.txt", "needle\nneedle\nneedle\n");

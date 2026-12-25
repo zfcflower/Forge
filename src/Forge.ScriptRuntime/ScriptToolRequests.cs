@@ -1840,15 +1840,9 @@ public readonly record struct VerifySpecsRequest : IScriptToolRequest
 
     public string? Validate()
     {
-        var action = Action?.Trim().ToLowerInvariant();
-        if (Action is not null && action is not ("verify" or "audit"))
+        if (Action is not null && Action.Trim().ToLowerInvariant() is not ("verify" or "audit"))
         {
             return "verify_specs: 'action' must be verify or audit.";
-        }
-
-        if (action == "audit" && (Rules is not null || Seed is not null))
-        {
-            return "verify_specs: 'rules' and 'seed' apply to 'verify' only.";
         }
 
         if (Rules is null)

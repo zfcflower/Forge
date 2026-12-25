@@ -476,7 +476,7 @@ public sealed class ScriptBuiltInCallsTests
             var r3 = await Tools.CallAsync(new GitSyncRequest("push", remote: "origin", setUpstream: false, forceWithLease: true));
             var r4 = await Tools.CallAsync(new GitSyncRequest("pull"));
             var r5 = await Tools.CallAsync(new ModelsRequest(provider: "deepseek"));
-            var r6 = await Tools.CallAsync(new VerifySpecsRequest(action: "verify", rules: ["verification-4", "verification-7"]));
+            var r6 = await Tools.CallAsync(new VerifySpecsRequest(action: "audit", rules: ["verification-4", "verification-7"]));
             var r8 = await Tools.CallAsync(new ReviewCommentsRequest(all: true));
             var r9 = await Tools.CallAsync(new ReviewCommentResolveRequest(283, "push_back", note: "not a defect"));
             var r10 = await Tools.CallAsync(new McpResourceRequest("list"));
@@ -499,7 +499,7 @@ public sealed class ScriptBuiltInCallsTests
                 // `setUpstream` is left out when not given: the tool decides its default from the branch's upstream state.
                 ("git_sync", """{"operation":"pull"}"""),
                 ("models", """{"provider":"deepseek"}"""),
-                ("verify_specs", """{"action":"verify","rules":["verification-4","verification-7"]}"""),
+                ("verify_specs", """{"action":"audit","rules":["verification-4","verification-7"]}"""),
                 ("review_comments", """{"all":true}"""),
                 ("review_comment_resolve", """{"commentId":283,"verdict":"push_back","note":"not a defect"}"""),
                 ("mcp_resource", """{"action":"list"}"""),
@@ -574,9 +574,8 @@ public sealed class ScriptBuiltInCallsTests
             var k = await Tools.CallAsync(new McpResourceRequest("bogus"));
             var l = await Tools.CallAsync(new McpResourceRequest("read", uri: "file:///a.md"));
             var m = await Tools.CallAsync(new McpResourceRequest("read", server: "docs"));
-            var n = await Tools.CallAsync(new VerifySpecsRequest(action: "audit", seed: "x"));
             var o = await Tools.CallAsync(new SpecEditRequest("delete", id: "app", tags: ["x"]));
-            return string.Join("\n", new[] { a, b, c, d, e, f, h, i, j, k, l, m, n, o }.Select(r => r.IsSuccess + "|" + r.Error));
+            return string.Join("\n", new[] { a, b, c, d, e, f, h, i, j, k, l, m, o }.Select(r => r.IsSuccess + "|" + r.Error));
             """,
             host,
             [
@@ -606,7 +605,6 @@ public sealed class ScriptBuiltInCallsTests
                 Refused("mcp_resource", "mcp_resource: 'action' must be 'list' or 'read'."),
                 Refused("mcp_resource", "mcp_resource: 'server' is required when action is 'read'."),
                 Refused("mcp_resource", "mcp_resource: 'uri' is required when action is 'read'."),
-                Refused("verify_specs", "verify_specs: 'rules' and 'seed' apply to 'verify' only."),
                 Refused("spec_edit", "spec_edit: 'tags' applies to `create` only.")),
             result.Content);
     }

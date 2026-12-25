@@ -169,18 +169,4 @@ public sealed class UndeclaredArgumentTests : IDisposable
             "VerifySpecsRequest: 'VerifySpecsRequest' does not have a parameter named 'bogus'\nCorrect structure: VerifySpecsRequest(string? action = null, IReadOnlyList<string>? rules = null, string? seed = null)",
             verified.Content);
     }
-
-    [Fact]
-    public async Task A_verification_tool_refuses_rules_and_seed_on_audit()
-    {
-        var engine = new VerificationEngine();
-        var verify = new VerifySpecsTool(engine, static _ => VerificationPolicy.Default);
-
-        var audited = await CallAsync(verify, """{"action":"audit","rules":["verification-1"]}""");
-
-        Assert.True(audited.IsError, audited.Content);
-        Assert.Equal(
-            ToolArgumentError.Refusal("verify_specs", "'rules' and 'seed' apply to `verify` only."),
-            audited.Content);
-    }
 }
