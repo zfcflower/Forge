@@ -68,13 +68,15 @@ internal static class ToolTipText
     }
 
     /// <summary>
-    /// The card's ink and type as local values - so no rule for the owner's tier can win - and the whole of the text,
-    /// undoing the owner's layout that Avalonia copied onto it.
+    /// The card's ink and type as local values - so no rule for the owner's tier can win - and the whole of the text on as
+    /// many lines as it needs, undoing the owner's layout that Avalonia copied onto it: a one-line owner brings its line cap
+    /// and its trim, and the tip wraps whatever tier the bare <c>TextBlock</c> style happens to be in.
     /// </summary>
     private static void Dress(TextBlock text)
     {
         text.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush"));
         text.Bind(TextBlock.FontSizeProperty, new DynamicResourceExtension("FontSizeSm"));
+        text.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         text.SetValue(TextBlock.MaxLinesProperty, 0);
         text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.None);
     }

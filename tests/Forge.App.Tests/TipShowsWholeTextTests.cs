@@ -75,6 +75,7 @@ public sealed class TipShowsWholeTextTests
             MaxWidth = 200,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
+            TextWrapping = TextWrapping.NoWrap,
         };
         var window = new Window { Width = 400, Height = 160, Content = new StackPanel { Children = { text } } };
         window.Show();
@@ -84,10 +85,12 @@ public sealed class TipShowsWholeTextTests
         var tip = Assert.IsType<TextBlock>(ToolTip.GetTip(text));
         Assert.Equal(Message, tip.Text);
 
-        // Without the opening handler the service's copy of the owner's layout leaves one trimmed line here.
+        // Without the opening handler the service's copy of the owner's layout leaves one trimmed line here, and a one-line
+        // owner (the review panel's comment body) would bring its NoWrap along too.
         ToolTip.SetIsOpen(text, true);
         Dispatcher.UIThread.RunJobs();
         SharedUi.Settle(window);
+        Assert.Equal(TextWrapping.Wrap, tip.TextWrapping);
         Assert.Equal(0, tip.MaxLines);
         Assert.Equal(TextTrimming.None, tip.TextTrimming);
         Assert.True(tip.TextLayout.TextLines.Count > 1);

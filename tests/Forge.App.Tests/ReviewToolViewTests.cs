@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TextBlock = Avalonia.Controls.TextBlock;
 using Forge.Abstractions;
@@ -292,9 +293,10 @@ public sealed class ReviewToolViewTests : IDisposable
     });
 
     /// <summary>
-    /// A comment's body stays one line however long it is - a body far wider than the panel renders at the very same height as
-    /// a three-character one - and the body's own tooltip is the whole text. The agent's answer drops the verdict word the
-    /// row's state already carries and is arrowed instead.
+    /// A comment's body stays one line however long it is and however many paragraphs it was written in - a body far wider
+    /// than the panel and one with an explicit line break render at the very same height as a three-character one - and the
+    /// body's own tooltip opens as the whole text on as many lines as it needs. The row still answers the pointer elsewhere
+    /// with the open-in-code hint; the agent's answer drops the verdict word the row's state already carries and is arrowed.
     /// </summary>
     [Fact]
     public Task Each_comment_body_keeps_one_line_and_its_tooltip_carries_the_whole_text() => SharedUi.RunAsync(async () =>
@@ -303,9 +305,11 @@ public sealed class ReviewToolViewTests : IDisposable
         using var store = new ReviewStore(Path.Combine(root, "data-one-line"));
         const string LongBody = "把这条很长的评审意见写满到远超面板一行的宽度：先说清正文换行为什么会把展开后的文件卡片撑高，再说清单行截断加悬停提示要保住什么，最后把窄面板这类边界也写进来。";
         const string ShortBody = "短正文";
+        const string TwoParagraphsBody = "第一段写完换行。\n第二段也写在同一格里。";
         var longComment = await store.AddAsync(Comment("src/A.cs", 2, LongBody), ct);
         var shortComment = await store.AddAsync(Comment("src/A.cs", 4, ShortBody), ct);
-        await store.MarkSentAsync([longComment.Id, shortComment.Id], ct);
+        var paragraphsComment = await store.AddAsync(Comment("src/A.cs", 6, TwoParagraphsBody), ct);
+        await store.MarkSentAsync([longComment.Id, shortComment.Id, paragraphsComment.Id], ct);
         Assert.True(await store.SetReplyAsync(longComment.Id, "push_back", "这里不该改", resolve: false, ct));
 
         using var panel = new ReviewPanelViewModel(store, static _ => { }, static () => null);
@@ -326,7 +330,24 @@ public sealed class ReviewToolViewTests : IDisposable
         var shortBlock = bodies[ShortBody];
         Assert.True(shortBlock.Bounds.Height > 0, "正文没有完成排版，高度比较无从谈起");
         Assert.Equal(shortBlock.Bounds.Height, longBlock.Bounds.Height, 1);
+        Assert.Equal(shortBlock.Bounds.Height, bodies[TwoParagraphsBody].Bounds.Height, 1);
+
+        // The body's own tip: the whole text, laid out on every line it needs rather than through a one-line owner's trim.
         Assert.Equal(LongBody, ToolTip.GetTip(longBlock));
+        ToolTip.SetIsOpen(longBlock, true);
+        Dispatcher.UIThread.RunJobs();
+        SharedUi.Settle(window);
+        var tipText = Assert.Single(
+            window.GetVisualDescendants().OfType<ToolTip>().Single(static tip => tip.IsVisible)
+                .GetVisualDescendants().OfType<TextBlock>());
+        Assert.Equal(LongBody, tipText.Text);
+        Assert.True(tipText.TextLayout.TextLines.Count > 1, "正文提示只排了一行");
+        Assert.True(tipText.Bounds.Height > 30, $"正文提示只有一行高：{tipText.Bounds}");
+        ToolTip.SetIsOpen(longBlock, false);
+
+        // The rest of the row keeps the open-in-code hint the body's own tip takes over while the pointer is on the body.
+        var rowPanel = longBlock.GetVisualAncestors().OfType<StackPanel>().First();
+        Assert.Equal(Loc.Instance["review.panel.openInCode"], ToolTip.GetTip(rowPanel));
 
         var reply = FindAll(window, "review-row-reply").OfType<TextBlock>().Single(static block => block.IsEffectivelyVisible);
         Assert.Equal("↳ 这里不该改", reply.Text);

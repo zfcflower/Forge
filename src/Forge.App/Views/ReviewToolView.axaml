@@ -185,11 +185,13 @@
       <Setter Property="TextDecorations" Value="Strikethrough" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <!-- A comment's body is one line whatever it says: the text the row cannot fit lives in the body's own tooltip, so every
-         row of a file keeps one height and the reader scans comments instead of scrolling them. -->
+    <!-- A comment's body is one line whatever it says - even a body written in two paragraphs, whose explicit break the line
+         cap folds away - because the text the row cannot fit lives in the body's own tooltip: every row of a file keeps one
+         height and the reader scans comments instead of scrolling them. -->
     <Style Selector="TextBlock.review-body">
       <Setter Property="TextWrapping" Value="NoWrap" />
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="MaxLines" Value="1" />
     </Style>
     <!-- The bottom action bar: the panel's batches, on the same 28 px panel band the files panel's git row wears - the band
          fill and its top hairline stretched to the panel's own edges, content centred vertically with 8 px side padding.
