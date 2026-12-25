@@ -5,26 +5,17 @@ using Forge.Workspace;
 namespace Forge.App.Git;
 
 /// <summary>
-/// Builds the git side of a review request: what changed in the requested <see cref="ReviewScope"/>, in which commits, as
-/// the raw unified diff. A commitless step review narrows to that session's own paths - the same ones its commit would
-/// take - so the gate's fingerprint and the diff the reviewer reads describe one change set instead of the worktree's whole
-/// unrelated state; every other request reads exactly the range it named.
+/// Builds the git side of a review request: the changed paths and commits of the requested <see cref="ReviewScope"/>. The
+/// diff itself is not read - the reviewer fetches it with <c>git_diff</c> from the range the package text states - so a
+/// change larger than git's capture limit still resolves to its scope. A commitless step review narrows to that session's
+/// own paths - the same ones its commit would take - so the gate's fingerprint and the diff the reviewer reads describe one
+/// change set instead of the worktree's whole unrelated state; every other request reads exactly the range it named.
 /// </summary>
 internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSource scopes)
     : IReviewChangeSetSource
 {
-    /// <summary>
-    /// Commits listed for a range review, newest first; one more than the cap is fetched so a truncated list is known to be
-    /// truncated instead of being presented as the branch's commit count.
-    /// </summary>
+    /// <summary>Commits listed for a range review, newest first; the cap keeps a long branch's list bounded.</summary>
     internal const int DefaultCommitListLimit = 1_000;
-
-    /// <summary>
-    /// Bytes of each untracked file read to build its file entry. The package only lists untracked files (path, status,
-    /// binary or not); the reviewer opens them itself. 8000 bytes is git's own binary heuristic window, so the binary flag
-    /// is what git would say, without reading up to a megabyte of every untracked file only to throw the text away.
-    /// </summary>
-    internal const int UntrackedProbeBytes = 8_000;
 
     private readonly int commitCap = DefaultCommitListLimit;
 
@@ -59,7 +50,6 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                         Scope = request.Scope,
                         Files = [],
                         Commits = [],
-                        DiffText = string.Empty,
                     });
             }
 
@@ -83,12 +73,6 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 return ReviewChangeSetResult.Failed(error);
             }
 
-            var changed = new List<ReviewChangedFile>(built.Snapshot.Files.Count);
-            foreach (var file in built.Snapshot.Files)
-            {
-                changed.Add(new ReviewChangedFile(file.Path, StatusWord(file.Status), file.IsBinary));
-            }
-
             return ReviewChangeSetResult.Ok(
                 new ReviewChangeSet
                 {
@@ -101,19 +85,9 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     IncludesWorktree = request.Scope is ReviewScope.Branch or ReviewScope.Uncommitted,
                     SingleSpan = built.SingleSpan,
                     Paths = paths,
-                    Files = changed,
+                    Files = built.Files,
                     Commits = built.Commits,
-                    CommitsTruncated = built.CommitsTruncated,
-                    DiffText = built.Snapshot.Text,
-                    // This source returns git's text whole or fails above; it never cuts the diff itself.
-                    DiffTruncated = false,
                 });
-        }
-        catch (GitOutputTruncatedException)
-        {
-            return ReviewChangeSetResult.Failed(
-                "The diff is larger than git's capture limit; narrow it with paths or read git_diff statOnly first.",
-                canFallbackToFull: false);
         }
         catch (GitException exception)
         {
@@ -127,18 +101,17 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
     /// <summary>What one scope resolved to, or why it resolved to nothing.</summary>
     private sealed record ScopeBuild(
-        GitDiffSnapshot Snapshot,
+        IReadOnlyList<string> Files,
         string? Base,
         string? Head,
-        IReadOnlyList<ReviewCommit> Commits,
-        bool CommitsTruncated)
+        IReadOnlyList<ReviewCommit> Commits)
     {
         public string? Error { get; init; }
 
         public bool SingleSpan { get; init; } = true;
 
         public static ScopeBuild Failed(string error) =>
-            new(new GitDiffSnapshot(string.Empty, []), null, null, [], false) { Error = error };
+            new([], null, null, []) { Error = error };
     }
 
     /// <summary>Resolves the requested scope to a diff, a start commit and a list of commits.</summary>
@@ -159,10 +132,9 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     From = worktreeHead,
                     Paths = paths,
                     IncludeUntracked = true,
-                    MaxUntrackedBytes = UntrackedProbeBytes,
                 };
-                var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
-                return new ScopeBuild(snapshot, worktreeHead, worktreeHead, [], false);
+                var files = await git.GetChangedPathsAsync(directory, options, ct).ConfigureAwait(false);
+                return new ScopeBuild(files, worktreeHead, worktreeHead, []);
             }
 
             case ReviewScope.Commit commit:
@@ -238,17 +210,15 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             // without a second diff of committed-then-uncommitted.
             From = baseRevision,
             Paths = paths,
-            // git has no diff text for a file it does not track; the file list adds synthetic add-diffs for them.
+            // git has no diff text for a file it does not track; the path list adds them.
             IncludeUntracked = true,
-            MaxUntrackedBytes = UntrackedProbeBytes,
         };
-        var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+        var files = await git.GetChangedPathsAsync(directory, options, ct).ConfigureAwait(false);
 
         var history = worktreeHead is null || baseRevision is null
             ? []
             : await ReadCommitsAsync(directory, baseRevision, worktreeHead, paths, ct).ConfigureAwait(false);
-        var truncated = history.Count > commitCap;
-        return new ScopeBuild(snapshot, baseRevision, worktreeHead, truncated ? [.. history.Take(commitCap)] : history, truncated);
+        return new ScopeBuild(files, baseRevision, worktreeHead, history);
     }
 
     /// <summary>
@@ -406,8 +376,8 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 To = commit.Sha,
                 Paths = paths,
             };
-            var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
-            return new ScopeBuild(snapshot, parent, commit.Sha, [new ReviewCommit(commit.Sha, commit.Subject)], false);
+            var singleFiles = await git.GetChangedPathsAsync(directory, options, ct).ConfigureAwait(false);
+            return new ScopeBuild(singleFiles, parent, commit.Sha, [new ReviewCommit(commit.Sha, commit.Subject)]);
         }
 
         // Check whether the commits form a contiguous parent chain; if interleaved unrelated commits sit in
@@ -424,7 +394,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
         }
 
         var firstParent = resolved[0].ParentShas.Count > 0 ? resolved[0].ParentShas[0] : null;
-        GitDiffSnapshot span;
+        IReadOnlyList<string> files;
         if (contiguous)
         {
             var options = new GitDiffOptions
@@ -433,12 +403,11 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                 To = resolved[^1].Sha,
                 Paths = paths,
             };
-            span = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+            files = await git.GetChangedPathsAsync(directory, options, ct).ConfigureAwait(false);
         }
         else
         {
-            var combinedFilesByPath = new Dictionary<string, FileDiff>(StringComparer.Ordinal);
-            var textParts = new List<string>(resolved.Count);
+            var combinedPaths = new SortedSet<string>(StringComparer.Ordinal);
             for (var index = 0; index < resolved.Count; index++)
             {
                 var commit = resolved[index];
@@ -448,21 +417,13 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
                     To = commit.Sha,
                     Paths = paths,
                 };
-                var part = await git.GetDiffSnapshotAsync(directory, partOptions, ct).ConfigureAwait(false);
-                foreach (var file in part.Files)
+                foreach (var path in await git.GetChangedPathsAsync(directory, partOptions, ct).ConfigureAwait(false))
                 {
-                    combinedFilesByPath[file.Path] = file;
-                }
-
-                if (!string.IsNullOrEmpty(part.Text))
-                {
-                    textParts.Add(part.Text.TrimEnd('\n'));
+                    combinedPaths.Add(path);
                 }
             }
 
-            var combinedFiles = combinedFilesByPath.Values.ToList();
-            combinedFiles.Sort(static (left, right) => string.CompareOrdinal(left.Path, right.Path));
-            span = new GitDiffSnapshot(string.Join("\n", textParts), combinedFiles);
+            files = [.. combinedPaths];
         }
 
         var spanCommits = new List<ReviewCommit>(resolved.Count);
@@ -471,7 +432,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
             spanCommits.Add(new ReviewCommit(resolved[index].Sha, resolved[index].Subject));
         }
 
-        return new ScopeBuild(span, firstParent, resolved[^1].Sha, spanCommits, false) { SingleSpan = contiguous };
+        return new ScopeBuild(files, firstParent, resolved[^1].Sha, spanCommits) { SingleSpan = contiguous };
     }
 
     /// <summary>
@@ -515,19 +476,16 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
         }
 
         var options = new GitDiffOptions { From = mergeBase, To = toSha, Paths = paths };
-        var snapshot = await git.GetDiffSnapshotAsync(directory, options, ct).ConfigureAwait(false);
+        var files = await git.GetChangedPathsAsync(directory, options, ct).ConfigureAwait(false);
         var history = await ReadCommitsAsync(directory, mergeBase, toSha, paths, ct).ConfigureAwait(false);
-        var truncated = history.Count > commitCap;
-        return new ScopeBuild(snapshot, mergeBase, toSha, truncated ? [.. history.Take(commitCap)] : history, truncated);
+        return new ScopeBuild(files, mergeBase, toSha, history);
     }
 
     private static string ShortSha(string sha) => sha.Length <= 7 ? sha : sha[..7];
 
     /// <summary>
-    /// The commits the package lists: the range's own commits, newest first, narrowed to the requested paths like the file
-    /// list and the diff are. A commit whose changes are all outside those paths is not part of this change set, and listing
-    /// it would make the reviewer read a change it was not given. One commit beyond the cap is fetched so the caller can say
-    /// the list is a prefix instead of presenting the cap as a total.
+    /// The commits a range review lists: the range's own commits, newest first, narrowed to the requested paths like the
+    /// changed paths are, so a commit whose changes are all outside those paths is not part of this change set.
     /// </summary>
     private async Task<IReadOnlyList<ReviewCommit>> ReadCommitsAsync(
         string directory,
@@ -538,7 +496,7 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
     {
         var history = await git.GetLogAsync(
                 directory,
-                new GitLogOptions { Revision = exclude + ".." + head, Paths = paths, Limit = commitCap + 1 },
+                new GitLogOptions { Revision = exclude + ".." + head, Paths = paths, Limit = commitCap },
                 ct)
             .ConfigureAwait(false);
         var commits = new List<ReviewCommit>(history.Count);
@@ -579,14 +537,4 @@ internal sealed class ReviewChangeSetSource(GitCli git, ISessionCommitScopeSourc
 
     /// <summary>What one review is narrowed to, and whether a session the user drives has nothing of its own to review.</summary>
     private readonly record struct Narrowing(IReadOnlyList<string> Paths, bool Empty);
-
-    /// <summary>The lower-case status word a review package lists a file under.</summary>
-    private static string StatusWord(FileDiffStatus status) => status switch
-    {
-        FileDiffStatus.Added => "added",
-        FileDiffStatus.Deleted => "deleted",
-        FileDiffStatus.Renamed => "renamed",
-        FileDiffStatus.Copied => "copied",
-        _ => "modified",
-    };
 }

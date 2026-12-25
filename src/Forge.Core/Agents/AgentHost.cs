@@ -122,12 +122,6 @@ public sealed record AgentHostOptions
     public Func<bool>? AgentReview { get; init; }
 
     /// <summary>
-    /// How much of a change set the review package carries, read when each review is built so a settings change applies to
-    /// the next one. Null means <see cref="ReviewPackageLimits.Default"/>. Only used together with <see cref="Reviews"/>.
-    /// </summary>
-    public Func<ReviewPackageLimits>? ReviewLimits { get; init; }
-
-    /// <summary>
     /// Where the review pipeline records each finished review (wave W17b); the app writes the rows into <c>reviews.db</c>.
     /// Null (no store) records nothing and changes no tool result. Only used together with <see cref="Reviews"/>.
     /// </summary>
@@ -374,7 +368,6 @@ public sealed class AgentHost : IDisposable
                 scheduler,
                 reviews,
                 options.Todos,
-                options.ReviewLimits,
                 options.ReviewConclusions,
                 stepReviews,
                 options.ReviewFix,

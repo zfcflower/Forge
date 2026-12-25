@@ -323,8 +323,7 @@ public sealed class ReviewFixDeliveryTests : IDisposable
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = [new ReviewChangedFile("src/A.cs", "modified", false)],
-                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+changed\n",
+                Files = ["src/A.cs"],
             }));
     }
 }

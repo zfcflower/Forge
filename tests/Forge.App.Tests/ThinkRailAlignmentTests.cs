@@ -744,9 +744,8 @@ public sealed class ThinkRailAlignmentTests : IDisposable
             {
                 WorkingDirectory = request.WorkingDirectory,
                 HeadCommit = commit,
-                Files = [new ReviewChangedFile("src/Demo.cs", "modified", false)],
+                Files = ["src/Demo.cs"],
                 Commits = [new ReviewCommit(commit, "commit " + commit)],
-                DiffText = "diff --git a/src/Demo.cs b/src/Demo.cs\n+changed\n",
             }));
         }
     }
@@ -948,7 +947,6 @@ public sealed class ThinkRailAlignmentTests : IDisposable
                     Scope = request.Scope,
                     Files = [],
                     Commits = [],
-                    DiffText = string.Empty,
                 }));
             }
 
@@ -966,9 +964,8 @@ public sealed class ThinkRailAlignmentTests : IDisposable
                 HeadCommit = commitSha,
                 Base = request.Scope is ReviewScope.Branch branch ? branch.Base : null,
                 Scope = request.Scope,
-                Files = [new ReviewChangedFile("src/Demo.cs", "modified", false)],
+                Files = ["src/Demo.cs"],
                 Commits = commits,
-                DiffText = "diff --git a/src/Demo.cs b/src/Demo.cs\n+changed\n",
             }));
         }
     }

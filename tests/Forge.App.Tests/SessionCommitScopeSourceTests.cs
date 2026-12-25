@@ -98,8 +98,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
             },
             ct);
         Assert.False(changeSetResult.IsError, changeSetResult.Error);
-        var reviewedFile = Assert.Single(changeSetResult.ChangeSet!.Files);
-        Assert.Equal("a.txt", reviewedFile.Path);
+        Assert.Equal(["a.txt"], changeSetResult.ChangeSet!.Files);
 
         // Step commit commits only a.txt and leaves wip.txt dirty in the worktree.
         await using var todoStore = new SqliteTodoStore(Path.Combine(dir, "todos"));
@@ -414,7 +413,7 @@ public sealed class SessionCommitScopeSourceTests : IDisposable
             },
             ct);
         Assert.False(review.IsError, review.Error);
-        Assert.Equal(["a.txt"], review.ChangeSet!.Files.Select(static f => f.Path));
+        Assert.Equal(["a.txt"], review.ChangeSet!.Files);
 
         var step = await todos.AddAsync(new TodoAddRequest(rootRow.Id, "Apply worker change"), ct);
         var commitResult = await new StepCommitter(git, todos, scopes, () => true)

@@ -122,7 +122,6 @@ public sealed class ReviewRunner
     private readonly SubAgentScheduler scheduler;
     private readonly IReviewChangeSetSource changeSets;
     private readonly ITodoStore? todos;
-    private readonly Func<ReviewPackageLimits>? limits;
     private readonly IReviewConclusionStore? conclusions;
     private readonly StepReviewLedger? ledger;
     private readonly Func<ReviewFixPolicy>? fixPolicy;
@@ -136,7 +135,6 @@ public sealed class ReviewRunner
     /// <param name="scheduler">Runs the read-only Reviewer sub-agent.</param>
     /// <param name="changeSets">The git side of the review (Core has no git).</param>
     /// <param name="todos">The checklist, when the host has one; a step review needs it.</param>
-    /// <param name="limits">Reads how much of a change set the package carries.</param>
     /// <param name="conclusions">Where each finished review is recorded; null records nothing.</param>
     /// <param name="ledger">Where a step review's verdict is recorded, and where its last one is read from for a delta re-review; null = nothing is recorded or read.</param>
     /// <param name="fixPolicy">The auto-fix loop settings, read on every result; null = <see cref="ReviewFixPolicy.Default"/> (auto-fix off, three-round cap).</param>
@@ -147,7 +145,6 @@ public sealed class ReviewRunner
         SubAgentScheduler scheduler,
         IReviewChangeSetSource changeSets,
         ITodoStore? todos = null,
-        Func<ReviewPackageLimits>? limits = null,
         IReviewConclusionStore? conclusions = null,
         StepReviewLedger? ledger = null,
         Func<ReviewFixPolicy>? fixPolicy = null,
@@ -163,7 +160,6 @@ public sealed class ReviewRunner
         this.scheduler = scheduler;
         this.changeSets = changeSets;
         this.todos = todos;
-        this.limits = limits;
         this.conclusions = conclusions;
         this.ledger = ledger;
         this.fixPolicy = fixPolicy;
@@ -485,8 +481,8 @@ public sealed class ReviewRunner
             }
 
             // An empty change set is no change set at all: git can still list commits (an empty commit, a net-zero
-            // range, a path filter that removed every change), so the files and diff decide, not the commit list.
-            if (changeSet.Files.Count == 0 && changeSet.DiffText.Length == 0)
+            // range, a path filter that removed every change), so the changed paths decide, not the commit list.
+            if (changeSet.Files.Count == 0)
             {
                 // A step with no change set is not reviewable (ThinkRail refuses it rather than recording a verdict). A delta
                 // review that found no new changes is the exception: its earlier verdict stands and nothing new is recorded.
@@ -503,7 +499,7 @@ public sealed class ReviewRunner
                 return new ReviewRunResult(ReviewRunStatus.NothingToReview, nothing, changeSet);
             }
 
-            var package = ReviewPackageText.Render(brief, changeSet, limits?.Invoke());
+            var package = ReviewPackageText.Render(brief, changeSet);
 
             SubAgentScheduler.BackgroundSpawn started;
             try
@@ -511,13 +507,13 @@ public sealed class ReviewRunner
                 started = await scheduler
                     .StartBackgroundAsync(
                         ReviewerKind,
-                        package.Text,
+                        package,
                         resumeId: request.ResumeId,
                         context,
                         request.Sink,
                         request.ParentAgentId,
                         shapeReport: outcome => ReviewReportAsync(
-                            context, request.Step, changeSet, package, token, outcome, ended, request.DeliverFix, request.ParentAgentId),
+                            context, request.Step, changeSet, token, outcome, ended, request.DeliverFix, request.ParentAgentId),
 
                         model: request.Model,
 
@@ -829,7 +825,6 @@ public sealed class ReviewRunner
         ToolContext context,
         TodoItem? step,
         ReviewChangeSet changeSet,
-        ReviewPackageBuild package,
         string? token,
         SubAgentOutcome outcome,
         Action ended,
@@ -1095,11 +1090,6 @@ public sealed class ReviewRunner
                 {
                     builder.Append(" · base ").Append(ReviewPackageText.ShortSha(changeSet.Base));
                 }
-            }
-
-            if (package.DiffCut)
-            {
-                builder.Append('\n').Append(HarnessMarkers.Fact("diff cut · the reviewer was told how to read the rest with git_diff"));
             }
 
             builder.Append("\n\n").Append(ReviewReportText.NextStep(

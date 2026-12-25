@@ -157,9 +157,6 @@ internal sealed record AgentRuntimeServices(
     /// </summary>
     public static string? ProductSkillsDirectory { get; set; }
 
-    /// <summary>How much of a change set the review package carries, read per review from the settings (handed to <c>AgentHostOptions.ReviewLimits</c>). Null: the package defaults.</summary>
-    public Func<ReviewPackageLimits>? ReviewLimits { get; set; }
-
     /// <summary>Where the review pipeline records each finished review (handed to <c>AgentHostOptions.ReviewConclusions</c>). Null: nothing is recorded.</summary>
     public IReviewConclusionStore? ReviewConclusions { get; set; }
 

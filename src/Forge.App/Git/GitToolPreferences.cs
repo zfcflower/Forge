@@ -1,5 +1,4 @@
 using Forge.App.Preferences;
-using Forge.Core.Tools;
 using Forge.Workspace;
 
 namespace Forge.App.Git;
@@ -18,15 +17,5 @@ internal static class GitToolPreferences
             NetworkTimeout = () => TimeSpan.FromSeconds(preferences.GitNetworkTimeoutSeconds),
             // The git tools have no budget of their own: a diff read shows what one tool answer holds.
             InlineBytes = () => preferences.ChatArtifactSpillBytes,
-        };
-
-    /// <summary>How much of a change set a review package carries, read per review from the live preferences.</summary>
-    public static ReviewPackageLimits ReviewLimits(AppPreferences preferences) =>
-        new()
-        {
-            DiffChars = preferences.GitReviewDiffMaxChars,
-            CommitLines = preferences.GitReviewMaxCommits,
-            FileLines = preferences.GitReviewMaxFiles,
-            FieldChars = preferences.GitReviewFieldMaxChars,
         };
 }

@@ -922,8 +922,6 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.WorkingTreeChanges = new GitWorkingTreeChanges(git);
         runtimeServices.AgentReviewEnabled = () => preferences.Current.AgentReviewEnabled;
         runtimeServices.ReviewFix = () => new Forge.Core.Tools.ReviewFixPolicy(preferences.Current.ReviewAutoFix, preferences.Current.ReviewAutoFixRounds);
-
-        runtimeServices.ReviewLimits = () => GitToolPreferences.ReviewLimits(preferences.Current);
         // Each finished review is recorded into reviews.db (wave W17b), so a verdict outlives the turn that produced it. The
         // same store the review panels use; without a workspace services block the fallback is the same reviews directory
         // the purge path falls back to.

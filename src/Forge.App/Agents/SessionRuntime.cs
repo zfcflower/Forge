@@ -2136,7 +2136,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 SessionWrites = services.SessionWrites,
                 SubAgentCheckpoint = gitToolsOn ? services.SubAgentCheckpoint : null,
                 ReviewFix = services.ReviewFix,
-                ReviewLimits = services.ReviewLimits,
                 ReviewConclusions = services.ReviewConclusions,
                 // Same rule as Reviews above: a General session shares its repository with every other General session, so
                 // its findings and the review pipeline that reads them do not exist there.

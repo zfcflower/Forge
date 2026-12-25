@@ -585,9 +585,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
                 HeadCommit = headCommit,
                 Base = request.Scope is ReviewScope.Branch branch ? branch.Base ?? "base0000" : "base0000",
                 Scope = request.Scope,
-                Files = [new ReviewChangedFile(filePath, "modified", IsBinary: false)],
+                Files = [filePath],
                 Commits = [new ReviewCommit(headCommit, "test commit")],
-                DiffText = $"diff --git a/{filePath} b/{filePath}\n+changed\n",
             }));
     }
 
@@ -604,9 +603,8 @@ public sealed class TodosAndReviewLoopRegressionTests : IDisposable
             {
                 WorkingDirectory = request.WorkingDirectory,
                 HeadCommit = headCommit,
-                Files = [new ReviewChangedFile("src/A.cs", "modified", IsBinary: false)],
+                Files = ["src/A.cs"],
                 Commits = [new ReviewCommit(headCommit, "test commit")],
-                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+changed\n",
             });
         }
     }

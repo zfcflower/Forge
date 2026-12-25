@@ -64,16 +64,13 @@ public sealed record ReviewChangeSetRequest
     public IReadOnlyList<string> Paths { get; init; } = [];
 }
 
-/// <summary>One file of a change set. <see cref="Status"/> is <c>added</c>, <c>modified</c>, <c>deleted</c>, <c>renamed</c> or <c>copied</c>.</summary>
-public sealed record ReviewChangedFile(string Path, string Status, bool IsBinary);
-
 /// <summary>One commit of a change set: the full sha and its subject line.</summary>
 public sealed record ReviewCommit(string Sha, string Subject);
 
 /// <summary>
-/// The git side of a review, already rendered: the package text (see <c>ReviewPackageText</c>) decides how to lay it out,
-/// this type only carries what git answered. <see cref="DiffText"/> is git's own unified diff, so the reviewer sees the
-/// same bytes the agent would get from <c>git_diff</c>.
+/// The git side of a review, already resolved: the scope's revisions, its changed paths and its commits. The diff itself is
+/// not carried - the package text (<c>ReviewPackageText</c>) states the range and a <c>git_diff</c> call that reproduces it,
+/// and the reviewer reads the diff with its own tools.
 /// </summary>
 public sealed record ReviewChangeSet
 {
@@ -106,38 +103,23 @@ public sealed record ReviewChangeSet
     public bool IncludesWorktree { get; init; }
 
     /// <summary>
-    /// False when a step's commits do not form one parent chain and were read per commit; the package then lists each commit
-    /// separately because one <c>git_diff</c> range cannot reproduce the union.
+    /// False when a step's commits do not form one parent chain and were read per commit; the package then lists each
+    /// commit's sha because one <c>git_diff</c> range cannot reproduce the union.
     /// </summary>
     public bool SingleSpan { get; init; } = true;
 
     /// <summary>
-    /// The paths the change set was narrowed to; empty means the whole change set. The package restates them, because a
-    /// reviewer cannot tell "nothing else changed" from "only these paths were read" and would report missing call sites
-    /// that were simply filtered out.
+    /// The paths the change set was narrowed to; empty means the whole change set. The package restates them and passes
+    /// them in its <c>git_diff</c> call, because a reviewer cannot tell "nothing else changed" from "only these paths were
+    /// read" and would report missing call sites that were simply filtered out.
     /// </summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
 
-    /// <summary>The files the change set touches, in git's order.</summary>
-    public IReadOnlyList<ReviewChangedFile> Files { get; init; } = [];
+    /// <summary>The changed paths, in git's order; untracked files are included for a working-tree scope.</summary>
+    public IReadOnlyList<string> Files { get; init; } = [];
 
     /// <summary>The commits the change set contains, newest first; empty when only the working tree changed.</summary>
     public IReadOnlyList<ReviewCommit> Commits { get; init; } = [];
-
-    /// <summary>
-    /// The source stopped listing commits at its own cap, so <see cref="Commits"/> is a prefix rather than the whole range
-    /// and a count taken from it would be a lie.
-    /// </summary>
-    public bool CommitsTruncated { get; init; }
-
-    /// <summary>The unified diff itself; empty when nothing changed.</summary>
-    public string DiffText { get; init; } = string.Empty;
-
-    /// <summary>
-    /// The diff is incomplete: git's capture limit or the source's own cap cut it. The package tells the reviewer which
-    /// paths to read with <c>git_diff</c>.
-    /// </summary>
-    public bool DiffTruncated { get; init; }
 }
 
 /// <summary>

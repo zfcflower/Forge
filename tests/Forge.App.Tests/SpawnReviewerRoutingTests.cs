@@ -714,8 +714,7 @@ public sealed class SpawnReviewerRoutingTests
             HeadCommit = head,
             WorktreeHead = head,
             IncludesWorktree = true,
-            Files = [new ReviewChangedFile("src/A.cs", "modified", false)],
-            DiffText = "diff\n+x\n",
+            Files = ["src/A.cs"],
         };
 
         var text = runner.StartText(
@@ -775,7 +774,6 @@ public sealed class SpawnReviewerRoutingTests
                 HeadCommit = "2222222222222222222222222222222222222222",
                 Files = [],
                 Commits = [],
-                DiffText = string.Empty,
             }));
     }
 
@@ -793,7 +791,6 @@ public sealed class SpawnReviewerRoutingTests
                 HeadCommit = headSha,
                 Files = [],
                 Commits = [.. revisions.AsEnumerable().Reverse().Select(static sha => new ReviewCommit(sha, "empty"))],
-                DiffText = string.Empty,
             }));
         }
     }
@@ -811,9 +808,8 @@ public sealed class SpawnReviewerRoutingTests
                 HeadCommit = headSha,
                 WorktreeHead = headSha,
                 SingleSpan = false,
-                Files = [new ReviewChangedFile("src/A.cs", "modified", false)],
+                Files = ["src/A.cs"],
                 Commits = [new ReviewCommit(headSha, "newer"), new ReviewCommit(baseSha, "older")],
-                DiffText = "diff --git a/src/A.cs b/src/A.cs\n+changed\n",
             }));
     }
 
@@ -827,14 +823,7 @@ public sealed class SpawnReviewerRoutingTests
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = [new ReviewChangedFile("src/Forge.App/Views/SubAgentView.axaml", "modified", false)],
-                DiffText = """
-                    --- a/src/Forge.App/Views/SubAgentView.axaml
-                    +++ b/src/Forge.App/Views/SubAgentView.axaml
-                    @@ -1 +1 @@
-                    -<TextBlock Text="7"/>
-                    +<TextBlock Text="7" TextAlignment="Center"/>
-                    """,
+                Files = ["src/Forge.App/Views/SubAgentView.axaml"],
             }));
     }
 

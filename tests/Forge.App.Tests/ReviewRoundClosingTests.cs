@@ -537,7 +537,6 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Base = "2222222222222222222222222222222222222222",
                 Files = [],
                 Commits = [],
-                DiffText = string.Empty,
             }));
     }
 
@@ -569,15 +568,8 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = [new ReviewChangedFile("src/Badge.cs", "modified", false)],
+                Files = ["src/Badge.cs"],
                 Commits = [],
-                DiffText = """
-                    --- a/src/Badge.cs
-                    +++ b/src/Badge.cs
-                    @@ -1 +1 @@
-                    -var badge = 7;
-                    +var badge = "7";
-                    """,
             }));
     }
 }

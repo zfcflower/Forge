@@ -663,14 +663,7 @@ public sealed class ReviewBackgroundTests : IDisposable
                 Branch = "main",
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
-                Files = [new ReviewChangedFile("src/Forge.App/Views/SubAgentView.axaml", "modified", false)],
-                DiffText = """
-                    --- a/src/Forge.App/Views/SubAgentView.axaml
-                    +++ b/src/Forge.App/Views/SubAgentView.axaml
-                    @@ -1 +1 @@
-                    -<TextBlock Text="7"/>
-                    +<TextBlock Text="7" TextAlignment="Center"/>
-                    """,
+                Files = ["src/Forge.App/Views/SubAgentView.axaml"],
             }));
     }
 }

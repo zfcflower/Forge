@@ -154,8 +154,7 @@ public sealed class AdoptedCommitTests : IDisposable
             WorkingDirectory = Repo,
             HeadCommit = sha,
             Commits = [new ReviewCommit(sha, "feat: loose")],
-            Files = [new ReviewChangedFile("src/A.cs", "modified", false)],
-            DiffText = "diff",
+            Files = ["src/A.cs"],
         };
 
         var text = ReviewFixPackageText.Build(step, changeSet, report, null);
@@ -272,8 +271,7 @@ public sealed class AdoptedCommitTests : IDisposable
                 WorkingDirectory = request.WorkingDirectory,
                 HeadCommit = commit,
                 Scope = request.Scope,
-                Files = [new ReviewChangedFile("loose.ts", "added", false)],
-                DiffText = "diff --git a/loose.ts b/loose.ts\n+export const loose = 1;\n",
+                Files = ["loose.ts"],
             }));
         }
     }

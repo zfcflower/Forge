@@ -57,8 +57,7 @@ public sealed class ReviewChangeSetScopeTests : IDisposable
         var changeSet = result.ChangeSet!;
         Assert.Equal(["a.txt"], changeSet.Paths);
         // The other session's file is not listed either: the reviewer never sees it as part of this change set.
-        var file = Assert.Single(changeSet.Files);
-        Assert.Equal("a.txt", file.Path);
+        Assert.Equal(["a.txt"], changeSet.Files);
     }
 
     [Fact]
@@ -78,7 +77,7 @@ public sealed class ReviewChangeSetScopeTests : IDisposable
         Assert.Empty(changeSet.Paths);
         Assert.Equal(
             ["a.txt", "b.txt"],
-            changeSet.Files.Select(static file => file.Path).OrderBy(static path => path, StringComparer.Ordinal));
+            changeSet.Files.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -97,7 +96,6 @@ public sealed class ReviewChangeSetScopeTests : IDisposable
         var changeSet = result.ChangeSet!;
         Assert.Empty(changeSet.Files);
         Assert.Empty(changeSet.Commits);
-        Assert.Equal(string.Empty, changeSet.DiffText);
         Assert.Empty(changeSet.Paths);
     }
 }

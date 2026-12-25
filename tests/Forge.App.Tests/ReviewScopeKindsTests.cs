@@ -8,9 +8,10 @@ namespace Forge.App.Tests;
 
 /// <summary>
 /// The review scope kinds beyond the branch: one commit, a commit range (`base`..`to`, `to` not necessarily HEAD) and only the
-/// uncommitted tree. Each resolves against a real repository, states the commits and boundaries the package will describe, and
-/// refuses the ambiguous shapes with words the caller can act on. The package text must follow the scope: no untracked note
-/// for a committed range, a warning when the reviewed range ends before HEAD, and a `git_diff` call that reproduces it.
+/// uncommitted tree. Each resolves against a real repository, states the revisions and changed paths the package will
+/// describe, and refuses the ambiguous shapes with words the caller can act on. The package text carries no diff, file
+/// list or count: it states the exact range, a `git_diff` call that reproduces it (paths included when narrowed), and the
+/// working-tree warning for every scope that leaves the working tree out.
 /// </summary>
 public sealed class ReviewScopeKindsTests : IDisposable
 {
@@ -95,10 +96,8 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.Equal(first, changeSet.Base);
         Assert.Equal(Head(), changeSet.WorktreeHead);
         Assert.False(changeSet.IncludesWorktree);
-        Assert.Equal(["b.txt"], changeSet.Files.Select(static file => file.Path));
+        Assert.Equal(["b.txt"], changeSet.Files);
         Assert.Equal([second], changeSet.Commits.Select(static commit => commit.Sha));
-        Assert.Contains("+b1", changeSet.DiffText, StringComparison.Ordinal);
-        Assert.DoesNotContain("dirty.txt", changeSet.DiffText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -117,8 +116,8 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.Equal(fork, changeSet.Base);
         Assert.Equal(
             ["feature.txt", "feature2.txt"],
-            changeSet.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
-        Assert.DoesNotContain("main.txt", changeSet.Files.Select(static file => file.Path));
+            changeSet.Files.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("main.txt", changeSet.Files);
         Assert.Equal(2, changeSet.Commits.Count);
     }
 
@@ -153,14 +152,13 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.Equal(second, commit.HeadCommit);
         Assert.Equal(root, commit.Base);
         Assert.False(commit.IncludesWorktree);
-        Assert.Equal(["b.txt"], commit.Files.Select(static file => file.Path));
+        Assert.Equal(["b.txt"], commit.Files);
         Assert.Equal([second], commit.Commits.Select(static value => value.Sha));
 
         var rootCommit = await BuildAsync(new ReviewScope.Commit(root));
         Assert.Equal(root, rootCommit.HeadCommit);
         Assert.Null(rootCommit.Base);
-        Assert.Equal(["a.txt"], rootCommit.Files.Select(static file => file.Path));
-        Assert.Contains("+a1", rootCommit.DiffText, StringComparison.Ordinal);
+        Assert.Equal(["a.txt"], rootCommit.Files);
     }
 
     [Fact]
@@ -178,7 +176,7 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.Empty(changeSet.Commits);
         Assert.Equal(
             ["b.txt", "new.txt"],
-            changeSet.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
+            changeSet.Files.Order(StringComparer.Ordinal));
         Assert.NotEqual(first, changeSet.HeadCommit);
     }
 
@@ -191,7 +189,7 @@ public sealed class ReviewScopeKindsTests : IDisposable
 
         var changeSet = await BuildAsync(new ReviewScope.CommitRange(first, "HEAD"), ["c.txt"]);
 
-        Assert.Equal(["c.txt"], changeSet.Files.Select(static file => file.Path));
+        Assert.Equal(["c.txt"], changeSet.Files);
         Assert.Equal(["c.txt"], changeSet.Paths);
     }
 
@@ -212,7 +210,7 @@ public sealed class ReviewScopeKindsTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError, result.Error);
-        Assert.Equal(["b.txt"], result.ChangeSet!.Files.Select(static file => file.Path));
+        Assert.Equal(["b.txt"], result.ChangeSet!.Files);
     }
 
     [Fact]
@@ -234,10 +232,7 @@ public sealed class ReviewScopeKindsTests : IDisposable
             Assert.Equal([third, second, first], chain.Commits.Select(static commit => commit.Sha));
             Assert.Equal(
                 ["b.txt", "c.txt", "d.txt"],
-                chain.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
-            Assert.Contains("+b1", chain.DiffText, StringComparison.Ordinal);
-            Assert.Contains("+c1", chain.DiffText, StringComparison.Ordinal);
-            Assert.Contains("+d1", chain.DiffText, StringComparison.Ordinal);
+                chain.Files.Order(StringComparer.Ordinal));
         }
 
         // An unrelated commit between two listed commits splits the read; the newest named commit is still the head.
@@ -249,8 +244,24 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Assert.Equal(last, split.HeadCommit);
         Assert.Equal(root, split.Base);
         Assert.Equal([last, first], split.Commits.Select(static commit => commit.Sha));
-        Assert.Equal(["b.txt", "e.txt"], split.Files.Select(static file => file.Path).Order(StringComparer.Ordinal));
-        Assert.DoesNotContain("x.txt", split.Files.Select(static file => file.Path), StringComparer.Ordinal);
+        Assert.Equal(["b.txt", "e.txt"], split.Files.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("x.txt", split.Files);
+    }
+
+    // A commit scope whose head is also the current HEAD still needs the warning: read and grep read the working tree,
+    // which may hold uncommitted edits the review does not cover.
+    [Fact]
+    public void Scopes_without_the_working_tree_carry_the_read_grep_warning_even_when_head_is_current()
+    {
+        const string baseSha = "aaaaaaa0000000000000000000000000000000000";
+        const string headSha = "bbbbbbb0000000000000000000000000000000000";
+
+        var commit = Render(CommitSet(new ReviewScope.Commit(headSha), baseSha, headSha, headSha));
+
+        Assert.Contains("commit bbbbbbb against its first parent aaaaaaa, no working tree", commit, StringComparison.Ordinal);
+        Assert.Contains("note: the working tree is not part of this review - `read` and `grep` see the current working tree", commit, StringComparison.Ordinal);
+        Assert.DoesNotContain("not at the current HEAD", commit, StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\"}}", commit, StringComparison.Ordinal);
     }
 
     private sealed class OwnScopes(string worktree, IReadOnlyList<string> paths) : ISessionCommitScopeSource
@@ -259,8 +270,8 @@ public sealed class ReviewScopeKindsTests : IDisposable
             Task.FromResult(SessionCommitScope.Own(worktree, paths));
     }
 
-    private static ReviewPackageBuild Render(ReviewChangeSet changeSet, ReviewBrief? brief = null, ReviewPackageLimits? limits = null) =>
-        ReviewPackageText.Render(brief ?? new ReviewBrief("check the change set"), changeSet, limits);
+    private static string Render(ReviewChangeSet changeSet, ReviewBrief? brief = null) =>
+        ReviewPackageText.Render(brief ?? new ReviewBrief("check the change set"), changeSet);
 
     private static ReviewChangeSet CommitSet(ReviewScope scope, string? baseSha, string headSha, string? worktreeHead) => new()
     {
@@ -271,9 +282,8 @@ public sealed class ReviewScopeKindsTests : IDisposable
         Scope = scope,
         WorktreeHead = worktreeHead,
         IncludesWorktree = scope is ReviewScope.Branch or ReviewScope.Uncommitted,
-        Files = [new ReviewChangedFile("src/App.cs", "modified", false)],
+        Files = ["src/App.cs"],
         Commits = [new ReviewCommit(headSha, "change")],
-        DiffText = "diff --git\n+changed\n",
     };
 
     [Fact]
@@ -282,30 +292,53 @@ public sealed class ReviewScopeKindsTests : IDisposable
         const string baseSha = "aaaaaaa0000000000000000000000000000000000";
         const string headSha = "bbbbbbb0000000000000000000000000000000000";
         const string worktreeHead = "ccccccc0000000000000000000000000000000000";
-        var cut = new ReviewPackageLimits { DiffChars = 8 };
 
-        var commit = Render(CommitSet(new ReviewScope.Commit(headSha), baseSha, headSha, worktreeHead), limits: cut);
-        Assert.Contains("it covers commit bbbbbbb against its first parent (aaaaaaa).", commit.Text, StringComparison.Ordinal);
-        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\"}}", commit.Text, StringComparison.Ordinal);
-        Assert.Contains("the reviewed range ends at bbbbbbb, not at the current HEAD (ccccccc)", commit.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("untracked - read it before you judge", commit.Text, StringComparison.Ordinal);
-        Assert.True(commit.DiffCut);
+        var commit = Render(CommitSet(new ReviewScope.Commit(headSha), baseSha, headSha, worktreeHead));
+        Assert.Contains("commit bbbbbbb against its first parent aaaaaaa, no working tree", commit, StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\"}}", commit, StringComparison.Ordinal);
+        Assert.Contains("the reviewed range ends at bbbbbbb, not at the current HEAD (ccccccc)", commit, StringComparison.Ordinal);
+        Assert.DoesNotContain("plus the working tree", commit, StringComparison.Ordinal);
 
-        var range = Render(CommitSet(new ReviewScope.CommitRange("v1", "v2"), baseSha, headSha, headSha), limits: cut);
-        Assert.Contains($"it covers the commits after {baseSha[..7]} up to {headSha[..7]}, with no working tree.", range.Text, StringComparison.Ordinal);
-        Assert.Contains($"git_diff {{\"base\": \"{baseSha}\", \"to\": \"{headSha}\"}}", range.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("not at the current HEAD", range.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("untracked - read it before you judge", range.Text, StringComparison.Ordinal);
+        var range = Render(CommitSet(new ReviewScope.CommitRange("v1", "v2"), baseSha, headSha, headSha));
+        Assert.Contains("base aaaaaaa .. head bbbbbbb, no working tree", range, StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"base\": \"{baseSha}\", \"to\": \"{headSha}\"}}", range, StringComparison.Ordinal);
+        Assert.DoesNotContain("not at the current HEAD", range, StringComparison.Ordinal);
+        Assert.DoesNotContain("plus the working tree", range, StringComparison.Ordinal);
+        Assert.Contains("note: the working tree is not part of this review", range, StringComparison.Ordinal);
 
-        var uncommitted = Render(CommitSet(new ReviewScope.Uncommitted(), headSha, headSha, headSha), limits: cut);
-        Assert.Contains("it covers the uncommitted working-tree changes against HEAD.", uncommitted.Text, StringComparison.Ordinal);
-        Assert.Contains("git_diff {\"uncommitted\": true}", uncommitted.Text, StringComparison.Ordinal);
-        Assert.Contains("untracked - read it before you judge", uncommitted.Text, StringComparison.Ordinal);
+        var uncommitted = Render(CommitSet(new ReviewScope.Uncommitted(), headSha, headSha, headSha));
+        Assert.Contains("head bbbbbbb, plus the working tree (uncommitted and untracked files)", uncommitted, StringComparison.Ordinal);
+        Assert.Contains("git_diff {\"uncommitted\": true}", uncommitted, StringComparison.Ordinal);
+        Assert.DoesNotContain("note: the working tree is not part of this review", uncommitted, StringComparison.Ordinal);
 
-        var branch = Render(CommitSet(new ReviewScope.Branch("main"), baseSha, headSha, headSha), limits: cut);
-        Assert.Contains("it covers the branch and the uncommitted tree.", branch.Text, StringComparison.Ordinal);
-        Assert.Contains($"git_diff {{\"base\": \"{baseSha}\"}}", branch.Text, StringComparison.Ordinal);
-        Assert.Contains("untracked - read it before you judge", branch.Text, StringComparison.Ordinal);
+        var branch = Render(CommitSet(new ReviewScope.Branch("main"), baseSha, headSha, headSha));
+        Assert.Contains("base aaaaaaa .. head bbbbbbb, plus the working tree (uncommitted and untracked files)", branch, StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"base\": \"{baseSha}\"}}", branch, StringComparison.Ordinal);
+        Assert.Contains("that base reproduces exactly this change set", branch, StringComparison.Ordinal);
+        Assert.DoesNotContain("note: the working tree is not part of this review", branch, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_package_never_lists_diff_files_or_counts_and_names_the_narrowed_paths_in_the_git_diff_call()
+    {
+        const string baseSha = "aaaaaaa0000000000000000000000000000000000";
+        const string headSha = "bbbbbbb0000000000000000000000000000000000";
+        var changeSet = CommitSet(new ReviewScope.Commit(headSha), baseSha, headSha, headSha) with
+        {
+            Paths = ["src/A.cs", "src/B.cs"],
+        };
+
+        var rendered = Render(changeSet);
+
+        Assert.Contains("This is a review request. The change set is described below, not included: read it with your tools.", rendered, StringComparison.Ordinal);
+        Assert.Contains("narrowed to: src/A.cs, src/B.cs (only these paths were reviewed; changes outside them are not part of this review)", rendered, StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\", \"paths\": [\"src/A.cs\", \"src/B.cs\"]}}", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("adding paths to narrow it", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("\nDiff:\n", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("\nFiles:", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("src/App.cs", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("file(s)", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("changed,", rendered, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -321,74 +354,58 @@ public sealed class ReviewScopeKindsTests : IDisposable
         var changeSet = CommitSet(new ReviewScope.CommitSet(["aaaaaaa", "bbbbbbb"]), "ddddddd0000000000000000000000000000000000", "bbbbbbb0000000000000000000000000000000000", "bbbbbbb0000000000000000000000000000000000") with
         {
             SingleSpan = false,
-            Files = [new ReviewChangedFile("src/App.cs", "modified", false)],
-            DiffText = "diff\n+x\n",
+            Commits =
+            [
+                new ReviewCommit("bbbbbbb0000000000000000000000000000000000", "second"),
+                new ReviewCommit("aaaaaaa0000000000000000000000000000000000", "first"),
+            ],
         };
 
-        var rendered = Render(changeSet, covered, new ReviewPackageLimits { DiffChars = 4 });
+        var rendered = Render(changeSet, covered);
 
-        Assert.Contains("Steps covered by this scope:", rendered.Text, StringComparison.Ordinal);
-        Assert.Contains("- step-1: Wire parser (commits aaaaaaa, bbbbbbb)", rendered.Text, StringComparison.Ordinal);
-        Assert.Contains("  summary: Parser wired", rendered.Text, StringComparison.Ordinal);
-        Assert.Contains("  verification: dotnet test passed", rendered.Text, StringComparison.Ordinal);
-        Assert.Contains("- step-2: Add tests", rendered.Text, StringComparison.Ordinal);
-        Assert.Contains("git_diff {\"commit\": \"<sha>\"} for each commit listed above", rendered.Text, StringComparison.Ordinal);
-        Assert.Contains("read one by one against their own parents", rendered.Text, StringComparison.Ordinal);
+        Assert.Contains("Steps covered by this scope:", rendered, StringComparison.Ordinal);
+        Assert.Contains("- step-1: Wire parser (commits aaaaaaa, bbbbbbb)", rendered, StringComparison.Ordinal);
+        Assert.Contains("  summary: Parser wired", rendered, StringComparison.Ordinal);
+        Assert.Contains("  verification: dotnet test passed", rendered, StringComparison.Ordinal);
+        Assert.Contains("- step-2: Add tests", rendered, StringComparison.Ordinal);
+        Assert.Contains(
+            "commits bbbbbbb0000000000000000000000000000000000, aaaaaaa0000000000000000000000000000000000 (each against its own first parent), no working tree",
+            rendered,
+            StringComparison.Ordinal);
+        Assert.Contains("git_diff {\"commit\": \"<sha>\"} for each commit listed above - these commits are not one span, so one range cannot reproduce them", rendered, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void The_package_words_root_commit_sets_split_commits_uncommitted_and_stat_only_hints()
+    public void The_package_words_root_commit_sets_and_uncommitted_scopes()
     {
         const string baseSha = "aaaaaaa0000000000000000000000000000000000";
         const string headSha = "bbbbbbb0000000000000000000000000000000000";
-        var cut = new ReviewPackageLimits { DiffChars = 8 };
 
         // Uncommitted: Base names HEAD for the diff's start, but the package must not print "base X .. X".
-        var uncommitted = Render(CommitSet(new ReviewScope.Uncommitted(), headSha, headSha, headSha), limits: cut);
-        Assert.Contains("head bbbbbbb\n", uncommitted.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("base bbbbbbb", uncommitted.Text, StringComparison.Ordinal);
+        var uncommitted = Render(CommitSet(new ReviewScope.Uncommitted(), headSha, headSha, headSha));
+        Assert.Contains("head bbbbbbb, plus the working tree", uncommitted, StringComparison.Ordinal);
+        Assert.DoesNotContain("base bbbbbbb ..", uncommitted, StringComparison.Ordinal);
 
         // A CommitSet rooted at the repository's first commit reports the empty tree, not "after unknown".
         var root = CommitSet(new ReviewScope.CommitSet([headSha]), null, headSha, headSha);
-        var rootRendered = Render(root, limits: cut);
-        Assert.Contains(
-            "it covers the step commits up to bbbbbbb from the empty tree, with no working tree.",
-            rootRendered.Text,
-            StringComparison.Ordinal);
-        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\"}}", rootRendered.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("after unknown", rootRendered.Text, StringComparison.Ordinal);
+        var rootRendered = Render(root);
+        Assert.Contains("commit bbbbbbb against the empty tree (a root commit), no working tree", rootRendered, StringComparison.Ordinal);
+        Assert.Contains($"git_diff {{\"commit\": \"{headSha}\"}}", rootRendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("after unknown", rootRendered, StringComparison.Ordinal);
 
         // A root chain is one span but has no base revision git_diff can take: name each commit, not "not one span".
         var chain = CommitSet(new ReviewScope.CommitSet([baseSha, headSha]), null, headSha, headSha) with
         {
             Commits = [new ReviewCommit(headSha, "second"), new ReviewCommit(baseSha, "root")],
         };
-        var chainRendered = Render(chain, limits: cut);
+        var chainRendered = Render(chain);
         Assert.Contains(
-            "it covers the step commits up to bbbbbbb from the empty tree, with no working tree.",
-            chainRendered.Text,
+            "commits bbbbbbb0000000000000000000000000000000000, aaaaaaa0000000000000000000000000000000000 (each against its own first parent), no working tree",
+            chainRendered,
             StringComparison.Ordinal);
         Assert.Contains(
             "git_diff {\"commit\": \"<sha>\"} for each commit listed above - the chain starts at a root commit, so no base revision can reproduce it",
-            chainRendered.Text,
-            StringComparison.Ordinal);
-
-        // The file-list truncation hint on a split set asks for statOnly, not full diffs per commit.
-        var split = CommitSet(new ReviewScope.CommitSet([baseSha, headSha]), baseSha, headSha, headSha) with
-        {
-            SingleSpan = false,
-            Files =
-            [
-                new ReviewChangedFile("src/A.cs", "modified", false),
-                new ReviewChangedFile("src/B.cs", "modified", false),
-            ],
-        };
-        var splitRendered = Render(split, limits: new ReviewPackageLimits { FileLines = 1, DiffChars = 100_000 });
-        Assert.Contains("head bbbbbbb\n", splitRendered.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("base aaaaaaa .. bbbbbbb", splitRendered.Text, StringComparison.Ordinal);
-        Assert.Contains(
-            "git_diff {\"commit\": \"<sha>\", \"statOnly\": true} for each commit listed above - these commits are not one span, so one range cannot reproduce them",
-            splitRendered.Text,
+            chainRendered,
             StringComparison.Ordinal);
     }
 }
