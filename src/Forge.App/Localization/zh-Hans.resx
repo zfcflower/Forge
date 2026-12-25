@@ -7426,17 +7426,17 @@
 
 
   <data name="subagent.toggle" feature="session" xml:space="preserve">
-    <value>SubAgents</value>
+    <value>后台任务</value>
   </data>
 
   <data name="subagent.runningName.other" feature="session" xml:space="preserve">
-    <value>{0} 个子 Agent 正在运行</value>
+    <value>{0} 个后台任务正在运行</value>
   </data>
   <data name="subagent.toggleName" feature="session" xml:space="preserve">
-    <value>子 Agent 区域</value>
+    <value>后台任务区域</value>
   </data>
   <data name="subagent.toggleTooltip" feature="session" xml:space="preserve">
-    <value>收起或展开子 Agent 区域；手动收起后本会话不再自动弹出</value>
+    <value>收起或展开后台任务区域；默认最小化，手动展开后会记住</value>
   </data>
   <data name="subagent.replayFailed" feature="session" xml:space="preserve">
     <value>重放子 Agent 会话失败：{0}</value>

@@ -129,7 +129,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     /// <summary>The root agent is rebuilt for the next turn, so its accumulated usage starts again from zero.</summary>
     private bool rootRebuilt;
-    private bool subAgentsCollapsed;
+    private bool subAgentsCollapsed = true;
     private bool subAgentRegionOpen;
     private readonly SemaphoreSlim turnGate = new(1, 1);
     private CancellationTokenSource? turn;
@@ -1195,7 +1195,7 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
 
     public bool CanSendNow => EvaluateCanSend();
 
-    /// <summary>Set when the user collapses the sub-agent region; this session then never pops it up automatically.</summary>
+    /// <summary>Set when the user collapses the background-task region; sessions start minimized and keep their own choice.</summary>
     public bool SubAgentsCollapsed
     {
         get => subAgentsCollapsed;
@@ -1222,11 +1222,11 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     }
 
     /// <summary>
-    /// Whether the composer's sub-agent chip is drawn: the bottom group serves whichever session is on screen - a root
-    /// conversation or an agent session's own children - so both views draw the toggle as soon as either has a live
-    /// sub-agent or a finished one in the dropdown.
+    /// Whether the composer's background-task chip is drawn: the bottom group serves whichever session is on screen - a
+    /// root conversation or an agent session's own children - so both views draw the toggle as soon as either session has a
+    /// live or finished sub-agent, or any background job (running or retained).
     /// </summary>
-    public bool ShowsSubAgentToggle => subAgents.Count > 0 || finished.Count > 0;
+    public bool ShowsSubAgentToggle => subAgents.Count > 0 || finished.Count > 0 || HasBackgroundJobs;
 
     /// <summary>
     /// The agent hierarchy of this session as flat rows with parent links: the main agent, its sub-agents and their own
@@ -1302,15 +1302,21 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         }
     }
 
+    /// <summary>
+    /// Everything the chip's badge counts as working right now: running sub-agents plus running background jobs. Queued or
+    /// finished work on either side is left out; the badge answers "how many are running", not "how many exist".
+    /// </summary>
+    public int RunningBackgroundTaskCount => RunningSubAgentCount + RunningBackgroundJobCount;
+
     /// <summary>The badge is drawn only while something runs; an idle session shows the bare label.</summary>
-    public bool HasRunningSubAgents => RunningSubAgentCount > 0;
+    public bool HasRunningBackgroundTasks => RunningBackgroundTaskCount > 0;
 
     /// <summary>
     /// The chip's accessible name. Assistive technology replaces the button's content with this name, so the badge's number
     /// has to appear here or the count would be invisible to it.
     /// </summary>
-    public string SubAgentToggleName => RunningSubAgentCount > 0
-        ? SessionStrings.SubagentRunningName(RunningSubAgentCount)
+    public string SubAgentToggleName => RunningBackgroundTaskCount > 0
+        ? SessionStrings.SubagentRunningName(RunningBackgroundTaskCount)
         : SessionStrings.SubagentToggleName;
 
     public string SubAgentToggleTooltip => SessionStrings.SubagentToggleTooltip;
@@ -1322,9 +1328,16 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
     private void RaiseSubAgentCounters()
     {
         OnPropertyChanged(nameof(RunningSubAgentCount));
-        OnPropertyChanged(nameof(HasRunningSubAgents));
-        OnPropertyChanged(nameof(SubAgentToggleName));
+        RaiseBackgroundTaskCounters();
         RaiseRunningResources();
+    }
+
+    /// <summary>Raises the combined badge reading after either a sub-agent or a background job changed state.</summary>
+    private void RaiseBackgroundTaskCounters()
+    {
+        OnPropertyChanged(nameof(RunningBackgroundTaskCount));
+        OnPropertyChanged(nameof(HasRunningBackgroundTasks));
+        OnPropertyChanged(nameof(SubAgentToggleName));
     }
 
     /// <summary>

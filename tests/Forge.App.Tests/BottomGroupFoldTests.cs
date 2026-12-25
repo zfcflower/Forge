@@ -4,18 +4,20 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The bottom group shows its body only while a tab is docked in it, or while the user has opened it by hand: a group kept
-/// alive by its title-bar tools alone (the finished sub-agent dropdown, the new-terminal tool) has nothing to expand, so it
-/// folds to its 28 px title bar - but its own restore button is always drawn and always acts, opening the group's empty state
-/// instead of folding straight back. The session's own "collapsed by hand" wish is a separate flag and is not what folds it.
+/// The bottom group starts minimized and shows its body only while a tab is docked in it and the user has restored it, or
+/// while the user has opened it by hand: a group kept alive by its title-bar tools alone (the finished sub-agent dropdown,
+/// the new-terminal tool) has nothing to expand, so it folds to its 28 px title bar - but its own restore button is always
+/// drawn and always acts, opening the group's empty state instead of folding straight back. The session's own wish starts
+/// minimized and is what a manual expand records.
 /// </summary>
 public sealed class BottomGroupFoldTests
 {
     [Fact]
-    public void A_group_with_nothing_docked_folds_and_the_next_tab_opens_it_again()
+    public void A_group_with_nothing_docked_folds_and_a_docking_tab_stays_folded_by_default()
     {
         using var layout = NewLayout();
         Assert.False(layout.BottomTabs.IsVisible);
+        Assert.True(layout.IsBottomMinimized);
 
         // The finished dropdown alone keeps the group in the layout - at title-bar height, with no body to restore.
         layout.BottomTabs.KeepsVisibleWhenEmpty = true;
@@ -25,17 +27,17 @@ public sealed class BottomGroupFoldTests
         Assert.True(layout.BottomTabs.CanMinimize);
         Assert.False(layout.IsBottomBodyOpen);
 
+        // A tab docking is the agent's doing, not the user's: the minimized group stays folded.
         var tab = layout.OpenTab(layout.BottomTabs, "subagent:a1", TabKind.SubAgent, new object(), "Worker");
-        Assert.False(layout.BottomTabs.IsMinimized);
+        Assert.True(layout.BottomTabs.IsMinimized);
         Assert.True(layout.BottomTabs.CanMinimize);
-        Assert.True(layout.IsBottomBodyOpen);
+        Assert.False(layout.IsBottomBodyOpen);
 
-        // The agent finished: its tab leaves, the group folds again, and folding it is not the session's choice, so the
-        // sub-agent that starts next turn opens the body without the user touching anything.
+        // The tab leaves: the group still shows its title bar folded and the minimized wish is untouched.
         layout.CloseTab(tab);
         Assert.True(layout.BottomTabs.IsVisible);
         Assert.True(layout.BottomTabs.IsMinimized);
-        Assert.False(layout.IsBottomMinimized);
+        Assert.True(layout.IsBottomMinimized);
         Assert.False(layout.IsBottomBodyOpen);
     }
 
@@ -53,7 +55,7 @@ public sealed class BottomGroupFoldTests
         layout.ToggleMinimize(layout.BottomTabs);
         Assert.True(layout.BottomTabs.IsMinimized);
         Assert.False(layout.IsBottomBodyOpen);
-        // Neither click was the session's wish, so the next tab still opens the body by itself.
+        // Opening the empty group recorded the expanded wish, so the next tab opens the body by itself.
         Assert.False(layout.IsBottomMinimized);
         var tab = layout.OpenTab(layout.BottomTabs, "subagent:a1", TabKind.SubAgent, new object(), "Worker");
         Assert.False(layout.BottomTabs.IsMinimized);
@@ -91,6 +93,8 @@ public sealed class BottomGroupFoldTests
         using var layout = NewLayout();
         layout.OpenTab(layout.MainTabs, "session:a", TabKind.Session, new object(), "A");
         layout.OpenTab(layout.BottomTabs, "terminal:a", TabKind.Terminal, new object(), "Terminal");
+        layout.RevealBottomBody();
+        Assert.False(layout.BottomTabs.IsMinimized);
 
         layout.ToggleMinimize(layout.MainTabs);
         Assert.True(layout.MainTabs.IsMinimized);
@@ -143,7 +147,7 @@ public sealed class BottomGroupFoldTests
         Assert.False(layout.BottomTabs.IsMinimized);
         Assert.True(layout.IsBottomBodyOpen);
 
-        // And the user's own button folds it back; the wish was not recorded, so the next tab still opens by itself.
+        // And the user's own button folds it back; the reveal recorded the expanded wish, so the next tab still opens.
         layout.ToggleMinimize(layout.BottomTabs);
         Assert.True(layout.BottomTabs.IsMinimized);
         Assert.False(layout.IsBottomMinimized);
@@ -197,7 +201,7 @@ public sealed class BottomGroupFoldTests
         using var layout = NewLayout();
         layout.RevealBottomBody();
         Assert.False(layout.BottomTabs.IsVisible);
-        Assert.False(layout.IsBottomMinimized);
+        Assert.True(layout.IsBottomMinimized);
     }
 
     private static WorkbenchLayout NewLayout() => new(new object(), new object(), new object(), new object(), new object(), new object());

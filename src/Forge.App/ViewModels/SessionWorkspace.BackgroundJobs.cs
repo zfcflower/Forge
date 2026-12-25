@@ -41,6 +41,8 @@ internal sealed partial class SessionWorkspaceViewModel
     {
         OnPropertyChanged(nameof(HasBackgroundJobs));
         OnPropertyChanged(nameof(RunningBackgroundJobCount));
+        OnPropertyChanged(nameof(ShowsSubAgentToggle));
+        RaiseBackgroundTaskCounters();
         BackgroundJobsChanged?.Invoke();
         RecheckQuiescence();
     }

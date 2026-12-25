@@ -3,15 +3,15 @@ using System.Text.Json.Serialization;
 namespace Forge.App.Workbench;
 
 /// <summary>
-/// The persisted workbench layout (v5), stored under the <c>layout</c> key of <c>ui_state</c>. A v3 snapshot is migrated (only
-/// the left column's split restarts at the default) and a v4 one carries its "collapsed to a strip" flag over as the v5
-/// minimized state; any other version — including the Dock-era v2 — or a failed deserialize falls back to the default layout.
-/// Fields added to v5 afterwards are optional and additive (a missing <see cref="BelowHeights"/> keeps the even split), so they
-/// need neither a version bump nor a migration.
+/// The persisted workbench layout (v6), stored under the <c>layout</c> key of <c>ui_state</c>. v3 resets the left column's
+/// split and v4 carried the old bottom strip flag; v3–v5 snapshots are migrated to v6 with the bottom group starting
+/// minimized (the new default). Any other version — including the Dock-era v2 — or a failed deserialize falls back to the
+/// default layout. Fields added to v6 afterwards are optional and additive (a missing <see cref="BelowHeights"/> keeps the
+/// even split), so they need neither a version bump nor a migration.
 /// </summary>
 internal sealed class LayoutSnapshot : IJsonOnSerializing
 {
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
 
     /// <summary>
     /// Defaults to 0, not <see cref="CurrentVersion"/>, so JSON that omits <c>version</c> deserializes as a foreign
@@ -51,15 +51,10 @@ internal sealed class LayoutSnapshot : IJsonOnSerializing
     [JsonPropertyName("bottomHeight")]
     public double BottomHeight { get; set; } = WorkbenchMetrics.DefaultBottomHeight;
 
-    /// <summary>True while the bottom group sits at title-bar height; the composer's sub-agent toggle and the group's own
-    /// restore button drive this one state.</summary>
+    /// <summary>True while the bottom group sits at title-bar height; the composer's background-task toggle and the group's
+    /// own restore button drive this one state. New layouts start minimized.</summary>
     [JsonPropertyName("bottomMinimized")]
-    public bool BottomMinimized { get; set; }
-
-    /// <summary>Retired v4 field: only the v4 migration reads it, and a v5 snapshot never writes it.</summary>
-    [JsonPropertyName("bottomCollapsed")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool BottomCollapsed { get; set; }
+    public bool BottomMinimized { get; set; } = true;
 
     /// <summary>Order of the fixed inspector tool tabs and the active one.</summary>
     [JsonPropertyName("tools")]

@@ -56,8 +56,8 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     private double bottomHeight = WorkbenchMetrics.DefaultBottomHeight;
 
     /// <summary>Whether the inspector's tools group carries the problems tab; its heading names the tabs it holds.</summary>
-    /// <summary>The bottom group's intent to sit at title-bar height; held while the group has nothing to show.</summary>
-    private bool bottomMinimized;
+    /// <summary>The bottom group's intent to sit at title-bar height; starts minimized and is kept while the group has nothing to show.</summary>
+    private bool bottomMinimized = true;
 
 
     /// <summary>
@@ -552,9 +552,11 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
         if (panel.IsMinimized)
         {
-            // The bottom group's own button always acts, so the wish to fold it is the only thing the click can record.
+            // The bottom group's own button always acts: opening it records the wish, and a group with nothing docked
+            // keeps its empty body up until a tab arrives.
             if (ReferenceEquals(panel, bottomTabs))
             {
+                IsBottomMinimized = false;
                 bottomOpenWhileEmpty = !bottomTabs.HasDockedTab;
             }
 
@@ -748,8 +750,9 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
     /// <summary>
     /// The session's own wish to keep the bottom group at title-bar height: its title bar, tab strip and tools stay, its body
     /// gives the space back to Main. This is the same shrink the panel's own restore button drives (<see cref="ToggleMinimize"/>) -
-    /// there is no second, strip-shaped collapsed form, so the composer's sub-agent toggle and that button are two entries to
-    /// one state. A group with no docked tab is minimized regardless (see <see cref="ApplyBottomMinimize"/>).
+    /// there is no second, strip-shaped collapsed form, so the composer's background-task toggle and that button are two
+    /// entries to one state. The group starts minimized, and a group with no docked tab is minimized regardless
+    /// (see <see cref="ApplyBottomMinimize"/>).
     /// </summary>
     public bool IsBottomMinimized
     {
@@ -816,12 +819,11 @@ internal sealed class WorkbenchLayout : ObservableObject, IDisposable
 
     /// <summary>
     /// The bottom group's minimize state, and its only writer. The body shows while a tab is docked in the group and the
-    /// session has not collapsed it; a group living on its title-bar tools alone (the finished sub-agent dropdown, the
-    /// new-terminal tool) has nothing to expand, so it folds to its title bar - unless the user just opened it from its own
-    /// button, which then shows the group's empty state. The intent is left untouched by these folds, so the next tab to dock
-    /// opens the body again for a session the user never collapsed by hand. Nothing here asks for an expanded peer: the title
-    /// bar's restore button is drawn and clickable in every one of these states, so a Main holding only title bars is never a
-    /// dead end.
+    /// session has restored it; the intent starts minimized, so a tab docking into a session nobody expanded stays folded.
+    /// A group living on its title-bar tools alone (the finished sub-agent dropdown, the new-terminal tool) has nothing to
+    /// expand, so it folds to its title bar - unless the user just opened it from its own button, which then shows the
+    /// group's empty state. Nothing here asks for an expanded peer: the title bar's restore button is drawn and clickable
+    /// in every one of these states, so a Main holding only title bars is never a dead end.
     /// </summary>
     private void ApplyBottomMinimize()
     {

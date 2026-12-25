@@ -10,6 +10,8 @@ namespace Forge.App.Tests;
 /// A project tree over fakes: one repository project whose root checkout holds the given root sessions, and no git process is
 /// ever started (the HEAD read answers "not a repository", the menu reads are left unset). Both the rows a tree plans and the
 /// ones it draws are tested through this, so the fake registry and catalog exist once.
+/// <para><paramref name="sessions"/> is read on every refresh, so a case that wants activity to move swaps the list's
+/// contents between refreshes; the catalog answers them the way the real one does - by last activity, newest first.</para>
 /// </summary>
 internal static class ProjectTreeHarness
 {
@@ -64,7 +66,14 @@ internal static class ProjectTreeHarness
 
     private sealed class FakeCatalog(IReadOnlyList<SessionInfo> sessions) : ISessionCatalog
     {
-        public Task<IReadOnlyList<SessionInfo>> QueryAsync(SessionQuery query, CancellationToken ct) => Task.FromResult(sessions);
+        /// <summary>The real catalog's order (<see cref="ISessionCatalog"/>): newest activity first, id breaking ties.</summary>
+        public Task<IReadOnlyList<SessionInfo>> QueryAsync(SessionQuery query, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<SessionInfo>>(
+            [
+                .. sessions
+                    .OrderByDescending(static session => session.LastActiveAt)
+                    .ThenBy(static session => session.Id, StringComparer.Ordinal),
+            ]);
 
         public Task<SessionInfo> CreateAsync(SessionCreate request, CancellationToken ct) => throw Unused();
 

@@ -32,6 +32,7 @@ internal sealed class LayoutStateLoader
         return snapshot switch
         {
             { Version: LayoutSnapshot.CurrentVersion } => snapshot,
+            { Version: 5 } => MigrateFromV5(snapshot),
             { Version: 4 } => MigrateFromV4(snapshot),
             { Version: 3 } => MigrateFromV3(snapshot),
             _ => null,
@@ -49,17 +50,17 @@ internal sealed class LayoutStateLoader
     }
 
     /// <summary>
-    /// A v4 snapshot could only describe the bottom group as "collapsed to a strip on Main's bottom edge". That strip is gone —
-    /// the group shrinks to its title bar like any other panel — so the flag becomes the minimized state and the old field is
-    /// retired with it.
+    /// Old versions could only save the bottom group expanded by default. The new default is minimized, so migrating
+    /// always folds it once; a later manual expansion is saved by the new snapshot.
     /// </summary>
     private static LayoutSnapshot MigrateFromV4(LayoutSnapshot snapshot)
     {
-        snapshot.BottomMinimized = snapshot.BottomCollapsed;
-        snapshot.BottomCollapsed = false;
         snapshot.Version = LayoutSnapshot.CurrentVersion;
+        snapshot.BottomMinimized = true;
         return snapshot;
     }
+
+    private static LayoutSnapshot MigrateFromV5(LayoutSnapshot snapshot) => MigrateFromV4(snapshot);
 
     public async Task<OpenTabsSnapshot?> ReadOpenTabsAsync(CancellationToken ct)
     {

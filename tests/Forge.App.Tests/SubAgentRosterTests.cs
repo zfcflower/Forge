@@ -185,10 +185,32 @@ public sealed class SubAgentRosterTests : IDisposable
         reopened.Dispose();
     });
 
+    [Fact]
+    public Task A_child_starting_keeps_a_new_sessions_minimized_bottom_group() => SharedUi.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var opened = 0;
+        var session = await SessionAsync(clock, subAgentOpened: _ => opened++);
+
+        // New sessions start minimized: the agent spawning a child docks its tab silently instead of asking the shell
+        // to open the bottom group.
+        Assert.True(session.SubAgentsCollapsed);
+        Start(session, clock.GetUtcNow());
+        Assert.Equal(0, opened);
+
+        // Once the user expands the group, the next child announces itself again so its tab is selected.
+        session.SubAgentsCollapsed = false;
+        Start(session, clock.GetUtcNow(), "Worker-2");
+        Assert.Equal(1, opened);
+
+        session.Dispose();
+    });
+
     private async Task<SessionWorkspaceViewModel> SessionAsync(
         TimeProvider clock,
         Func<string, IReadOnlyList<SessionInfo>>? childRows = null,
-        INotifications? notifications = null)
+        INotifications? notifications = null,
+        Action<SubAgentViewModel>? subAgentOpened = null)
     {
         Directory.CreateDirectory(directory);
         await using var store = new SqliteSessionStore(directory);
@@ -209,6 +231,7 @@ public sealed class SubAgentRosterTests : IDisposable
             checkpoints: null,
             store: TempDirectories.Sessions(directory),
             new ProviderServices(Path.Combine(directory, "settings.json"), directory, http),
+            subAgentOpened,
             notifications: notifications)
         {
             Clock = clock,

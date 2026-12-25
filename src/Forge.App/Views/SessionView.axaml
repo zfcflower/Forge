@@ -195,11 +195,11 @@
                         AutomationProperties.Name="{Binding SubAgentToggleName}">
                   <StackPanel Orientation="Horizontal" Spacing="5">
                     <wc:FluentIcon Data="{StaticResource IconSparkle}" Width="14" Height="14" />
-                    <!-- The label never carries a number: the badge beside it is the only reading, and only while a child
-                         actually holds a run slot (a queued one or a finished one draws no badge). -->
+                    <!-- The label never carries a number: the badge beside it is the only reading, and only while a task
+                         actually runs (a queued child, a finished job or a finished one draws no badge). -->
                     <TextBlock Text="{Binding SubAgentLabel}" VerticalAlignment="Center" />
-                    <Border Classes="instrument-badge" IsVisible="{Binding HasRunningSubAgents}">
-                      <TextBlock Text="{Binding RunningSubAgentCount}"
+                    <Border Classes="instrument-badge" IsVisible="{Binding HasRunningBackgroundTasks}">
+                      <TextBlock Text="{Binding RunningBackgroundTaskCount}"
                                  AutomationProperties.AutomationId="strip-subagents-count" />
                     </Border>
                   </StackPanel>

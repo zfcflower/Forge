@@ -7468,19 +7468,19 @@ Try again once it is idle.</value>
     <value>This sub-agent stored no messages to replay.</value>
   </data>
   <data name="subagent.toggle" feature="session" xml:space="preserve">
-    <value>SubAgents</value>
+    <value>Background tasks</value>
   </data>
   <data name="subagent.runningName.one" feature="session" xml:space="preserve">
-    <value>{0} sub-agent running</value>
+    <value>{0} background task running</value>
   </data>
   <data name="subagent.runningName.other" feature="session" xml:space="preserve">
-    <value>{0} sub-agents running</value>
+    <value>{0} background tasks running</value>
   </data>
   <data name="subagent.toggleName" feature="session" xml:space="preserve">
-    <value>Sub-agent area</value>
+    <value>Background tasks area</value>
   </data>
   <data name="subagent.toggleTooltip" feature="session" xml:space="preserve">
-    <value>Collapse or expand the sub-agent area; once collapsed by hand this session stops popping it up</value>
+    <value>Collapse or expand the background tasks area; minimized by default and remembers manual expansion</value>
   </data>
   <data name="subagent.replayFailed" feature="session" xml:space="preserve">
     <value>Could not replay the sub-agent session: {0}</value>
@@ -8949,7 +8949,7 @@ Workspace: {1}</value>
     <comment>The speech store's load or save problem, with the technical reason appended.</comment>
   </data>
   <data name="session.backgroundJobs.panel.title" feature="session" xml:space="preserve">
-    <value>Background jobs</value>
+    <value>Background tasks</value>
     <comment>The heading of the background jobs panel.</comment>
   </data>
   <data name="session.backgroundJobs.panel.empty" feature="session" xml:space="preserve">

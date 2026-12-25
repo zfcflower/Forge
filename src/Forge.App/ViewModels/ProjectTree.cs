@@ -845,8 +845,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
             }
 
             var plan = project.Kind == ProjectKind.General
-                ? PlanGeneral(project, projectSessions, storedChildren, running, agents)
-                : PlanProject(project, projectSessions, storedChildren, running, agents, heads, git);
+                ? PlanGeneral(project, ByCreation(projectSessions), storedChildren, running, agents)
+                : PlanProject(project, ByCreation(projectSessions), storedChildren, running, agents, heads, git);
 
             // In its own panel the general area needs no heading row: the panel title already says "常规对话", so its
             // sessions and history are the panel's rows, not a group that repeats the title.
@@ -860,6 +860,27 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         }
 
         return new PlannedTree(plans, storedChildren);
+    }
+
+    /// <summary>
+    /// A project's rows are ordered by creation, newest first, the id breaking ties - never by the last-active stamp the
+    /// catalog hands them over in: the tree is where the reader picks a session, so a row must stay put while the session
+    /// it names is clicked, opened or run (activity would otherwise lift it above its neighbours).
+    /// </summary>
+    private static IReadOnlyList<SessionInfo> ByCreation(IReadOnlyList<SessionInfo> sessions)
+    {
+        if (sessions.Count < 2)
+        {
+            return sessions;
+        }
+
+        var ordered = new List<SessionInfo>(sessions);
+        ordered.Sort(static (left, right) =>
+        {
+            var byCreated = right.CreatedAt.CompareTo(left.CreatedAt);
+            return byCreated != 0 ? byCreated : string.CompareOrdinal(left.Id, right.Id);
+        });
+        return ordered;
     }
 
     private static TreeNodePlan PlanGeneral(
@@ -910,7 +931,9 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
         var groups = sessions
             .Where(session => !string.IsNullOrEmpty(session.WorktreePath) || session.ParentSessionId is null)
             .GroupBy(session => session.WorktreePath ?? project.RootPath, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(group => group.Max(static s => s.LastActiveAt))
+            // The branch a session was newest created in leads: a branch row must not climb the list when one of its
+            // sessions is clicked or runs (its sessions arrive in creation order, see ByCreation).
+            .OrderByDescending(group => group.Max(static s => s.CreatedAt))
             .ToArray();
 
         // The repository root checkout leads the children and is always there, even with no session in it. Its sessions
@@ -1021,7 +1044,7 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
         // A worktree without a session keeps its row (7.3): the directory and the branch outlive a session removal, so the
         // tree lists every registered worktree of the project, not only the ones a session points at. Ordered after the
-        // session groups (which sort by last activity), then by path.
+        // session groups (which sort by newest creation), then by path.
         foreach (var row in PlanWorktreesWithoutSessions(project, git, groups, defaultBranch))
         {
             children.Add(row);
