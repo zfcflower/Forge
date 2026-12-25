@@ -27,6 +27,11 @@
               AutomationProperties.Name="{Binding [extensions.settings.refresh], Source={x:Static loc:Loc.Instance}}" />
     </Grid>
 
+    <TextBlock Classes="caption"
+               TextWrapping="Wrap"
+               Text="{Binding [extensions.settings.hint], Source={x:Static loc:Loc.Instance}}"
+               AutomationProperties.AutomationId="extensions-hint" />
+
     <Border Classes="notice" IsVisible="{Binding HasUnavailableText}">
       <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding UnavailableText}" />
     </Border>

@@ -50,7 +50,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         ExtensionRepositoryService.ClearInstallTempRoot();
 
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !isRefreshing, OnCommandFailed);
-        BrowseRepositoryCommand = new AsyncRelayCommand(BrowseRepositoryAsync, () => !IsBrowsingRepository && admin is not null, OnCommandFailed);
+        BrowseRepositoryCommand = new AsyncRelayCommand(BrowseRepositoryAsync, () => !IsBrowsingRepository && admin is not null && HasRepositoryUrl, OnCommandFailed);
 
         runtime.Changed += OnRuntimeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
@@ -104,6 +104,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 }
 
                 OnPropertyChanged(nameof(HasRepositoryUrl));
+                BrowseRepositoryCommand.NotifyCanExecuteChanged();
             }
         }
     }
@@ -287,12 +288,11 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 () =>
                 {
                     row.BeginInstall();
-                    actionProblem = null;
-                    OnPropertyChanged(nameof(ActionProblem));
-                    OnPropertyChanged(nameof(HasActionProblem));
+                    SetRepositoryProblem(null);
                 })
             .ConfigureAwait(false);
         string? sourceDir = null;
+        var installed = false;
         try
         {
             sourceDir = await repository.DownloadAndExtractAsync(
@@ -304,13 +304,14 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
             // The runtime copied the extracted files into its own version directory; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+            installed = true;
         }
         catch (OperationCanceledException)
         {
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
+            await dispatcher.InvokeAsync(() => SetRepositoryProblem(exception.Message)).ConfigureAwait(false);
         }
         finally
         {
@@ -319,7 +320,14 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 ExtensionRepositoryService.TryDeleteDirectory(sourceDir);
             }
 
-            await dispatcher.InvokeAsync(row.EndInstall).ConfigureAwait(false);
+            await dispatcher.InvokeAsync(() =>
+            {
+                row.EndInstall();
+                if (installed)
+                {
+                    RebuildRepository();
+                }
+            }).ConfigureAwait(false);
         }
     }
 
@@ -333,6 +341,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
 
         string? sourceDir = null;
+        var installed = false;
         try
         {
             sourceDir = await ExtensionRepositoryService.ExtractLocalZipAsync(
@@ -343,19 +352,29 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
             await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
             // The runtime copied the extracted files into its own version directory; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+            installed = true;
         }
         catch (OperationCanceledException)
         {
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
+            await dispatcher.InvokeAsync(() => SetRepositoryProblem(exception.Message)).ConfigureAwait(false);
         }
         finally
         {
             if (sourceDir is not null)
             {
                 ExtensionRepositoryService.TryDeleteDirectory(sourceDir);
+            }
+
+            if (installed)
+            {
+                await dispatcher.InvokeAsync(() =>
+                {
+                    SetRepositoryProblem(null);
+                    RebuildRepository();
+                }).ConfigureAwait(false);
             }
         }
     }
@@ -475,7 +494,13 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     break;
             }
 
+            await dispatcher.InvokeAsync(() => SetActionProblem(string.Empty)).ConfigureAwait(false);
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+            if (action == InstalledExtensionAction.Delete)
+            {
+                // The repository rows compare against the installed versions: re-compare after the fresh snapshot lands.
+                await dispatcher.InvokeAsync(RebuildRepository).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -489,9 +514,41 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     private void SetActionProblem(string message)
     {
-        actionProblem = ExtensionsStrings.ExtensionsSettingsActionFailed(message);
+        actionProblem = message.Length == 0 ? null : ExtensionsStrings.ExtensionsSettingsActionFailed(message);
         OnPropertyChanged(nameof(ActionProblem));
         OnPropertyChanged(nameof(HasActionProblem));
+    }
+
+    /// <summary>A repository or local-zip install problem; shown inside the repository card, where the action was taken.</summary>
+    private void SetRepositoryProblem(string? message)
+    {
+        repositoryProblem = string.IsNullOrEmpty(message)
+            ? null
+            : ExtensionsStrings.ExtensionsSettingsActionFailed(message);
+        NotifyRepositoryState();
+    }
+
+    /// <summary>
+    /// Re-compares every repository row against the installed versions: an install changes what the rows can offer, so
+    /// they are rebuilt from the fresh snapshot instead of keeping the comparison taken when the index was read.
+    /// </summary>
+    private void RebuildRepository()
+    {
+        if (Repository.Count == 0)
+        {
+            return;
+        }
+
+        var installed = InstalledVersions();
+        var rows = new List<RepositoryPackageViewModel>(Repository.Count);
+        foreach (var row in Repository)
+        {
+            row.Dispose();
+            var installedVersion = installed.TryGetValue(row.Package.Id, out var version) ? version : null;
+            rows.Add(new RepositoryPackageViewModel(row.Package, installedVersion, InstallPackageAsync));
+        }
+
+        Repository.ReplaceAll(rows);
     }
 
     private void OnCommandFailed(Exception exception)
@@ -594,8 +651,8 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
 
     public bool HasTools => row.ToolNames.Count > 0;
 
-    /// <summary>Why the installed bytes could not be loaded; null when they verify.</summary>
-    public string? ErrorText => row.Status.Problem;
+    /// <summary>Why the installed bytes could not be loaded, in the current language with the runtime's detail; null when they verify.</summary>
+    public string? ErrorText => row.Status.Problem is { } problem ? ExtensionsStrings.ExtensionsSettingsProblem(problem) : null;
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 

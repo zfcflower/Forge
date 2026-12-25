@@ -54,7 +54,13 @@ internal sealed class AsyncRelayCommand : ICommand
 
     public bool CanExecute(object? parameter) => !running && (canExecute?.Invoke() ?? true);
 
-    public async void Execute(object? parameter)
+    public async void Execute(object? parameter) => await ExecuteAsync(parameter).ConfigureAwait(true);
+
+    /// <summary>
+    /// Runs the body once and returns the task it produced, so a caller that has to wait for the work (the shell's
+    /// activation paths, a test) can await it; a disabled command does nothing and returns a completed task.
+    /// </summary>
+    public async Task ExecuteAsync(object? parameter)
     {
         if (!CanExecute(parameter))
         {

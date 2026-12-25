@@ -1604,6 +1604,9 @@
   <data name="extensions.settings.installed" feature="extensions" xml:space="preserve">
     <value>Installed extensions</value>
   </data>
+  <data name="extensions.settings.hint" feature="extensions" xml:space="preserve">
+    <value>Install sources: the agent's `extension` tool (off by default — enable it under Settings → Tools → Extension tools), a repository index, or a local zip. Switching an extension off unregisters its tools; deleting removes its files for good, after which the same id and version can be installed again.</value>
+  </data>
   <data name="extensions.settings.refresh" feature="extensions" xml:space="preserve">
     <value>Refresh</value>
   </data>
@@ -1623,7 +1626,7 @@
     <value>Delete</value>
   </data>
   <data name="extensions.settings.deleteConfirm" feature="extensions" xml:space="preserve">
-    <value>Confirm delete</value>
+    <value>Delete for good (removes the files; the same version can be installed again)</value>
   </data>
   <data name="extensions.settings.cancel" feature="extensions" xml:space="preserve">
     <value>Cancel</value>
@@ -1633,6 +1636,9 @@
   </data>
   <data name="extensions.settings.actionFailed" feature="extensions" xml:space="preserve">
     <value>The action failed: {0}</value>
+  </data>
+  <data name="extensions.settings.problem" feature="extensions" xml:space="preserve">
+    <value>The installed files could not be loaded; reinstall the extension. ({0})</value>
   </data>
   <data name="extensions.settings.repository" feature="extensions" xml:space="preserve">
     <value>Extension repository</value>

@@ -1602,6 +1602,9 @@
   <data name="extensions.settings.installed" feature="extensions" xml:space="preserve">
     <value>已安装扩展</value>
   </data>
+  <data name="extensions.settings.hint" feature="extensions" xml:space="preserve">
+    <value>安装来源：agent 的 `extension` 工具（默认关闭，需在 设置 → 工具 → 扩展工具 里启用）、仓库索引、本地 zip。关闭开关会注销该扩展的工具；删除会彻底移除其文件，之后同一 id 和版本可以重新安装。</value>
+  </data>
   <data name="extensions.settings.refresh" feature="extensions" xml:space="preserve">
     <value>刷新</value>
   </data>
@@ -1621,7 +1624,7 @@
     <value>删除</value>
   </data>
   <data name="extensions.settings.deleteConfirm" feature="extensions" xml:space="preserve">
-    <value>确认删除</value>
+    <value>确认彻底删除（移除文件；同一版本之后可重新安装）</value>
   </data>
   <data name="extensions.settings.cancel" feature="extensions" xml:space="preserve">
     <value>取消</value>
@@ -1631,6 +1634,9 @@
   </data>
   <data name="extensions.settings.actionFailed" feature="extensions" xml:space="preserve">
     <value>操作失败：{0}</value>
+  </data>
+  <data name="extensions.settings.problem" feature="extensions" xml:space="preserve">
+    <value>已安装文件无法加载，请重新安装该扩展。（{0}）</value>
   </data>
   <data name="extensions.settings.repository" feature="extensions" xml:space="preserve">
     <value>扩展仓库</value>
