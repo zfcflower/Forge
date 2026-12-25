@@ -3,7 +3,6 @@
     <Project Path="src/Forge.Abstractions/Forge.Abstractions.csproj" />
     <Project Path="src/Forge.Acp/Forge.Acp.csproj" />
     <Project Path="src/Forge.App/Forge.App.csproj" />
-    <Project Path="src/Forge.Approval/Forge.Approval.csproj" />
     <Project Path="src/Forge.ClrWorker/Forge.ClrWorker.csproj" />
     <Project Path="src/Forge.Core/Forge.Core.csproj" />
     <Project Path="src/Forge.Editor/Forge.Editor.csproj" />

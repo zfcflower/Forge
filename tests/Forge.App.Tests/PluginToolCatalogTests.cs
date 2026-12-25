@@ -61,22 +61,10 @@ public sealed class PluginToolCatalogTests : IDisposable
             DataDirectory = data,
             WorkerExecutablePath = WorkerHostOptions.Locate(),
         });
-        var staged = await runtime.StageSourceAsync(
-            new PluginStageRequest { PluginId = "relay.plugin", Version = "1.0.0", Source = Source },
+        var installed = await runtime.InstallSourceAsync(
+            new PluginInstallRequest { PluginId = "relay.plugin", Version = "1.0.0", Source = Source },
             ct);
-        Assert.True(staged.Success, staged.ErrorText ?? string.Join("\n", staged.Diagnostics));
-        var draft = Assert.IsType<StagedPlugin>(staged.Staged);
-        await runtime.CommitAsync(
-            new PluginCommitRequest
-            {
-                PluginId = draft.PluginId,
-                Version = draft.Version,
-                SourceHash = draft.SourceHash,
-                AssemblySha256 = draft.AssemblySha256,
-                DependencyHash = draft.DependencyHash,
-                SdkVersion = draft.SdkVersion,
-            },
-            ct);
+        Assert.True(installed.Success, installed.ErrorText ?? string.Join("\n", installed.Diagnostics));
 
         var router = new SessionToolCallRouter();
         var relay = new RelayTool();
@@ -103,7 +91,7 @@ public sealed class PluginToolCatalogTests : IDisposable
 
         var changed = 0;
         catalog.Changed += () => changed++;
-        await runtime.DisablePluginAsync("relay.plugin", ct);
+        await runtime.SetEnabledAsync("relay.plugin", enabled: false, ct);
         await catalog.RefreshAsync(ct);
         Assert.Empty(catalog.Tools);
         Assert.Equal(1, changed);

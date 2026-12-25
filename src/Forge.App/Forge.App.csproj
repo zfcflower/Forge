@@ -68,7 +68,6 @@
     <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
     <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
     <ProjectReference Include="..\Forge.Acp\Forge.Acp.csproj" />
-    <ProjectReference Include="..\Forge.Approval\Forge.Approval.csproj" />
     <ProjectReference Include="..\Forge.Core\Forge.Core.csproj" />
     <ProjectReference Include="..\Forge.Workspace\Forge.Workspace.csproj" />
     <ProjectReference Include="..\Forge.Mcp\Forge.Mcp.csproj" />

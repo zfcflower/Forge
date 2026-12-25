@@ -144,11 +144,6 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
             lines.Add(new SettingLine(CoreStrings.SettingsPathHost, workerProblem.Resolve()));
         }
 
-        if (composition.ApprovalsDatabasePath is { Length: > 0 } approvalsDatabase)
-        {
-            lines.Add(new SettingLine(CoreStrings.SettingsPathApprovals, approvalsDatabase));
-        }
-
         if (composition.Mcp is { } mcp)
         {
             lines.Add(new SettingLine(CoreStrings.SettingsPathMcp, ShellStrings.DiagMcpDetail(mcp.ConfiguredServers, mcp.ConfigDiagnostics)));

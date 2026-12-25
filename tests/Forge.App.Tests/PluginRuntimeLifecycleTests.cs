@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Forge.Approval;
 using Forge.PluginRuntime;
 using Forge.Worker.Contracts;
 using Forge.WorkerHost;
@@ -8,9 +7,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The plugin runtime's lifecycle beyond the authoring flow: a prebuilt package is verified, staged and invoked after
-/// commit, tampered or unexpected package entries are refused, a commit whose approved hashes differ from the staged
-/// draft is refused without installing it, and rollback restores the previous approved version and its tool code.
+/// The plugin runtime's lifecycle beyond the authoring flow: a prebuilt package is verified, installed and invoked at
+/// once, tampered or unexpected package entries are refused, a new version replaces the active one, a disabled plugin
+/// registers nothing until it is switched back on, and a delete removes the directory so the same id and version can be
+/// installed again.
 /// </summary>
 public sealed class PluginRuntimeLifecycleTests : IDisposable
 {
@@ -38,7 +38,7 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
     public void Dispose() => TempDirectories.Delete(workspace);
 
     [Fact]
-    public async Task A_prebuilt_package_stages_commits_lists_and_invokes_through_its_worker()
+    public async Task A_prebuilt_package_installs_lists_and_invokes_through_its_worker_without_any_approval_step()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var runtime = CreateRuntime();
@@ -46,22 +46,17 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
         var compiled = await CompileAsync(compileData, PluginId, "1.0.0", EchoSource, ct);
         var package = await WritePackageAsync(workspace, "package-1", compiled, ct);
 
-        var staged = await runtime.InstallPackageAsync(package, ct);
-        Assert.True(staged.Success, staged.ErrorText);
-        var draft = Assert.IsType<StagedPlugin>(staged.Staged);
-        Assert.True(draft.IsPrebuilt);
-        Assert.Equal((PluginId, "1.0.0"), (draft.PluginId, draft.Version));
-        Assert.Empty(await runtime.ListInstalledAsync(ct));
-        Assert.Single(await runtime.ListPendingAsync(ct));
-
-        var committed = await runtime.CommitAsync(Approval(draft), ct);
+        var result = await runtime.InstallPackageAsync(package, ct);
+        Assert.True(result.Success, result.ErrorText);
+        var installed = Assert.IsType<InstalledPlugin>(result.Installed);
         Assert.Equal(
-            (PluginId, "1.0.0", PluginStatus.Approved, true),
-            (committed.PluginId, committed.Version, committed.Status, committed.IsRunnable));
-        var installed = Assert.Single(await runtime.ListInstalledAsync(ct));
-        Assert.Equal((PluginStatus.Approved, true), (installed.Status, installed.IsRunnable));
+            (PluginId, "1.0.0", true, true),
+            (installed.PluginId, installed.Version, installed.Enabled, installed.IsRunnable));
         Assert.Equal(["echo"], installed.ToolNames);
-        Assert.Empty(await runtime.ListPendingAsync(ct));
+        Assert.Null(installed.Problem);
+
+        var listed = Assert.Single(await runtime.ListInstalledAsync(ct));
+        Assert.Equal((PluginId, "1.0.0", true), (listed.PluginId, listed.Version, listed.Enabled));
         var descriptor = Assert.Single(await runtime.ListAvailableToolsAsync(ct));
         Assert.Equal((PluginId, "1.0.0", "echo"), (descriptor.PluginId, descriptor.Version, descriptor.Tool.Name));
 
@@ -92,7 +87,6 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
         Assert.Equal("invalid_package", extraError.Code);
         Assert.Contains("notes.txt", extraError.Message, StringComparison.Ordinal);
 
-        Assert.Empty(await runtime.ListPendingAsync(ct));
         Assert.Empty(await runtime.ListInstalledAsync(ct));
     }
 
@@ -116,76 +110,95 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
         Assert.Equal("invalid_package", assemblyError.Code);
         Assert.Contains(PluginRuntimeService.AssemblyFileName, assemblyError.Message, StringComparison.Ordinal);
 
-        Assert.Empty(await runtime.ListPendingAsync(ct));
         Assert.Empty(await runtime.ListInstalledAsync(ct));
     }
 
     [Fact]
-    public async Task Commit_with_a_hash_that_differs_from_the_staged_draft_is_refused_as_approval_mismatch()
+    public async Task A_new_version_replaces_the_active_one_and_its_tool_behaviour()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var runtime = CreateRuntime();
-        var staged = await runtime.StageSourceAsync(
-            new PluginStageRequest { PluginId = PluginId, Version = "1.0.0", Source = EchoSource },
-            ct);
-        Assert.True(staged.Success, staged.ErrorText);
-        var draft = Assert.IsType<StagedPlugin>(staged.Staged);
-        var wrongHash = (draft.SourceHash[0] == '0' ? '1' : '0') + draft.SourceHash[1..];
+        var first = await InstallSourceAsync(runtime, PluginId, "1.0.0", VersionedSource("v1"), ct);
+        Assert.Equal(("1.0.0", true, true), (first.Version, first.Enabled, first.IsRunnable));
 
-        var error = await Assert.ThrowsAsync<PluginRuntimeException>(() =>
-            runtime.CommitAsync(Approval(draft) with { SourceHash = wrongHash }, ct));
-        Assert.Equal("approval_mismatch", error.Code);
-        Assert.Empty(await runtime.ListInstalledAsync(ct));
-        var pending = Assert.Single(await runtime.ListPendingAsync(ct), item => item.PluginId == PluginId);
-        Assert.Equal(draft.SourceHash, pending.SourceHash);
-    }
-
-    [Fact]
-    public async Task Commit_refuses_a_staged_source_changed_on_disk_and_installs_nothing()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var runtime = CreateRuntime();
-        var staged = await runtime.StageSourceAsync(
-            new PluginStageRequest { PluginId = PluginId, Version = "1.0.0", Source = EchoSource },
-            ct);
-        Assert.True(staged.Success, staged.ErrorText);
-        var draft = Assert.IsType<StagedPlugin>(staged.Staged);
-        var sourcePath = Assert.Single(
-            Directory.GetFiles(runtime.PluginsDirectory, PluginRuntimeService.SourceFileName, SearchOption.AllDirectories));
-        var source = await File.ReadAllTextAsync(sourcePath, ct);
-        await File.WriteAllTextAsync(sourcePath, source + "\n// changed after staging", ct);
-
-        var error = await Assert.ThrowsAsync<PluginRuntimeException>(() => runtime.CommitAsync(Approval(draft), ct));
-        Assert.Equal("approval_mismatch", error.Code);
-        Assert.Empty(await runtime.ListInstalledAsync(ct));
-        Assert.Empty(await runtime.ListPendingAsync(ct));
-    }
-
-    [Fact]
-    public async Task Rolling_back_restores_the_previous_approved_version_and_its_tool_behaviour()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await using var runtime = CreateRuntime();
-        var first = await StageAndCommitAsync(runtime, PluginId, "1.0.0", VersionedSource("v1"), ct);
-        Assert.Equal(("1.0.0", PluginStatus.Approved, true), (first.Version, first.Status, first.IsRunnable));
-
-        var second = await StageAndCommitAsync(runtime, PluginId, "2.0.0", VersionedSource("v2"), ct);
-        Assert.Equal(("2.0.0", PluginStatus.Approved, true), (second.Version, second.Status, second.IsRunnable));
-        var active = await InvokeEchoAsync(runtime, PluginId, "x", "run-v2", ct);
-        Assert.False(active.IsError, active.Content);
-        Assert.Equal("v2:x", active.Content);
-
-        var restored = await runtime.RollbackAsync(PluginId, ct);
-        Assert.Equal(("1.0.0", PluginStatus.Approved, true), (restored.Version, restored.Status, restored.IsRunnable));
+        var second = await InstallSourceAsync(runtime, PluginId, "2.0.0", VersionedSource("v2"), ct);
+        Assert.Equal(("2.0.0", true, true), (second.Version, second.Enabled, second.IsRunnable));
         var installed = Assert.Single(await runtime.ListInstalledAsync(ct));
-        Assert.Equal(("1.0.0", PluginStatus.Approved, true), (installed.Version, installed.Status, installed.IsRunnable));
-        Assert.Empty(await runtime.ListPendingAsync(ct));
-        var rolledBack = await InvokeEchoAsync(runtime, PluginId, "x", "run-rollback", ct);
-        Assert.False(rolledBack.IsError, rolledBack.Content);
-        Assert.Equal("v1:x", rolledBack.Content);
+        Assert.Equal("2.0.0", installed.Version);
+        var response = await InvokeEchoAsync(runtime, PluginId, "x", "run-v2", ct);
+        Assert.False(response.IsError, response.Content);
+        Assert.Equal("v2:x", response.Content);
+    }
 
-        var again = await Assert.ThrowsAsync<PluginRuntimeException>(() => runtime.RollbackAsync(PluginId, ct));
-        Assert.Equal("no_previous_version", again.Code);
+    [Fact]
+    public async Task A_disabled_plugin_registers_no_tool_and_refuses_calls_until_it_is_switched_back_on()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var runtime = CreateRuntime();
+        await InstallSourceAsync(runtime, PluginId, "1.0.0", EchoSource, ct);
+
+        var disabled = await runtime.SetEnabledAsync(PluginId, enabled: false, ct);
+        Assert.Equal((false, false), (disabled.Enabled, disabled.IsRunnable));
+        Assert.Empty(await runtime.ListAvailableToolsAsync(ct));
+        var catalog = await runtime.ReadCatalogAsync(ct);
+        Assert.Empty(catalog.Tools);
+        Assert.Equal(0, catalog.CommandCount);
+
+        var refused = await Assert.ThrowsAsync<PluginRuntimeException>(() =>
+            InvokeEchoAsync(runtime, PluginId, "x", "run-disabled", ct));
+        Assert.Equal("plugin_disabled", refused.Code);
+
+        var enabled = await runtime.SetEnabledAsync(PluginId, enabled: true, ct);
+        Assert.Equal((true, true), (enabled.Enabled, enabled.IsRunnable));
+        Assert.Single(await runtime.ListAvailableToolsAsync(ct));
+        var response = await InvokeEchoAsync(runtime, PluginId, "x", "run-enabled", ct);
+        Assert.False(response.IsError, response.Content);
+        Assert.Equal("packaged:x", response.Content);
+    }
+
+    [Fact]
+    public async Task An_update_keeps_the_disabled_switch_the_user_left_the_plugin_in()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var runtime = CreateRuntime();
+        await InstallSourceAsync(runtime, PluginId, "1.0.0", VersionedSource("v1"), ct);
+        await runtime.SetEnabledAsync(PluginId, enabled: false, ct);
+
+        var updated = await InstallSourceAsync(runtime, PluginId, "2.0.0", VersionedSource("v2"), ct);
+        Assert.Equal(("2.0.0", false, false), (updated.Version, updated.Enabled, updated.IsRunnable));
+        Assert.Empty(await runtime.ListAvailableToolsAsync(ct));
+    }
+
+    [Fact]
+    public async Task Deleting_a_plugin_removes_its_directory_and_the_same_id_and_version_can_be_installed_again()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var runtime = CreateRuntime();
+        await InstallSourceAsync(runtime, PluginId, "1.0.0", VersionedSource("v1"), ct);
+        Assert.True(Directory.Exists(Path.Combine(runtime.PluginsDirectory, PluginId)));
+
+        await runtime.DeletePluginAsync(PluginId, ct);
+        Assert.False(Directory.Exists(Path.Combine(runtime.PluginsDirectory, PluginId)));
+        Assert.Empty(await runtime.ListInstalledAsync(ct));
+
+        var reinstalled = await InstallSourceAsync(runtime, PluginId, "1.0.0", VersionedSource("v2"), ct);
+        Assert.Equal((PluginId, "1.0.0", true), (reinstalled.PluginId, reinstalled.Version, reinstalled.IsRunnable));
+        var response = await InvokeEchoAsync(runtime, PluginId, "x", "run-reinstalled", ct);
+        Assert.False(response.IsError, response.Content);
+        Assert.Equal("v2:x", response.Content);
+    }
+
+    [Fact]
+    public async Task A_directory_without_a_state_file_is_not_a_plugin_and_is_removed_when_the_registry_is_listed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var runtime = CreateRuntime();
+        var leftover = Path.Combine(runtime.PluginsDirectory, "leftover.plugin");
+        Directory.CreateDirectory(leftover);
+        await File.WriteAllTextAsync(Path.Combine(leftover, PluginRuntimeService.ManifestFileName), "{}", ct);
+
+        Assert.Empty(await runtime.ListInstalledAsync(ct));
+        Assert.False(Directory.Exists(leftover));
     }
 
     [Fact]
@@ -193,7 +206,7 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         await using var runtime = CreateRuntime();
-        await StageAndCommitAsync(runtime, PluginId, "1.0.0", EchoSource, ct);
+        await InstallSourceAsync(runtime, PluginId, "1.0.0", EchoSource, ct);
 
         var first = await InvokeEchoAsync(runtime, PluginId, "x", "run-before-tamper", ct);
         Assert.False(first.IsError, first.Content);
@@ -207,6 +220,11 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
             InvokeEchoAsync(runtime, PluginId, "x", "run-after-tamper", ct));
         Assert.Equal("plugin_not_runnable", error.Code);
         Assert.Contains("does not match", error.Message, StringComparison.Ordinal);
+
+        var listed = Assert.Single(await runtime.ListInstalledAsync(ct));
+        Assert.False(listed.IsRunnable);
+        var problem = Assert.IsType<string>(listed.Problem);
+        Assert.Contains("does not match", problem, StringComparison.Ordinal);
     }
 
     private PluginRuntimeService CreateRuntime()
@@ -256,31 +274,20 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
         return directory;
     }
 
-    private static PluginCommitRequest Approval(StagedPlugin staged) => new()
-    {
-        PluginId = staged.PluginId,
-        Version = staged.Version,
-        SourceHash = staged.SourceHash,
-        AssemblySha256 = staged.AssemblySha256,
-        DependencyHash = staged.DependencyHash,
-        SdkVersion = staged.SdkVersion,
-    };
-
-    private static async Task<InstalledPlugin> StageAndCommitAsync(
+    private static async Task<InstalledPlugin> InstallSourceAsync(
         PluginRuntimeService runtime,
         string pluginId,
         string version,
         string source,
         CancellationToken ct)
     {
-        var staged = await runtime.StageSourceAsync(
-            new PluginStageRequest { PluginId = pluginId, Version = version, Source = source },
+        var result = await runtime.InstallSourceAsync(
+            new PluginInstallRequest { PluginId = pluginId, Version = version, Source = source },
             ct);
         Assert.True(
-            staged.Success,
-            staged.ErrorText ?? string.Join("\n", staged.Diagnostics.Select(static diagnostic => diagnostic.Message)));
-        var draft = Assert.IsType<StagedPlugin>(staged.Staged);
-        return await runtime.CommitAsync(Approval(draft), ct);
+            result.Success,
+            result.ErrorText ?? string.Join("\n", result.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        return Assert.IsType<InstalledPlugin>(result.Installed);
     }
 
     private static async Task<ExecutePluginToolResponse> InvokeEchoAsync(

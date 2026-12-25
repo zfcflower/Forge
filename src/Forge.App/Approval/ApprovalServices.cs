@@ -5,7 +5,6 @@ using Forge.App.Localization;
 using Forge.App.Logging;
 using Forge.App.Notifications;
 using Forge.App.Preferences;
-using Forge.Approval;
 using Forge.PluginRuntime;
 using ZLogger;
 
@@ -19,7 +18,7 @@ internal interface IExtensionRuntimeState
     /// <summary>Why the plugin runtime is unavailable (the worker executable was not found), or null.</summary>
     string? ExtensionsProblem { get; }
 
-    /// <summary>Raised after the extension registry or staged drafts changed; any thread.</summary>
+    /// <summary>Raised after the extension registry changed; any thread.</summary>
     event Action? Changed;
 }
 
@@ -27,18 +26,15 @@ internal interface IExtensionRuntimeState
 /// The shell's approval wiring: the queue, the per-session handlers (which hold the session's allowed outside
 /// directories), the agent-facing extension authoring service and the extensions settings section. The composition root creates exactly one instance (before the
 /// window, so the queue overlay can resolve it from its own constructor) and tears it down last.
-/// <para>Threading: construction happens on the UI thread; the queue marshals its own work; restored pending drafts are
-/// re-queued once the plugin runtime is available.</para>
+/// <para>Threading: construction happens on the UI thread; the queue marshals its own work.</para>
 /// </summary>
 internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeState
 {
     private readonly LocText extensionsProblem;
     private readonly Lock gate = new();
     private bool disposed;
-    private int restoring;
 
     private ApprovalServices(
-        AppPaths paths,
         PluginRuntimeService? plugins,
         PluginToolCatalog? pluginTools,
         LocText extensionsProblem,
@@ -46,7 +42,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
         AppPreferences? preferences = null,
         HttpClient? repositoryHttp = null)
     {
-        ArgumentNullException.ThrowIfNull(paths);
         Queue = new ApprovalQueue();
         Sessions = new ApprovalSessionDirectory();
         Notifications = notifications;
@@ -57,9 +52,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
             Extensions = new ExtensionAuthoringService(
                 plugins,
                 pluginTools.RefreshAsync,
-                Queue,
-                Sessions,
-                notifications,
                 RaiseChanged);
         }
 
@@ -67,16 +59,9 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
         SettingsSection = new ExtensionsSettingsSectionViewModel(
             Extensions,
             this,
-            OpenPendingCardAsync,
             Queue.Dispatcher,
             preferences,
-            repositoryHttp,
-            Path.Combine(paths.HostDataDirectory, ApprovalStore.FileName));
-
-        if (Extensions is not null)
-        {
-            RestorePendingOnce();
-        }
+            repositoryHttp);
 
         Current = this;
     }
@@ -117,14 +102,13 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
     public event Action? Changed;
 
     public static ApprovalServices Create(
-        AppPaths paths,
         PluginRuntimeService? plugins,
         PluginToolCatalog? pluginTools,
         LocText extensionsProblem,
         INotifications? notifications = null,
         AppPreferences? preferences = null,
         HttpClient? repositoryHttp = null) =>
-        new(paths, plugins, pluginTools, extensionsProblem, notifications, preferences, repositoryHttp);
+        new(plugins, pluginTools, extensionsProblem, notifications, preferences, repositoryHttp);
 
     /// <summary>Registers the session title and returns the handler the session's agent host injects.</summary>
     public SessionApprovalHandler CreateHandler(
@@ -142,51 +126,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
         ArgumentNullException.ThrowIfNull(session);
         Sessions.Register(session.Id, session.Title);
         return new SessionQuestionHandler(Queue, session, Notifications, isUnattended);
-    }
-
-    /// <summary>
-    /// Opens the approval card of one staged draft: an already queued card is revealed, otherwise the draft is re-queued as
-    /// a "submitted before the restart" card. False when there is nothing to show (no such draft, or no plugin runtime).
-    /// </summary>
-    public async Task<bool> OpenPendingCardAsync(string pluginId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(pluginId))
-        {
-            return false;
-        }
-
-        if (await Queue.ContainsAsync("extension:" + pluginId).ConfigureAwait(false))
-        {
-            await Queue.Dispatcher.InvokeAsync(QueueViewModel.Expand).ConfigureAwait(false);
-            return true;
-        }
-
-        if (Extensions is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            var staged = await Extensions.FindPendingAsync(pluginId, ct).ConfigureAwait(false);
-            if (staged is null)
-            {
-                return false;
-            }
-
-            if (!await Extensions.EnqueueRestoredCardAsync(staged, ct).ConfigureAwait(false))
-            {
-                return false;
-            }
-
-            await Queue.Dispatcher.InvokeAsync(QueueViewModel.Expand).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            AppLogs.Approval.ZLogWarning($"the pending draft could not be opened: {exception.Message}");
-            return false;
-        }
     }
 
     public async ValueTask DisposeAsync()
@@ -219,37 +158,6 @@ internal sealed class ApprovalServices : IAsyncDisposable, IExtensionRuntimeStat
         else
         {
             Queue.Dispatcher.Post(() => _ = Queue.WithdrawAllAsync());
-        }
-    }
-
-    private void RestorePendingOnce()
-    {
-        if (Interlocked.Exchange(ref restoring, 1) == 1)
-        {
-            return;
-        }
-
-        _ = Task.Run(RestorePendingAsync);
-    }
-
-    private async Task RestorePendingAsync()
-    {
-        try
-        {
-            if (Extensions is null)
-            {
-                return;
-            }
-
-            await Extensions.RestorePendingAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            AppLogs.Approval.ZLogWarning($"the staged extensions could not be restored: {exception.Message}");
-        }
-        finally
-        {
-            Interlocked.Exchange(ref restoring, 0);
         }
     }
 

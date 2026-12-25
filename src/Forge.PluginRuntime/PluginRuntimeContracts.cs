@@ -1,4 +1,3 @@
-using Forge.Approval;
 using Forge.Worker.Contracts;
 
 namespace Forge.PluginRuntime;
@@ -6,10 +5,10 @@ namespace Forge.PluginRuntime;
 /// <summary>Configuration of <see cref="PluginRuntimeService"/>: the plugin root, the host data directory and worker limits.</summary>
 public sealed record PluginRuntimeOptions
 {
-    /// <summary>Directory holding installed plugin packages, staged drafts and runtime state.</summary>
+    /// <summary>Directory holding installed plugin packages and runtime state.</summary>
     public required string PluginsDirectory { get; init; }
 
-    /// <summary>Host state directory shared with <see cref="ApprovalStore"/> and the plugin worker processes.</summary>
+    /// <summary>Host state directory shared with the plugin worker processes.</summary>
     public required string DataDirectory { get; init; }
 
     /// <summary>Explicit <c>Forge.ClrWorker</c> path; when null, <see cref="Forge.WorkerHost.WorkerHostOptions.Locate"/> resolves it.</summary>
@@ -22,7 +21,7 @@ public sealed record PluginRuntimeOptions
     public TimeSpan? WorkerIdleTimeout { get; init; }
 }
 
-/// <summary>One declared dependency of a plugin package, folded into the approval fingerprint.</summary>
+/// <summary>One declared dependency of a plugin package.</summary>
 public sealed record PluginDependencySpec
 {
     public string Name { get; init; } = string.Empty;
@@ -30,8 +29,8 @@ public sealed record PluginDependencySpec
     public string Version { get; init; } = string.Empty;
 }
 
-/// <summary>Source compilation request for a declarative plugin.</summary>
-public sealed record PluginStageRequest
+/// <summary>Source installation request for a declarative plugin.</summary>
+public sealed record PluginInstallRequest
 {
     public string PluginId { get; init; } = string.Empty;
 
@@ -44,8 +43,8 @@ public sealed record PluginStageRequest
     public IReadOnlyList<PluginDependencySpec> Dependencies { get; init; } = [];
 }
 
-/// <summary>A compiled and staged plugin draft together with the hashes an approval is recorded against.</summary>
-public sealed record StagedPlugin
+/// <summary>A verified plugin package together with the hashes recorded against it.</summary>
+public sealed record PluginPackage
 {
     public string PluginId { get; init; } = string.Empty;
 
@@ -69,11 +68,11 @@ public sealed record StagedPlugin
 
     public IReadOnlyList<WorkerDiagnostic> Diagnostics { get; init; } = [];
 
-    public DateTimeOffset StagedAt { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
 }
 
-/// <summary>Result of compiling or staging a plugin; a failed compile reports diagnostics instead of throwing.</summary>
-public sealed record PluginStageResult
+/// <summary>Result of installing a plugin from source or from a package; a failed compile reports diagnostics instead of throwing.</summary>
+public sealed record PluginInstallResult
 {
     public bool Success { get; init; }
 
@@ -81,38 +80,24 @@ public sealed record PluginStageResult
 
     public IReadOnlyList<WorkerDiagnostic> Diagnostics { get; init; } = [];
 
-    public StagedPlugin? Staged { get; init; }
+    public InstalledPlugin? Installed { get; init; }
 }
 
-/// <summary>The hashes the user was shown and explicitly approves; commit refuses if the staged bytes differ.</summary>
-public sealed record PluginCommitRequest
-{
-    public string PluginId { get; init; } = string.Empty;
-
-    public string Version { get; init; } = string.Empty;
-
-    public string SourceHash { get; init; } = string.Empty;
-
-    public string AssemblySha256 { get; init; } = string.Empty;
-
-    public string DependencyHash { get; init; } = string.Empty;
-
-    public string SdkVersion { get; init; } = string.Empty;
-}
-
-/// <summary>One installed plugin version with its persisted approval status and verified package metadata.</summary>
+/// <summary>One installed plugin with its enabled switch and the verified package metadata.</summary>
 public sealed record InstalledPlugin
 {
     public string PluginId { get; init; } = string.Empty;
 
     public string Version { get; init; } = string.Empty;
 
-    public PluginStatus Status { get; init; }
+    /// <summary>The user's switch: a disabled plugin keeps its files but registers no tool or command.</summary>
+    public bool Enabled { get; init; }
 
-    public bool IsRunnable { get; init; }
+    /// <summary>Why the installed bytes cannot be loaded; null when they verify. Independent of <see cref="Enabled"/>.</summary>
+    public string? Problem { get; init; }
 
-    /// <summary>Reason the plugin cannot run; null when the recorded approval covers the installed bytes.</summary>
-    public string? StatusReason { get; init; }
+    /// <summary>True when the plugin is switched on and its installed bytes verify.</summary>
+    public bool IsRunnable => Enabled && Problem is null;
 
     public PluginManifest Manifest { get; init; } = new();
 

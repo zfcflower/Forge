@@ -1,14 +1,12 @@
 using System.Text;
 using Forge.Abstractions;
-using Forge.Approval;
 using Forge.Workspace;
 
 namespace Forge.Bench;
 
 /// <summary>
-/// Benchmarks for the <c>Forge.Workspace</c> verification checks (workspace file enumeration and static
-/// anti-cheat/traceability audit) and <c>Forge.Approval</c> (<see cref="ApprovalStore"/> evaluation/reload and
-/// <see cref="Hashing"/>).
+/// Benchmarks for the <c>Forge.Workspace</c> verification checks: workspace file enumeration and the static
+/// anti-cheat/traceability audit.
 /// </summary>
 internal static class VerificationApprovalScenarios
 {
@@ -16,9 +14,6 @@ internal static class VerificationApprovalScenarios
     {
         yield return VerificationEnumerate(fixtures);
         yield return VerificationStaticAudit(fixtures);
-        yield return ApprovalEvaluate(fixtures);
-        yield return ApprovalReload(fixtures);
-        yield return ApprovalHashing();
     }
 
     private static BenchScenario VerificationEnumerate(Fixtures fixtures) =>
@@ -76,141 +71,6 @@ internal static class VerificationApprovalScenarios
                             Items: result.Bindings.Count,
                             Signature: sig,
                             Observation: $"bindings={result.Bindings.Count} cov={result.RulesCovered}/{result.RulesTotal} diag={result.Diagnostics.Count}"));
-                    },
-                });
-            });
-
-    private static BenchScenario ApprovalEvaluate(Fixtures fixtures) =>
-        new(
-            "approval.store.evaluate",
-            "approval",
-            Heavy: false,
-            PrepareAsync: ct =>
-            {
-                var dir = Path.Combine(fixtures.Workspace.Root, "approval-eval-bench");
-                Directory.CreateDirectory(dir);
-                var store = new ApprovalStore(dir);
-                var candidates = new PluginRecord[50];
-                for (var i = 0; i < candidates.Length; i++)
-                {
-                    var id = $"forge.plugin.{i:D3}";
-                    var ver = $"1.0.{i}";
-                    var srcHash = Hashing.SourceHash($"public class Plugin{i} {{ public int Run() => {i}; }}\r\n");
-                    var depHash = Hashing.DependencyHash([new Dependency("System.Text.Json", "11.0.0"), new Dependency("Forge.Plugin.Sdk", "1.0.0")]);
-                    var stored = store.SetApproved(id, ver, srcHash, depHash, "1.0.0", ct)!;
-                    candidates[i] = stored;
-                }
-
-                return Task.FromResult(new BenchCase
-                {
-                    Iterations = 30,
-                    Cleanup = () =>
-                    {
-                        store.Dispose();
-                        return ValueTask.CompletedTask;
-                    },
-                    Run = _ =>
-                    {
-                        var allowed = 0;
-                        for (var round = 0; round < 10; round++)
-                        {
-                            for (var i = 0; i < candidates.Length; i++)
-                            {
-                                var decision = ApprovalEngine.Evaluate(candidates[i], store);
-                                if (decision.IsAllowed)
-                                {
-                                    allowed++;
-                                }
-                            }
-                        }
-
-                        return Task.FromResult(new OpResult(
-                            Items: allowed,
-                            Signature: allowed,
-                            Observation: $"allowed={allowed}"));
-                    },
-                });
-            });
-
-    private static BenchScenario ApprovalReload(Fixtures fixtures) =>
-        new(
-            "approval.store.reload",
-            "approval",
-            Heavy: false,
-            PrepareAsync: ct =>
-            {
-                var dir = Path.Combine(fixtures.Workspace.Root, "approval-reload-bench");
-                Directory.CreateDirectory(dir);
-                var store = new ApprovalStore(dir);
-                for (var i = 0; i < 200; i++)
-                {
-                    var id = $"forge.plugin.{i:D3}";
-                    var ver = $"2.0.{i}";
-                    var srcHash = Hashing.SourceHash($"// plugin {i}\npublic sealed class P{i} {{ }}\n");
-                    var depHash = Hashing.DependencyHash([new Dependency("Forge.Plugin.Sdk", "1.0.0")]);
-                    store.SetApproved(id, ver, srcHash, depHash, "1.0.0", ct);
-                }
-
-                return Task.FromResult(new BenchCase
-                {
-                    Iterations = 25,
-                    Cleanup = () =>
-                    {
-                        store.Dispose();
-                        return ValueTask.CompletedTask;
-                    },
-                    Run = _ =>
-                    {
-                        store.Reload();
-                        var list = store.List();
-                        return Task.FromResult(new OpResult(
-                            Items: list.Count,
-                            Signature: list.Count,
-                            Observation: $"records={list.Count}"));
-                    },
-                });
-            });
-
-    private static BenchScenario ApprovalHashing() =>
-        new(
-            "approval.hashing",
-            "approval",
-            Heavy: false,
-            PrepareAsync: _ =>
-            {
-                var sb = new StringBuilder();
-                for (var i = 0; i < 60; i++)
-                {
-                    sb.Append("public static int Compute").Append(i).Append("(int x) => x * ").Append(i + 1).Append(";\r\n");
-                }
-
-                var crlfSource = sb.ToString();
-                var deps = new[]
-                {
-                    new Dependency("Newtonsoft.Json", "13.0.3"),
-                    new Dependency("Forge.Plugin.Sdk", "1.2.0"),
-                    new Dependency("System.Text.Json", "11.0.0"),
-                    new Dependency("Forge.Plugin.Sdk", "1.2.0"),
-                    new Dependency("Microsoft.Extensions.Logging.Abstractions", "11.0.0"),
-                };
-
-                return Task.FromResult(new BenchCase
-                {
-                    Iterations = 30,
-                    Run = _ =>
-                    {
-                        var lastFp = string.Empty;
-                        for (var i = 0; i < 500; i++)
-                        {
-                            var sh = Hashing.SourceHash(crlfSource);
-                            var dh = Hashing.DependencyHash(deps);
-                            lastFp = Hashing.ApprovalFingerprint(sh, dh, "1.2.0");
-                        }
-
-                        return Task.FromResult(new OpResult(
-                            Items: 500,
-                            Signature: StringComparer.Ordinal.GetHashCode(lastFp),
-                            Observation: $"ops=500 fp={lastFp[..12]}"));
                     },
                 });
             });

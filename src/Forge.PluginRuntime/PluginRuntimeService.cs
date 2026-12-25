@@ -1,17 +1,16 @@
 using System.Collections.Concurrent;
-using Forge.Approval;
 using Forge.WorkerHost;
 
 namespace Forge.PluginRuntime;
 
 /// <summary>
-/// NativeAOT control plane for declarative plugins: compiles and stages source through the compile worker, records
-/// explicit approvals in <see cref="ApprovalStore"/>, swaps immutable version directories atomically, and lazily starts
-/// one plugin worker per plugin on first tool or command call.
+/// NativeAOT control plane for declarative plugins: compiles and installs source through the compile worker, keeps one
+/// immutable version directory per install, remembers the user's enabled switch in the plugin's state file, and lazily
+/// starts one plugin worker per plugin on first tool or command call.
 /// </summary>
 public sealed partial class PluginRuntimeService : IAsyncDisposable
 {
-    /// <summary>SDK contract version folded into every approval fingerprint.</summary>
+    /// <summary>SDK contract version recorded in every installed package's metadata and hashes.</summary>
     public const string SdkVersion = "forge.declarative-plugin/1";
 
     /// <summary>Maximum source size in UTF-16 chars, matching the declarative compiler limit.</summary>
@@ -45,15 +44,11 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
 
     private const string StateFileName = "state.json";
 
-    private const string PendingDirectoryName = ".pending";
-
     private const string VersionsDirectoryName = "versions";
 
     private const int HostDeadlineGraceMilliseconds = 2_000;
 
     private readonly string pluginsRoot;
-    private readonly string pendingRoot;
-    private readonly ApprovalStore approvals;
     private readonly PluginWorkerSupervisor supervisor;
     private readonly SemaphoreSlim mutationGate = new(1, 1);
     private readonly ConcurrentDictionary<string, PluginExecutionGate> pluginGates = new(StringComparer.Ordinal);
@@ -70,29 +65,18 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
         PluginsDirectory = Path.GetFullPath(options.PluginsDirectory);
         DataDirectory = Path.GetFullPath(options.DataDirectory);
         pluginsRoot = PluginsDirectory;
-        pendingRoot = Path.Combine(pluginsRoot, PendingDirectoryName);
         Directory.CreateDirectory(pluginsRoot);
         Directory.CreateDirectory(DataDirectory);
 
         var workerPath = ResolveWorkerPath(options.WorkerExecutablePath);
-        var store = new ApprovalStore(DataDirectory);
-        try
-        {
-            supervisor = new PluginWorkerSupervisor(workerPath, DataDirectory, options.MaxLiveWorkers, options.WorkerIdleTimeout);
-            approvals = store;
-        }
-        catch
-        {
-            store.Dispose();
-            throw;
-        }
+        supervisor = new PluginWorkerSupervisor(workerPath, DataDirectory, options.MaxLiveWorkers, options.WorkerIdleTimeout);
     }
 
     public string PluginsDirectory { get; }
 
     public string DataDirectory { get; }
 
-    /// <summary>Stops every plugin worker process and releases the approval database.</summary>
+    /// <summary>Stops every plugin worker process and releases the runtime.</summary>
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
@@ -100,17 +84,10 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
             return;
         }
 
-        try
-        {
-            await supervisor.DisposeAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            approvals.Dispose();
-            mutationGate.Dispose();
-            pluginGates.Clear();
-            verifiedPackages.Clear();
-        }
+        await supervisor.DisposeAsync().ConfigureAwait(false);
+        mutationGate.Dispose();
+        pluginGates.Clear();
+        verifiedPackages.Clear();
     }
 
     private static string ResolveWorkerPath(string? configured)
@@ -158,17 +135,5 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
         }
 
         return value;
-    }
-
-    private void RequireNotBlocked(string pluginId, string version)
-    {
-        if (approvals.Get(pluginId, version) is not { Status: PluginStatus.Disabled or PluginStatus.Uninstalled } record)
-        {
-            return;
-        }
-
-        throw new PluginRuntimeException(
-            "plugin_blocked",
-            $"Plugin '{pluginId}' {version} is {record.Status.ToString().ToLowerInvariant()} and stays blocked; use a new version number.");
     }
 }

@@ -385,8 +385,8 @@ public sealed class RunCodeEndToEndTests : IDisposable
             PluginsDirectory = plugins,
             DataDirectory = data,
         });
-        var staged = await runtime.StageSourceAsync(
-            new PluginStageRequest
+        var installed = await runtime.InstallSourceAsync(
+            new PluginInstallRequest
             {
                 PluginId = "echo.plugin",
                 Version = "1.0.0",
@@ -394,21 +394,9 @@ public sealed class RunCodeEndToEndTests : IDisposable
                 Permissions = [new WorkerPermissionSpec { Kind = 0, Scope = "project" }],
             },
             ct);
-        Assert.True(staged.Success, staged.ErrorText ?? string.Join("\n", staged.Diagnostics));
-        var draft = Assert.IsType<StagedPlugin>(staged.Staged);
-
-        var committed = await runtime.CommitAsync(
-            new PluginCommitRequest
-            {
-                PluginId = draft.PluginId,
-                Version = draft.Version,
-                SourceHash = draft.SourceHash,
-                AssemblySha256 = draft.AssemblySha256,
-                DependencyHash = draft.DependencyHash,
-                SdkVersion = draft.SdkVersion,
-            },
-            ct);
-        Assert.True(committed.IsRunnable, committed.StatusReason);
+        Assert.True(installed.Success, installed.ErrorText ?? string.Join("\n", installed.Diagnostics));
+        var committed = Assert.IsType<InstalledPlugin>(installed.Installed);
+        Assert.True(committed.IsRunnable, committed.Problem);
 
         var tools = await runtime.ListAvailableToolsAsync(ct);
         var descriptor = Assert.Single(tools);

@@ -1,18 +1,14 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using Forge.App.Approval;
 using Forge.App.Localization;
 using Forge.App.Services;
-using Forge.Approval;
-using Forge.App.Logging;
-using ZLogger;
 
 namespace Forge.App.ViewModels.Settings;
 
 /// <summary>
 /// One read-only row of an instrument section: a heading, a secondary line and a trailing value. A row that was found in one
 /// of several possible folders (a skill) also carries that folder's <see cref="SkillScope"/>, drawn as the source badge the
-/// prompts section shows for the same origin; the approvals section's rows leave it <see cref="SkillScope.None"/>.
+/// prompts section shows for the same origin.
 /// </summary>
 internal sealed record InstrumentRow(string Title, string Detail, string Trailing, SkillScope Scope = SkillScope.None)
 {
@@ -41,7 +37,7 @@ internal sealed record InstrumentRow(string Title, string Detail, string Trailin
 }
 
 /// <summary>
-/// The shape the four instrument sections share: a hint line, rows replaced whole when a read finishes, and the absence of
+/// The shape the instrument sections share: a hint line, rows replaced whole when a read finishes, and the absence of
 /// anything editable. Reads go to the thread pool through <see cref="BackgroundRead"/> and land back on the UI thread, so
 /// opening the settings page never stalls on a database or a directory scan.
 /// </summary>
@@ -109,49 +105,5 @@ internal abstract class InstrumentSettingsSectionViewModel : ObservableObject, I
 
         OnPropertyChanged(nameof(Hint));
         Reload();
-    }
-}
-
-/// <summary>
-/// The read-only approval records block of the <c>extensions</c> page: every plugin version the approval engine has a record
-/// for. It was a section of its own until the page that approves and revokes plugins started showing them too.
-/// </summary>
-internal sealed class ApprovalsRecordsViewModel(string? databasePath) : InstrumentSettingsSectionViewModel
-{
-    protected override string HintText => InstrumentsStrings.SettingsApprovalsHint;
-
-    public override void Reload() => _ = LoadAsync(databasePath);
-
-    private async Task LoadAsync(string? path)
-    {
-        IReadOnlyList<PluginRecord> records;
-        var unavailable = false;
-        try
-        {
-            records = string.IsNullOrWhiteSpace(path)
-                ? []
-                : await BackgroundRead
-                    .RunAsync(token => ApprovalStore.ListReadOnlyAsync(path, token), CancellationToken.None)
-                    .ConfigureAwait(true);
-        }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException
-            or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            AppLogs.Instruments.ZLogWarning($"approvals list failed: {exception.Message}");
-            records = [];
-            unavailable = true;
-        }
-
-        if (!CanApply)
-        {
-            return;
-        }
-
-        Replace(
-            records.Select(static record => new InstrumentRow(
-                record.PluginId + " · " + record.Version,
-                record.Status.ToString(),
-                TextFormat.ShortStamp(record.UpdatedAt))),
-            unavailable ? InstrumentsStrings.SettingsApprovalsUnavailable : InstrumentsStrings.SettingsApprovalsEmpty);
     }
 }

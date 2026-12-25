@@ -436,12 +436,6 @@
           "Forge.Logging": "[0.8.0, )"
         }
       },
-      "forge.approval": {
-        "type": "Project",
-        "dependencies": {
-          "Microsoft.Data.Sqlite": "[11.0.1, 11.0.1]"
-        }
-      },
       "forge.core": {
         "type": "Project",
         "dependencies": {
@@ -482,7 +476,6 @@
         "type": "Project",
         "dependencies": {
           "Forge.Abstractions": "[0.8.0, )",
-          "Forge.Approval": "[0.8.0, )",
           "Forge.Logging": "[0.8.0, )",
           "Forge.Worker.Contracts": "[0.8.0, )",
           "Forge.WorkerHost": "[0.8.0, )"

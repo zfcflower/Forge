@@ -1,5 +1,4 @@
 using Forge.Logging;
-using Forge.Approval;
 using Forge.Worker.Contracts;
 
 namespace Forge.PluginRuntime;
@@ -76,8 +75,8 @@ public sealed partial class PluginRuntimeService
         }
     }
 
-    /// <summary>Marks the active version disabled, stops its worker and persists the block.</summary>
-    public async Task<InstalledPlugin> DisablePluginAsync(string pluginId, CancellationToken ct = default)
+    /// <summary>Switches one plugin on or off; disabling stops its worker, enabling re-checks activation collisions first.</summary>
+    public async Task<InstalledPlugin> SetEnabledAsync(string pluginId, bool enabled, CancellationToken ct = default)
     {
         ThrowIfDisposed();
         var id = RequirePluginId(pluginId);
@@ -89,37 +88,22 @@ public sealed partial class PluginRuntimeService
                 ?? throw new PluginRuntimeException("unknown_plugin", $"No plugin '{id}' is installed.");
             var active = state.Active
                 ?? throw new PluginRuntimeException("invalid_state", $"The state of '{id}' has no active version.");
-            _ = approvals.Get(id, active.Version)
-                ?? throw new PluginRuntimeException("unknown_plugin", $"No approval record exists for plugin '{id}' {active.Version}.");
-            await supervisor.StopPluginAsync(id, ct).ConfigureAwait(false);
-            var disabled = approvals.Disable(id, active.Version, CancellationToken.None)
-                ?? throw new PluginRuntimeException("unknown_plugin", $"No approval record exists for plugin '{id}' {active.Version}.");
-            return await BuildInstalledViewAsync(id, active, disabled, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            mutationGate.Release();
-        }
-    }
+            if (state.Enabled == enabled)
+            {
+                return await BuildInstalledViewAsync(id, active, enabled, ct).ConfigureAwait(false);
+            }
 
-    /// <summary>Lifts a disabled status; the plugin runs again only when its approval still covers the installed bytes.</summary>
-    public async Task<InstalledPlugin> EnablePluginAsync(string pluginId, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        var id = RequirePluginId(pluginId);
-        await mutationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            using var lease = await GetPluginGate(id).EnterWriteAsync(ct).ConfigureAwait(false);
-            var state = await ReadStateAsync(id, ct).ConfigureAwait(false)
-                ?? throw new PluginRuntimeException("unknown_plugin", $"No plugin '{id}' is installed.");
-            var active = state.Active
-                ?? throw new PluginRuntimeException("invalid_state", $"The state of '{id}' has no active version.");
-            var record = approvals.Get(id, active.Version)
-                ?? throw new PluginRuntimeException("unknown_plugin", $"No approval record exists for plugin '{id}' {active.Version}.");
-            var loaded = await LoadVersionPackageAsync(id, active, "invalid_package", ct).ConfigureAwait(false);
-            await EnsureNoActivationCollisionsAsync(id, loaded.Staged.Manifest, ct).ConfigureAwait(false);
-            var enabled = approvals.Enable(id, active.Version, CancellationToken.None) ?? record;
+            if (enabled)
+            {
+                var loaded = await LoadVersionPackageAsync(id, active, "invalid_package", ct).ConfigureAwait(false);
+                await EnsureNoActivationCollisionsAsync(id, loaded.Package.Manifest, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await supervisor.StopPluginAsync(id, ct).ConfigureAwait(false);
+            }
+
+            await WriteStateAsync(id, state with { Enabled = enabled }, ct).ConfigureAwait(false);
             return await BuildInstalledViewAsync(id, active, enabled, ct).ConfigureAwait(false);
         }
         finally
@@ -128,10 +112,7 @@ public sealed partial class PluginRuntimeService
         }
     }
 
-    /// <summary>
-    /// Uninstalls a plugin for good: stops its worker, marks every installed version uninstalled (a permanent block)
-    /// and removes its package directory and pending draft.
-    /// </summary>
+    /// <summary>Uninstalls a plugin for good: stops its worker and removes its package directory; the id and version can be installed again.</summary>
     public async Task DeletePluginAsync(string pluginId, CancellationToken ct = default)
     {
         ThrowIfDisposed();
@@ -140,52 +121,9 @@ public sealed partial class PluginRuntimeService
         try
         {
             using var lease = await GetPluginGate(id).EnterWriteAsync(ct).ConfigureAwait(false);
-            var state = await ReadStateAsync(id, ct).ConfigureAwait(false)
+            _ = await ReadStateAsync(id, ct).ConfigureAwait(false)
                 ?? throw new PluginRuntimeException("unknown_plugin", $"No plugin '{id}' is installed.");
-            var active = state.Active
-                ?? throw new PluginRuntimeException("invalid_state", $"The state of '{id}' has no active version.");
-            var pointers = new List<PluginVersionPointer> { active };
-            if (state.History is { } history)
-            {
-                pointers.AddRange(history);
-            }
-
             await supervisor.StopPluginAsync(id, ct).ConfigureAwait(false);
-            var markedVersions = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var record in approvals.List())
-            {
-                if (!string.Equals(record.PluginId, id, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                markedVersions.Add(record.Version);
-                approvals.Upsert(
-                    record with { Status = PluginStatus.Uninstalled, ApprovedHash = null },
-                    CancellationToken.None);
-            }
-
-            foreach (var pointer in pointers)
-            {
-                if (!markedVersions.Add(pointer.Version))
-                {
-                    continue;
-                }
-
-                approvals.Upsert(
-                    new PluginRecord
-                    {
-                        PluginId = id,
-                        Version = pointer.Version,
-                        SourceHash = pointer.SourceHash,
-                        DependencyHash = pointer.DependencyHash,
-                        SdkVersion = pointer.SdkVersion,
-                        Status = PluginStatus.Uninstalled,
-                    },
-                    CancellationToken.None);
-            }
-
-            DeleteTreeStrict(PendingDirectory(id), "delete_failed", $"The staged draft of '{id}'");
             DeleteTreeStrict(PluginDirectory(id), "delete_failed", $"The plugin directory of '{id}'");
             InvalidateVerifiedPackages(id);
         }
@@ -195,7 +133,7 @@ public sealed partial class PluginRuntimeService
         }
     }
 
-    /// <summary>Invokes one declared tool through the plugin's worker, lazily starting it and verifying its approved hashes.</summary>
+    /// <summary>Invokes one declared tool through the plugin's worker, lazily starting it and verifying the recorded hashes.</summary>
     public async Task<ExecutePluginToolResponse> InvokeToolAsync(
         string pluginId,
         ExecutePluginToolRequest request,
@@ -230,9 +168,9 @@ public sealed partial class PluginRuntimeService
         {
             return await supervisor.InvokeToolAsync(
                 id,
-                prepared.Staged.Version,
-                prepared.Staged.Manifest,
-                token => LoadWorkerPackageAsync(id, prepared.Pointer, prepared.Staged.Manifest, token),
+                prepared.Package.Version,
+                prepared.Package.Manifest,
+                token => LoadWorkerPackageAsync(id, prepared.Pointer, prepared.Package.Manifest, token),
                 invocation,
                 hostToolCall,
                 deadline.Token).ConfigureAwait(false);
@@ -297,9 +235,9 @@ public sealed partial class PluginRuntimeService
         {
             return await supervisor.InvokeCommandAsync(
                 id,
-                prepared.Staged.Version,
-                prepared.Staged.Manifest,
-                token => LoadWorkerPackageAsync(id, prepared.Pointer, prepared.Staged.Manifest, token),
+                prepared.Package.Version,
+                prepared.Package.Manifest,
+                token => LoadWorkerPackageAsync(id, prepared.Pointer, prepared.Package.Manifest, token),
                 invocation,
                 hostToolCall,
                 deadline.Token).ConfigureAwait(false);
@@ -370,11 +308,14 @@ public sealed partial class PluginRuntimeService
                 var state = await ReadStateAsync(pluginId, ct).ConfigureAwait(false);
                 if (state?.Active is not { } active)
                 {
+                    // A directory under the plugins root without a state file is not an installed plugin: a half-finished
+                    // install or a leftover of an older layout. Removing it keeps the root equal to the registry.
+                    DeleteTreeStrict(directory, "invalid_state", $"The plugin directory '{pluginId}'");
+                    ForgeLog.Warn("plugin.runtime.list", $"The plugin directory '{pluginId}' has no state file and was removed.");
                     continue;
                 }
 
-                var record = approvals.Get(pluginId, active.Version);
-                installed.Add(await BuildInstalledViewAsync(pluginId, active, record, ct).ConfigureAwait(false));
+                installed.Add(await BuildInstalledViewAsync(pluginId, active, state.Enabled, ct).ConfigureAwait(false));
             }
             catch (OperationCanceledException)
             {
@@ -395,15 +336,13 @@ public sealed partial class PluginRuntimeService
             ?? throw new PluginRuntimeException("unknown_plugin", $"No plugin '{pluginId}' is installed.");
         var active = state.Active
             ?? throw new PluginRuntimeException("invalid_state", $"The state of '{pluginId}' has no active version.");
-        var loaded = await LoadVersionPackageAsync(pluginId, active, "plugin_not_runnable", ct).ConfigureAwait(false);
-        var record = approvals.Get(pluginId, active.Version);
-        var decision = ApprovalEngine.Evaluate(Candidate(pluginId, loaded.Staged), record);
-        if (!decision.IsAllowed)
+        if (!state.Enabled)
         {
-            throw new PluginRuntimeException("plugin_not_runnable", $"Plugin '{pluginId}' {active.Version} cannot run: {decision.Reason}");
+            throw new PluginRuntimeException("plugin_disabled", $"Plugin '{pluginId}' {active.Version} is disabled in settings.");
         }
 
-        return new PreparedPlugin(loaded.Staged, active);
+        var loaded = await LoadVersionPackageAsync(pluginId, active, "plugin_not_runnable", ct).ConfigureAwait(false);
+        return new PreparedPlugin(loaded.Package, active);
     }
 
     private async ValueTask<LoadPluginRequest> LoadWorkerPackageAsync(
@@ -412,11 +351,11 @@ public sealed partial class PluginRuntimeService
         PluginManifest manifest,
         CancellationToken ct)
     {
-        var assembly = await LoadApprovedAssemblyAsync(pluginId, pointer, ct).ConfigureAwait(false);
+        var assembly = await LoadPluginAssemblyAsync(pluginId, pointer, ct).ConfigureAwait(false);
         return new LoadPluginRequest { Manifest = manifest, Assembly = assembly };
     }
 
-    private sealed record PreparedPlugin(StagedPlugin Staged, PluginVersionPointer Pointer);
+    private sealed record PreparedPlugin(PluginPackage Package, PluginVersionPointer Pointer);
 
     /// <summary>
     /// Refuses to activate a plugin whose declared tool or command names collide with another runnable installed plugin.

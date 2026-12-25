@@ -9,7 +9,7 @@ using Forge.Worker.Contracts;
 namespace Forge.PluginRuntime;
 
 /// <summary>A package directory that was read and verified: its declared bytes and metadata.</summary>
-internal sealed record LoadedPackage(StagedPlugin Staged, byte[]? Assembly, string? SourceText);
+internal sealed record LoadedPackage(PluginPackage Package, byte[]? Assembly, string? SourceText);
 
 /// <summary>Safe file-system segment, hash and token helpers shared by the plugin runtime.</summary>
 internal static class PluginNames
@@ -132,6 +132,93 @@ internal static class PluginNames
     public static string RandomToken() => RandomNumberGenerator.GetHexString(8);
 
     public static string Sha256Hex(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    /// <summary>
+    /// Hash of plugin source after line-ending and trailing-newline normalization (CRLF and lone CR become LF, one
+    /// trailing newline dropped), so an editor or OS that rewrites line endings does not change the recorded hash.
+    /// </summary>
+    public static string SourceHash(string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var span = source.AsSpan();
+        if (!span.Contains('\r'))
+        {
+            if (span.Length > 0 && span[^1] == '\n')
+            {
+                span = span[..^1];
+            }
+
+            return Sha256HexOfText(span);
+        }
+
+        // Normalize CRLF and lone CR to LF in a single pass into a pooled char buffer so hashing avoids two
+        // intermediate full-source string allocations.
+        var rented = ArrayPool<char>.Shared.Rent(span.Length);
+        try
+        {
+            var written = NormalizeInto(span, rented);
+            return Sha256HexOfText(rented.AsSpan(0, written));
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rented);
+        }
+    }
+
+    private static int NormalizeInto(ReadOnlySpan<char> source, Span<char> destination)
+    {
+        // Vectorized IndexOf('\r') + CopyTo chunks beat two-pass string.Replace in both latency and allocations.
+        var written = 0;
+        var remaining = source;
+        while (!remaining.IsEmpty)
+        {
+            var cr = remaining.IndexOf('\r');
+            if (cr < 0)
+            {
+                remaining.CopyTo(destination[written..]);
+                written += remaining.Length;
+                break;
+            }
+
+            if (cr > 0)
+            {
+                remaining[..cr].CopyTo(destination[written..]);
+                written += cr;
+            }
+
+            destination[written++] = '\n';
+            var advance = cr + 1 < remaining.Length && remaining[cr + 1] == '\n' ? cr + 2 : cr + 1;
+            remaining = remaining[advance..];
+        }
+
+        if (written > 0 && destination[written - 1] == '\n')
+        {
+            written--;
+        }
+
+        return written;
+    }
+
+    private static string Sha256HexOfText(ReadOnlySpan<char> text)
+    {
+        var maxBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
+        byte[]? rented = null;
+        Span<byte> buffer = maxBytes <= 512
+            ? stackalloc byte[512]
+            : (rented = ArrayPool<byte>.Shared.Rent(maxBytes));
+        try
+        {
+            var written = Encoding.UTF8.GetBytes(text, buffer);
+            return Sha256Hex(buffer[..written]);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
 
     private static bool IsLowerHex(char character) =>
         character is >= '0' and <= '9' or >= 'a' and <= 'f';
@@ -418,7 +505,7 @@ internal static class PluginPackageValidator
 }
 
 /// <summary>
-/// Length-framed, domain-separated fingerprint over everything an approval covers besides the normalized source:
+/// Length-framed, domain-separated fingerprint over everything the recorded hashes cover besides the normalized source:
 /// the manifest document, the assembly digest, declared dependencies and declared permissions.
 /// </summary>
 internal static class PluginPackageFingerprint

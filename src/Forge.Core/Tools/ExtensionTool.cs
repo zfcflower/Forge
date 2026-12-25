@@ -5,9 +5,9 @@ using Forge.Abstractions;
 namespace Forge.Core.Tools;
 
 /// <summary>
-/// <c>extension</c>: list installed extensions, stage a draft, or disable/delete an installed version. One schema and one
-/// definition cover the authoring lifecycle; <c>action</c> chooses the operation. Staging still waits on the user's plugin
-/// approval card, and deleting asks separately through <see cref="IToolCallConfirmation"/>.
+/// <c>extension</c>: list installed extensions, install a draft, or disable/delete an installed version. One schema and one
+/// definition cover the authoring lifecycle; <c>action</c> chooses the operation. Installing takes effect at once, and
+/// deleting asks separately through <see cref="IToolCallConfirmation"/>.
 /// </summary>
 public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffectResolver
 {
@@ -19,14 +19,14 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
     public const string DeleteAction = "delete";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["list","stage","disable","delete"],"description":"list installed extensions and drafts; stage a draft; disable or delete an installed version."},"mode":{"type":"string","enum":["create","update"],"description":"stage only: create (default) or update (existing extensionId)."},"extensionId":{"type":"string","description":"Stable extension id (plugin directory name) for stage/disable/delete."},"version":{"type":"string","description":"Draft version for stage, or installed version for disable/delete."},"kind":{"type":"string","enum":["plugin"],"description":"stage only: plugin (C# worker)."},"files":{"type":"object","description":"stage only: relative '/'-separated path -> full text (plugin: one .cs source file; never manifest.json).","additionalProperties":{"type":"string"}},"permissions":{"type":"array","description":"stage only: permissions shown on approval card.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["ReadFile","WriteFile","ExecuteCommand","Network","Database"]},"scope":{"type":"string","description":"Optional path, host, or database scope."}},"required":["kind"],"additionalProperties":false}},"dependencies":{"type":"array","description":"stage only: declared plugin dependencies (metadata only; not restored or resolved at compile time).","items":{"type":"object","properties":{"name":{"type":"string","description":"Exact package id."},"version":{"type":"string","description":"Version or range."}},"required":["name","version"],"additionalProperties":false}}},"required":["action"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["list","stage","disable","delete"],"description":"list installed extensions with their state; stage (install) a draft; disable or delete an installed version."},"mode":{"type":"string","enum":["create","update"],"description":"stage only: create (default) or update (existing extensionId)."},"extensionId":{"type":"string","description":"Stable extension id (plugin directory name) for stage/disable/delete."},"version":{"type":"string","description":"Version of the draft for stage, or the installed version for disable/delete."},"kind":{"type":"string","enum":["plugin"],"description":"stage only: plugin (C# worker)."},"files":{"type":"object","description":"stage only: relative '/'-separated path -> full text (plugin: one .cs source file; never manifest.json).","additionalProperties":{"type":"string"}},"permissions":{"type":"array","description":"stage only: permissions the plugin declares.","items":{"type":"object","properties":{"kind":{"type":"string","enum":["ReadFile","WriteFile","ExecuteCommand","Network","Database"]},"scope":{"type":"string","description":"Optional path, host, or database scope."}},"required":["kind"],"additionalProperties":false}},"dependencies":{"type":"array","description":"stage only: declared plugin dependencies (metadata only; not restored or resolved at compile time).","items":{"type":"object","properties":{"name":{"type":"string","description":"Exact package id."},"version":{"type":"string","description":"Version or range."}},"required":["name","version"],"additionalProperties":false}}},"required":["action"],"additionalProperties":false}""";
 
     private const string Description =
-        "Manage extensions: `action: \"list\"` lists installed extensions with status, tool names, pending draft flag, and last error; "
-        + "`\"stage\"` stages a draft and blocks until the user decides (`mode`: `create` fails if id exists; `update` replaces the "
-        + "installed id; live version keeps running until approved; outcomes Approved, Rejected, or Withdrawn — never resend while "
-        + "pending or claim unconfirmed approval; a deleted id+version stays blocked); `\"disable\"` unregisters tools until re-enabled "
-        + "in settings; `\"delete\"` asks user confirmation and removes the version permanently (only when asked). "
+        "Manage extensions: `action: \"list\"` lists installed extensions with status (Enabled or Disabled), tool names and last error; "
+        + "`\"stage\"` compiles and installs a draft and returns its tool names (`mode`: `create` fails if id exists; `update` replaces the "
+        + "installed version; the new version is live from the next model request — outcomes Installed or Invalid); `\"disable\"` unregisters "
+        + "tools until re-enabled in settings; `\"delete\"` asks user confirmation and removes the version permanently (only when asked; the "
+        + "same id and version can be installed again). "
         + "Use `list` for exact id/version. Before action \"stage\", load skill `authoring-extensions` (if disabled, re-enable in Skills settings) for the required single-file "
         + "C# plugin source structure (`kind: \"plugin\"`, one `.cs` file, never `manifest.json`).";
 
@@ -93,26 +93,11 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
 
         if (items.Count == 0)
         {
-            return new ToolResult("No extensions are installed and no draft is waiting for approval.");
-        }
-
-        var pending = 0;
-        for (var index = 0; index < items.Count; index++)
-        {
-            if (items[index].HasPendingDraft)
-            {
-                pending++;
-            }
+            return new ToolResult("No extensions are installed.");
         }
 
         var builder = new StringBuilder(items.Count * 96 + 64);
-        builder.Append(items.Count).Append(items.Count == 1 ? " extension" : " extensions");
-        if (pending > 0)
-        {
-            builder.Append(", ").Append(pending).Append(pending == 1 ? " with a pending draft" : " with pending drafts");
-        }
-
-        builder.Append(":\n");
+        builder.Append(items.Count).Append(items.Count == 1 ? " extension" : " extensions").Append(":\n");
         for (var index = 0; index < items.Count; index++)
         {
             Append(builder, items[index]);
@@ -224,11 +209,6 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
             }
         }
 
-        if (item.HasPendingDraft)
-        {
-            builder.Append("; pending draft");
-        }
-
         if (!string.IsNullOrWhiteSpace(item.Error))
         {
             builder.Append("; error: ").Append(item.Error);
@@ -239,10 +219,10 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
     {
         switch (result.Outcome)
         {
-            case ExtensionSubmitOutcome.Approved:
+            case ExtensionSubmitOutcome.Installed:
             {
                 var builder = new StringBuilder(192);
-                builder.Append("Approved: extension '").Append(draft.Id).Append("' version '").Append(draft.Version)
+                builder.Append("Installed: extension '").Append(draft.Id).Append("' version '").Append(draft.Version)
                     .Append("' is live");
                 if (result.ToolNames.Count == 0)
                 {
@@ -258,27 +238,9 @@ public sealed class ExtensionTool : ITool, IToolCallConfirmation, IToolSideEffec
                 return new ToolResult(Append(builder, result.Message));
             }
 
-            case ExtensionSubmitOutcome.Rejected:
-            {
-                var builder = new StringBuilder(192);
-                builder.Append("The user rejected extension '").Append(draft.Id).Append("' version '").Append(draft.Version)
-                    .Append("'. The draft was discarded and any live version is unchanged. ")
-                    .Append("Do not resend the same draft: ask the user what to change first.");
-                return new ToolResult(Append(builder, result.Message));
-            }
-
-            case ExtensionSubmitOutcome.Withdrawn:
-            {
-                var builder = new StringBuilder(192);
-                builder.Append("The approval for extension '").Append(draft.Id).Append("' version '").Append(draft.Version)
-                    .Append("' was withdrawn before the user decided. This is not a rejection: the draft is kept pending ")
-                    .Append("and the user can still decide later; do not resend the same draft.");
-                return new ToolResult(Append(builder, result.Message));
-            }
-
             case ExtensionSubmitOutcome.Invalid:
                 var reason = string.IsNullOrWhiteSpace(result.Message)
-                    ? $"extension '{draft.Id}' version '{draft.Version}' was not accepted and no reason was reported."
+                    ? $"extension '{draft.Id}' version '{draft.Version}' was not installed and no reason was reported."
                     : result.Message;
                 return new ToolResult(reason, IsError: true);
 

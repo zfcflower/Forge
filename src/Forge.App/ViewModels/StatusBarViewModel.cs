@@ -19,7 +19,6 @@ namespace Forge.App.ViewModels;
 /// </summary>
 internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
 {
-    private readonly IApprovalCounter? approvals;
     private readonly PrerequisiteService prerequisites;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private string hostStateKey = ShellStrings.Keys.StatusHostStarting;
@@ -27,7 +26,6 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
     private LocText providerStatus;
     private int? mcpConfigured;
     private int? mcpReady;
-    private int? approvalCount;
     private int? pluginCount;
     private int? toolCount;
     private string aheadBehindText = string.Empty;
@@ -49,7 +47,6 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
             mcpConfigured = mcp.ConfiguredServers;
         }
 
-        approvals = composition.ApprovalsCounter;
         prerequisites = composition.Prerequisites;
         prerequisites.Changed += OnPrerequisitesChanged;
         ApplyPrerequisites(prerequisites.Current);
@@ -58,34 +55,10 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
             () => composition.ActiveSessionWorkspace(),
             composition.WorkspaceDirectory);
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-        _ = RefreshApprovalsAsync();
     }
 
     /// <summary>The title-row mode badge: effective verification policy of the active session's workspace.</summary>
     public VerificationBadgeViewModel Verification { get; }
-
-    /// <summary>Counts the approval records off the dispatcher; the status bar never waits on the database, and a
-    /// database that cannot be read is shown as unavailable rather than as zero.</summary>
-    public async Task RefreshApprovalsAsync()
-    {
-        if (approvals is null)
-        {
-            SetApprovals(null);
-            return;
-        }
-
-        try
-        {
-            var counter = approvals;
-            var records = await BackgroundRead.RunAsync(token => counter.CountAsync(token), CancellationToken.None)
-                .ConfigureAwait(true);
-            SetApprovals(records);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or IOException)
-        {
-            SetApprovals(null);
-        }
-    }
 
     public string HostText => Loc.Instance[hostStateKey];
 
@@ -118,10 +91,6 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
     public string McpText => mcpConfigured is { } configured
         ? mcpReady is { } ready ? ShellStrings.StatusMcpState(TextFormat.Number(configured), TextFormat.Number(ready)) : ShellStrings.Mcp(configured)
         : ShellStrings.StatusMcpNone;
-
-    public string ApprovalsText => approvalCount is { } count
-        ? ShellStrings.Approvals(count)
-        : ShellStrings.StatusApprovalsUnknown;
 
     public string WorkspaceText { get; }
 
@@ -202,12 +171,6 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
     /// <summary>Called by the shell with the files panel git row's "↑2 ↓0" (or "" when there is nothing to show).</summary>
     public void SetAheadBehind(string? text) => AheadBehindText = text ?? string.Empty;
 
-    public void SetApprovals(int? records)
-    {
-        approvalCount = records;
-        OnPropertyChanged(nameof(ApprovalsText));
-    }
-
     /// <summary>Re-reads every text that comes from <see cref="Loc"/>; an old value is never kept across a switch.</summary>
     internal void RefreshText()
     {
@@ -218,7 +181,6 @@ internal sealed class StatusBarViewModel : NotifyingObject, IDisposable
         OnPropertyChanged(nameof(PluginsText));
         OnPropertyChanged(nameof(ProviderText));
         OnPropertyChanged(nameof(McpText));
-        OnPropertyChanged(nameof(ApprovalsText));
         Verification.RefreshText();
     }
 

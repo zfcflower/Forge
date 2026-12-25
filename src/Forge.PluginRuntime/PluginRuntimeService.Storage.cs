@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Forge.Logging;
-using Forge.Approval;
 using Forge.Worker.Contracts;
 
 namespace Forge.PluginRuntime;
@@ -12,8 +11,6 @@ public sealed partial class PluginRuntimeService
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private string PluginDirectory(string pluginId) => Path.Combine(pluginsRoot, pluginId);
-
-    private string PendingDirectory(string pluginId) => Path.Combine(pendingRoot, pluginId);
 
     private string VersionsDirectory(string pluginId) => Path.Combine(PluginDirectory(pluginId), VersionsDirectoryName);
 
@@ -86,40 +83,31 @@ public sealed partial class PluginRuntimeService
             throw new PluginRuntimeException("invalid_state", $"The state of '{pluginId}' has no active version.");
         }
 
-        ValidatePointer(state.Active, pluginId, "active");
-        foreach (var pointer in state.History ?? [])
-        {
-            if (pointer is null)
-            {
-                throw new PluginRuntimeException("invalid_state", $"The state of '{pluginId}' contains a null history entry.");
-            }
-
-            ValidatePointer(pointer, pluginId, "history");
-        }
+        ValidatePointer(state.Active, pluginId);
     }
 
-    private static void ValidatePointer(PluginVersionPointer pointer, string pluginId, string role)
+    private static void ValidatePointer(PluginVersionPointer pointer, string pluginId)
     {
         if (!PluginNames.IsSafeSegment(pointer.Version))
         {
-            throw new PluginRuntimeException("invalid_state", $"The {role} version of '{pluginId}' is not a usable version segment.");
+            throw new PluginRuntimeException("invalid_state", $"The active version of '{pluginId}' is not a usable version segment.");
         }
 
         if (!PluginNames.IsSafeSegment(pointer.Directory, PluginNames.MaxPathSegmentLength))
         {
-            throw new PluginRuntimeException("invalid_state", $"The {role} directory of '{pluginId}' is not a usable path segment.");
+            throw new PluginRuntimeException("invalid_state", $"The active directory of '{pluginId}' is not a usable path segment.");
         }
 
         if (!PluginNames.IsLowerSha256(pointer.SourceHash) ||
             !PluginNames.IsLowerSha256(pointer.AssemblySha256) ||
             !PluginNames.IsLowerSha256(pointer.DependencyHash))
         {
-            throw new PluginRuntimeException("invalid_state", $"The {role} hashes of '{pluginId}' are not valid SHA-256 digests.");
+            throw new PluginRuntimeException("invalid_state", $"The active hashes of '{pluginId}' are not valid SHA-256 digests.");
         }
 
         if (!string.Equals(pointer.SdkVersion, SdkVersion, StringComparison.Ordinal))
         {
-            throw new PluginRuntimeException("invalid_state", $"The {role} of '{pluginId}' targets unknown SDK '{pointer.SdkVersion}'.");
+            throw new PluginRuntimeException("invalid_state", $"The active version of '{pluginId}' targets unknown SDK '{pointer.SdkVersion}'.");
         }
     }
 
@@ -465,7 +453,7 @@ public sealed partial class PluginRuntimeService
 
         if (!string.Equals(metadata.AssemblySha256, actualAssemblySha, StringComparison.Ordinal))
         {
-            throw new PluginRuntimeException(code, $"The plugin assembly hash '{actualAssemblySha}' does not match the staged hash '{metadata.AssemblySha256}'.");
+            throw new PluginRuntimeException(code, $"The plugin assembly hash '{actualAssemblySha}' does not match the recorded hash '{metadata.AssemblySha256}'.");
         }
 
         if (!PluginNames.IsLowerSha256(metadata.SourceHash) || !PluginNames.IsLowerSha256(metadata.DependencyHash))
@@ -520,7 +508,7 @@ public sealed partial class PluginRuntimeService
                 throw new PluginRuntimeException(code, $"The plugin source is {sourceText.Length} chars; the limit is {MaxSourceChars}.");
             }
 
-            sourceHash = Hashing.SourceHash(sourceText);
+            sourceHash = PluginNames.SourceHash(sourceText);
         }
 
         if (!string.Equals(metadata.SourceHash, sourceHash, StringComparison.Ordinal))
@@ -543,7 +531,7 @@ public sealed partial class PluginRuntimeService
             }
         }
 
-        var staged = new StagedPlugin
+        var package = new PluginPackage
         {
             PluginId = expectedPluginId,
             Version = manifest.Version,
@@ -556,9 +544,9 @@ public sealed partial class PluginRuntimeService
             Permissions = manifest.Permissions,
             Dependencies = dependencies,
             Diagnostics = diagnostics,
-            StagedAt = metadata.StagedAt,
+            CreatedAt = metadata.CreatedAt,
         };
-        return new LoadedPackage(staged, assembly, includePayload ? sourceText : null);
+        return new LoadedPackage(package, assembly, includePayload ? sourceText : null);
     }
 
     private static PluginManifest ParseManifest(byte[] bytes, string code)
@@ -615,7 +603,7 @@ public sealed partial class PluginRuntimeService
         }
 
         var loaded = await ReadPackageAsync(directory, pluginId, pointer.Version, code, includePayload, ct).ConfigureAwait(false);
-        if (!MatchesPointer(pointer, loaded.Staged))
+        if (!MatchesPointer(pointer, loaded.Package))
         {
             throw new PluginRuntimeException(code, $"The installed bytes of '{pluginId}' {pointer.Version} no longer match the recorded hashes.");
         }
@@ -724,7 +712,7 @@ public sealed partial class PluginRuntimeService
 
     private sealed record VerifiedPackageCacheEntry(LoadedPackage Package, PackageFileSignature Signature);
 
-    private async Task<byte[]> LoadApprovedAssemblyAsync(
+    private async Task<byte[]> LoadPluginAssemblyAsync(
         string pluginId,
         PluginVersionPointer pointer,
         CancellationToken ct)
@@ -739,29 +727,29 @@ public sealed partial class PluginRuntimeService
             ct).ConfigureAwait(false);
     }
 
-    private static bool MatchesPointer(PluginVersionPointer pointer, StagedPlugin staged) =>
-        string.Equals(pointer.Version, staged.Version, StringComparison.Ordinal) &&
-        string.Equals(pointer.SourceHash, staged.SourceHash, StringComparison.Ordinal) &&
-        string.Equals(pointer.AssemblySha256, staged.AssemblySha256, StringComparison.Ordinal) &&
-        string.Equals(pointer.DependencyHash, staged.DependencyHash, StringComparison.Ordinal) &&
-        string.Equals(pointer.SdkVersion, staged.SdkVersion, StringComparison.Ordinal);
+    private static bool MatchesPointer(PluginVersionPointer pointer, PluginPackage package) =>
+        string.Equals(pointer.Version, package.Version, StringComparison.Ordinal) &&
+        string.Equals(pointer.SourceHash, package.SourceHash, StringComparison.Ordinal) &&
+        string.Equals(pointer.AssemblySha256, package.AssemblySha256, StringComparison.Ordinal) &&
+        string.Equals(pointer.DependencyHash, package.DependencyHash, StringComparison.Ordinal) &&
+        string.Equals(pointer.SdkVersion, package.SdkVersion, StringComparison.Ordinal);
 
-    private static PluginPackageMetadata ToMetadata(StagedPlugin staged) => new()
+    private static PluginPackageMetadata ToMetadata(PluginPackage package) => new()
     {
-        PluginId = staged.PluginId,
-        Version = staged.Version,
-        SourceHash = staged.SourceHash,
-        AssemblySha256 = staged.AssemblySha256,
-        DependencyHash = staged.DependencyHash,
-        SdkVersion = staged.SdkVersion,
-        IsPrebuilt = staged.IsPrebuilt,
-        Dependencies = [.. staged.Dependencies],
-        Permissions = [.. staged.Permissions],
-        Diagnostics = [.. staged.Diagnostics],
-        StagedAt = staged.StagedAt,
+        PluginId = package.PluginId,
+        Version = package.Version,
+        SourceHash = package.SourceHash,
+        AssemblySha256 = package.AssemblySha256,
+        DependencyHash = package.DependencyHash,
+        SdkVersion = package.SdkVersion,
+        IsPrebuilt = package.IsPrebuilt,
+        Dependencies = [.. package.Dependencies],
+        Permissions = [.. package.Permissions],
+        Diagnostics = [.. package.Diagnostics],
+        CreatedAt = package.CreatedAt,
     };
 
-    private static StagedPlugin ToStagedPlugin(PluginPackageMetadata metadata, PluginManifest manifest) => new()
+    private static PluginPackage ToPluginPackage(PluginPackageMetadata metadata, PluginManifest manifest) => new()
     {
         PluginId = metadata.PluginId,
         Version = metadata.Version,
@@ -774,51 +762,40 @@ public sealed partial class PluginRuntimeService
         Permissions = manifest.Permissions,
         Dependencies = metadata.Dependencies,
         Diagnostics = metadata.Diagnostics,
-        StagedAt = metadata.StagedAt,
-    };
-
-    private static PluginRecord Candidate(string pluginId, StagedPlugin staged) => new()
-    {
-        PluginId = pluginId,
-        Version = staged.Version,
-        SourceHash = staged.SourceHash,
-        DependencyHash = staged.DependencyHash,
-        SdkVersion = staged.SdkVersion,
+        CreatedAt = metadata.CreatedAt,
     };
 
     private static InstalledPlugin BuildInstalled(
         string pluginId,
-        StagedPlugin staged,
-        PluginRecord? record,
-        ApprovalDecision decision) => new()
+        PluginPackage package,
+        bool enabled,
+        string? problem) => new()
     {
         PluginId = pluginId,
-        Version = staged.Version,
-        Status = record?.Status ?? PluginStatus.Draft,
-        IsRunnable = decision.IsAllowed,
-        StatusReason = decision.IsAllowed ? null : decision.Reason,
-        Manifest = staged.Manifest,
-        SourceHash = staged.SourceHash,
-        AssemblySha256 = staged.AssemblySha256,
-        DependencyHash = staged.DependencyHash,
-        SdkVersion = staged.SdkVersion,
-        Permissions = staged.Permissions,
-        Dependencies = staged.Dependencies,
-        ToolNames = [.. staged.Manifest.Tools.Select(static tool => tool.Name)],
-        CommandNames = [.. staged.Manifest.Commands.Select(static command => command.Name)],
+        Version = package.Version,
+        Enabled = enabled,
+        Problem = problem,
+        Manifest = package.Manifest,
+        SourceHash = package.SourceHash,
+        AssemblySha256 = package.AssemblySha256,
+        DependencyHash = package.DependencyHash,
+        SdkVersion = package.SdkVersion,
+        Permissions = package.Permissions,
+        Dependencies = package.Dependencies,
+        ToolNames = [.. package.Manifest.Tools.Select(static tool => tool.Name)],
+        CommandNames = [.. package.Manifest.Commands.Select(static command => command.Name)],
     };
 
     private async Task<InstalledPlugin> BuildInstalledViewAsync(
         string pluginId,
         PluginVersionPointer active,
-        PluginRecord? record,
+        bool enabled,
         CancellationToken ct)
     {
         try
         {
             var loaded = await LoadVersionPackageAsync(pluginId, active, "invalid_package", ct).ConfigureAwait(false);
-            var decision = ApprovalEngine.Evaluate(Candidate(pluginId, loaded.Staged), record);
-            return BuildInstalled(pluginId, loaded.Staged, record, decision);
+            return BuildInstalled(pluginId, loaded.Package, enabled, null);
         }
         catch (OperationCanceledException)
         {
@@ -828,15 +805,14 @@ public sealed partial class PluginRuntimeService
         {
             ForgeLog.Warn(
                 "plugin.runtime.list",
-                $"The installed package of '{pluginId}' {active.Version} could not be verified; reporting it as not runnable.",
+                $"The installed package of '{pluginId}' {active.Version} could not be verified; reporting the reason.",
                 exception);
             return new InstalledPlugin
             {
                 PluginId = pluginId,
                 Version = active.Version,
-                Status = record?.Status ?? PluginStatus.Draft,
-                IsRunnable = false,
-                StatusReason = exception.Message,
+                Enabled = enabled,
+                Problem = exception.Message,
                 SourceHash = active.SourceHash,
                 AssemblySha256 = active.AssemblySha256,
                 DependencyHash = active.DependencyHash,

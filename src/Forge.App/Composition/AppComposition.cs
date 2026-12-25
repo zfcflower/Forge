@@ -23,7 +23,6 @@ using Forge.App.ViewModels;
 using Forge.App.ViewModels.Settings;
 using Forge.App.Views;
 using Forge.App.Services;
-using Forge.Approval;
 using Forge.App.Prompts;
 using Forge.App.Providers;
 using Forge.App.Settings;
@@ -99,7 +98,6 @@ internal sealed class AppComposition : IAsyncDisposable
         HttpClient httpClient,
         HttpClient metadataHttpClient,
         HttpClient prerequisiteHttp,
-        string approvalsDatabasePath,
         ScriptWorkerSupervisor? scriptWorkers,
         RunCodeService? runCode,
         PluginRuntimeService? plugins,
@@ -135,7 +133,6 @@ internal sealed class AppComposition : IAsyncDisposable
         this.httpClient = httpClient;
         this.metadataHttpClient = metadataHttpClient;
         this.prerequisiteHttp = prerequisiteHttp;
-        ApprovalsDatabasePath = approvalsDatabasePath;
         this.scriptWorkers = scriptWorkers;
         this.runCode = runCode;
         this.plugins = plugins;
@@ -151,7 +148,6 @@ internal sealed class AppComposition : IAsyncDisposable
         Providers = providers;
         Git = git;
         Prerequisites = prerequisites;
-        ApprovalsCounter = new ApprovalDatabaseCounter(approvalsDatabasePath);
         this.sessions = sessions;
         this.projects = projects;
         this.todos = todos;
@@ -255,15 +251,6 @@ internal sealed class AppComposition : IAsyncDisposable
     public McpServices? Mcp => mcp;
 
     public EditorServices? Editor => editor;
-
-    /// <summary>The approval database the plugin runtime owns; the App only reads its record count.</summary>
-    public string ApprovalsDatabasePath { get; }
-
-    /// <summary>
-    /// The status bar's approval record count, read over a read-only connection. Counting is the only thing the App
-    /// reads the approval database for; every decision comes from the plugin runtime.</summary>
-    ///
-    public IApprovalCounter ApprovalsCounter { get; }
 
     public GitCli Git { get; }
 
@@ -505,10 +492,7 @@ internal sealed class AppComposition : IAsyncDisposable
             SettingsGroups.System,
             "IconGlobe"));
 
-        // 1. The approval database lives in the host data directory and is read by the shell only for its record count.
-        var approvalsDatabasePath = Path.Combine(paths.HostDataDirectory, ApprovalStore.FileName);
-
-        // 2. The CLR worker runs scripts and declarative plugins out of process. Without it the app stays up and simply
+        // 1. The CLR worker runs scripts and declarative plugins out of process. Without it the app stays up and simply
         //    offers neither run_code nor plugin tools; the terminal host runs in-process and is unaffected.
         var toolRouter = new SessionToolCallRouter();
         var workerProblem = default(LocText);
@@ -588,9 +572,9 @@ internal sealed class AppComposition : IAsyncDisposable
             new DependencyInstaller(dependencyHttp, paths.UserDataDirectory),
             dependencyHttp);
 
-        // 2b. Approvals: the remembered rules, the queue and the plugin runtime adapter that turns a staged draft into an
-        //     approval card. Created before the agent runtimes because every session handler and the extension tools come
-        //     from it, and before the window so the queue overlay finds it.
+        // 2b. Approvals: the remembered rules, the queue and the plugin runtime adapter that installs an agent's draft.
+        //     Created before the agent runtimes because every session handler and the extension tools come from it, and
+        //     before the window so the queue overlay finds it.
         //     The extensions-repository client goes through the one network stack and decompresses (repository zips are
         //     served gzip-encoded); it has no whole-response timeout because a package download is bounded by the user's
         //     cancel and the size limit, not by a timer. Ownership moves into this graph: the settings section disposes
@@ -606,7 +590,6 @@ internal sealed class AppComposition : IAsyncDisposable
         try
         {
             approvals = ApprovalServices.Create(
-                paths,
                 plugins,
                 pluginTools,
                 workerProblem,
@@ -989,7 +972,6 @@ internal sealed class AppComposition : IAsyncDisposable
             httpClient,
             metadataHttpClient,
             dependencyHttp,
-            approvalsDatabasePath,
             scriptWorkers,
             runCode,
             plugins,

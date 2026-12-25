@@ -284,7 +284,6 @@ internal sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(ShowProviderNotice));
         Status.ApplyProvider(provider);
         Settings.Rebuild();
-        _ = Status.RefreshApprovalsAsync();
     }
 
     public void Dispose()

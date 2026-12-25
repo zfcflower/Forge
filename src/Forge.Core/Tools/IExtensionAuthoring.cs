@@ -29,39 +29,28 @@ public sealed record ExtensionDraft(
 
 public enum ExtensionSubmitOutcome
 {
-    /// <summary>The user approved; the extension is live and its tools are registered.</summary>
-    Approved,
+    /// <summary>The plugin is installed and switched on; its tools are registered from the next model request.</summary>
+    Installed,
 
-    /// <summary>The user rejected; the draft was discarded and any live version is unchanged.</summary>
-    Rejected,
-
-    /// <summary>
-    /// The approval card went away before the user decided (the session closed or the app is shutting down). This is
-    /// not a rejection: the draft stays staged pending and the user can still approve or reject it from the settings.
-    /// </summary>
-    Withdrawn,
-
-    /// <summary>The draft never reached the user: validation or compile errors, a blocked id/version, or a host failure.</summary>
+    /// <summary>The draft never reached the plugin registry: validation or compile errors, or a host failure.</summary>
     Invalid,
 }
 
-/// <summary><see cref="Message"/> is model-facing text: the reason for a rejection or the diagnostics of an invalid draft.</summary>
+/// <summary><see cref="Message"/> is model-facing text: the diagnostics of a draft that did not install.</summary>
 public sealed record ExtensionSubmitResult(ExtensionSubmitOutcome Outcome, string Message, IReadOnlyList<string> ToolNames);
 
-/// <summary>One installed or staged extension as <c>extension</c> action <c>list</c> reports it.</summary>
+/// <summary>One installed extension as <c>extension</c> action <c>list</c> reports it.</summary>
 public sealed record ExtensionSummary(
     string Id,
     string Version,
     string Status,
     IReadOnlyList<string> ToolNames,
-    bool HasPendingDraft,
     string? Error = null);
 
 /// <summary>
-/// The only extension capability Core holds. Implemented by the app: <see cref="SubmitAsync"/> stages the draft, puts an
-/// approval card in front of the user and waits for the decision; approving and committing are never reachable from Core,
-/// so no agent can make an extension live without the user. Cancellation of <see cref="SubmitAsync"/> withdraws the wait
-/// but leaves the draft pending for the user to decide later.
+/// The only extension capability Core holds. Implemented by the app: <see cref="SubmitAsync"/> compiles and installs the
+/// draft as the plugin's active version, switched on; the user switches a plugin off and removes it from the extensions
+/// settings, never the agent.
 /// </summary>
 public interface IExtensionAuthoring
 {
@@ -82,9 +71,9 @@ public static class ExtensionToolNames
 {
     public const string Extension = "extension";
 
-    /// <summary>The tool only stages or switches off; the real gate is the plugin approval card, so it needs no tool-call approval.
-    /// Its delete action keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per call: the tool has
-    /// one name for four actions, and only one of them may remove anything for good.</summary>
+    /// <summary>The tool installs, switches off or lists extensions, so it needs no tool-call approval of its own. Its
+    /// delete action keeps its confirmation through <see cref="IToolCallConfirmation"/>, which is per call: the tool has one
+    /// name for four actions, and only one of them may remove anything for good.</summary>
     public static IReadOnlyList<string> AllowedWithoutAsking { get; } = [Extension];
 }
 

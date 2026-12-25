@@ -669,23 +669,6 @@ internal sealed partial class MainWindowViewModel
                             tool.CanAllowDirectories,
                             null));
                         break;
-                    case ExtensionApprovalCardViewModel extension:
-                        result.Add(new RemotePendingApproval(
-                            card.Id,
-                            card.SessionId,
-                            card.SessionTitle,
-                            "extension",
-                            card.CreatedAt,
-                            extension.Title,
-                            null,
-                            null,
-                            null,
-                            null,
-                            false,
-                            [],
-                            false,
-                            extension.PluginId));
-                        break;
                 }
             }
 

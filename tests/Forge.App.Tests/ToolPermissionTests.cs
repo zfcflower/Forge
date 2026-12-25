@@ -899,7 +899,7 @@ public sealed class ToolPermissionTests : IDisposable
             """{"action":"stage","extensionId":"smoke","version":"0.0.1","kind":"plugin","files":{"plugin.cs":"using Forge.Plugin.Sdk;"}}""";
 
         var approvedTool = new ExtensionTool(
-            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Approved, string.Empty, ["forge_smoke_ping"])));
+            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Installed, string.Empty, ["forge_smoke_ping"])));
         var approved = await approvedTool.InvokeAsync(
             new ToolCall("approve", ExtensionToolNames.Extension, StageArgs),
             new ToolContext("root", workspace),
@@ -907,30 +907,18 @@ public sealed class ToolPermissionTests : IDisposable
 
         Assert.False(approved.IsError, approved.Content);
         Assert.Equal(
-            "Approved: extension 'smoke' version '0.0.1' is live and registered 'forge_smoke_ping'. Its tools can be called from your next model request.",
+            "Installed: extension 'smoke' version '0.0.1' is live and registered 'forge_smoke_ping'. Its tools can be called from your next model request.",
             approved.Content);
 
-        var rejectedTool = new ExtensionTool(
-            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Rejected, string.Empty, [])));
-        var rejected = await rejectedTool.InvokeAsync(
-            new ToolCall("reject", ExtensionToolNames.Extension, StageArgs),
-            new ToolContext("root", workspace),
-            TestContext.Current.CancellationToken);
-
-        Assert.False(rejected.IsError, rejected.Content);
-        Assert.Equal(
-            "The user rejected extension 'smoke' version '0.0.1'. The draft was discarded and any live version is unchanged. Do not resend the same draft: ask the user what to change first.",
-            rejected.Content);
-
         var detailTool = new ExtensionTool(
-            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Rejected, "discard warning", [])));
+            new SilentAuthoring(_ => new ExtensionSubmitResult(ExtensionSubmitOutcome.Invalid, "plugin.cs(1,1): error CS1002: ; expected", [])));
         var withDetail = await detailTool.InvokeAsync(
-            new ToolCall("reject-detail", ExtensionToolNames.Extension, StageArgs),
+            new ToolCall("invalid", ExtensionToolNames.Extension, StageArgs),
             new ToolContext("root", workspace),
             TestContext.Current.CancellationToken);
 
-        Assert.False(withDetail.IsError, withDetail.Content);
-        Assert.EndsWith("\ndiscard warning", withDetail.Content, StringComparison.Ordinal);
+        Assert.True(withDetail.IsError);
+        Assert.Equal("plugin.cs(1,1): error CS1002: ; expected", withDetail.Content);
     }
 
     [Fact]
@@ -945,7 +933,7 @@ public sealed class ToolPermissionTests : IDisposable
             context,
             ct);
         Assert.False(list.IsError, list.Content);
-        Assert.Equal("No extensions are installed and no draft is waiting for approval.", list.Content);
+        Assert.Equal("No extensions are installed.", list.Content);
 
         var disable = await tool.InvokeAsync(
             new ToolCall("disable", ExtensionToolNames.Extension, """{"action":"disable","extensionId":"x","version":"1"}"""),

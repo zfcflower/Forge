@@ -4,8 +4,6 @@ internal static partial class ShellStrings
 {
     public static string Mcp(int configured) => StatusMcp(TextFormat.Number(configured));
 
-    public static string Approvals(int records) => StatusApprovals(TextFormat.Number(records));
-
     public static string ProcessId(int id) => StatusProcessId(TextFormat.Id(id));
 
     /// <summary>"<c>kind · model · key: …</c>": the provider section's detail row, rebuilt on every language switch.</summary>

@@ -3,24 +3,20 @@ using Forge.App.Preferences;
 using Forge.App.Services;
 using Forge.App.ViewModels;
 using Forge.App.ViewModels.Settings;
-using Forge.Approval;
-using Forge.Core.Tools;
 using Forge.PluginRuntime;
 
 namespace Forge.App.Approval;
 
 /// <summary>
 /// The <c>extensions</c> settings section (<see cref="Preferences.SettingsSectionIds.Extensions"/>): the installed
-/// extensions with their state and the enable/disable/delete actions, the staged drafts that can be opened as an approval
-/// card, and the repository browser. Everything the plugin runtime answers is read in the background - the section is
-/// built from a snapshot on the UI thread - and a runtime that is unavailable is shown as exactly that, never as "no
-/// extensions".
+/// extensions with their enabled switch and the delete action, and the repository browser. Everything the plugin runtime
+/// answers is read in the background - the section is built from a snapshot on the UI thread - and a runtime that is
+/// unavailable is shown as exactly that, never as "no extensions".
 /// </summary>
 internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDisposable, Preferences.IReloadableSettingsSection
 {
     private readonly IExtensionsAdmin? admin;
     private readonly IExtensionRuntimeState runtime;
-    private readonly Func<string, CancellationToken, Task<bool>> openPendingCard;
     private readonly IApprovalDispatcher dispatcher;
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private readonly ExtensionRepositoryService repository;
@@ -38,16 +34,12 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     public ExtensionsSettingsSectionViewModel(
         IExtensionsAdmin? admin,
         IExtensionRuntimeState runtime,
-        Func<string, CancellationToken, Task<bool>> openPendingCard,
         IApprovalDispatcher dispatcher,
         AppPreferences? preferences = null,
-        HttpClient? repositoryHttp = null,
-        string? approvalsDatabasePath = null)
+        HttpClient? repositoryHttp = null)
     {
-        Approvals = new ApprovalsRecordsViewModel(approvalsDatabasePath);
         this.admin = admin;
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
-        this.openPendingCard = openPendingCard ?? throw new ArgumentNullException(nameof(openPendingCard));
         this.dispatcher = dispatcher ?? UiThreadDispatcher.Instance;
         this.preferences = preferences;
         repositoryUrl = preferences?.ExtensionRepositoryUrl ?? string.Empty;
@@ -62,12 +54,9 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
         runtime.Changed += OnRuntimeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
-        Approvals.Reload();
     }
 
     public RangeObservableCollection<InstalledExtensionViewModel> Installed { get; } = [];
-
-    public RangeObservableCollection<PendingExtensionViewModel> Pending { get; } = [];
 
     public RangeObservableCollection<RepositoryPackageViewModel> Repository { get; } = [];
 
@@ -75,18 +64,10 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     public AsyncRelayCommand BrowseRepositoryCommand { get; }
 
-    /// <summary>
-    /// The approval records of every plugin version: read-only, and shown under the three blocks above because this page is
-    /// where plugins are approved, disabled and removed.
-    /// </summary>
-    public ApprovalsRecordsViewModel Approvals { get; }
-
-    /// <summary>Re-reads what the page shows when it is selected: the approval records here, the plugin runtime snapshot by its own command.</summary>
-    public void Reload() => Approvals.Reload();
+    /// <summary>Re-reads what the page shows when it is selected.</summary>
+    public void Reload() => _ = RefreshAsync(CancellationToken.None);
 
     public string InstalledTitle => ExtensionsStrings.ExtensionsSettingsInstalled;
-
-    public string PendingTitle => ExtensionsStrings.ExtensionsSettingsPending;
 
     public string RepositoryTitle => ExtensionsStrings.ExtensionsSettingsRepository;
 
@@ -104,7 +85,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
             OnPropertyChanged(nameof(RefreshText));
             OnPropertyChanged(nameof(ShowInstalledEmpty));
-            OnPropertyChanged(nameof(ShowPendingEmpty));
             RefreshCommand.NotifyCanExecuteChanged();
         }
     }
@@ -183,16 +163,13 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
     public bool ShowInstalledEmpty => ShowExtensions && !IsRefreshing && Installed.Count == 0;
 
-    public bool ShowPendingEmpty => ShowExtensions && !IsRefreshing && Pending.Count == 0;
-
     public string? ActionProblem => actionProblem;
 
     public bool HasActionProblem => actionProblem is not null;
 
     /// <summary>
-    /// Re-reads the registry and the staged drafts. Runs from the settings view when the section becomes
-    /// visible, from the refresh button and after every action; the runtime calls are asynchronous and the collections are
-    /// replaced on the UI thread only.
+    /// Re-reads the registry. Runs from the settings view when the section becomes visible, from the refresh button and
+    /// after every action; the runtime calls are asynchronous and the collections are replaced on the UI thread only.
     /// </summary>
     public async Task RefreshAsync(CancellationToken ct)
     {
@@ -297,7 +274,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         }
     }
 
-    /// <summary>Downloads, verifies and stages one package; progress is reported as a text snapshot on the row and the
+    /// <summary>Downloads, verifies and installs one package; progress is reported as a text snapshot on the row and the
     /// runtime install runs in the background. Cancellation aborts the download and removes its temporary files.</summary>
     private async Task InstallPackageAsync(RepositoryPackageViewModel row, CancellationToken ct)
     {
@@ -325,7 +302,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     ct)
                 .ConfigureAwait(false);
             await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
-            // The runtime copied the extracted files into its pending draft; this temp copy is ours to remove.
+            // The runtime copied the extracted files into its own version directory; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -364,7 +341,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                     ct)
                 .ConfigureAwait(false);
             await admin.InstallAsync(sourceDir, ct).ConfigureAwait(false);
-            // The runtime copied the extracted files into its pending draft; this temp copy is ours to remove.
+            // The runtime copied the extracted files into its own version directory; this temp copy is ours to remove.
             await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -417,7 +394,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         disposed = true;
         runtime.Changed -= OnRuntimeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
-        Approvals.Dispose();
         foreach (var row in Repository)
         {
             // The section is going away (the shell is closing): an install still running must not finish into a
@@ -443,7 +419,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
 
         problem = readProblem;
         RebuildInstalled();
-        RebuildPending();
         NotifyComputedState();
     }
 
@@ -462,7 +437,6 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         OnPropertyChanged(nameof(HasUnavailableText));
         OnPropertyChanged(nameof(ShowExtensions));
         OnPropertyChanged(nameof(ShowInstalledEmpty));
-        OnPropertyChanged(nameof(ShowPendingEmpty));
     }
 
     private void RebuildInstalled()
@@ -470,49 +444,13 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         var rows = snapshot?.Rows ?? [];
         var items = new List<InstalledExtensionViewModel>(rows.Count);
         foreach (var row in rows
-                     .OrderBy(static row => row.Status.Status == PluginStatus.Approved ? 0 : 1)
+                     .OrderBy(static row => row.Status.IsRunnable ? 0 : 1)
                      .ThenBy(static row => row.Status.PluginId, StringComparer.Ordinal))
         {
             items.Add(new InstalledExtensionViewModel(row, OnInstalledActionAsync));
         }
 
         Installed.ReplaceAll(items);
-    }
-
-    private void RebuildPending()
-    {
-        var staged = snapshot?.Pending ?? [];
-        var items = new List<PendingExtensionViewModel>(staged.Count);
-        foreach (var draft in staged.OrderBy(static draft => draft.PluginId, StringComparer.Ordinal))
-        {
-            items.Add(new PendingExtensionViewModel(draft, OpenCardAsync));
-        }
-
-        Pending.ReplaceAll(items);
-    }
-
-    /// <summary>One "open the approval card" click; a draft the runtime no longer has is reported instead of opening nothing.</summary>
-    private async Task OpenCardAsync(PendingExtensionViewModel row)
-    {
-        try
-        {
-            var opened = await openPendingCard(row.Id, CancellationToken.None).ConfigureAwait(false);
-            if (!opened)
-            {
-                await dispatcher
-                    .InvokeAsync(
-                        () =>
-                        {
-                            SetActionProblem(ExtensionsStrings.ExtensionsSettingsOpenCardFailed);
-                            _ = RefreshAsync(CancellationToken.None);
-                        })
-                    .ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
-        }
     }
 
     private async Task OnInstalledActionAsync(InstalledExtensionViewModel row, InstalledExtensionAction action)
@@ -545,6 +483,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             await dispatcher.InvokeAsync(() => SetActionProblem(exception.Message)).ConfigureAwait(false);
+            await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -592,7 +531,7 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         // A switch raised on another thread belongs to a window that is gone: this section's lists are bound
-        // on the thread that built it, and the dispatcher below only reaches the app's UI thread.
+        // on the thread that built them, and the dispatcher below only reaches the app's UI thread.
         if (disposed || Environment.CurrentManagedThreadId != uiThread)
         {
             return;
@@ -607,13 +546,11 @@ internal sealed class ExtensionsSettingsSectionViewModel : ObservableObject, IDi
                 }
 
                 OnPropertyChanged(nameof(InstalledTitle));
-                OnPropertyChanged(nameof(PendingTitle));
                 OnPropertyChanged(nameof(RepositoryTitle));
                 OnPropertyChanged(nameof(RefreshText));
                 OnPropertyChanged(nameof(RepositoryBrowseText));
                 OnPropertyChanged(nameof(UnavailableText));
                 RebuildInstalled();
-                RebuildPending();
             });
     }
 }
@@ -626,12 +563,13 @@ internal enum InstalledExtensionAction
     Delete,
 }
 
-/// <summary>One installed extension version: state, its tool names, and the enable/disable/delete actions.</summary>
+/// <summary>One installed extension: its switch, its tool names and the delete action with a second confirmation.</summary>
 internal sealed class InstalledExtensionViewModel : NotifyingObject
 {
     private readonly ExtensionRow row;
     private readonly Func<InstalledExtensionViewModel, InstalledExtensionAction, Task> action;
     private bool isConfirmingDelete;
+    private bool isEnabled;
 
     public InstalledExtensionViewModel(
         ExtensionRow row,
@@ -639,9 +577,8 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
     {
         this.row = row ?? throw new ArgumentNullException(nameof(row));
         this.action = action ?? throw new ArgumentNullException(nameof(action));
+        isEnabled = row.Status.Enabled;
 
-        EnableCommand = new AsyncRelayCommand(_ => RunAsync(InstalledExtensionAction.Enable), () => CanEnable);
-        DisableCommand = new AsyncRelayCommand(_ => RunAsync(InstalledExtensionAction.Disable), () => CanDisable);
         DeleteCommand = new RelayCommand(() => IsConfirmingDelete = true, () => CanDelete);
         ConfirmDeleteCommand = new AsyncRelayCommand(_ => RunAsync(InstalledExtensionAction.Delete), () => CanDelete);
         CancelDeleteCommand = new RelayCommand(() => IsConfirmingDelete = false);
@@ -651,36 +588,36 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
 
     public string Version => row.Status.Version;
 
-    public string StatusText => ApprovalText.Status(row.Status.Status.ToString());
-
-    /// <summary>Where this extension came from (Installed, Bundled, BuiltIn), shown as a badge.</summary>
-    public string OriginText => Loc.Instance[row.Origin switch
-    {
-        PluginOrigin.Bundled => ExtensionsStrings.Keys.ExtensionsSettingsOriginBundled,
-        PluginOrigin.BuiltIn => ExtensionsStrings.Keys.ExtensionsSettingsOriginBuiltIn,
-        _ => ExtensionsStrings.Keys.ExtensionsSettingsOriginInstalled,
-    }];
-
-    public bool IsBuiltIn => row.Origin == PluginOrigin.BuiltIn;
-
     public string ToolsText => row.ToolNames.Count == 0
         ? string.Empty
         : ExtensionsStrings.ExtensionsSettingsToolsLine(string.Join(", ", row.ToolNames));
 
     public bool HasTools => row.ToolNames.Count > 0;
 
-    public string? ErrorText => row.Status.IsRunnable ? null : row.Status.StatusReason;
+    /// <summary>Why the installed bytes could not be loaded; null when they verify.</summary>
+    public string? ErrorText => row.Status.Problem;
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
 
-    /// <summary>Only an approved version runs, so only it can be disabled; a built-in plugin never offers it.</summary>
-    public bool CanDisable => row.Status.Status == PluginStatus.Approved && !IsBuiltIn;
+    /// <summary>A plugin whose installed bytes do not verify cannot be switched: it shows its error instead of a switch.</summary>
+    public bool CanToggle => row.Status.Problem is null;
 
-    /// <summary>A disabled version can be re-enabled; the runtime re-checks the approved hashes when it runs.</summary>
-    public bool CanEnable => row.Status.Status == PluginStatus.Disabled;
+    /// <summary>The switch: writes through to the plugin runtime, which registers or unregisters the plugin's tools.</summary>
+    public bool IsEnabled
+    {
+        get => isEnabled;
+        set
+        {
+            if (!CanToggle || !Set(ref isEnabled, value))
+            {
+                return;
+            }
 
-    /// <summary>An uninstalled version has nothing left to delete, and a built-in plugin is part of the app payload.</summary>
-    public bool CanDelete => row.Status.Status != PluginStatus.Uninstalled && !IsBuiltIn;
+            _ = RunAsync(value ? InstalledExtensionAction.Enable : InstalledExtensionAction.Disable);
+        }
+    }
+
+    public bool CanDelete => true;
 
     public bool IsConfirmingDelete
     {
@@ -699,10 +636,6 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
 
     public bool ShowConfirmDelete => CanDelete && isConfirmingDelete;
 
-    public AsyncRelayCommand EnableCommand { get; }
-
-    public AsyncRelayCommand DisableCommand { get; }
-
     public RelayCommand DeleteCommand { get; }
 
     public AsyncRelayCommand ConfirmDeleteCommand { get; }
@@ -714,38 +647,6 @@ internal sealed class InstalledExtensionViewModel : NotifyingObject
         IsConfirmingDelete = false;
         await action(this, requested);
     }
-}
-
-/// <summary>One staged draft in the settings section; opening it puts the approval card on screen.</summary>
-internal sealed class PendingExtensionViewModel : ObservableObject
-{
-    private readonly StagedPlugin staged;
-
-    public PendingExtensionViewModel(
-        StagedPlugin staged,
-        Func<PendingExtensionViewModel, Task> open)
-    {
-        this.staged = staged ?? throw new ArgumentNullException(nameof(staged));
-        ArgumentNullException.ThrowIfNull(open);
-        OpenCommand = new AsyncRelayCommand(_ => open(this));
-    }
-
-    public string Id => staged.PluginId;
-
-    public string Version => staged.Version;
-
-    public string KindText => ApprovalText.Kind(ExtensionDraftKinds.Plugin);
-
-    public bool HasDiagnostics => staged.Diagnostics.Count > 0;
-
-    public string DiagnosticsText => string.Join(
-        Environment.NewLine,
-        staged.Diagnostics.Select(static diagnostic =>
-            diagnostic.Severity + " " + diagnostic.Code
-            + (diagnostic.Line > 0 ? " (" + diagnostic.Line + ":" + diagnostic.Column + ")" : string.Empty)
-            + ": " + diagnostic.Message));
-
-    public AsyncRelayCommand OpenCommand { get; }
 }
 
 /// <summary>One package of the browsed repository index, compared against the installed version. The row owns the
@@ -787,8 +688,6 @@ internal sealed class RepositoryPackageViewModel : ObservableObject, IDisposable
     public string Description => Package.Description;
 
     public bool HasDescription => !string.IsNullOrWhiteSpace(Package.Description);
-
-    public string KindText => ApprovalText.Kind(Package.Kind);
 
     public bool IsUpdate => Comparison == VersionComparison.Older;
 

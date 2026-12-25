@@ -19,19 +19,20 @@ internal sealed record PluginVersionPointer
     public string Directory { get; init; } = string.Empty;
 }
 
-/// <summary>Durable state of one installed plugin: the active version and the rollback history.</summary>
+/// <summary>Durable state of one installed plugin: the active version and the user's enabled switch.</summary>
 internal sealed record PluginRuntimeState
 {
     public int SchemaVersion { get; init; } = 1;
 
     public string PluginId { get; init; } = string.Empty;
 
-    public PluginVersionPointer? Active { get; init; }
+    /// <summary>The user's switch; a state file written before the switch existed reads as enabled.</summary>
+    public bool Enabled { get; init; } = true;
 
-    public PluginVersionPointer[] History { get; init; } = [];
+    public PluginVersionPointer? Active { get; init; }
 }
 
-/// <summary>Metadata stored beside every staged and installed package; covers everything the approval fingerprint covers.</summary>
+/// <summary>Metadata stored beside every installed package: the hashes and declarations the runtime verifies.</summary>
 internal sealed record PluginPackageMetadata
 {
     public int SchemaVersion { get; init; } = 1;
@@ -56,7 +57,7 @@ internal sealed record PluginPackageMetadata
 
     public WorkerDiagnostic[] Diagnostics { get; init; } = [];
 
-    public DateTimeOffset StagedAt { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
 }
 
 [JsonSourceGenerationOptions(

@@ -1304,9 +1304,6 @@
   <data name="settings.path.host" feature="core" xml:space="preserve">
     <value>CLR worker</value>
   </data>
-  <data name="settings.path.approvals" feature="core" xml:space="preserve">
-    <value>Approval database</value>
-  </data>
   <data name="settings.path.mcp" feature="core" xml:space="preserve">
     <value>MCP servers</value>
   </data>
@@ -1601,119 +1598,11 @@
   <data name="extensions.sideEffect.execute" feature="extensions" xml:space="preserve">
     <value>Execute</value>
   </data>
-  <data name="extensions.extension.titleNew" feature="extensions" xml:space="preserve">
-    <value>New extension awaiting approval</value>
-  </data>
-  <data name="extensions.extension.titleNewPreviousRun" feature="extensions" xml:space="preserve">
-    <value>New extension submitted before the restart</value>
-  </data>
-  <data name="extensions.extension.titleUpdate" feature="extensions" xml:space="preserve">
-    <value>Extension update awaiting approval</value>
-  </data>
-  <data name="extensions.extension.titleUpdatePreviousRun" feature="extensions" xml:space="preserve">
-    <value>Extension update submitted before the restart</value>
-  </data>
-  <data name="extensions.extension.id" feature="extensions" xml:space="preserve">
-    <value>Extension</value>
-  </data>
-  <data name="extensions.extension.version" feature="extensions" xml:space="preserve">
-    <value>Version</value>
-  </data>
-  <data name="extensions.extension.kind" feature="extensions" xml:space="preserve">
-    <value>Kind</value>
-  </data>
-  <data name="extensions.extension.kindPlugin" feature="extensions" xml:space="preserve">
-    <value>C# plugin</value>
-  </data>
-  <data name="extensions.extension.tools" feature="extensions" xml:space="preserve">
-    <value>Tools</value>
-  </data>
-  <data name="extensions.extension.commands" feature="extensions" xml:space="preserve">
-    <value>Commands</value>
-  </data>
-  <data name="extensions.extension.assemblyHash" feature="extensions" xml:space="preserve">
-    <value>Assembly hash</value>
-  </data>
-  <data name="extensions.extension.permissions" feature="extensions" xml:space="preserve">
-    <value>Permissions</value>
-  </data>
-  <data name="extensions.extension.dependencies" feature="extensions" xml:space="preserve">
-    <value>Dependencies</value>
-  </data>
-  <data name="extensions.extension.sourceHash" feature="extensions" xml:space="preserve">
-    <value>Source hash</value>
-  </data>
-  <data name="extensions.extension.dependencyHash" feature="extensions" xml:space="preserve">
-    <value>Dependency hash</value>
-  </data>
-  <data name="extensions.extension.sdkVersion" feature="extensions" xml:space="preserve">
-    <value>SDK version</value>
-  </data>
-  <data name="extensions.extension.files" feature="extensions" xml:space="preserve">
-    <value>Files</value>
-  </data>
-  <data name="extensions.extension.fileAdded" feature="extensions" xml:space="preserve">
-    <value>Added</value>
-  </data>
-  <data name="extensions.extension.fileChanged" feature="extensions" xml:space="preserve">
-    <value>Changed</value>
-  </data>
-  <data name="extensions.extension.fileUnchanged" feature="extensions" xml:space="preserve">
-    <value>Unchanged</value>
-  </data>
-  <data name="extensions.extension.noFileChanges" feature="extensions" xml:space="preserve">
-    <value>Identical to the live version.</value>
-  </data>
-  <data name="extensions.extension.diagnostics" feature="extensions" xml:space="preserve">
-    <value>Diagnostics</value>
-  </data>
-  <data name="extensions.extension.approve" feature="extensions" xml:space="preserve">
-    <value>Approve</value>
-  </data>
-  <data name="extensions.extension.reject" feature="extensions" xml:space="preserve">
-    <value>Reject</value>
-  </data>
-  <data name="extensions.extension.approveNote" feature="extensions" xml:space="preserve">
-    <value>Approving makes the new version live; rejecting changes nothing.</value>
-  </data>
-  <data name="extensions.extension.none" feature="extensions" xml:space="preserve">
-    <value>None</value>
-  </data>
-  <data name="extensions.extension.tool" feature="extensions" xml:space="preserve">
-    <value>Tool</value>
-  </data>
-  <data name="extensions.extension.toolNoDescription" feature="extensions" xml:space="preserve">
-    <value>(no description)</value>
-  </data>
-  <data name="extensions.extension.buildingDiff" feature="extensions" xml:space="preserve">
-    <value>Comparing with the live version…</value>
-  </data>
-  <data name="extensions.permission.readFile" feature="extensions" xml:space="preserve">
-    <value>Read files</value>
-  </data>
-  <data name="extensions.permission.writeFile" feature="extensions" xml:space="preserve">
-    <value>Write files</value>
-  </data>
-  <data name="extensions.permission.executeCommand" feature="extensions" xml:space="preserve">
-    <value>Run commands</value>
-  </data>
-  <data name="extensions.permission.network" feature="extensions" xml:space="preserve">
-    <value>Network access</value>
-  </data>
-  <data name="extensions.permission.database" feature="extensions" xml:space="preserve">
-    <value>Database</value>
-  </data>
-  <data name="extensions.permission.unknown" feature="extensions" xml:space="preserve">
-    <value>Unknown permission</value>
-  </data>
   <data name="extensions.settings.section" feature="extensions" xml:space="preserve">
     <value>Extensions</value>
   </data>
   <data name="extensions.settings.installed" feature="extensions" xml:space="preserve">
     <value>Installed extensions</value>
-  </data>
-  <data name="extensions.settings.pending" feature="extensions" xml:space="preserve">
-    <value>Drafts awaiting approval</value>
   </data>
   <data name="extensions.settings.refresh" feature="extensions" xml:space="preserve">
     <value>Refresh</value>
@@ -1730,15 +1619,6 @@
   <data name="extensions.settings.noInstalled" feature="extensions" xml:space="preserve">
     <value>No extension is installed yet.</value>
   </data>
-  <data name="extensions.settings.noPending" feature="extensions" xml:space="preserve">
-    <value>No draft is awaiting approval.</value>
-  </data>
-  <data name="extensions.settings.enable" feature="extensions" xml:space="preserve">
-    <value>Enable</value>
-  </data>
-  <data name="extensions.settings.disable" feature="extensions" xml:space="preserve">
-    <value>Disable</value>
-  </data>
   <data name="extensions.settings.delete" feature="extensions" xml:space="preserve">
     <value>Delete</value>
   </data>
@@ -1747,12 +1627,6 @@
   </data>
   <data name="extensions.settings.cancel" feature="extensions" xml:space="preserve">
     <value>Cancel</value>
-  </data>
-  <data name="extensions.settings.openCard" feature="extensions" xml:space="preserve">
-    <value>Show approval card</value>
-  </data>
-  <data name="extensions.settings.openCardFailed" feature="extensions" xml:space="preserve">
-    <value>That draft is no longer waiting for approval.</value>
   </data>
   <data name="extensions.settings.toolsLine" feature="extensions" xml:space="preserve">
     <value>Tools: {0}</value>
@@ -1798,33 +1672,6 @@
   </data>
   <data name="extensions.settings.installLocalZip" feature="extensions" xml:space="preserve">
     <value>Install from a local zip</value>
-  </data>
-  <data name="extensions.settings.originInstalled" feature="extensions" xml:space="preserve">
-    <value>Installed</value>
-  </data>
-  <data name="extensions.settings.originBundled" feature="extensions" xml:space="preserve">
-    <value>Bundled</value>
-  </data>
-  <data name="extensions.settings.originBuiltIn" feature="extensions" xml:space="preserve">
-    <value>Built-in</value>
-  </data>
-  <data name="extensions.status.draft" feature="extensions" xml:space="preserve">
-    <value>Draft</value>
-  </data>
-  <data name="extensions.status.approved" feature="extensions" xml:space="preserve">
-    <value>Approved</value>
-  </data>
-  <data name="extensions.status.disabled" feature="extensions" xml:space="preserve">
-    <value>Disabled</value>
-  </data>
-  <data name="extensions.status.uninstalled" feature="extensions" xml:space="preserve">
-    <value>Uninstalled</value>
-  </data>
-  <data name="extensions.status.pending" feature="extensions" xml:space="preserve">
-    <value>Pending approval</value>
-  </data>
-  <data name="extensions.status.unknown" feature="extensions" xml:space="preserve">
-    <value>Unknown</value>
   </data>
   <data name="lifecycle.fork.menu" feature="fork" xml:space="preserve">
     <value>Parallel fork…</value>
@@ -3545,9 +3392,6 @@ Try again once it is idle.</value>
   <data name="session.strip.resources" feature="instruments" xml:space="preserve">
     <value>Resources</value>
   </data>
-  <data name="settings.approvals.title" feature="instruments" xml:space="preserve">
-    <value>Approvals</value>
-  </data>
   <data name="settings.skills.title" feature="instruments" xml:space="preserve">
     <value>Skills</value>
   </data>
@@ -3556,15 +3400,6 @@ Try again once it is idle.</value>
   </data>
   <data name="settings.tools.title" feature="instruments" xml:space="preserve">
     <value>Tools</value>
-  </data>
-  <data name="settings.approvals.hint" feature="instruments" xml:space="preserve">
-    <value>Approval records per plugin version (read-only). Pending cards live in the session's bottom-right corner.</value>
-  </data>
-  <data name="settings.approvals.empty" feature="instruments" xml:space="preserve">
-    <value>The approvals database holds no records yet</value>
-  </data>
-  <data name="settings.approvals.unavailable" feature="instruments" xml:space="preserve">
-    <value>The approvals database cannot be read</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
     <value>Skills are read from the workspace's .forge/skills, the skill folders you added, ~/.forge/skills and the skills shipped with Forge (built-in, read-only); when two sources hold the same skill folder the earlier one wins. A change applies to the next host build or to a prompt reload.</value>
@@ -4610,9 +4445,6 @@ Try again once it is idle.</value>
   </data>
   <data name="notifications.body.approval" feature="notifications" xml:space="preserve">
     <value>{0} wants to run {1}</value>
-  </data>
-  <data name="notifications.body.approvalRestored" feature="notifications" xml:space="preserve">
-    <value>{0} is waiting for approval</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · exit code {1}</value>
@@ -7796,12 +7628,6 @@ Try again once it is idle.</value>
   </data>
   <data name="status.mcp.state" feature="shell" xml:space="preserve">
     <value>MCP: {0} configured · {1} ready</value>
-  </data>
-  <data name="status.approvals.unknown" feature="shell" xml:space="preserve">
-    <value>Approvals: unavailable</value>
-  </data>
-  <data name="status.approvals" feature="shell" xml:space="preserve">
-    <value>Approvals {0}</value>
   </data>
   <data name="status.provider.unknown" feature="shell" xml:space="preserve">
     <value>Provider: unknown</value>

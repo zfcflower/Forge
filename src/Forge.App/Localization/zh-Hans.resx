@@ -1293,9 +1293,6 @@
   <data name="settings.path.host" feature="core" xml:space="preserve">
     <value>CLR 工作进程</value>
   </data>
-  <data name="settings.path.approvals" feature="core" xml:space="preserve">
-    <value>审批数据库</value>
-  </data>
   <data name="settings.path.mcp" feature="core" xml:space="preserve">
     <value>MCP 服务器</value>
   </data>
@@ -1595,123 +1592,15 @@
   <data name="extensions.sideEffect.execute" feature="extensions" xml:space="preserve">
     <value>执行</value>
   </data>
-  <data name="extensions.extension.titleNew" feature="extensions" xml:space="preserve">
-    <value>新扩展待批准</value>
-  </data>
-  <data name="extensions.extension.titleNewPreviousRun" feature="extensions" xml:space="preserve">
-    <value>重启前提交的新扩展</value>
-  </data>
-  <data name="extensions.extension.titleUpdate" feature="extensions" xml:space="preserve">
-    <value>扩展更新待批准</value>
-  </data>
-  <data name="extensions.extension.titleUpdatePreviousRun" feature="extensions" xml:space="preserve">
-    <value>重启前提交的扩展更新</value>
-  </data>
-  <data name="extensions.extension.id" feature="extensions" xml:space="preserve">
-    <value>扩展</value>
-  </data>
-  <data name="extensions.extension.version" feature="extensions" xml:space="preserve">
-    <value>版本</value>
-  </data>
-
-  <data name="extensions.extension.kind" feature="extensions" xml:space="preserve">
-    <value>类型</value>
-  </data>
-  <data name="extensions.extension.kindPlugin" feature="extensions" xml:space="preserve">
-    <value>C# 插件</value>
-  </data>
-
-  <data name="extensions.extension.tools" feature="extensions" xml:space="preserve">
-    <value>工具</value>
-  </data>
-  <data name="extensions.extension.commands" feature="extensions" xml:space="preserve">
-    <value>命令</value>
-  </data>
-  <data name="extensions.extension.assemblyHash" feature="extensions" xml:space="preserve">
-    <value>程序集哈希</value>
-  </data>
-  <data name="extensions.extension.permissions" feature="extensions" xml:space="preserve">
-    <value>权限</value>
-  </data>
-  <data name="extensions.extension.dependencies" feature="extensions" xml:space="preserve">
-    <value>依赖</value>
-  </data>
-  <data name="extensions.extension.sourceHash" feature="extensions" xml:space="preserve">
-    <value>源码哈希</value>
-  </data>
-  <data name="extensions.extension.dependencyHash" feature="extensions" xml:space="preserve">
-    <value>依赖哈希</value>
-  </data>
-  <data name="extensions.extension.sdkVersion" feature="extensions" xml:space="preserve">
-    <value>SDK 版本</value>
-  </data>
-  <data name="extensions.extension.files" feature="extensions" xml:space="preserve">
-    <value>文件</value>
-  </data>
-  <data name="extensions.extension.fileAdded" feature="extensions" xml:space="preserve">
-    <value>新增</value>
-  </data>
-  <data name="extensions.extension.fileChanged" feature="extensions" xml:space="preserve">
-    <value>修改</value>
-  </data>
-  <data name="extensions.extension.fileUnchanged" feature="extensions" xml:space="preserve">
-    <value>未改动</value>
-  </data>
-  <data name="extensions.extension.noFileChanges" feature="extensions" xml:space="preserve">
-    <value>与线上版本相同。</value>
-  </data>
-  <data name="extensions.extension.diagnostics" feature="extensions" xml:space="preserve">
-    <value>诊断</value>
-  </data>
-  <data name="extensions.extension.approve" feature="extensions" xml:space="preserve">
-    <value>批准</value>
-  </data>
-  <data name="extensions.extension.reject" feature="extensions" xml:space="preserve">
-    <value>拒绝</value>
-  </data>
-  <data name="extensions.extension.approveNote" feature="extensions" xml:space="preserve">
-    <value>批准后新版本立即生效；拒绝等于什么都没发生。</value>
-  </data>
-  <data name="extensions.extension.none" feature="extensions" xml:space="preserve">
-    <value>无</value>
-  </data>
-  <data name="extensions.extension.tool" feature="extensions" xml:space="preserve">
-    <value>工具</value>
-  </data>
-  <data name="extensions.extension.toolNoDescription" feature="extensions" xml:space="preserve">
-    <value>（无描述）</value>
-  </data>
 
 
-  <data name="extensions.extension.buildingDiff" feature="extensions" xml:space="preserve">
-    <value>正在计算与线上版本的差异…</value>
-  </data>
-  <data name="extensions.permission.readFile" feature="extensions" xml:space="preserve">
-    <value>读取文件</value>
-  </data>
-  <data name="extensions.permission.writeFile" feature="extensions" xml:space="preserve">
-    <value>写入文件</value>
-  </data>
-  <data name="extensions.permission.executeCommand" feature="extensions" xml:space="preserve">
-    <value>执行命令</value>
-  </data>
-  <data name="extensions.permission.network" feature="extensions" xml:space="preserve">
-    <value>网络访问</value>
-  </data>
-  <data name="extensions.permission.database" feature="extensions" xml:space="preserve">
-    <value>数据库</value>
-  </data>
-  <data name="extensions.permission.unknown" feature="extensions" xml:space="preserve">
-    <value>未知权限</value>
-  </data>
+
+
   <data name="extensions.settings.section" feature="extensions" xml:space="preserve">
     <value>扩展</value>
   </data>
   <data name="extensions.settings.installed" feature="extensions" xml:space="preserve">
     <value>已安装扩展</value>
-  </data>
-  <data name="extensions.settings.pending" feature="extensions" xml:space="preserve">
-    <value>待审批草稿</value>
   </data>
   <data name="extensions.settings.refresh" feature="extensions" xml:space="preserve">
     <value>刷新</value>
@@ -1728,15 +1617,6 @@
   <data name="extensions.settings.noInstalled" feature="extensions" xml:space="preserve">
     <value>还没有安装任何扩展。</value>
   </data>
-  <data name="extensions.settings.noPending" feature="extensions" xml:space="preserve">
-    <value>没有待审批的草稿。</value>
-  </data>
-  <data name="extensions.settings.enable" feature="extensions" xml:space="preserve">
-    <value>启用</value>
-  </data>
-  <data name="extensions.settings.disable" feature="extensions" xml:space="preserve">
-    <value>禁用</value>
-  </data>
   <data name="extensions.settings.delete" feature="extensions" xml:space="preserve">
     <value>删除</value>
   </data>
@@ -1745,12 +1625,6 @@
   </data>
   <data name="extensions.settings.cancel" feature="extensions" xml:space="preserve">
     <value>取消</value>
-  </data>
-  <data name="extensions.settings.openCard" feature="extensions" xml:space="preserve">
-    <value>查看审批卡</value>
-  </data>
-  <data name="extensions.settings.openCardFailed" feature="extensions" xml:space="preserve">
-    <value>这个草稿已经不在待审批列表里了。</value>
   </data>
   <data name="extensions.settings.toolsLine" feature="extensions" xml:space="preserve">
     <value>工具：{0}</value>
@@ -1796,33 +1670,6 @@
   </data>
   <data name="extensions.settings.installLocalZip" feature="extensions" xml:space="preserve">
     <value>从本地 zip 安装</value>
-  </data>
-  <data name="extensions.settings.originInstalled" feature="extensions" xml:space="preserve">
-    <value>已安装</value>
-  </data>
-  <data name="extensions.settings.originBundled" feature="extensions" xml:space="preserve">
-    <value>随附</value>
-  </data>
-  <data name="extensions.settings.originBuiltIn" feature="extensions" xml:space="preserve">
-    <value>内置</value>
-  </data>
-  <data name="extensions.status.draft" feature="extensions" xml:space="preserve">
-    <value>草稿</value>
-  </data>
-  <data name="extensions.status.approved" feature="extensions" xml:space="preserve">
-    <value>已批准</value>
-  </data>
-  <data name="extensions.status.disabled" feature="extensions" xml:space="preserve">
-    <value>已禁用</value>
-  </data>
-  <data name="extensions.status.uninstalled" feature="extensions" xml:space="preserve">
-    <value>已卸载</value>
-  </data>
-  <data name="extensions.status.pending" feature="extensions" xml:space="preserve">
-    <value>待审批</value>
-  </data>
-  <data name="extensions.status.unknown" feature="extensions" xml:space="preserve">
-    <value>未知</value>
   </data>
   <data name="lifecycle.fork.menu" feature="fork" xml:space="preserve">
     <value>并行分叉…</value>
@@ -3553,9 +3400,6 @@
   <data name="session.strip.resources" feature="instruments" xml:space="preserve">
     <value>资源</value>
   </data>
-  <data name="settings.approvals.title" feature="instruments" xml:space="preserve">
-    <value>审批</value>
-  </data>
   <data name="settings.skills.title" feature="instruments" xml:space="preserve">
     <value>技能</value>
   </data>
@@ -3564,15 +3408,6 @@
   </data>
   <data name="settings.tools.title" feature="instruments" xml:space="preserve">
     <value>工具</value>
-  </data>
-  <data name="settings.approvals.hint" feature="instruments" xml:space="preserve">
-    <value>插件版本的审批记录（只读）。待审卡片在会话右下角，批准与撤销由插件面板负责。</value>
-  </data>
-  <data name="settings.approvals.empty" feature="instruments" xml:space="preserve">
-    <value>审批库里还没有记录</value>
-  </data>
-  <data name="settings.approvals.unavailable" feature="instruments" xml:space="preserve">
-    <value>审批库不可读，无法列出记录</value>
   </data>
   <data name="settings.skills.hint" feature="instruments" xml:space="preserve">
     <value>技能来自工作区的 .forge/skills、你添加的技能目录、~/.forge/skills 与 FORGE 自带的内置技能（只读）；同文件夹名时排在前面的来源生效。改动在下次重载提示词或新开会话时生效。</value>
@@ -4619,9 +4454,6 @@
   </data>
   <data name="notifications.body.approval" feature="notifications" xml:space="preserve">
     <value>{0} 请求执行 {1}</value>
-  </data>
-  <data name="notifications.body.approvalRestored" feature="notifications" xml:space="preserve">
-    <value>「{0}」等待审批</value>
   </data>
   <data name="notifications.body.terminalExited" feature="notifications" xml:space="preserve">
     <value>{0} · 退出码 {1}</value>
@@ -7751,12 +7583,6 @@
   </data>
   <data name="status.mcp.state" feature="shell" xml:space="preserve">
     <value>MCP：{0} 个配置 · {1} 个就绪</value>
-  </data>
-  <data name="status.approvals.unknown" feature="shell" xml:space="preserve">
-    <value>审批：不可用</value>
-  </data>
-  <data name="status.approvals" feature="shell" xml:space="preserve">
-    <value>审批 {0} 条</value>
   </data>
   <data name="status.provider.unknown" feature="shell" xml:space="preserve">
     <value>提供商：未知</value>

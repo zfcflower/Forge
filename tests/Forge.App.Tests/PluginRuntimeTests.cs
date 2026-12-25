@@ -1,4 +1,3 @@
-using Forge.Approval;
 using Forge.PluginRuntime;
 using Forge.Worker.Contracts;
 using Forge.WorkerHost;
@@ -18,30 +17,28 @@ public sealed class PluginRuntimeTests : IDisposable
     public void Dispose() => TempDirectories.Delete(workspace);
 
     [Fact]
-    public async Task Committing_a_plugin_whose_tool_or_command_name_collides_with_another_runnable_plugin_is_refused()
+    public async Task Installing_a_plugin_whose_tool_or_command_name_collides_with_another_enabled_plugin_is_refused()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var runtime = CreateRuntime();
-        await CommitAsync(runtime, "alpha.plugin", "1.0.0", PluginSource("AlphaPlugin", "shared_tool", "shared_cmd"), ct);
+        await InstallAsync(runtime, "alpha.plugin", "1.0.0", PluginSource("AlphaPlugin", "shared_tool", "shared_cmd"), ct);
 
-        await StageAsync(runtime, "beta.plugin", "1.0.0", PluginSource("BetaPlugin", "shared_tool", "beta_cmd"), ct);
         var toolConflict = await Assert.ThrowsAsync<PluginRuntimeException>(() =>
-            CommitStagedAsync(runtime, "beta.plugin", "1.0.0", ct));
+            InstallAsync(runtime, "beta.plugin", "1.0.0", PluginSource("BetaPlugin", "shared_tool", "beta_cmd"), ct));
         Assert.Equal("tool_name_conflict", toolConflict.Code);
         Assert.Contains("shared_tool", toolConflict.Message, StringComparison.Ordinal);
-        Assert.Contains(await runtime.ListPendingAsync(ct), item => item.PluginId == "beta.plugin");
         Assert.DoesNotContain(await runtime.ListInstalledAsync(ct), item => item.PluginId == "beta.plugin");
 
-        await StageAsync(runtime, "gamma.plugin", "1.0.0", PluginSource("GammaPlugin", "gamma_tool", "shared_cmd"), ct);
         var commandConflict = await Assert.ThrowsAsync<PluginRuntimeException>(() =>
-            CommitStagedAsync(runtime, "gamma.plugin", "1.0.0", ct));
+            InstallAsync(runtime, "gamma.plugin", "1.0.0", PluginSource("GammaPlugin", "gamma_tool", "shared_cmd"), ct));
         Assert.Equal("command_name_conflict", commandConflict.Code);
         Assert.Contains("shared_cmd", commandConflict.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(await runtime.ListInstalledAsync(ct), item => item.PluginId == "gamma.plugin");
 
-        // Disabling the holder makes its names free again without disturbing the disabled plugin's record.
-        await runtime.DisablePluginAsync("alpha.plugin", ct);
-        var committed = await CommitStagedAsync(runtime, "beta.plugin", "1.0.0", ct);
-        Assert.Equal((PluginStatus.Approved, true), (committed.Status, committed.IsRunnable));
+        // Disabling the holder makes its names free again.
+        await runtime.SetEnabledAsync("alpha.plugin", enabled: false, ct);
+        var installed = await InstallAsync(runtime, "beta.plugin", "1.0.0", PluginSource("BetaPlugin", "shared_tool", "beta_cmd"), ct);
+        Assert.Equal((true, true), (installed.Enabled, installed.IsRunnable));
     }
 
     [Fact]
@@ -177,7 +174,7 @@ public sealed class PluginRuntimeTests : IDisposable
                 }
             }
             """;
-        await CommitAsync(runtime, "parallel.plugin", "1.0.0", source, ct);
+        await InstallAsync(runtime, "parallel.plugin", "1.0.0", source, ct);
 
         var arrived = 0;
         var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -221,34 +218,15 @@ public sealed class PluginRuntimeTests : IDisposable
         });
     }
 
-    private static async Task StageAsync(PluginRuntimeService runtime, string pluginId, string version, string source, CancellationToken ct)
+    private static async Task<InstalledPlugin> InstallAsync(PluginRuntimeService runtime, string pluginId, string version, string source, CancellationToken ct)
     {
-        var staged = await runtime.StageSourceAsync(
-            new PluginStageRequest { PluginId = pluginId, Version = version, Source = source },
+        var installed = await runtime.InstallSourceAsync(
+            new PluginInstallRequest { PluginId = pluginId, Version = version, Source = source },
             ct);
-        Assert.True(staged.Success, staged.ErrorText);
-    }
-
-    private static async Task CommitAsync(PluginRuntimeService runtime, string pluginId, string version, string source, CancellationToken ct)
-    {
-        await StageAsync(runtime, pluginId, version, source, ct);
-        await CommitStagedAsync(runtime, pluginId, version, ct);
-    }
-
-    private static async Task<InstalledPlugin> CommitStagedAsync(PluginRuntimeService runtime, string pluginId, string version, CancellationToken ct)
-    {
-        var pending = Assert.Single(await runtime.ListPendingAsync(ct), item => item.PluginId == pluginId && item.Version == version);
-        return await runtime.CommitAsync(
-            new PluginCommitRequest
-            {
-                PluginId = pending.PluginId,
-                Version = pending.Version,
-                SourceHash = pending.SourceHash,
-                AssemblySha256 = pending.AssemblySha256,
-                DependencyHash = pending.DependencyHash,
-                SdkVersion = pending.SdkVersion,
-            },
-            ct);
+        Assert.True(
+            installed.Success,
+            installed.ErrorText ?? string.Join("\\n", installed.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        return Assert.IsType<InstalledPlugin>(installed.Installed);
     }
 
     private static string PluginSource(string className, string toolName, string commandName) =>
