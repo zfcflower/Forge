@@ -75,15 +75,16 @@ public static class BuiltInPrompts
     /// child's <c>TMPDIR</c>/<c>TMP</c>/<c>TEMP</c> there, so a tool that writes its own temporary files stays inside the
     /// workspace - and a model that does not know the variables point there goes looking in the OS temp folder the write
     /// guards refuse. It also says how a linked deliverable opens (an <c>.md</c> file as a rendered preview, an <c>.html</c>
-    /// mockup or a picture in the system's own application), because a file the model never links is a file the user never
-    /// sees. Changing this text invalidates every session's cached prompt prefix once.</para>
+    /// mockup or a picture path in the system's own application), because a file the model never links is a file the user
+    /// never sees; the clickability of a path itself is the chat-rendering block's to state, not this layer's.
+    /// Changing this text invalidates every session's cached prompt prefix once.</para>
     /// </summary>
     public const string Artifacts = $"""
         User-facing deliverables (reports, plans, notes, mockups, screenshots, exported data, log slices) go under `{WorkspaceLayout.ContextDirectory}/` (git-ignored):
 
         - Folders: `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ReportsFolder}/` for written deliverables; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.MockupsFolder}/` for HTML and images; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.DataFolder}/` for exported data and log slices; `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.AttachmentsFolder}/` for user attachment copies. Other deliverable types get their own subfolder under `{WorkspaceLayout.ContextDirectory}/`, nowhere else in the repository.
         - Scratch: `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/` is this session's scratch (emptied when the session ends); `$TMPDIR`/`$TMP`/`%TEMP%` point there so compiler/package-manager temporary files stay inside the workspace. Work that must outlive the session (a reusable script, an active task file) goes directly under `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/`.
-        - Delivery: link or name file paths in the reply instead of pasting large contents. Put long prose documents in `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ReportsFolder}/` when you can write files; keep diagrams and short tables inline. A linked `.md` file opens as a rendered preview (its tab switches to the source) and a linked `.html` mockup or picture opens in the system's own application — a link only resolves while the file exists.
+        - Delivery: link or name file paths in the reply instead of pasting large contents. Put long prose documents in `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ReportsFolder}/` when you can write files; keep diagrams and short tables inline. A linked `.md` file opens as a rendered preview (its tab switches to the source), and a linked `.html` mockup or picture path opens in the system's own application.
         - Mutation & destination boundaries: update deliverables in place rather than creating versioned copies. Delete only files you created under `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/`; never delete or move files elsewhere under `{WorkspaceLayout.ContextDirectory}/`. Never write deliverables to OS temp folders, and leave user-referenced files in place. A user-specified destination overrides these defaults (report its absolute path when outside the workspace).
         """;
 

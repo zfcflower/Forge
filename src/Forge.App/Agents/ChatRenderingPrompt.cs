@@ -26,7 +26,7 @@ internal static class ChatRenderingPrompt
         """
         - Math: `$…$` renders an inline formula (on one line, no space just inside the dollars, its closing `$` not touching a letter or digit) and `$$…$$` or a fenced `math` block a display one — fractions, roots, scripts, big operators, Greek letters, accents, `\text`, `\left…\right`, matrices and `cases`; anything outside that subset shows its TeX source.
         - Images: `![alt](path)` renders local and remote images inline as thumbnails (PNG/JPEG/GIF/WebP/BMP/SVG, plus fenced `svg` blocks); use plain `[label](https://...)` links for remote images unless embedding them is intended.
-        - Files: wrap workspace or absolute paths in backticks (`src/App.cs`) or Markdown links so the user can click to open them.
+        - Files: wrap workspace or absolute paths in backticks (`src/App.cs`) or Markdown links so the user can click to open them; a path opens only while the file exists.
         - Code: fenced blocks with a language tag; show only relevant lines.
         </chat-rendering>
         """;
