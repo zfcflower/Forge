@@ -358,11 +358,32 @@ public sealed class SubAgentRosterTests : IDisposable
         Assert.Equal(1, asked);
         Assert.True(session.SubAgentsCollapsed);
 
-        // The collapse half stays the plain flag write it always was.
+        // The collapse half stays the plain flag write it always was, decided by the region the shell mirrors as open.
         session.SubAgentsCollapsed = false;
+        session.SubAgentRegionOpen = true;
         session.ToggleSubAgentsCommand.Execute(null);
         Assert.Equal(1, asked);
         Assert.True(session.SubAgentsCollapsed);
+
+        session.Dispose();
+    });
+
+    [Fact]
+    public Task The_composer_chip_opens_a_folded_region_on_the_first_click() => SharedUi.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var session = await SessionAsync(clock);
+        var asked = 0;
+        session.SubAgentRegionRevealRequested += _ => asked++;
+
+        // The bottom group folded itself when its last tab left (a child retired) while this session's wish stayed
+        // expanded: the chip is drawn resting and the first click has to ask the shell to open the area, not write the
+        // wish it already holds - that dead click was the bug.
+        session.SubAgentsCollapsed = false;
+        session.SubAgentRegionOpen = false;
+        session.ToggleSubAgentsCommand.Execute(null);
+        Assert.Equal(1, asked);
+        Assert.False(session.SubAgentsCollapsed);
 
         session.Dispose();
     });

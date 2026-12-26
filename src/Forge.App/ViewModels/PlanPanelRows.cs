@@ -207,7 +207,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
             OnPropertyChanged(nameof(ReviewText));
             OnPropertyChanged(nameof(HasReview));
             OnPropertyChanged(nameof(IsReviewSettled));
-            OnPropertyChanged(nameof(NeedsReview));
             OnPropertyChanged(nameof(HasResults));
         }
     }
@@ -225,9 +224,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// <summary>True when the step is approved at its latest commit: no open revision delta remains.</summary>
     public bool IsReviewSettled =>
         IsReviewable && review?.Record.Verdict == ReviewVerdict.Approve && unreviewedShas.Count == 0;
-
-    /// <summary>True for a reviewable row that is not approved at its latest commit (including one being reviewed).</summary>
-    public bool NeedsReview => IsReviewable && !IsReviewSettled;
 
     /// <summary>Commit shas of this step not yet covered by its review watermark.</summary>
     public IReadOnlyList<string> UnreviewedShas => unreviewedShas;
@@ -361,7 +357,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
         OnPropertyChanged(nameof(NeedsFix));
         OnPropertyChanged(nameof(NeedsFixText));
         OnPropertyChanged(nameof(IsReviewSettled));
-        OnPropertyChanged(nameof(NeedsReview));
     }
 
     /// <summary>Sets whether a review of this step is currently in flight.</summary>
@@ -444,7 +439,6 @@ internal sealed class PlanRowViewModel : NotifyingObject
         }
 
         OnPropertyChanged(nameof(IsReviewSettled));
-        OnPropertyChanged(nameof(NeedsReview));
     }
 
     /// <summary>Patches a group row from a fresh read, raising a notification only for what actually changed.</summary>

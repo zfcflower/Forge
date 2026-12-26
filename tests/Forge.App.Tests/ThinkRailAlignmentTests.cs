@@ -13,7 +13,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// Targeted tests for the ThinkRail todos/review alignment: todo write batch reconcile, multi-commit artifacts +
 /// PR fallback summary, code-level remove guard, persisted reviewedShas watermark, durable round cap,
-/// reopen verdict preservation, multi-commit delta re-review, and serial Review All.
+/// reopen verdict preservation and multi-commit delta re-review.
 /// </summary>
 public sealed class ThinkRailAlignmentTests : IDisposable
 {
@@ -489,6 +489,60 @@ public sealed class ThinkRailAlignmentTests : IDisposable
         Assert.True(ledger.TryReserveReviewPending(Session, "s2", "t3"));
         ledger.Forget(Session, "s2");
         Assert.Equal([Session, Session, Session, Session], changed);
+    }
+
+    [Fact]
+    public async Task Agent_host_forwards_pending_changes_and_lists_in_flight_steps_for_model_reviews()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = TempDirectories.Todos(Path.Combine(dir, "todos-pending-host"));
+        var step = await todos.AddAsync(Session, "Watched step", null, null, ct);
+        await todos.UpdateAsync(step.Id, null, TodoStatus.Done, null, null, ct);
+        await todos.SetCommitResultAsync(step.Id, "sha-watched", null, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource<ReviewCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pendingChanges = new List<string>();
+        using var reviews = new ReviewStore(Path.Combine(dir, "reviews-pending-host"));
+        using var host = new AgentHost(new AgentHostOptions
+        {
+            Providers = static _ => throw new InvalidOperationException("no model is asked here"),
+            Todos = todos,
+            Tools = [],
+            Agents = [new AgentDefinition("Reviewer", "d", "p", new ModelSettings("m"), ToolPermissions.FromAllowList(["read"]))],
+            Layers = new PromptLayers("sys", null, null),
+            Composer = new PromptComposer(),
+            Reviews = new RecordingChangeSets([]),
+            StepReviewStore = new StepReviewLedgerStore(reviews),
+            ReviewPendingChanged = pendingChanges.Add,
+            ReviewCompleted = notice => completed.TrySetResult(notice),
+            Options = new AgentOptions { MaxSubAgentDepth = 2 },
+        });
+        host.SubAgents.Runner = async (instance, message, sink, token) =>
+        {
+            instance.Add(message, 1);
+            var text = await reply.Task.WaitAsync(token).ConfigureAwait(false);
+            instance.Add(ChatMessage.Assistant(text), 2);
+            return new AgentRunResult(text, TokenUsage.Empty, StopReason.EndTurn);
+        };
+
+        var pool = new AgentSlotPool(2);
+        using var permit = pool.TryAcquire();
+        Assert.NotNull(permit);
+        using var scope = AgentScope.Enter(NoOpAgentEventSink.Instance, "main", permit!);
+        Assert.True(host.Tools.TryGet(SpawnAgentTool.Name, out var spawnAgent));
+        var started = await spawnAgent.InvokeAsync(
+            new ToolCall("r1", SpawnAgentTool.Name, "{\"kind\":\"Reviewer\",\"task\":\"Review the watched step\",\"review\":{\"stepId\":\"" + step.Id + "\"}}"),
+            new ToolContext(Session, Workspace) { AgentId = "main", AgentName = "main" },
+            ct);
+        Assert.False(started.IsError, started.Content);
+        Assert.Equal([Session], pendingChanges);
+        Assert.Contains(step.Id, host.ReviewingStepIds(Session));
+
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var notice = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(ReviewVerdict.Approve, notice.Verdict);
+        Assert.Equal([Session, Session], pendingChanges);
+        Assert.Empty(host.ReviewingStepIds(Session));
     }
 
     private static SubAgentScheduler CreateScheduler(Func<string, Task<string>> respond)

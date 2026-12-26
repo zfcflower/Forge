@@ -111,7 +111,7 @@
       <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
     </Style>
 
-    <!-- The plan's next-action banner (fix or review first). -->
+    <!-- The plan's next-action banner (fix first). -->
     <Style Selector="Border.plan-action-banner">
       <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />

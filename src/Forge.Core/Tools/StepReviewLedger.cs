@@ -77,9 +77,9 @@ public interface IStepReviewStore
 }
 
 /// <summary>
-/// The review verdicts of one host, keyed by session and step. The review pipeline starts a review in the background, marks it
-/// <see cref="MarkReviewPending"/> while it runs, records its verdict when it ends, and a step that leaves done forgets its
-/// entry, so its fix has to be reviewed again. Memory is the authority while the host runs. With a <see cref="IStepReviewStore"/>
+/// The review verdicts of one host, keyed by session and step. The review pipeline starts a review in the background, reserves
+/// a pending mark through <see cref="TryReserveReviewPending"/> while it runs, records its verdict when it ends, and a step
+/// that leaves done forgets its entry, so its fix has to be reviewed again. Memory is the authority while the host runs. With a <see cref="IStepReviewStore"/>
 /// every change is also written behind, in order, and <see cref="EnsureLoadedAsync"/> brings a session's stored entries in
 /// before they are read, so a restarted host keeps its verdicts; without one a restart knows none and every step is reviewed
 /// once more, which is the safe side. Reviews in flight are memory only - a run does not outlive the process that drives it.

@@ -59,96 +59,96 @@
                      FontWeight="Medium"
                      Foreground="{DynamicResource BrandActionBrush}"
                      Text="FORGE" />
-          <!-- The CLR worker's readout sits here, beside the automations entry, because it reports a background thing
-          that belongs to the machine rather than a window action: the dot is the live state (green running / yellow
-          starting / red failed / grey otherwise) and the tooltip carries the details the removed status bar left homeless
-          (process id, failure reason). The text never states the state - the dot does. -->
-          <StackPanel Margin="10,0,0,0"
-                      Orientation="Horizontal"
-                      Spacing="6"
-                      VerticalAlignment="Center"
-                      ToolTip.Tip="{Binding Status.HostTooltip}"
-                      AutomationProperties.AutomationId="host-state">
-            <StackPanel.Styles>
-              <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-            </StackPanel.Styles>
-            <Ellipse Classes="status-dot"
-                     Classes.running="{Binding Status.IsHostRunning}"
-                     Classes.starting="{Binding Status.IsHostStarting}"
-                     Classes.failed="{Binding Status.IsHostFailed}" />
-            <TextBlock Classes="caption" Text="{Binding [status.host.name], Source={x:Static loc:Loc.Instance}}" />
-          </StackPanel>
-          <!-- The environment chip: only present while the startup check found something blocking or recommended missing,
-          and it opens Settings › Environment. It sits beside the host readout because the two report the same side of the
-          app: the host process and what it needs from the machine. -->
-          <Button Classes="flat"
-                  Margin="10,0,0,0"
-                  Command="{Binding OpenEnvironmentCommand}"
-                  ToolTip.Tip="{Binding Status.EnvironmentTooltip}"
-                  IsVisible="{Binding Status.HasEnvironmentProblem}"
-                  AutomationProperties.AutomationId="environment-chip"
-                  AutomationProperties.Name="{Binding Status.EnvironmentText}">
-            <TextBlock Classes="caption" Text="{Binding Status.EnvironmentText}" />
-          </Button>
-          <!-- The active verification mode: always present, reflecting the effective policy of the active session's
-          workspace (workspace override first, global default otherwise). It opens Settings > Verification and updates
-          live when the policy changes without restarting or rebuilding a session host. -->
-          <Button Classes="flat"
-                  Margin="10,0,0,0"
-                  Command="{Binding OpenVerificationCommand}"
-                  ToolTip.Tip="{Binding Status.Verification.Tooltip}"
-                  AutomationProperties.AutomationId="verification-badge"
-                  AutomationProperties.Name="{Binding Status.Verification.Text}">
-            <TextBlock Classes="caption" Text="{Binding Status.Verification.Text}" />
-          </Button>
-          <!-- Automations entry: opens Settings > Automations; the badge counts the running and waiting runs only and
-          is hidden at zero. -->
-          <Button Classes="flat"
-                  Margin="10,0,0,0"
-                  Command="{Binding OpenAutomationsCommand}"
-                  ToolTip.Tip="{Binding AutomationsTooltip}"
-                  AutomationProperties.AutomationId="automations-open"
-                  AutomationProperties.Name="{Binding [automations.titleBar.label], Source={x:Static loc:Loc.Instance}}">
-            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+          <!-- The status entries the title row carries after the lockup are one cluster: one 2 px gap between them, the
+               rhythm the right icon buttons keep, so the lockup's own 6 px stays on the row above them instead of on
+               every entry. -->
+          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <!-- The CLR worker's readout sits here, beside the automations entry, because it reports a background thing
+            that belongs to the machine rather than a window action: the dot is the live state (green running / yellow
+            starting / red failed / grey otherwise) and the tooltip carries the details the removed status bar left homeless
+            (process id, failure reason). The text never states the state - the dot does. -->
+            <StackPanel Orientation="Horizontal"
+                        Spacing="6"
+                        VerticalAlignment="Center"
+                        ToolTip.Tip="{Binding Status.HostTooltip}"
+                        AutomationProperties.AutomationId="host-state">
               <StackPanel.Styles>
                 <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
               </StackPanel.Styles>
-              <!-- The one warm accent in the chrome: the bolt identifies the automation entry, while the label beside it
-                   carries the meaning — so the icon does not have to meet the 3:1 that a state indicator would. -->
-              <wc:FluentIcon Data="{StaticResource IconBolt}"
-                             Width="14"
-                             Height="14"
-                             Foreground="{DynamicResource AccentWarmBrush}" />
-              <TextBlock Classes="caption" Text="{Binding [automations.titleBar.label], Source={x:Static loc:Loc.Instance}}" />
-              <Border Classes="count-badge"
-                      IsVisible="{Binding HasRunningAutomations}"
-                      AutomationProperties.AutomationId="automations-running">
-                <TextBlock Text="{Binding AutomationsRunningText}" />
-              </Border>
+              <Ellipse Classes="status-dot"
+                       Classes.running="{Binding Status.IsHostRunning}"
+                       Classes.starting="{Binding Status.IsHostStarting}"
+                       Classes.failed="{Binding Status.IsHostFailed}" />
+              <TextBlock Classes="caption" Text="{Binding [status.host.name], Source={x:Static loc:Loc.Instance}}" />
             </StackPanel>
-          </Button>
-          <!-- Speech input: the shell's one microphone control, beside the automations entry. The button is pure binding -
-               the state flags come from Speech (MainWindowViewModel.Speech), the click runs the same toggle the shortcut
-               runs, and the tooltip is the state's own sentence (idle names the shortcut, recording names what to do).
-               Recording paints the glyph and its live "recording" label in the theme accent, transcribing mutes it, and a
-               failure names the error. -->
-          <Button Classes="ghost icon speech-mic"
-                  Margin="10,0,0,0"
-                  Classes.recording="{Binding Speech.IsRecording}"
-                  Classes.transcribing="{Binding Speech.IsTranscribing}"
-                  Classes.error="{Binding Speech.HasError}"
-                  Command="{Binding ToggleSpeechCommand}"
-                  ToolTip.Tip="{Binding Speech.Tooltip}"
-                  AutomationProperties.AutomationId="speech-mic"
-                  AutomationProperties.Name="{Binding Speech.AutomationName}">
-            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-              <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
-              <TextBlock Classes="caption"
-                         IsVisible="{Binding Speech.IsRecording, FallbackValue=False}"
-                         Text="{Binding [speech.recording.label], Source={x:Static loc:Loc.Instance}}"
-                         AutomationProperties.AutomationId="speech-recording-label" />
-            </StackPanel>
-          </Button>
+            <!-- The environment chip: only present while the startup check found something blocking or recommended missing,
+            and it opens Settings › Environment. It sits beside the host readout because the two report the same side of the
+            app: the host process and what it needs from the machine. -->
+            <Button Classes="flat"
+                    Command="{Binding OpenEnvironmentCommand}"
+                    ToolTip.Tip="{Binding Status.EnvironmentTooltip}"
+                    IsVisible="{Binding Status.HasEnvironmentProblem}"
+                    AutomationProperties.AutomationId="environment-chip"
+                    AutomationProperties.Name="{Binding Status.EnvironmentText}">
+              <TextBlock Classes="caption" Text="{Binding Status.EnvironmentText}" />
+            </Button>
+            <!-- The active verification mode: always present, reflecting the effective policy of the active session's
+            workspace (workspace override first, global default otherwise). It opens Settings > Verification and updates
+            live when the policy changes without restarting or rebuilding a session host. -->
+            <Button Classes="flat"
+                    Command="{Binding OpenVerificationCommand}"
+                    ToolTip.Tip="{Binding Status.Verification.Tooltip}"
+                    AutomationProperties.AutomationId="verification-badge"
+                    AutomationProperties.Name="{Binding Status.Verification.Text}">
+              <TextBlock Classes="caption" Text="{Binding Status.Verification.Text}" />
+            </Button>
+            <!-- Automations entry: opens Settings > Automations; the badge counts the running and waiting runs only and
+            is hidden at zero. -->
+            <Button Classes="flat"
+                    Command="{Binding OpenAutomationsCommand}"
+                    ToolTip.Tip="{Binding AutomationsTooltip}"
+                    AutomationProperties.AutomationId="automations-open"
+                    AutomationProperties.Name="{Binding [automations.titleBar.label], Source={x:Static loc:Loc.Instance}}">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <StackPanel.Styles>
+                  <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+                </StackPanel.Styles>
+                <!-- The one warm accent in the chrome: the bolt identifies the automation entry, while the label beside it
+                     carries the meaning — so the icon does not have to meet the 3:1 that a state indicator would. -->
+                <wc:FluentIcon Data="{StaticResource IconBolt}"
+                               Width="14"
+                               Height="14"
+                               Foreground="{DynamicResource AccentWarmBrush}" />
+                <TextBlock Classes="caption" Text="{Binding [automations.titleBar.label], Source={x:Static loc:Loc.Instance}}" />
+                <Border Classes="count-badge"
+                        IsVisible="{Binding HasRunningAutomations}"
+                        AutomationProperties.AutomationId="automations-running">
+                  <TextBlock Text="{Binding AutomationsRunningText}" />
+                </Border>
+              </StackPanel>
+            </Button>
+            <!-- Speech input: the shell's one microphone control, beside the automations entry. The button is pure binding -
+                 the state flags come from Speech (MainWindowViewModel.Speech), the click runs the same toggle the shortcut
+                 runs, and the tooltip is the state's own sentence (idle names the shortcut, recording names what to do).
+                 Recording paints the glyph and its live "recording" label in the theme accent, transcribing mutes it, and a
+                 failure names the error. -->
+            <Button Classes="ghost icon speech-mic"
+                    Classes.recording="{Binding Speech.IsRecording}"
+                    Classes.transcribing="{Binding Speech.IsTranscribing}"
+                    Classes.error="{Binding Speech.HasError}"
+                    Command="{Binding ToggleSpeechCommand}"
+                    ToolTip.Tip="{Binding Speech.Tooltip}"
+                    AutomationProperties.AutomationId="speech-mic"
+                    AutomationProperties.Name="{Binding Speech.AutomationName}">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
+                <TextBlock Classes="caption"
+                           IsVisible="{Binding Speech.IsRecording, FallbackValue=False}"
+                           Text="{Binding [speech.recording.label], Source={x:Static loc:Loc.Instance}}"
+                           AutomationProperties.AutomationId="speech-recording-label" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
         </StackPanel>
     </wc:WindowShell.HeaderLeading>
 

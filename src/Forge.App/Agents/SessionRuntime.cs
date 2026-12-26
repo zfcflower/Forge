@@ -2009,9 +2009,9 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                 // A General session has no git tools and its repository is shared by every General session, so a review there
                 // would diff other sessions' changes.
                 Reviews = gitToolsOn ? services.Reviews : null,
-                // Whether the agent gets agent-triggered step reviews (review.stepId) is a separate decision from the review
-                // pipeline: with them off the panel can still review a step, and the Reviewer still reviews any scope (branch,
-                // commit, range, steps, uncommitted) the user asks for. The live switch refreshes it.
+                // Whether the agent gets agent-triggered step reviews (review.stepId) is the only review trigger: when off the
+                // agent can still review any scope (branch, commit, range, steps, uncommitted) the user asks for. The live switch
+                // refreshes it.
                 AgentReview = () => agentReview,
                 WorkingTree = services.WorkingTreeChanges,
                 SessionWrites = services.SessionWrites,

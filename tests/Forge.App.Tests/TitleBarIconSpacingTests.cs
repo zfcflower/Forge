@@ -25,6 +25,16 @@ public sealed class TitleBarIconSpacingTests
 {
     private static readonly string[] TitleBarIconIds = ["shell-search", "terminal-open"];
 
+    /// <summary>The status entries the title row carries after the logo lockup, left to right.</summary>
+    private static readonly string[] LeadingEntries =
+    [
+        "host-state",
+        "environment-chip",
+        "verification-badge",
+        "automations-open",
+        "speech-mic",
+    ];
+
     /// <summary>The title row, left to right.</summary>
     private static readonly string[] Row =
     [
@@ -119,6 +129,45 @@ public sealed class TitleBarIconSpacingTests
         Assert.Contains(
             window.GetVisualDescendants().OfType<TextBlock>(),
             text => text.Text == "FORGE");
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_status_entries_after_the_lockup_keep_the_icon_clusters_gap() => SharedUi.RunAsync(() =>
+    {
+        var window = new MainWindow();
+        window.Show();
+        SharedUi.Settle(window);
+
+        double X(Visual visual) => visual.TranslatePoint(default, window)!.Value.X;
+
+        // The entries the title row carries after the logo lockup, left to right: the host readout and the buttons the removed
+        // status bar left there. They are read as drawn - ordered by where they sit - so whatever wraps them, the boxes keep
+        // one rhythm with the icon cluster on the right.
+        var entries = LeadingEntries
+            .Select(id => window.GetVisualDescendants()
+                .OfType<Control>()
+                .Single(control => AutomationProperties.GetAutomationId(control) == id))
+            .Where(control => control.IsVisible)
+            .OrderBy(X)
+            .ToArray();
+        Assert.Equal(LeadingEntries, entries.Select(control => AutomationProperties.GetAutomationId(control)));
+
+        var cluster = Row.Select(id => Button(window, id)).OrderBy(X).ToArray();
+        var clusterGap = X(cluster[1]) - (X(cluster[0]) + cluster[0].Bounds.Width);
+        Assert.True(
+            Math.Abs(clusterGap - 2) < 0.01,
+            $"the icon cluster's gap is {clusterGap}, expected 2");
+
+        for (var index = 1; index < entries.Length; index++)
+        {
+            var gap = X(entries[index]) - (X(entries[index - 1]) + entries[index - 1].Bounds.Width);
+            Assert.True(
+                Math.Abs(gap - clusterGap) < 0.01,
+                $"gap before '{AutomationProperties.GetAutomationId(entries[index])}' is {gap}, the icon cluster's is {clusterGap}");
+        }
 
         window.Close();
         return Task.CompletedTask;

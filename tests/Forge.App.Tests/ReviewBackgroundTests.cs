@@ -109,6 +109,55 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     [Fact]
+    public async Task Failing_to_record_findings_reports_failure_without_a_verdict_round_or_open_findings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-writer-fail"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var conclusions = new RecordingConclusions();
+        var notices = new List<ReviewCompletion>();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            conclusions: conclusions,
+            ledger: ledger,
+            reviewCompleted: notice =>
+            {
+                lock (notices)
+                {
+                    notices.Add(notice);
+                }
+            },
+            fixPolicy: () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
+            findingWriter: new FailingFindingWriter("disk full"));
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"major\",\"body\":\"still wrong\"}]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Contains("could not record its findings: disk full", delivery.Report, StringComparison.Ordinal);
+        Assert.Equal(ReviewConclusionOutcome.Failed, Assert.Single(conclusions.Recorded).Outcome);
+        var notice = Assert.Single(notices);
+        Assert.Equal(ReviewCompletionStatus.Failed, notice.Status);
+        Assert.Equal(ReviewVerdict.Unstructured, notice.Verdict);
+        Assert.Contains("disk full", notice.Detail, StringComparison.Ordinal);
+        // All-or-nothing: no verdict or round was recorded and the pending mark is gone.
+        Assert.Null(ledger.Find(Session, step.Id));
+        Assert.Equal(0, ledger.Rounds(Session, step.Id));
+        Assert.False(ledger.TryGetReviewPending(Session, step.Id, out _));
+    }
+
+    [Fact]
     public async Task A_stopped_review_reports_that_it_has_no_verdict_and_keeps_no_mark()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -580,6 +629,19 @@ public sealed class ReviewBackgroundTests : IDisposable
                 .ToArray();
             return Task.FromResult(stored);
         }
+    }
+
+    private sealed class FailingFindingWriter(string message) : IReviewFindingWriter
+    {
+        public Task<IReadOnlyList<RecordedReviewFinding>> RecordAsync(
+            string sessionId,
+            string? stepId,
+            string workedDirectory,
+            IReadOnlyList<NewReviewFinding> findings,
+            string? reviewedSha,
+            bool sent,
+            CancellationToken ct) =>
+            throw new InvalidOperationException(message);
     }
 
     private sealed class RecordingConclusions : IReviewConclusionStore
