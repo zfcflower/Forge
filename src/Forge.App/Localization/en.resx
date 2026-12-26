@@ -43,25 +43,25 @@
     <value>Chat</value>
   </data>
   <data name="agents.review.intro" feature="agentSettings" xml:space="preserve">
-    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent: the step review switch decides whether agents can run step reviews themselves, and the auto-review switches decide what happens after a review asks for changes. Reviews never gate marking a step done.</value>
+    <value>A review has an independent reviewer session check what the agent changed. The settings below are independent: the step review switch decides whether agents can run step reviews themselves, and the auto-review switches decide what happens after a review asks for changes. With the step review switch on, a step with changes is not complete until its step review approves (marking it done commits its changes and it stays not done until then).</value>
   </data>
   <data name="agents.review.tool" feature="agentSettings" xml:space="preserve">
     <value>Agent-triggered review</value>
   </data>
   <data name="agents.review.toolHint" feature="agentSettings" xml:space="preserve">
-    <value>On: agents can review completed steps themselves and see the step-review guidance in their system prompt. Off (default): the step-review field (review.stepId) and its guidance are not offered; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
+    <value>On: agents can review their steps themselves and see the step-review guidance in their system prompt; a step with changes is only completed after its step review approves. Off (default): the step-review field (review.stepId) and its guidance are not offered, and marking a step done completes it directly; the agent can still review any scope the user asks for (branch, commit, range, steps, uncommitted), and the Reviewer can still review the branch. Applies live: idle sessions update immediately, streaming sessions after the current turn.</value>
   </data>
   <data name="agents.review.autoFix" feature="agentSettings" xml:space="preserve">
     <value>Fix review findings automatically</value>
   </data>
   <data name="agents.review.autoFixHint" feature="agentSettings" xml:space="preserve">
-    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves (a step review also stops at the round limit below). Off (default): the agent only reports the findings to you and waits, changing nothing on its own. The review itself never gates marking a step done. Applies at once.</value>
+    <value>On: after a review finds problems the agent fixes them all in one pass and re-reviews, until it approves (a step review also stops at the round limit below). Off (default): the agent only reports the findings to you and waits, changing nothing on its own. Applies at once.</value>
   </data>
   <data name="agents.review.maxRounds" feature="agentSettings" xml:space="preserve">
     <value>Auto-fix round limit</value>
   </data>
   <data name="agents.review.maxRoundsHint" feature="agentSettings" xml:space="preserve">
-    <value>How many fix-and-re-review rounds one step may run automatically (1–10). At the limit the agent must explain the situation and ask you how to proceed instead of looping on. Only used while auto-fix is on.</value>
+    <value>How many automatic review rounds one step may run (1–10): fix-and-re-review rounds, and blocked approvals (an approving verdict held back by open findings) retried. At the limit the agent must explain the situation and ask you how to proceed instead of looping on.</value>
   </data>
   <data name="agents.maxParallel" feature="agentSettings" xml:space="preserve">
     <value>Agents running at once</value>

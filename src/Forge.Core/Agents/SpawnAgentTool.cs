@@ -61,7 +61,7 @@ public sealed class SpawnAgentTool : ITool
         ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\", when the user asks for a review or a review step applies).","properties":{"base":{"type":"string","description":"Range start: with `to` the commits from their merge-base to `to`; alone the branch plus working tree against it (default: the repository's default branch). One revision, not a range."},"to":{"type":"string","description":"Range end commit/ref; needs `base`. Reads base..to with no working tree; `to` need not be HEAD."},"commit":{"type":"string","description":"One commit/ref against its first parent (no working tree)."},"uncommitted":{"type":"boolean","description":"Review only the uncommitted working-tree changes against HEAD."},"steps":{"type":"array","items":{"type":"string"},"description":"Review the changes of these checklist steps by id (read-only scope review: no step ledger, no completion gate)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict the reviewed change set to these paths."},"focus":{"type":"string","description":"Specific areas to focus on."}""";
 
     private const string ReviewStepField =
-        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews that step's own change set and records its verdict in the step review ledger."}""";
+        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews that step's committed change set and records its verdict in the step review ledger (its approval is needed before the step can be marked done)."}""";
 
     private const string ReviewFieldsTail = """},"additionalProperties":false}""";
 
@@ -79,7 +79,7 @@ public sealed class SpawnAgentTool : ITool
         + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
 
     private const string ReviewStepHelp =
-        "\n\nWhen `agentReviewEnabled` is on and you just finished a plan step that changed files, review that step with `review.stepId` (the verdict is recorded in the step's review ledger and gates the step); a step that changed no files has no change set and the review refuses it.";
+        "\n\nWhen `agentReviewEnabled` is on, marking a plan step done commits its changes but does not complete it until its step review approves: review that committed step with `review.stepId` (the verdict is recorded in the step's review ledger and gates the step), then call `todo_update` with status done again once it approves. A step that changed no files has no change set and is not gated.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;

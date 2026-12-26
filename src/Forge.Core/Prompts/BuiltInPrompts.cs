@@ -103,9 +103,9 @@ public static class BuiltInPrompts
     public const string ReviewGuidance =
         """
         Plan-step reviews (`spawn_agent` with `kind: "Reviewer"` and `review.stepId`):
-        - After you mark a plan step done that changed files, call `spawn_agent` with `kind: "Reviewer"` and `review.stepId` set to that step's id: an independent review subagent inspects its change set and returns a verdict (its report arrives later as a `<background-result>` message).
-        - Skip the step review for a step that changed no files — running checks, opening a PR, replying to a comment: it has no change set, so there is nothing to review and the review refuses it.
-        - Then follow the next action stated in the review result verbatim — it encodes the configured review policy. When it says to fix, do so immediately and autonomously (set the step back to in_progress, apply every fix, mark done, then dispatch the step review again yourself) — never ask the user for permission or report findings when the result tells you to fix. When it says to stop and report, do that instead.
-        - You are the only one who starts a step review, including the one after a fix: once the fixes are committed and the step is done again, call `spawn_agent` with `kind: "Reviewer"` and the same `review.stepId` request again. The host never starts a review on its own.
+        - Marking a plan step done with `todo_update` commits its changes, but a step that changed files is not completed yet: the step stays not done until its step review approves. Request that review with `spawn_agent` (`kind: "Reviewer"`, `review.stepId` set to the step's id) — an independent review subagent inspects the committed change set and returns a verdict (its report arrives later as a `<background-result>` message). Once the review approves, call `todo_update` with status `done` again to finish the step.
+        - A step that changed no files has no change set to review — running checks, opening a PR, replying to a comment: it completes without a step review.
+        - Then follow the next action stated in the review result verbatim — it encodes the configured review policy. When it says to fix, do so immediately and autonomously (apply every fix, mark the step done to commit it — it stays not done until its review approves — then dispatch the step review again yourself) — never ask the user for permission or report findings when the result tells you to fix. When it says to stop and report, do that instead.
+        - You are the only one who starts a step review, including the one after a fix: once the fix is committed, call `spawn_agent` with `kind: "Reviewer"` and the same `review.stepId` request again. The host never starts a review on its own.
         """;
 }

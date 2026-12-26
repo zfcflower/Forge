@@ -113,20 +113,24 @@ public sealed class AgentReviewSettingTests : IDisposable
         Assert.Contains("\"steps\"", offTool.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"stepId\"", offTool.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("review.stepId", offTool.Description, StringComparison.Ordinal);
+        var offUpdate = Assert.Single(offRequest.Tools, static tool => tool.Name == TodoUpdateTool.Name);
+        Assert.DoesNotContain("agent-triggered step reviews on", offUpdate.Description, StringComparison.Ordinal);
 
         enabled = true;
         runtime.RefreshAgentReview();
         await runtime.RunTurnAsync("second", [], Sink, ct, generateTitle: false);
         var onRequest = provider.Snapshot()[^1];
         Assert.Contains(BuiltInPrompts.ReviewGuidance, onRequest.SystemPrompt, StringComparison.Ordinal);
-        Assert.Contains("After you mark a plan step done that changed files", onRequest.SystemPrompt, StringComparison.Ordinal);
-        Assert.Contains("Skip the step review for a step that changed no files", onRequest.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("Marking a plan step done with `todo_update` commits its changes", onRequest.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("A step that changed no files has no change set to review", onRequest.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains("You are the only one who starts a step review", onRequest.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains("The host never starts a review on its own", onRequest.SystemPrompt, StringComparison.Ordinal);
         var onTool = Assert.Single(onRequest.Tools, static tool => tool.Name == SpawnAgentTool.Name);
         Assert.Contains("\"review\"", onTool.InputSchemaJson, StringComparison.Ordinal);
         Assert.Contains("\"stepId\"", onTool.InputSchemaJson, StringComparison.Ordinal);
         Assert.Contains("review.stepId", onTool.Description, StringComparison.Ordinal);
+        var onUpdate = Assert.Single(onRequest.Tools, static tool => tool.Name == TodoUpdateTool.Name);
+        Assert.Contains("marking a step `done` commits its changes but does not complete it", onUpdate.Description, StringComparison.Ordinal);
 
         enabled = false;
         runtime.RefreshAgentReview();
@@ -136,5 +140,7 @@ public sealed class AgentReviewSettingTests : IDisposable
         var offAgainTool = Assert.Single(offAgain.Tools, static tool => tool.Name == SpawnAgentTool.Name);
         Assert.Contains("\"review\"", offAgainTool.InputSchemaJson, StringComparison.Ordinal);
         Assert.DoesNotContain("\"stepId\"", offAgainTool.InputSchemaJson, StringComparison.Ordinal);
+        var offAgainUpdate = Assert.Single(offAgain.Tools, static tool => tool.Name == TodoUpdateTool.Name);
+        Assert.DoesNotContain("agent-triggered step reviews on", offAgainUpdate.Description, StringComparison.Ordinal);
     }
 }
