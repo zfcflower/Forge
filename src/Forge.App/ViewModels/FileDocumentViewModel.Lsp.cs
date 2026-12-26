@@ -143,12 +143,11 @@ internal sealed partial class FileDocumentViewModel
 
         var cts = new CancellationTokenSource();
         editorLspCts = cts;
-        if (!IsPreviewTab)
-        {
-            // A pinned tab starts its server after a quiet period on screen; a preview tab waits for the user's first edit
-            // or semantic question, and the connection below attaches whenever that start finishes.
-            ScheduleLspStart();
-        }
+
+        // Any tab starts its server after a quiet period on screen, preview or not: only the displayed tab has a view that
+        // calls this, so restored and background tabs launch nothing, and the quiet period keeps clicking through the file
+        // list from starting one server per file passed over. The connection below attaches whenever that start finishes.
+        ScheduleLspStart();
 
         _ = ConnectEditorLspAsync(doc, editorLspGeneration, cts.Token);
     }
@@ -2078,9 +2077,9 @@ internal sealed partial class FileDocumentViewModel
     }
 
     /// <summary>
-    /// The prelude every editor request shares. <paramref name="userAsked"/> marks a request the user asked for: it starts a
-    /// lazily-held session (pinning a preview tab) before waiting. Passive requests (hover, highlights, folding, the light
-    /// bulb refresh) leave the session unstarted.
+    /// The prelude every editor request shares. <paramref name="userAsked"/> marks a request the user asked for: it pins a
+    /// preview tab and starts its session now, instead of after the activation quiet period, before waiting. Passive requests
+    /// (hover, highlights, folding, the light bulb refresh) start nothing themselves.
     /// </summary>
     private async Task<EditorLspRequest?> PrepareEditorRequestAsync(int offset, bool silent, bool userAsked, CancellationToken ct)
     {

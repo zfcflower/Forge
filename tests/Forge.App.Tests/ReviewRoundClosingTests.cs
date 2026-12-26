@@ -8,6 +8,7 @@ using Forge.Core.Tools;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
 using Xunit;
+using BlockingReviewFinding = Forge.Core.Tools.BlockingReviewFinding;
 
 namespace Forge.App.Tests;
 

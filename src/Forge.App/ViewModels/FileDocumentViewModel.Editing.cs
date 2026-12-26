@@ -61,8 +61,8 @@ internal sealed partial class FileDocumentViewModel
     public string? Workspace { get; set; }
 
     /// <summary>
-    /// True for the reusable preview tab: it starts no language server until the user edits the file or asks a semantic
-    /// question, and that first action turns it into a pinned tab.
+    /// True for the reusable preview tab: the next file opened without "in new tab" replaces it, and its language server
+    /// loads on display like any other tab's. The first edit or semantic question turns it into a pinned tab.
     /// </summary>
     internal bool IsPreviewTab { get; set; }
 
@@ -597,14 +597,14 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
         NotifyMarkdownMode();
         NotifyDirty();
 
-        // The session starts on the first need (a pinned tab's activation quiet period, a preview tab's first edit or
-        // semantic action), not when the document attaches: restored and background tabs must not launch a server.
+        // The session starts once the document is on screen (the view's activation quiet period), not when the document
+        // attaches: restored and background tabs have no view and must not launch a server.
         UpdateLspBanner(null);
     }
 
     /// <summary>
-    /// Starts the language server for the attached document, at most once per document: a preview tab calls this on its
-    /// first edit or semantic action, a pinned tab after its activation quiet period.
+    /// Starts the language server for the attached document, at most once per document: a displayed tab calls this after its
+    /// activation quiet period, and an edit or semantic action asks for it without waiting.
     /// </summary>
     internal void StartEditorLsp()
     {
@@ -956,8 +956,8 @@ IsHtmlDocument ? PreviewStrings.FilesPreviewOpenInBrowser : PreviewStrings.Files
     internal void NotifyDocumentEdited()
     {
         NotifyDirty();
-        // Text that arrives from outside (a disk reload) runs under programmaticEdits and is no reason to start a server:
-        // a user edit starts it (and turns a preview tab into a pinned one).
+        // Text that arrives from outside (a disk reload) runs under programmaticEdits and is no reason to pin or start
+        // anything: a user edit pins a preview tab and starts its server without the activation quiet period.
         if (programmaticEdits == 0)
         {
             StartEditorLspForUserAction();

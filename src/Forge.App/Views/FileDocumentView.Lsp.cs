@@ -2271,8 +2271,8 @@ public partial class FileDocumentView
         EditorLspPrepareRename? preparation;
         try
         {
-            // F2 before the session runs (a preview tab, or the activation quiet period) brings the server up first: the
-            // rename capability is only knowable once it declared itself.
+            // F2 while the session is still starting (the activation quiet period) brings the server up first: the rename
+            // capability is only knowable once it declared itself.
             await viewModel.StartEditorLspForUserActionAsync(cts.Token).ConfigureAwait(true);
             if (cts.IsCancellationRequested || !IsLspCurrent(viewModel, generation) || Editor.CaretOffset != offset)
             {

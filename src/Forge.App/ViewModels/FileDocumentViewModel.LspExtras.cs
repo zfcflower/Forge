@@ -255,7 +255,7 @@ internal sealed partial class FileDocumentViewModel
     /// </summary>
     internal async Task<IReadOnlyList<EditorLspSymbol>?> RequestWorkspaceSymbolsAsync(string query, CancellationToken ct)
     {
-        // Ctrl+T is a question the user asked: a lazily-held document's server comes up for it as much as for F12.
+        // Ctrl+T is a question the user asked: a document whose server has not started yet starts it now, as F12 does.
         await StartEditorLspForUserActionAsync(ct).ConfigureAwait(true);
         var servers = SymbolSessions();
         if (servers.Count == 0)

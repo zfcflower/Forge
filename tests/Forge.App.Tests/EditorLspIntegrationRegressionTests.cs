@@ -2249,10 +2249,10 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
     });
 
     [Fact]
-    public Task A_preview_tab_shown_in_a_view_starts_no_server_until_the_user_types() => SharedUi.RunAsync(async () =>
+    public Task A_preview_tab_shown_in_a_view_opens_the_server_of_its_file_type_without_a_gesture() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
-        var file = Path.Combine(root, "preview-lazy.cs");
+        var file = Path.Combine(root, "preview-auto.cs");
         await File.WriteAllTextAsync(file, "class C { }\n", ct);
         using var server = new FlexibleLspServer();
         await using var pool = new LanguageSessionPool(LanguageRegistry.Default, new LanguageSessionPoolOptions
@@ -2272,17 +2272,18 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         window.Show();
         try
         {
-            SharedUi.Settle(window, 6);
-            Assert.Equal(0, pool.SessionCount);
-            Assert.Equal(0, pins);
-
-            vm.EditorMirror!.Document.Insert(0, "// ");
-            await server.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
+            // Showing the tab is the whole trigger: the .cs registry entry's server opens the document with no key press
+            // and no edit, and the tab stays a preview tab — only the user's own action pins it.
+            var opened = await server.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
             await vm.LspOpening.WaitAsync(HangGuard, ct);
 
+            Assert.Contains(
+                "preview-auto.cs",
+                opened.GetProperty("textDocument").GetProperty("uri").GetString()!,
+                StringComparison.Ordinal);
             Assert.Equal(1, pool.SessionCount);
-            Assert.False(vm.IsPreviewTab);
-            Assert.Equal(1, pins);
+            Assert.True(vm.IsPreviewTab);
+            Assert.Equal(0, pins);
         }
         finally
         {
@@ -2321,7 +2322,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
             await vm.LoadAsync(second, ct, discardEdits: true);
             SharedUi.Settle(window, 6);
             vm.EditorMirror!.Document.Insert(0, "// ");
-            var opened = await server.WaitForMethodAsync("textDocument/didOpen").WaitAsync(HangGuard, ct);
+            var opened = await server.WaitForDidOpenAsync("reuse-second.cs").WaitAsync(HangGuard, ct);
             await vm.LspOpening.WaitAsync(HangGuard, ct);
 
             Assert.Contains("reuse-second.cs", opened.GetProperty("textDocument").GetProperty("uri").GetString()!, StringComparison.Ordinal);
@@ -2482,6 +2483,7 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         private readonly Pipe toClient = new();
         private readonly ConcurrentQueue<(string Method, JsonElement Params)> messages = [];
         private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> firsts = new();
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> didOpens = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> replies = new();
         private readonly SemaphoreSlim writeLock = new(1, 1);
 
@@ -2520,6 +2522,13 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
         public Task<JsonElement> WaitForMethodAsync(string method) =>
             firsts.GetOrAdd(method, static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
+        /// <summary>
+        /// Waits for the <c>didOpen</c> of one named file. A session that already opened another file answers
+        /// <see cref="WaitForMethodAsync"/> with that first document, so a test that opens a second file must name it.
+        /// </summary>
+        public Task<JsonElement> WaitForDidOpenAsync(string fileName) =>
+            didOpens.GetOrAdd(fileName, static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
         public ProcessStreams Connect()
         {
             _ = Task.Run(RunAsync);
@@ -2549,6 +2558,12 @@ public sealed class EditorLspIntegrationRegressionTests : IDisposable
                         messages.Enqueue((method, parameters));
                         firsts.GetOrAdd(method, static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously))
                             .TrySetResult(parameters);
+                        if (method == "textDocument/didOpen" && parameters.TryGetProperty("textDocument", out var openedDocument) &&
+                            openedDocument.GetProperty("uri").GetString() is { } openedUri)
+                        {
+                            didOpens.GetOrAdd(Path.GetFileName(openedUri), static _ => new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously))
+                                .TrySetResult(parameters);
+                        }
                         if (hasId)
                         {
                             var resultJson = ResultFor(method, parameters);

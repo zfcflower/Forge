@@ -8,9 +8,10 @@ using Xunit;
 namespace Forge.App.Tests;
 
 /// <summary>
-/// When a language server starts and when it leaves: a preview tab waits for the user, a pinned tab starts on activation,
-/// an external disk change starts nothing, a failed start backs off instead of retrying per request, an unavailable session
-/// without documents leaves the pool on the next sweep, and two spellings of one workspace share a session.
+/// When a language server starts and when it leaves: a tab that reaches the screen starts its server whatever its kind and a
+/// tab that never does starts nothing, only the user's own edit or semantic question pins a preview tab, an external disk
+/// change starts nothing, a failed start backs off instead of retrying per request, an unavailable session without documents
+/// leaves the pool on the next sweep, and two spellings of one workspace share a session.
 /// </summary>
 [Collection("forge-app-ui")]
 public sealed class LanguageSessionLifecycleTests : IDisposable
@@ -27,7 +28,7 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public Task A_pinned_tab_starts_on_activation_but_a_preview_tab_waits_for_the_user() => SharedUi.RunAsync(async () =>
+    public Task A_preview_tab_on_screen_starts_its_server_and_stays_a_preview_until_the_user_acts() => SharedUi.RunAsync(async () =>
     {
         var ct = TestContext.Current.CancellationToken;
         var file = Path.Combine(root, "preview.js");
@@ -35,19 +36,8 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         var registry = await JavaScriptRegistryAsync(ct);
         await using var pool = CreatePool(registry);
 
-        var pinned = FileDocumentViewModel.Create(sessions: pool);
-        pinned.Workspace = root;
-        await pinned.LoadAsync(file, ct);
-        Assert.Equal(0, pool.SessionCount);
-
         var started = new TaskCompletionSource<LanguageSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         pool.SessionStarted += (_, session) => started.TrySetResult(session);
-        pinned.BeginEditorLsp();
-        var pinnedSession = await started.Task.WaitAsync(HangGuard, ct);
-        Assert.Equal(LanguageSessionState.Running, pinnedSession.State);
-        await pinned.ReleaseDocumentAsync();
-        await pool.CloseWorkspaceAsync(root);
-        Assert.Equal(0, pool.SessionCount);
 
         var preview = FileDocumentViewModel.Create(sessions: pool);
         preview.Workspace = root;
@@ -55,14 +45,23 @@ public sealed class LanguageSessionLifecycleTests : IDisposable
         var pins = 0;
         preview.PinPreviewTabRequested += (_, _) => pins++;
         await preview.LoadAsync(file, ct);
-        preview.BeginEditorLsp();
-        Assert.Equal(0, pool.SessionCount);
 
-        // Hover is passive: resting the pointer on a symbol is not a request that brings a server up.
+        // A document nobody displays launches nothing, and a passive request is not what brings a server up.
+        Assert.Equal(0, pool.SessionCount);
         Assert.Null(await preview.RequestHoverAsync(0, ct));
         Assert.Equal(0, pool.SessionCount);
 
-        // The first real edit starts the server and turns the preview tab into a pinned one.
+        // Reaching the screen is what starts the server of the file's language — no gesture, no edit.
+        preview.BeginEditorLsp();
+        var session = await started.Task.WaitAsync(HangGuard, ct);
+        Assert.Equal(LanguageSessionState.Running, session.State);
+        Assert.Equal(1, pool.SessionCount);
+
+        // A running server does not pin the tab: the next click on another file still replaces it.
+        Assert.True(preview.IsPreviewTab);
+        Assert.Equal(0, pins);
+
+        // The first real edit pins the preview tab and keeps the server it already had.
         preview.EditorMirror!.Document.Insert(0, "// ");
         await preview.LspOpening.WaitAsync(HangGuard, ct);
         Assert.Equal(1, pool.SessionCount);

@@ -185,7 +185,7 @@ internal sealed partial class MainWindowViewModel
 
             if (newTab && same.IsPreviewTab)
             {
-                // "Open in new tab" on the file the preview tab shows pins that tab in place and brings its server up.
+                // "Open in new tab" on the file the preview tab shows pins that tab in place; its server is already loading.
                 same.IsPreviewTab = false;
                 Workbench.RekeyTab(sameTab, WorkbenchIds.PinnedFileTab(resolved));
                 same.StartEditorLsp();
