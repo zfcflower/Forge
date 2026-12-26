@@ -95,6 +95,7 @@ public sealed class StepReviewLedger
 
     private readonly ConcurrentDictionary<(string SessionId, string StepId), StepReviewRecord> records = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId), int> rounds = new();
+    private readonly ConcurrentDictionary<(string SessionId, string StepId), int> blocked = new();
     private readonly ConcurrentDictionary<(string SessionId, string StepId, string Token), StepReviewPending> pending = new();
     private readonly IStepReviewStore? store;
     private readonly Dictionary<string, Task> loads = new(StringComparer.Ordinal);
@@ -256,6 +257,7 @@ public sealed class StepReviewLedger
             if (verdict == ReviewVerdict.Approve)
             {
                 rounds.TryRemove((sessionId, stepId), out _);
+                blocked.TryRemove((sessionId, stepId), out _);
                 count = 0;
             }
             else if (rounds.TryGetValue((sessionId, stepId), out var existing) && existing == TerminalRounds)
@@ -387,6 +389,28 @@ public sealed class StepReviewLedger
     public int Rounds(string sessionId, string stepId) =>
         IsUsable(sessionId) && IsUsable(stepId) && rounds.TryGetValue((sessionId, stepId), out var count) ? count : 0;
 
+    /// <summary>
+    /// Counts one approving report that could not be recorded because the step still had open reviewer findings (or they
+    /// could not be read), returning how many blocked approvals the step has piled up since it was last approved or
+    /// forgotten. The report caps its retry loop on this count.
+    /// </summary>
+    public int NoteBlockedApproval(string sessionId, string stepId)
+    {
+        if (!IsUsable(sessionId) || !IsUsable(stepId))
+        {
+            return 0;
+        }
+
+        lock (chainLock)
+        {
+            return blocked.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
+        }
+    }
+
+    /// <summary>How many approving reports this step had blocked by open findings since it was last approved or forgotten.</summary>
+    public int BlockedRounds(string sessionId, string stepId) =>
+        IsUsable(sessionId) && IsUsable(stepId) && blocked.TryGetValue((sessionId, stepId), out var count) ? count : 0;
+
     /// <summary>Drops one running review's mark, whether it reported, failed or was stopped; unknown tokens are not an error.</summary>
     public void ClearReviewPending(string sessionId, string stepId, string token)
     {
@@ -512,6 +536,7 @@ public sealed class StepReviewLedger
         {
             records.TryRemove((sessionId, stepId), out _);
             rounds.TryRemove((sessionId, stepId), out _);
+            blocked.TryRemove((sessionId, stepId), out _);
             foreach (var key in pending.Keys)
             {
                 // A running review of a step that was forgotten reports into nothing: its verdict is not that step's business

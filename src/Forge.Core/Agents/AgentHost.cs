@@ -246,6 +246,8 @@ public sealed class AgentHost : IDisposable
 
     private readonly StepReviewLedger? stepLedger;
     private readonly SpawnAgentTool? spawnAgentTool;
+    private readonly TodoUpdateTool? todoUpdateTool;
+    private readonly TodoWriteTool? todoWriteTool;
     private readonly bool hasReviewPipeline;
 
     /// <summary>
@@ -327,10 +329,18 @@ public sealed class AgentHost : IDisposable
             var todoBudget = options.Options.Budget;
             builtIns.Add(new TodoListTool(todos, todoBudget));
             builtIns.Add(new TodoAddTool(todos));
-            builtIns.Add(new TodoUpdateTool(todos, options.StepCommitter, stepReviews));
+            todoUpdateTool = new TodoUpdateTool(
+                todos,
+                options.StepCommitter,
+                stepReviews,
+                stepReviews: agentReview,
+                reviewFix: options.ReviewFix,
+                maxSubAgentDepth: options.Options.MaxSubAgentDepth);
+            builtIns.Add(todoUpdateTool);
             builtIns.Add(new TodoPromoteTool(todos));
             builtIns.Add(new TodoRemoveTool(todos, stepReviews));
-            builtIns.Add(new TodoWriteTool(todos));
+            todoWriteTool = new TodoWriteTool(todos, stepReviews: agentReview);
+            builtIns.Add(todoWriteTool);
             builtIns.Add(new TodoPlanSummaryTool(todos));
         }
 
@@ -865,6 +875,8 @@ public sealed class AgentHost : IDisposable
         }
 
         spawnAgentTool.SetStepReviews(next);
+        todoUpdateTool?.SetStepReviews(next);
+        todoWriteTool?.SetStepReviews(next);
         toolSurface.RefreshDefinitions();
         RefreshStableContext();
     }

@@ -16,18 +16,26 @@ public sealed class TodoWriteTool : ITool
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;
+    private volatile bool stepReviews;
 
-    public TodoWriteTool(ITodoStore store)
+    public TodoWriteTool(ITodoStore store, bool stepReviews = false)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
         groupStore = store as ITodoGroupStore;
+        this.stepReviews = stepReviews;
         Definition = new ToolDefinition(Name, Description, SchemaJson);
     }
 
     public ToolDefinition Definition { get; }
 
     public ToolSideEffect SideEffect => ToolSideEffect.Write;
+
+    /// <summary>
+    /// With agent-triggered step reviews on, a new step cannot start as <c>done</c>: steps are completed through
+    /// <c>todo_update</c>, which commits them and lets their step review approve the work.
+    /// </summary>
+    public void SetStepReviews(bool enabled) => stepReviews = enabled;
 
     public async ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct)
     {
@@ -84,6 +92,13 @@ public sealed class TodoWriteTool : ITool
 
                     var title = RequiredTitle(itemElement, $"group {groupIndex} item {itemIndex}");
                     var status = TodoToolSupport.OptionalStatus(itemElement, Name, "status");
+                    if (stepReviews && status == TodoStatus.Done)
+                    {
+                        throw new ArgumentException(ToolArgumentError.Refusal(
+                            Name,
+                            "todo_write cannot create a step with status \"done\" while step reviews are on: add it pending or in_progress and finish it with todo_update status done, which commits the step and needs its step review to approve."));
+                    }
+
                     var note = TodoToolSupport.OptionalString(itemElement, Name, "note");
                     todos.Add(new TodoWriteItem(title, status, note));
                 }
