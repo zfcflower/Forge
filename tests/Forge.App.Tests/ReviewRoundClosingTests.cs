@@ -522,7 +522,15 @@ public sealed class ReviewRoundClosingTests : IDisposable
             },
             ct);
 
-        Assert.Equal(ReviewRunStatus.Started, result.Status);
+        try
+        {
+            Assert.Equal(ReviewRunStatus.Started, result.Status);
+        }
+        finally
+        {
+            // The reviewer waits on an unanswered reply: close the background run so the test leaves no pending task.
+            scheduler.CloseBackgroundRuns();
+        }
     }
 
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
