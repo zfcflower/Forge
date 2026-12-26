@@ -43,16 +43,6 @@ dotnet build src/Forge.ClrWorker
 dotnet run --project src/Forge.App
 ```
 
-主要目标平台是 Windows；Linux 的路径在 WSL2 上实测过；macOS 的代码路径已经存在，但还没在真机上验证。目前没有安装器，也没有签名——构建产物就是一个直接运行的目录。
-
-开发约定见 [AGENTS.md](AGENTS.md)。
-
-## 致谢
-
-FORGE 大半是把别人的工作重新摆了一遍。谢谢 Avalonia 团队、Sébastien Ros、Microsoft 背后做 Fluent 图标、vscode-textmate 与 agent-framework 的团队、TextMate bundle 与语法的作者们、CodeAlta 的贡献者，以及依赖树里每一个包的维护者——让它感觉很快的那些部分是他们写的。
-
-精确到提交、版权行与许可证全文的署名，在代码旁边的 `src/**/THIRD_PARTY_NOTICES.md` 里。
-
 ## 许可证
 
 MIT，见 [LICENSE.txt](LICENSE.txt)。

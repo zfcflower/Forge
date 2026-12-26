@@ -42,17 +42,6 @@ $env:FORGE_RUN=1
 dotnet build src/Forge.ClrWorker
 dotnet run --project src/Forge.App
 ```
-
-Windows is the primary target; the Linux paths are exercised under WSL2; the macOS code paths exist but are not yet verified on hardware. There is no installer or code signing yet — the build produces a directory you run.
-
-Development rules live in [AGENTS.md](AGENTS.md).
-
-## Acknowledgments
-
-FORGE is mostly other people's work, rearranged. Thank you to the Avalonia team, to Sébastien Ros, to the Microsoft teams behind Fluent's icons, vscode-textmate and agent-framework, to the TextMate bundle and grammar authors, to the CodeAlta contributors, and to the maintainers of every package in the dependency tree — the parts that make this feel instant are theirs.
-
-Exact attribution — files, commits, copyright lines and license texts — lives next to the code that needs it, in the `THIRD_PARTY_NOTICES.md` files under `src/`.
-
 ## License
 
 MIT. See [LICENSE.txt](LICENSE.txt).
