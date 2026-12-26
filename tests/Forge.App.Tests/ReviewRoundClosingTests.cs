@@ -447,8 +447,8 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.Contains("waiting for the user's decision ([#41])", report, StringComparison.Ordinal);
         Assert.Contains("Resolve the 1 other finding you actually addressed with review_comment_resolve", report, StringComparison.Ordinal);
         var block = ReviewReportText.OpenFindingsBlock(open);
-        Assert.StartsWith("Open findings still to resolve:\\n- [#41] src/A.cs:2 (awaiting user decision)", block, StringComparison.Ordinal);
-        Assert.EndsWith("\\n- [#42] src/B.cs:5", block, StringComparison.Ordinal);
+        Assert.StartsWith("Open findings still to resolve:\n- [#41] src/A.cs:2 (awaiting user decision)", block, StringComparison.Ordinal);
+        Assert.EndsWith("\n- [#42] src/B.cs:5", block, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -467,6 +467,7 @@ public sealed class ReviewRoundClosingTests : IDisposable
         // A store read failure is bounded the same way.
         var broken = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: [], blockedRounds: 4, openFindingsError: "db down", stepReview: true, adoptedCommit: false);
         Assert.Contains("Stop requesting reviews", broken, StringComparison.Ordinal);
+        Assert.Contains("db down", broken, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -488,6 +489,40 @@ public sealed class ReviewRoundClosingTests : IDisposable
         Assert.DoesNotContain("todo_update", adopted, StringComparison.Ordinal);
         var branch = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
         Assert.DoesNotContain("todo_update", branch, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_empty_delta_with_approved_earlier_commits_reviews_the_full_step_change_set()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-empty-delta"));
+        var step = await todos.AddAsync(Session, "Fix the badge", null, null, ct);
+        step = (await todos.SetCommitResultAsync(step.Id, "1111111111111111111111111111111111111111", null, ct))!;
+        step = (await todos.SetCommitResultAsync(step.Id, "2222222222222222222222222222222222222222", null, ct))!;
+        step = (await todos.SetCommitResultAsync(step.Id, "3333333333333333333333333333333333333333", null, ct))!;
+        var ledger = new StepReviewLedger();
+        ledger.Record(Session, step.Id, ReviewVerdict.Approve, "1111111111111111111111111111111111111111", ["1111111111111111111111111111111111111111"]);
+        var scheduler = Scheduler(new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var runner = new ReviewRunner(
+            scheduler,
+            new CommitSetDeltaEmptyChangeSets(),
+            todos,
+            ledger: ledger,
+            reviewCompleted: _ => { });
+
+        var result = await runner.RunAsync(
+            new ReviewRunRequest
+            {
+                Brief = ReviewRunner.StepBrief(step, null),
+                ChangeSet = new ReviewChangeSetRequest { WorkingDirectory = "wd" },
+                Step = step,
+                Context = new ToolContext(Session, "wd"),
+                ParentAgentId = "main",
+                Sink = NoOpAgentEventSink.Instance,
+            },
+            ct);
+
+        Assert.Equal(ReviewRunStatus.Started, result.Status);
     }
 
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)
@@ -519,6 +554,21 @@ public sealed class ReviewRoundClosingTests : IDisposable
                 HeadCommit = "1111111111111111111111111111111111111111",
                 Base = "2222222222222222222222222222222222222222",
                 Files = [],
+                Commits = [],
+            }));
+    }
+
+    /// <summary>An empty delta (a reviewed commit set with no net files) over a full branch change set that has files.</summary>
+    private sealed class CommitSetDeltaEmptyChangeSets : IReviewChangeSetSource
+    {
+        public Task<ReviewChangeSetResult> BuildAsync(ReviewChangeSetRequest request, CancellationToken ct) =>
+            Task.FromResult(ReviewChangeSetResult.Ok(new ReviewChangeSet
+            {
+                WorkingDirectory = request.WorkingDirectory,
+                Branch = "main",
+                HeadCommit = "1111111111111111111111111111111111111111",
+                Base = "2222222222222222222222222222222222222222",
+                Files = request.Scope is ReviewScope.CommitSet ? [] : ["src/Badge.cs"],
                 Commits = [],
             }));
     }

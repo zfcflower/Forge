@@ -533,7 +533,8 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The "Retry commit" button: reads the item again (the agent may have changed its summary or committed meanwhile),
-    /// and commits it if it is still done. Runs on the thread pool; the awaiting command stays disabled until it ends.
+    /// and commits it while it is done or still carries a failed commit to retry (a gated step whose commit failed stays
+    /// in_progress with its CommitError set). Runs on the thread pool; the awaiting command stays disabled until it ends.
     /// </summary>
     internal Task RetryCommitAsync(string id, CancellationToken ct)
     {
@@ -548,7 +549,7 @@ internal sealed class TodoListViewModel : ObservableObject, IDisposable
             {
                 var items = await store.ListAsync(owningSession, token).ConfigureAwait(false);
                 var item = items.FirstOrDefault(candidate => string.Equals(candidate.Id, id, StringComparison.Ordinal));
-                if (item is { Status: TodoStatus.Done })
+                if (item is { Status: TodoStatus.Done } or { CommitError: not null })
                 {
                     await committer.CommitStepAsync(item, token).ConfigureAwait(false);
                 }

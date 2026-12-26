@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Forge.Abstractions;
+using Forge.Core.Storage;
 
 namespace Forge.Core.Agents;
 
@@ -92,13 +93,6 @@ public sealed class TodoWriteTool : ITool
 
                     var title = RequiredTitle(itemElement, $"group {groupIndex} item {itemIndex}");
                     var status = TodoToolSupport.OptionalStatus(itemElement, Name, "status");
-                    if (stepReviews && status == TodoStatus.Done)
-                    {
-                        throw new ArgumentException(ToolArgumentError.Refusal(
-                            Name,
-                            "todo_write cannot create a step with status \"done\" while step reviews are on: add it pending or in_progress and finish it with todo_update status done, which commits the step and needs its step review to approve."));
-                    }
-
                     var note = TodoToolSupport.OptionalString(itemElement, Name, "note");
                     todos.Add(new TodoWriteItem(title, status, note));
                 }
@@ -113,6 +107,15 @@ public sealed class TodoWriteTool : ITool
 
         try
         {
+            if (stepReviews)
+            {
+                var refusal = await NewDoneStepRefusalAsync(context.SessionId, groups, ct).ConfigureAwait(false);
+                if (refusal is not null)
+                {
+                    return new ToolResult(refusal, IsError: true);
+                }
+            }
+
             await store.ReplaceAllAsync(context.SessionId, groups, ct).ConfigureAwait(false);
             var items = await store.ListAsync(context.SessionId, ct).ConfigureAwait(false);
             var storedGroups = groupStore is not null
@@ -133,6 +136,100 @@ public sealed class TodoWriteTool : ITool
         {
             return new ToolResult($"{Name} failed: {exception.Message}", IsError: true);
         }
+    }
+
+    /// <summary>
+    /// The refusal when the write would create a new step directly as <c>done</c>: matched existing steps keep their status
+    /// (an echoed <c>status: "done"</c> on one is ignored, as the schema says), only an unmatched new one is refused.
+    /// </summary>
+    private async ValueTask<string?> NewDoneStepRefusalAsync(
+        string sessionId,
+        IReadOnlyList<TodoWriteGroup> groups,
+        CancellationToken ct)
+    {
+        var wantsDone = false;
+        foreach (var group in groups)
+        {
+            foreach (var item in group.Todos)
+            {
+                if (item.Status == TodoStatus.Done)
+                {
+                    wantsDone = true;
+                    break;
+                }
+            }
+
+            if (wantsDone)
+            {
+                break;
+            }
+        }
+
+        if (!wantsDone)
+        {
+            return null;
+        }
+
+        var existing = await store.ListAsync(sessionId, ct).ConfigureAwait(false);
+        var storedGroups = groupStore is not null
+            ? await groupStore.ListGroupsAsync(sessionId, ct).ConfigureAwait(false)
+            : [];
+        var groupTitles = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var stored in storedGroups)
+        {
+            groupTitles[stored.Id] = SqliteTodoStore.FlattenTitle(stored.Title);
+        }
+
+        var available = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
+        foreach (var step in existing)
+        {
+            if (step.Origin != TodoOrigin.Agent
+                || step.GroupId is not { } groupId
+                || !groupTitles.TryGetValue(groupId, out var groupTitle))
+            {
+                continue;
+            }
+
+            var key = groupTitle + "\0" + SqliteTodoStore.FlattenTitle(step.Title);
+            if (!available.TryGetValue(key, out var ids))
+            {
+                available[key] = ids = new Queue<string>();
+            }
+
+            ids.Enqueue(step.Id);
+        }
+
+        var consumed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in groups)
+        {
+            var groupTitle = SqliteTodoStore.FlattenTitle(group.Title);
+            foreach (var item in group.Todos)
+            {
+                var key = groupTitle + "\0" + SqliteTodoStore.FlattenTitle(item.Title);
+                string? hit = null;
+                if (available.TryGetValue(key, out var ids))
+                {
+                    while (ids.Count > 0)
+                    {
+                        var id = ids.Dequeue();
+                        if (consumed.Add(id))
+                        {
+                            hit = id;
+                            break;
+                        }
+                    }
+                }
+
+                if (hit is null && item.Status == TodoStatus.Done)
+                {
+                    return ToolArgumentError.Refusal(
+                        Name,
+                        $"todo_write cannot create step \"{item.Title}\" with status \"done\" while step reviews are on: add it pending or in_progress and finish it with todo_update status done, which commits the step and needs its step review to approve.");
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string RequiredTitle(JsonElement element, string location)

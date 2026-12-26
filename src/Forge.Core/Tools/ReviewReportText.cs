@@ -59,7 +59,10 @@ public static class ReviewReportText
             var limit = Math.Max(1, policy.MaxRounds);
             if (blockedRounds > limit)
             {
-                return $"Review verdict: approve, but the {(stepReview ? "step" : "branch")} could not be settled: this approval has been blocked {blockedRounds} times, beyond the limit of {limit}. Stop requesting reviews: summarize the open findings that still stand and ask the user with ask_user_question how to proceed."
+                var readFailure = string.IsNullOrWhiteSpace(openFindingsError)
+                    ? string.Empty
+                    : " Its open review findings could not be read (" + openFindingsError.Trim() + "): repair the review store (reviews.db).";
+                return $"Review verdict: approve, but the {(stepReview ? "step" : "branch")} could not be settled: this approval has been blocked {blockedRounds} times, beyond the limit of {limit}.{readFailure} Stop requesting reviews: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
                     + (stepReview && !adoptedCommit ? " Do not mark the step done while any reviewer finding on it is open." : string.Empty);
             }
 

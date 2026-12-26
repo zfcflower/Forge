@@ -317,7 +317,8 @@ public sealed class TodoUpdateTool : ITool
         {
             next = "its step review is in flight: wait for its `<background-result>` report, then retry todo_update status done.";
         }
-        else if (ledger.BlockedRounds(context.SessionId, item.Id) > limit)
+        else if (ledger.BlockedRounds(context.SessionId, item.Id) > limit
+                 && commit is not { Outcome: StepCommitOutcome.Committed })
         {
             next = $"its step review has been blocked by open findings more than {limit} times: do not request another review; summarize the open findings and ask the user with ask_user_question how to proceed.";
         }

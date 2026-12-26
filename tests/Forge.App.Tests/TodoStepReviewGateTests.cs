@@ -251,12 +251,31 @@ public sealed class TodoStepReviewGateTests : IDisposable
         Assert.True(refused.IsError, refused.Content);
         Assert.Empty(await todos.ListAsync(Session, ct));
 
+        // Reconciling a plan that echoes an already existing step (matched by group + title) with "done" is allowed: the
+        // status of a matched step is ignored, so no new done step is created.
+        var seeded = new TodoWriteTool(todos);
+        var seededWrite = await InvokeAsync(
+            seeded,
+            """{"groups":[{"title":"Plan","todos":[{"title":"Implement change"}]}]}""",
+            ct);
+        Assert.False(seededWrite.IsError, seededWrite.Content);
+        var echoed = await InvokeAsync(
+            gated,
+            """{"groups":[{"title":"Plan","todos":[{"title":"Implement change","status":"done"}]}]}""",
+            ct);
+        Assert.False(echoed.IsError, echoed.Content);
+        var echoedItem = Assert.Single(await todos.ListAsync(Session, ct));
+        Assert.Equal("Implement change", echoedItem.Title);
+        Assert.NotEqual(TodoStatus.Done, echoedItem.Status);
+
         var ungated = new TodoWriteTool(todos);
         var allowed = await InvokeAsync(
             ungated,
-            """{"groups":[{"title":"Plan","todos":[{"title":"Implement change","status":"done"}]}]}""",
+            """{"groups":[{"title":"Other","todos":[{"title":"Another change","status":"done"}]}]}""",
             ct);
         Assert.False(allowed.IsError, allowed.Content);
-        Assert.Equal(TodoStatus.Done, Assert.Single(await todos.ListAsync(Session, ct)).Status);
+        Assert.Equal(
+            TodoStatus.Done,
+            Assert.Single(await todos.ListAsync(Session, ct), item => item.Title == "Another change").Status);
     }
 }

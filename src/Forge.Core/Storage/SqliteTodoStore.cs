@@ -1369,7 +1369,8 @@ public sealed partial class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlan
     [GeneratedRegex(@"(?<!\\)\\n(?=[-*+] |[0-9]+\. |#{1,6} |> |```|-{3,}|={3,})", RegexOptions.CultureInvariant)]
     private static partial Regex MarkdownStructureBreakRegex();
 
-    private static string FlattenTitle(string title)
+    /// <summary>Collapses whitespace runs to one space and trims; the title identity the plan matching uses.</summary>
+    internal static string FlattenTitle(string title)
     {
         var builder = new StringBuilder(title.Length);
         var gap = false;

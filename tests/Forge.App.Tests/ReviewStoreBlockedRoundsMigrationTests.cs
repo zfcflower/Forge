@@ -1,3 +1,5 @@
+using Forge.App.Git;
+using Forge.Core.Tools;
 using Forge.Workspace;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -46,7 +48,7 @@ public sealed class ReviewStoreBlockedRoundsMigrationTests : IDisposable
             await command.ExecuteNonQueryAsync(ct);
         }
 
-        var store = new ReviewStore(data);
+        using var store = new ReviewStore(data);
         var existing = Assert.Single(await store.GetStepVerdictsAsync(Session, ct));
         Assert.Equal("old-step", existing.StepId);
         Assert.Equal(0, existing.BlockedRounds);
@@ -60,5 +62,25 @@ public sealed class ReviewStoreBlockedRoundsMigrationTests : IDisposable
         Assert.Equal(0, saved.Verdict);
         Assert.Equal(2, saved.BlockedRounds);
         Assert.Equal(0, Assert.Single(rows, row => row.StepId == "old-step").BlockedRounds);
+    }
+
+    [Fact]
+    public async Task Blocked_rounds_recorded_without_a_verdict_survive_a_restart_as_no_verdict()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var data = Path.Combine(root, "ledger");
+        Directory.CreateDirectory(data);
+        using var reviews = new ReviewStore(data);
+        var store = new StepReviewLedgerStore(reviews);
+        var first = new StepReviewLedger(store);
+
+        Assert.Equal(1, first.NoteBlockedApproval(Session, "blocked-step"));
+        Assert.Equal(2, first.NoteBlockedApproval(Session, "blocked-step"));
+        await first.FlushAsync();
+
+        var second = new StepReviewLedger(store);
+        await second.EnsureLoadedAsync(Session, ct);
+        Assert.Null(second.Find(Session, "blocked-step"));
+        Assert.Equal(2, second.BlockedRounds(Session, "blocked-step"));
     }
 }

@@ -174,6 +174,25 @@ public sealed class PlanReviewStateTests : IDisposable
             .Select(text => text.Text ?? string.Empty)
             .ToList();
 
+    [Fact]
+    public Task Plan_panel_shows_no_review_line_for_a_blocked_rounds_placeholder_without_a_verdict() => SharedUi.RunAsync(async () =>
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = TempDirectories.Todos(dir);
+        var group = await store.FindOrCreateGroupAsync(SessionId, "Plan", ct);
+        var step = await store.AddAsync(new TodoAddRequest(SessionId, "Blocked step", GroupId: group.Id), ct);
+        using var reviews = new ReviewStore(Path.Combine(dir, "reviews"));
+        var ledgerStore = new StepReviewLedgerStore(reviews);
+        await ledgerStore.SaveAsync(SessionId, new StepReviewEntry(step.Id, null, 0, 2), ct);
+
+        using var panel = new PlanPanelViewModel(store, new FakeHost(), ledgerStore);
+        await panel.RefreshAsync(ct);
+
+        var row = Assert.Single(panel.Rows, candidate => candidate.Id == step.Id);
+        Assert.False(row.HasReview);
+        Assert.Equal(string.Empty, row.ReviewText);
+    });
+
     private sealed class FakeHost : IPlanPanelHost
     {
         public IReadOnlySet<string> Reviewing { get; set; } = new HashSet<string>(StringComparer.Ordinal);

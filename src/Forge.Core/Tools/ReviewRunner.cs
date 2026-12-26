@@ -447,11 +447,13 @@ public sealed class ReviewRunner
                 && deltaFrom is not null
                 && request.Step is { } reviewedStep
                 && ledger is not null
-                && ledger.Find(context.SessionId, reviewedStep.Id) is { Verdict: not ReviewVerdict.Approve })
+                && (ledger.Find(context.SessionId, reviewedStep.Id) is not { Verdict: ReviewVerdict.Approve }
+                    || ledger.UnreviewedShas(context.SessionId, reviewedStep).Count > 0))
             {
-                // A delta that changes no files (the findings were resolved or dismissed without an edit, or an empty or
-                // net-zero commit) would leave a non-approving verdict standing forever: review the full step change set
-                // again so the step can earn a new verdict.
+                // A delta that changes no files (the findings were resolved or dismissed without an edit, or a net-zero
+                // commit) would leave a non-approving verdict standing forever, or leave an approved step with unreviewed
+                // commits that can never be marked done: review the full step change set again so the step can earn a new
+                // verdict covering every commit.
                 const string fullAgain = "RE-REVIEW: no new changes since the last review; reviewing the full step change set again under the current findings.";
                 brief = request.Brief with
                 {
