@@ -16,7 +16,8 @@ namespace Forge.App.Tests;
 /// different rhythms (SPEC 控件形态「一行里的图标按钮是一个簇」); the CLR worker readout used to sit inside that cluster,
 /// between the plan button and the terminal, which made a background state read as one of the window's own tools. The plan
 /// button left the row for the TODO panel's input row (forge-app-editor「TODO 与计划面板」) and the prompt-reload button left
-/// it for the resource window (forge-app-sessions「提示词重载」), so the cluster starts at search.<para>
+/// it for the resource window (forge-app-sessions「提示词重载」), so the cluster used to start at search; the microphone
+/// has since joined its head.<para>
 /// What it measures is the row as drawn - the buttons ordered by where they sit and the gaps between them - rather than
 /// which panel nests which button: a wrapper that keeps the same boxes and the same 2 px rhythm is a refactor, and this
 /// case has no business going red on it.</para>
