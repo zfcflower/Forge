@@ -18,7 +18,7 @@ internal static class ChatRenderingPrompt
         """;
 
     private const string DiagramHead =
-        "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, architectures, sequences, states, schemas). " +
+        "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, sequences, states, schemas). " +
         "One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), " +
         "and avoid HTML, click/href callbacks, or init directives. Enabled types: ";
 
@@ -60,15 +60,21 @@ internal static class ChatRenderingPrompt
         return (any ? builder.Append(".\n") : builder).Append(Rest).ToString();
     }
 
-    /// <summary>The header a model writes for an allowlist token; most differ from their token, and three only exist with the
-    /// <c>-beta</c> suffix (Mermaider's detector accepts no bare form for them).</summary>
+    /// <summary>
+    /// The header a model writes for an allowlist token: the Mermaid keyword that declares the diagram, which for most types
+    /// is not the setting's own token (<c>sequence</c> is <c>sequenceDiagram</c>, <c>quadrant</c> is <c>quadrantChart</c>).
+    /// Four types are declared with a <c>-beta</c> suffix, and Mermaider's detector knows radar and venn by no other name.
+    /// <c>c4</c> is one type behind the five <c>C4…</c> headers; the prompt can name only one, so it names the entry one.
+    /// </summary>
     private static string Keyword(string token) => token switch
     {
         "sequence" => "sequenceDiagram",
         "state" => "stateDiagram-v2",
         "class" => "classDiagram",
         "er" => "erDiagram",
+        "quadrant" => "quadrantChart",
         "gitgraph" => "gitGraph",
+        "c4" => "C4Context",
         "radar" => "radar-beta",
         "treemap" => "treemap-beta",
         "venn" => "venn-beta",
