@@ -26,7 +26,7 @@ namespace Forge.App.Tests;
 /// <see cref="SpeechSettingsStore"/> on a scratch directory: a stored config loads into the view, an emptied API-key box
 /// leaves the secret alone, a protocol or endpoint edit persists, and a damaged settings file reports its problem without
 /// overwriting anything. The level test runs over a fake recorder so its start / level / stop transitions are exact, and
-/// the header button is checked as the window draws it - directly right of the automations entry - with one ink per
+/// the header button is checked as the window draws it - directly left of the search button - with one ink per
 /// speech state in both themes and the live recording label beside the glyph.
 /// </summary>
 [Collection("forge-app-ui")]
@@ -363,7 +363,7 @@ public sealed class SpeechSettingsUiTests : IDisposable
     });
 
     [Fact]
-    public Task The_microphone_button_sits_right_of_automations_and_carries_the_recording_label() => SharedUi.RunAsync(() =>
+    public Task The_microphone_button_sits_left_of_search_and_carries_the_recording_label() => SharedUi.RunAsync(() =>
     {
         var window = new MainWindow();
         window.Show();
@@ -371,14 +371,14 @@ public sealed class SpeechSettingsUiTests : IDisposable
         try
         {
             var button = Control<Button>(window, "speech-mic");
-            var automations = Control<Button>(window, "automations-open");
+            var search = Control<Button>(window, "shell-search");
 
-            // The leading row's last entry: directly right of the automations entry.
+            // The actions row's first entry: directly left of the search button.
             var row = Assert.IsType<StackPanel>(button.Parent);
-            Assert.Same(row, automations.Parent);
-            Assert.Equal(row.Children.IndexOf(automations) + 1, row.Children.IndexOf(button));
+            Assert.Same(row, search.Parent);
+            Assert.Equal(row.Children.IndexOf(button) + 1, row.Children.IndexOf(search));
             double X(Visual visual) => visual.TranslatePoint(default, window)!.Value.X;
-            Assert.True(X(automations) + automations.Bounds.Width <= X(button), "the microphone button sits right of automations");
+            Assert.True(X(button) + button.Bounds.Width <= X(search), "the microphone button sits left of search");
 
             // The title row's icon box at rest, holding the microphone glyph and the hidden live label side by side.
             Assert.Equal(30, button.Bounds.Width);

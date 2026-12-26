@@ -4,12 +4,13 @@ using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using Forge.App.Workbench.Controls;
 using Xunit;
 
 namespace Forge.App.Tests;
 
 /// <summary>
-/// The window title row is one cluster of icon buttons - one box, one gap - from the search button to the close button.
+/// The window title row is one cluster of icon buttons - one box, one gap - from the microphone button to the close button.
 /// The defects this pins: the row used to carry two gaps (18 px for search / prompt reload / plan, 2 px for
 /// terminal / settings / the caption buttons) and two box widths (30 and 34), so the same row read as two rows with
 /// different rhythms (SPEC 控件形态「一行里的图标按钮是一个簇」); the CLR worker readout used to sit inside that cluster,
@@ -23,7 +24,7 @@ namespace Forge.App.Tests;
 [Collection("forge-app-ui")]
 public sealed class TitleBarIconSpacingTests
 {
-    private static readonly string[] TitleBarIconIds = ["shell-search", "terminal-open"];
+    private static readonly string[] TitleBarIconIds = ["speech-mic", "shell-search", "terminal-open"];
 
     /// <summary>The status entries the title row carries after the logo lockup, left to right.</summary>
     private static readonly string[] LeadingEntries =
@@ -32,12 +33,12 @@ public sealed class TitleBarIconSpacingTests
         "environment-chip",
         "verification-badge",
         "automations-open",
-        "speech-mic",
     ];
 
     /// <summary>The title row, left to right.</summary>
     private static readonly string[] Row =
     [
+        "speech-mic",
         "shell-search",
         "terminal-open",
         "open-settings",
@@ -155,6 +156,13 @@ public sealed class TitleBarIconSpacingTests
             .ToArray();
         Assert.Equal(LeadingEntries, entries.Select(control => AutomationProperties.GetAutomationId(control)));
 
+        // The entries sit 16 px off the wordmark: the row's own 6 px plus the cluster's 10 px leading margin.
+        var wordmark = window.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "FORGE");
+        var lockupGap = X(entries[0]) - (X(wordmark) + wordmark.Bounds.Width);
+        Assert.True(
+            Math.Abs(lockupGap - 16) < 0.01,
+            $"gap between the wordmark and the first status entry is {lockupGap}, expected 16");
+
         var cluster = Row.Select(id => Button(window, id)).OrderBy(X).ToArray();
         var clusterGap = X(cluster[1]) - (X(cluster[0]) + cluster[0].Bounds.Width);
         Assert.True(
@@ -168,6 +176,17 @@ public sealed class TitleBarIconSpacingTests
                 Math.Abs(gap - clusterGap) < 0.01,
                 $"gap before '{AutomationProperties.GetAutomationId(entries[index])}' is {gap}, the icon cluster's is {clusterGap}");
         }
+
+        // The verification badge leads with the same shield-check glyph its settings section carries; the text follows.
+        var badge = Button(window, "verification-badge");
+        var badgeContent = Assert.IsType<StackPanel>(badge.Content);
+        var shield = Assert.Single(badgeContent.Children.OfType<FluentIcon>());
+        Assert.True(window.TryFindResource("IconShieldCheck", window.ActualThemeVariant, out var shieldGlyph), "missing resource: IconShieldCheck");
+        Assert.Same(shieldGlyph, shield.Data);
+        Assert.Equal(14, shield.Width);
+        Assert.Equal(14, shield.Height);
+        Assert.Same(shield, badgeContent.Children[0]);
+        Assert.IsType<TextBlock>(badgeContent.Children[1]);
 
         window.Close();
         return Task.CompletedTask;
