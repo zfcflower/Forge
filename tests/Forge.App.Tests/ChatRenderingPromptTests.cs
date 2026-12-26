@@ -123,7 +123,7 @@ public sealed class ChatRenderingPromptTests
         MermaidSettings.Reset();
 
         Assert.Equal(
-            """- Math: `$…$` renders an inline formula (on one line, no space just inside the dollars) and `$$…$$` or a fenced `math` block a display one — fractions, roots, scripts, big operators, Greek letters, accents, `\text`, `\left…\right`, matrices and `cases`; a closing `$` must not touch a letter or digit, and anything outside that subset shows its TeX source.""",
+            """- Math: `$…$` renders an inline formula (on one line, no space just inside the dollars, its closing `$` not touching a letter or digit) and `$$…$$` or a fenced `math` block a display one — fractions, roots, scripts, big operators, Greek letters, accents, `\text`, `\left…\right`, matrices and `cases`; anything outside that subset shows its TeX source.""",
             Line(ChatRenderingPrompt.Build(), "- Math:"));
     }
 
