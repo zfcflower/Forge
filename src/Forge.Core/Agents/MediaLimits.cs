@@ -20,11 +20,6 @@ internal readonly record struct MediaCounts(int Image, int Pdf, int Video, int A
     };
 }
 
-/// <summary>
-/// OpenCode's media-limit learning: when a provider rejects a request for too many media items or too large a
-/// payload, the next request keeps only the newest media within a stricter count or byte budget. The bounds live on
-/// the session's agent instance and are cleared when a compaction shrinks its history.
-/// </summary>
 internal sealed partial class MediaLimits
 {
     private const int Image = 0;

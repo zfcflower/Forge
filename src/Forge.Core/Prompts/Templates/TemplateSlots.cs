@@ -33,7 +33,6 @@ public sealed record TemplateSlotSegment(string Text, TemplateSlotVisualState St
 
 internal static partial class TemplatePlaceholderPattern
 {
-    /// <summary>The PI template placeholder grammar: <c>${N:-default}</c>, <c>${@:N[:L]}</c>, <c>$ARGUMENTS</c>, <c>$@</c> and <c>$N</c>.</summary>
     [GeneratedRegex(@"\$\{([0-9]+):-([^}]*)\}|\$\{@:([0-9]+)(?::([0-9]+))?\}|\$(ARGUMENTS|@|[0-9]+)", RegexOptions.CultureInvariant)]
     internal static partial Regex Regex();
 
@@ -41,11 +40,6 @@ internal static partial class TemplatePlaceholderPattern
     internal static partial Regex HorizontalWhitespaceRun();
 }
 
-/// <summary>
-/// Pure template-slot behavior shared by template selection, placeholder editing and send finalization. Ported from
-/// ThinkRail's <c>prompt/slotSession</c>: repeated placeholders share a group and mirror on leaving an edited slot, and
-/// untouched markers are stripped before the message is sent.
-/// </summary>
 public static class TemplateSlots
 {
     private const string ArgumentsMarker = "arguments";

@@ -1564,8 +1564,8 @@ internal sealed partial class ProjectTreeViewModel : ObservableObject, IDisposab
 
     /// <summary>
     /// Tells a row which piece of the child-session connector it draws: a session whose child sessions are on screen paints
-    /// the stem leaving its expand chevron, and each of those child session rows paints the run under that chevron plus its
-    /// own elbow - only the last child ends the run. Called after a merge and whenever a row expands or collapses, because
+    /// the stem dropping from its icon, and each of those child session rows paints the run under that edge plus its own
+    /// elbow - only the last child ends the run. Called after a merge and whenever a row expands or collapses, because
     /// collapsing hides the children the stem pointed at. Only a session owns child sessions: a child session row is a leaf
     /// of the connector and hands nothing down (Forge has no grandchild sessions, and its row has no stem to hang one on).
     /// </summary>

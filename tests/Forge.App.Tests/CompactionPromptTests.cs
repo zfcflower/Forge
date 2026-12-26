@@ -4,7 +4,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>OpenCode's summary prompt, template, rules, NUDGE and checkpoint wrappers, copied verbatim.</summary>
 public class CompactionPromptTests
 {
     [Fact]

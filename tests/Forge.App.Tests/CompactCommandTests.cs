@@ -3,10 +3,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// Which composer input is the <c>/compact</c> command: OpenCode's manual compaction takes no focus text, so only the
-/// command word alone (ignoring surrounding whitespace and case) is the command.
-/// </summary>
 public class CompactCommandTests
 {
     [Theory]

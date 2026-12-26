@@ -3,7 +3,6 @@
 
 namespace Forge.Editor.TextMate.Grammars;
 
-/// <summary>The coarse token classification VS Code keeps in the encoded token attributes.</summary>
 internal enum StandardTokenType
 {
     /// <summary>Code.</summary>

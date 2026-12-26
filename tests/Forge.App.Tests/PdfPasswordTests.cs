@@ -4,10 +4,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The standard-security-handler checks copied from OpenCode: an empty open password (owner-only encryption) opens
-/// without a password, a user password does not, and everything the parser cannot read is left to the provider.
-/// </summary>
 public sealed class PdfPasswordTests
 {
     [Theory]

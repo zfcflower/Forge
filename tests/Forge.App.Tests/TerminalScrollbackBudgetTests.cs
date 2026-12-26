@@ -5,11 +5,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The scrollback is a ring of full-width cell arrays (forge-app "VT 引擎"), so its cost is line count times width. The
-/// preference therefore caps lines and the emulator caps memory: a wide terminal keeps fewer of the lines it asks for, and
-/// the default (1 000, the same order as VS Code's terminal scrollback) fits the budget at any sane width.
-/// </summary>
 public sealed class TerminalScrollbackBudgetTests
 {
     private static readonly int CellBytes = Unsafe.SizeOf<TerminalCell>();

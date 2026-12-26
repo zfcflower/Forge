@@ -9,10 +9,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The model-aware projection boundary (OpenCode's toLLMMessages): provider signatures replay only on the model that
-/// produced them, and persisted compactions replay in the transcript where they happened.
-/// </summary>
 public sealed class SessionProjectionTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-session-projection-");

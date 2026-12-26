@@ -28,7 +28,6 @@ public static class ThinkingLevels
     private static readonly IReadOnlyList<ThinkingEffort> OffMinimalHigh =
         [ThinkingEffort.Off, ThinkingEffort.Minimal, ThinkingEffort.High];
 
-    /// <summary>Pi's default for a reasoning model that carries no <c>thinkingLevelMap</c>: the four middle steps.</summary>
     private static readonly IReadOnlyList<ThinkingEffort> Standard =
         [ThinkingEffort.Off, ThinkingEffort.Minimal, ThinkingEffort.Low, ThinkingEffort.Medium, ThinkingEffort.High];
 
@@ -74,17 +73,6 @@ public static class ThinkingLevels
     private static readonly IReadOnlyList<ThinkingEffort> OffMediumHighXHigh =
         [ThinkingEffort.Off, ThinkingEffort.Medium, ThinkingEffort.High, ThinkingEffort.XHigh];
 
-    /// <summary>
-    /// Snapshot of the Pi model catalogue's <c>thinkingLevelMap</c> tables, taken from the harness runtime's table rather
-    /// than from provider docs: Pi derives the steps it offers from the same map, so a model that lists a step here is a model whose provider accepts
-    /// it. A map value of <c>null</c> drops that step and a string keeps it; an omitted
-    /// <c>minimal</c>/<c>low</c>/<c>medium</c>/<c>high</c> keeps it and an omitted <c>xhigh</c>/<c>max</c> drops it, and a
-    /// reasoning model with no map at all offers
-    /// <see cref="Standard"/>. <see cref="ThinkingEffort.Off"/> is listed whatever the map says, because the dial always
-    /// needs a way to stop thinking. Where providers disagree about one id the first-party provider wins (anthropic,
-    /// openai, google, xai, zai, moonshotai, deepseek), otherwise the more canonical provider. The ids are stored already
-    /// normalized, so the lookup can compare them ordinally.
-    /// </summary>
     private static readonly Dictionary<string, IReadOnlyList<ThinkingEffort>> Models = BuildModels();
 
     /// <summary>

@@ -866,10 +866,6 @@ internal sealed class ProviderCatalog
         return effective == table.ContextWindow ? table : table with { ContextWindow = effective };
     }
 
-    /// <summary>
-    /// The raw context window (<c>limit.context</c>) from the metadata chain without the global
-    /// <c>modelCatalog.defaultContextWindow</c> override, used where OpenCode fits output against <c>limit.context</c>.
-    /// </summary>
     public int? ContextLimit(string? modelId, string? providerId = null)
     {
         var metadata = RawMetadataFor(modelId, providerId);

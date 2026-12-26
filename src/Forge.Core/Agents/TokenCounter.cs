@@ -10,10 +10,6 @@ public interface ITokenCounter
     int Count(string text);
 }
 
-/// <summary>
-/// OpenCode's <c>Token.estimate</c>: four UTF-16 characters per token for every script, rounded to nearest, with media by
-/// kind (the same arithmetic compaction uses). The estimate only sizes a request before a provider reports real usage.
-/// </summary>
 public sealed class ApproximateTokenCounter : ITokenCounter
 {
     public int Count(IReadOnlyList<ChatMessage> messages)

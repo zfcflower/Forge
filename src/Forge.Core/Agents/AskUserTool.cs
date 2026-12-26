@@ -5,12 +5,6 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// The ThinkRail-aligned <c>ask_user_question</c> tool: puts one or more structured multiple-choice questions to the user
-/// and continues with the answers. It is read-only (it changes nothing and is itself the user interaction, so it never goes
-/// through approval); it is registered only when the host has an <see cref="IUserQuestionHandler"/>. One call per assistant
-/// response is kept by the loop; other tool calls in the same response are discarded and can be re-issued after the answer.
-/// </summary>
 public sealed class AskUserTool : ITool
 {
     public const string Name = "ask_user_question";
@@ -411,7 +405,6 @@ public sealed class AskUserTool : ITool
         return new ToolResult(BuildQuestionnaireResponse(response, questions));
     }
 
-    /// <summary>The model-facing envelope of an answered questionnaire, aligned with ThinkRail's builder.</summary>
     internal static string BuildQuestionnaireResponse(UserQuestionResponse result, IReadOnlyList<UserQuestion> questions)
     {
         if (result.Cancelled)

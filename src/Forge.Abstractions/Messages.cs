@@ -2,10 +2,6 @@ namespace Forge.Abstractions;
 
 public enum MessageRole { System, User, Assistant, Tool }
 
-/// <summary>How a stored message looks beyond its provider role.</summary>
-/// <para><see cref="Synthetic"/> and the harness/context kinds are user-role messages to every provider, but keep their own
-/// shape in history, the transcript and compaction's recent text. <see cref="SyntheticSources"/> names the producers of
-/// synthetic messages, matching OpenCode's <c>metadata.source</c>.</para>
 public enum MessageKind { Standard, Synthetic, Skill, Shell, LocationSwitched }
 
 /// <summary>

@@ -10,10 +10,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The ThinkRail-aligned agent-review switch: default off, a named config key, and a live model-side gate over both the
-/// spawn_agent review arguments and the step-review guidance injected into the system prompt.
-/// </summary>
 public sealed class AgentReviewSettingTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-agent-review-");

@@ -332,9 +332,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var dynamicContext = string.Empty;
-            // OpenCode's automatic compaction check runs before each model request; a provider-owned turn never compacts:
-            // the agent owns its context. A manual compaction delivered as a steer runs before this step's model call,
-            // ahead of the ordinary prompt sequence.
             if (!providerOwned)
             {
                 RefreshStableContext(instance);
@@ -453,8 +450,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     if (!providerOwned)
                     {
                         await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
-                        // Newer input may have landed while the overflow summary ran; re-enter the normal request check the
-                        // way OpenCode's attempt loop does before resending on the compacted context.
                         await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
                         await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                     }
@@ -558,8 +553,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             // cumulative value just like it carries the cumulative usage.
             instance.AddStream(streamElapsed);
             ReportFirstRequest(instance, provider, usage);
-            // One ask_user_question call is the only tool call a response may execute (ThinkRail): sibling tool calls in the
-            // same response are dropped before the message is persisted, so no dangling sibling result is ever required.
             assistant = IsolateAskUserQuestionBatch(assistant);
             var answerText = Text(assistant);
             var calls = ToolCalls(assistant);
@@ -2494,8 +2487,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             return result;
         }
 
-        // OpenCode's block shape: the text parts become one at the first text part's place and other blocks (images) keep
-        // their places.
         var shown = new TextBlock(await SpillNote.SpillTextAsync(text, budget, services.ToolOutputs, ct).ConfigureAwait(false));
         var spilled = new List<ContentBlock>(result.Blocks.Count);
         var inserted = false;
@@ -2523,7 +2514,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return result with { Blocks = spilled };
     }
 
-    /// <summary>OpenCode's join rule for text blocks: a newline between parts unless the previous part already ends in one.</summary>
     private static string JoinTextBlocks(IReadOnlyList<ContentBlock> blocks)
     {
         if (blocks is [TextBlock only])
@@ -2716,11 +2706,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         return calls is null ? [] : [.. calls];
     }
 
-    /// <summary>
-    /// Keeps the first <c>ask_user_question</c> call as the response's only tool call (ThinkRail's batch isolation): every
-    /// other tool call in the same assistant message is discarded and can be re-issued after the answer, so the batch never
-    /// leaves sibling calls without results and never runs anything beside the questionnaire.
-    /// </summary>
     private static ChatMessage IsolateAskUserQuestionBatch(ChatMessage message)
     {
         if (message.Role != MessageRole.Assistant)

@@ -100,11 +100,6 @@ public static class BuiltInPrompts
         - While a child runs: keep doing the work that does not overlap it; when nothing else is left to advance, end your turn - each report lands as harness input and starts your next turn. Do not poll, and never hand the wait to the user ("started, you can keep working meanwhile").
         """;
 
-    /// <summary>
-    /// ThinkRail's step-review guidelines, mapped to Forge's existing review entry (<c>spawn_agent</c> Reviewer with
-    /// <c>review.stepId</c>). Injected into the model system prompt only while <c>agentReviewEnabled</c> holds for the
-    /// workspace; never into the shared system layer used by sub-agents.
-    /// </summary>
     public const string ReviewGuidance =
         """
         Plan-step reviews (`spawn_agent` with `kind: "Reviewer"` and `review.stepId`):

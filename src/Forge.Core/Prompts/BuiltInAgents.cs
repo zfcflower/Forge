@@ -13,11 +13,6 @@ public static class BuiltInAgents
     /// </summary>
     private static readonly string[] CodeTools = [.. CodeToolNames.All];
 
-    /// <summary>
-    /// The <see cref="ModelSettings"/> default of a built-in agent is the model placeholder
-    /// <c>"default"</c> and <see cref="ThinkingEffort.Off"/>: OpenCode's built-in agents carry no model variant of their
-    /// own, so the configured per-agent thinking step (or the model's default) applies without an automatic change.
-    /// </summary>
     public static AgentDefinition Scout { get; } = new(
         "Scout",
         "Read-only reconnaissance; answers one question about the codebase with a concise report.",

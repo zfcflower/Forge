@@ -467,10 +467,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         return parts.Count == 0 ? null : string.Join("\n", parts);
     }
 
-    /// <summary>
-    /// The stable suffix appended to an agent's prompt prefix: ThinkRail-aligned step-review guidance while the model-side
-    /// review entry is enabled for a root holding the todo tools, followed by the MCP server instructions when present.
-    /// </summary>
     internal string? StableContext(AgentInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -1100,8 +1096,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             prompt = prompt.Length == 0 ? orchestration : prompt + "\n\n" + orchestration;
         }
 
-        // A root that holds the todo tools is told what the shared plan is for; ThinkRail injects the same rule as a
-        // system-prompt section, and the skill carries how to work with the list.
         if (OrchestrationPrompt.CanUseTodos(definition))
         {
             prompt = prompt.Length == 0 ? OrchestrationPrompt.TodoRule : prompt + "\n\n" + OrchestrationPrompt.TodoRule;
@@ -1697,7 +1691,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
         }
     }
 
-    /// <summary>The provider's explicit cache lifetime, or null when it is unknown/auto/malformed (OpenCode's absent cache.ttl).</summary>
     private string? CompactionCacheTtl(ModelSettings model)
     {
         var ttl = services.PromptCacheTtl?.Invoke(model.ProviderId);
@@ -2049,8 +2042,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
                     DefaultProviderId = () => services.Providers?.Invoke().Default?.Id,
                     // The policy belongs to the provider this session is pointed at; "auto" is resolved per request afterwards.
                     CacheTtl = services.PromptCacheTtl?.Invoke(mainModel.ProviderId),
-                    // Compaction follows OpenCode's settings: auto/background, keep.tokens and buffer relative to each
-                    // model's window. A settings.json edit refreshes into this host's policy at the next turn.
                     Compaction = compaction.ToPolicy(
                         services.ContextWindow,
                         services.MaxOutputTokens,
@@ -2571,9 +2562,6 @@ internal sealed partial class SessionRuntime : IDisposable, ISessionToolScope
             }
         }
 
-        // The script surface is the set of held tools (including scriptable Core built-ins) that are not direct-only under
-        // the same OpenCode placement policy the agent registry applies; reserved-name plugins are left out so an inner call
-        // cannot shadow a built-in.
         IReadOnlyList<ITool> scriptSource = builtIns is { Count: > 0 }
             ? [.. builtIns, .. tools]
             : tools;

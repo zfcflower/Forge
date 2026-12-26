@@ -251,9 +251,6 @@ public sealed class ProviderCredentialAndTimeoutTests : IDisposable
     [Fact]
     public async Task HttpChatProvider_stream_ending_without_a_terminal_event_reports_elapsed_silence_and_bytes()
     {
-        // What the opencode-go incident left behind: a 200 stream that had already produced its first chunk and then ended
-        // cleanly (read returns 0) with neither a finish_reason nor [DONE]. The error has to say how much arrived and how
-        // long it had been quiet, or the transcript cannot tell a hung-up endpoint from one that closed before saying anything.
         const string partialChunk = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
         var chunkBytes = Encoding.UTF8.GetBytes(partialChunk);
         var clock = new ManualTimeProvider(TimeSpan.FromSeconds(1));

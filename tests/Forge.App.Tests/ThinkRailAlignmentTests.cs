@@ -10,11 +10,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// Targeted tests for the ThinkRail todos/review alignment: todo write batch reconcile, multi-commit artifacts +
-/// PR fallback summary, code-level remove guard, persisted reviewedShas watermark, durable round cap,
-/// reopen verdict preservation and multi-commit delta re-review.
-/// </summary>
 public sealed class ThinkRailAlignmentTests : IDisposable
 {
     private const string Session = "thinkrail-s1";

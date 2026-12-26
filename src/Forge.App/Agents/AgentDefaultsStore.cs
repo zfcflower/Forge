@@ -332,8 +332,6 @@ internal sealed class AgentDefaultsStore
         }
 
         var own = Get(agentId);
-        // ThinkRail's reviewModel/reviewEffort default to the new-chat model/effort rather than inheriting the Worker;
-        // explicit Reviewer settings still win, and other sub-agents keep the Worker inheritance.
         var entry = own ?? (string.Equals(agentId, AgentIds.Reviewer, StringComparison.OrdinalIgnoreCase)
             ? Get(AgentIds.Main)
             : string.Equals(agentId, AgentIds.Worker, StringComparison.Ordinal) ? null : Get(AgentIds.Worker));

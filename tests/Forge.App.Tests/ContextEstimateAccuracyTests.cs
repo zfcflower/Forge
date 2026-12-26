@@ -159,8 +159,6 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
 
         await Drain(host.RunAsync(root, "first", TestContext.Current.CancellationToken));
 
-        // Same provider, different model: OpenCode's hasMeasuredPrompt trusts the provider, so the old model's measured
-        // prompt still anchors the context size and triggers compaction at the 85k ceiling.
         root.SwitchModel(new ModelSettings("m2", ProviderId: "p"));
         var second = new List<AgentEvent>();
         await foreach (var value in host.RunAsync(root, "second", TestContext.Current.CancellationToken))

@@ -23,14 +23,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The optimistic Stop and the user-message hover actions, matching OpenCode Desktop: Stop leaves running on the press,
-/// sends the button back to Send, removes the working state and lets the waiting queue resume; a stop the run does not
-/// confirm in time puts the run back with a warning. A user bubble's footer copies the message, forks the settled history
-/// before it into a new root session with the prompt restored, and rewinds to it with an Undo toast; the rewound tail is
-/// removed from the store and the next model context on the next send, its worktree file changes are restored from the turn
-/// snapshots, and Undo puts those files back too.
-/// </summary>
 [Collection("forge-app-ui")]
 public sealed class SessionMessageActionsTests : IDisposable
 {

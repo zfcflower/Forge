@@ -261,10 +261,6 @@ internal sealed class DiscussReasonViewModel : NotifyingObject
     }
 }
 
-/// <summary>
-/// One question of the docked card: prompt, optional preview, single/multi options with notes, the additive Other row, and
-/// the optional discuss request. The answer model ports ThinkRail's questionnaire state.
-/// </summary>
 internal sealed class QuestionItemViewModel : NotifyingObject
 {
     private readonly UserQuestionCardViewModel card;
@@ -766,7 +762,6 @@ internal sealed class QuestionItemViewModel : NotifyingObject
         OnPropertyChanged(nameof(HasPreviewPaneContent));
     }
 
-    /// <summary>The ThinkRail-shaped answer of this question, or null while unanswered.</summary>
     internal UserQuestionAnswer? ToAnswer()
     {
         var baseIndex = ordinal;

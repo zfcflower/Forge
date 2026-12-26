@@ -208,8 +208,6 @@ public sealed class AnthropicProvider : HttpChatProvider
             return;
         }
 
-        // OpenCode's automatic cache policy marks the last tool definition as well as the system boundary: a tool change
-        // keeps the cached system prompt reusable and an unchanged tool list is read back at its own breakpoint.
         var cache = request.Cache?.CacheSystemAndTools == true;
         var ttl = CacheTtl(request);
         writer.WriteStartArray("tools");

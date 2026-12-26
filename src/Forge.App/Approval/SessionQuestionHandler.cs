@@ -89,8 +89,6 @@ internal sealed class SessionQuestionHandler : IUserQuestionHandler, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // A Submit accepted before Stop wins over the cancellation (ThinkRail: the response persists, then Stop ends only
-            // the continuation). The decision task is already complete in that case, even when WaitAsync observed the token.
             if (card.Decision.IsCompletedSuccessfully)
             {
                 return Map(card, card.Decision.Result);

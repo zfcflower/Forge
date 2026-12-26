@@ -8,10 +8,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// End-to-end coverage for the seven ThinkRail-shaped todo tools over a real SQLite store: rendering and paging,
-/// argument validation, add/update/promote/remove/plan-summary behavior, and the whole-plan reconcile semantics.
-/// </summary>
 public sealed class TodoToolsTests : IDisposable
 {
     private const string Session = "todo-tools-s1";

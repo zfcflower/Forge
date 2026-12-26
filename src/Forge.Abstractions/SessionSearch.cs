@@ -44,7 +44,6 @@ public sealed record SessionReadResult(
     string? Older = null,
     string? Newer = null);
 
-/// <summary>Cross-session full-text search and transcript paging (OpenCode's <c>opencode.session.search/read</c> backing service).</summary>
 public interface ISessionSearchStore
 {
     Task<SessionSearchResult> SearchSessionsAsync(SessionSearchQuery query, CancellationToken ct);

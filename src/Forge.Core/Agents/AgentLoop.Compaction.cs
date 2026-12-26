@@ -10,10 +10,6 @@ using Forge.Core.Providers;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// OpenCode's context-compaction engine: structured summary checkpoints with a recent-context tail, background
-/// precomputation with a held/swap-in summary, overflow shrink steps, transcript flattening, and manual compaction.
-/// </summary>
 public sealed partial class AgentLoop
 {
     private const int PrecomputeLead = 60_000;
@@ -376,7 +372,6 @@ public sealed partial class AgentLoop
                    && thinking == (int)model.Thinking);
     }
 
-    /// <summary>OpenCode's <c>hasMeasuredPrompt</c> provider test: only the provider that wrote a response is trusted to describe its prompt.</summary>
     private static bool ProviderMatches(string? storedKey, ModelSettings model)
     {
         if (storedKey is null)
@@ -656,10 +651,6 @@ public sealed partial class AgentLoop
         return conversation with { Messages = [.. shaped] };
     }
 
-    /// <summary>
-    /// Runs OpenCode's <c>session.compaction</c> hook against the prepared request: the hook may edit the system prompt,
-    /// tools, messages and output limit, or return a checkpoint result to skip the model call.
-    /// </summary>
     private (CompactionConversation Conversation, CompactionHookResult? Result) ApplyCompactionHook(
         AgentInstance instance,
         ModelSettings model,
@@ -779,9 +770,6 @@ public sealed partial class AgentLoop
         var estimate = EstimatePrompt(instance, tools, entries);
         var model = instance.Definition.Model;
         var ceiling = policy.Ceiling(model);
-        // A completed checkpoint ends Due until a message is appended after it. A message that landed while the summary
-        // was running can leave the rebuilt context over the ceiling again, so re-check once and compact that tail too
-        // (OpenCode's runner re-enters its attempt loop after a compaction for the same reason).
         for (var attempt = 0; attempt < 2 && Due(entries, estimate, ceiling, model); attempt++)
         {
             await CompactCoreAsync(
@@ -1594,11 +1582,6 @@ public sealed partial class AgentLoop
             ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// OpenCode's <c>deliver</c> loop shared by summary and native compaction: send the smallest fitting request, shrink
-    /// after a context overflow rejection, resend as text after payload/media rejections, and retry other failures under
-    /// the compaction retry policy.
-    /// </summary>
     private async Task<CompactionPayload> DeliverCoreAsync(
         AgentInstance instance,
         CompactionPolicy policy,
@@ -1775,8 +1758,6 @@ public sealed partial class AgentLoop
         {
             if (previousNative)
             {
-                // A previous native window stays exactly as the provider made it (OpenCode's native branch); only the
-                // messages after its projected window and tail become the transcript exchanges.
                 var (head, tail) = SessionProjection.Project(previous, model, credentialId);
                 if (head is not null)
                 {
@@ -2271,11 +2252,6 @@ public sealed partial class AgentLoop
         return compactions;
     }
 
-    /// <summary>
-    /// OpenCode's ModelRetry policy for a compaction call chain: exponential from 2s capped at 10s for ten retries,
-    /// jittered 0.8-1.2, Retry-After capped at fifteen minutes, timeouts bounded to three retries, unreachable hosts on
-    /// their own one-hour 30s-capped schedule, certificates never retried; the host retry hook can override any decision.
-    /// </summary>
     private sealed partial class CompactionRetryState(
         AgentInstance instance,
         CompactionPolicy policy,

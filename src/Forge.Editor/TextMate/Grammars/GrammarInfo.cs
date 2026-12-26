@@ -5,9 +5,6 @@ using System.Collections.Frozen;
 
 namespace Forge.Editor.TextMate.Grammars;
 
-/// <summary>
-/// Metadata that VS Code reads from an extension's <c>package.json</c> rather than from the grammar file itself.
-/// </summary>
 internal sealed class GrammarInfo
 {
     /// <summary>Metadata with no language, no embedded languages, no injections and no token types.</summary>
@@ -37,9 +34,6 @@ internal sealed class GrammarInfo
     /// <summary>Scope selectors that override the standard token type, in declaration order (later wins).</summary>
     public IReadOnlyList<KeyValuePair<string, StandardTokenType>> TokenTypes { get; init; } = [];
 
-    /// <summary>
-    /// Scope selectors of tokens whose brackets are balanced. Null means every scope (<c>*</c>), the VS Code default.
-    /// </summary>
     public IReadOnlyList<string>? BalancedBracketScopes { get; init; }
 
     /// <summary>Scope selectors of tokens whose brackets are not balanced; they win over the balanced ones.</summary>

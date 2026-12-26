@@ -8,10 +8,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// End-to-end coverage of Forge's OpenCode-shaped compaction: manual and automatic checkpoints, recent-context
-/// references, background precompute/swap-in, overflow shrink steps and transcript flattening, stale rows and history.
-/// </summary>
 public sealed class OpenCodeCompactionTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-opencode-compaction-");
@@ -764,8 +760,6 @@ public sealed class OpenCodeCompactionTests : IDisposable
 
         await Drain(host.RunAsync(root, "second question", TestContext.Current.CancellationToken));
 
-        // OpenCode's hasMeasuredPrompt trusts only the provider: changing the model, thinking step or agent still carries
-        // the measured anchor into the due check and compacts before the next model request.
         var summary = Assert.Single(provider.Requests, IsCompactionRequest);
         var conversation = MessageTexts(summary.Messages.SkipLast(1));
         Assert.Contains("first answer", conversation, StringComparison.Ordinal);
@@ -1093,7 +1087,6 @@ public sealed class OpenCodeCompactionTests : IDisposable
         await summaryTask!;
 
         clock.Advance(TimeSpan.FromMinutes(6) + TimeSpan.FromMilliseconds(1));
-        // OpenCode's idle resume keys on the model (provider/model/variant), not the agent's display name.
         var renamed = new AgentDefinition("renamed-root", "description", "prompt", new ModelSettings("model"), ToolPermissions.FromAllowList([]));
         var resumedRoot = await host.ResumeRootAsync(row.Id, directory, TestContext.Current.CancellationToken, renamed);
         var events = await Drain(host.RunAsync(resumedRoot, "next", TestContext.Current.CancellationToken));

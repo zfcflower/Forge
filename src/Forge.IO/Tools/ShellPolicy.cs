@@ -320,11 +320,6 @@ internal static class ShellPolicy
     /// <summary>The <c>find</c> actions that delete, write or run a program.</summary>
     private static readonly string[] ActingOptions = ["-exec", "-ok", "-delete", "-fprint", "-fls"];
 
-    /// <summary>
-    /// Readers whose options act on files, so an unquoted wildcard could expand into one: <c>find . -delete</c> deletes
-    /// because a file named <c>-delete</c> exists in the directory the glob covers. A line of these keeps asking while it
-    /// carries a wildcard (Claude Code reaches the same conclusion for find, sort, sed and git).
-    /// </summary>
     private static readonly HashSet<string> GlobRiskyReaders = new(StringComparer.Ordinal) { "find" };
 
     /// <summary>

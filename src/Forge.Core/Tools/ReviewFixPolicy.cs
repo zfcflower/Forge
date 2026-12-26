@@ -9,6 +9,5 @@ namespace Forge.Core.Tools;
 /// <param name="MaxRounds">Non-approving step reviews allowed before the agent stops and asks the user; at least 1.</param>
 public sealed record ReviewFixPolicy(bool AutoFix, int MaxRounds)
 {
-    /// <summary>Off by default, with the three-round cap ThinkRail uses when enabled.</summary>
     public static ReviewFixPolicy Default { get; } = new(false, 3);
 }

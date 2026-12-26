@@ -361,13 +361,6 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
         }
     }
 
-    /// <summary>
-    /// The OpenCode <c>compaction_jobs</c> metadata for a checkpoint: this session's direct active child sessions, with
-    /// running children listed first, freshly cleaned titles cut to 120 characters, and idle children limited to the 10 most
-    /// recently active within 20 entries overall. Automation sessions are left out unless they are currently delegated as a
-    /// background subagent; the host merges the running shell/Code Mode job list beside this block.
-    /// </summary>
-    /// <summary>Whether a background tool job is running for a session (or its owning main session); blocks a subagent from reading as idle.</summary>
     internal Func<string, bool>? HasOutstandingBackgroundWork { get; set; }
 
     internal async Task<string> CompactionMetadataAsync(string sessionId, CancellationToken ct)

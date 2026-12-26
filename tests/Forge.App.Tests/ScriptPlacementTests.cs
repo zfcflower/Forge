@@ -5,12 +5,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// Where a work tool is offered once scripts can run: an agent that holds <c>run_code</c> sees tools outside OpenCode's
-/// direct-only set only inside scripts, still holds them (a script's inner call is held-checked against the same
-/// registry), and is told how to make a direct call it attempts; an agent without <c>run_code</c> keeps every tool it
-/// holds as a direct one.
-/// </summary>
 public sealed class ScriptPlacementTests
 {
     private sealed class StubTool(string name, ToolSideEffect sideEffect = ToolSideEffect.ReadOnly) : ITool

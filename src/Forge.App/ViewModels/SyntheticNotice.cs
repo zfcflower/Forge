@@ -15,11 +15,6 @@ internal enum SyntheticNoticeTone
     Error,
 }
 
-/// <summary>
-/// One synthetic completion notice in the form OpenCode's transcript draws it: a compact notice row with a heading naming
-/// the actor and outcome (for example <c>↳ Shell finished · echo hi</c> or <c>! Worker running</c>) and the full body kept
-/// for its tooltip. The model-facing text stays untouched; only the reader's view is summarized.
-/// </summary>
 internal sealed class SyntheticNoticeContent(
     LocText heading,
     string detail,

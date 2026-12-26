@@ -234,9 +234,6 @@
                                      Foreground="{DynamicResource TextPrimaryBrush}" />
             </ScrollViewer>
           </views:SelectableCard>
-          <!-- Hover actions under the bubble, matching OpenCode's prompt footer: Copy, Fork from here and Undo / Revert to here.
-               They sit at the bubble's trailing edge, clear of the guide line running down the left column, and the footer's
-               own rail segment keeps that line continuous from the bubble's bottom edge to the process block below. -->
           <Grid Grid.Row="1" IsVisible="{Binding HasActions}">
             <Border Classes="rail" />
             <views:UserMessageActions Classes="user-actions"
@@ -276,9 +273,6 @@
       </Grid>
     </DataTemplate>
 
-    <!-- A synthetic reply (background job result, sub-agent report, session reply receipt): one quiet OpenCode-style notice
-         row naming the actor and state, with the full model-facing body on hover instead of a user bubble with raw XML.
-         The left rule shares the guide rail's x (8) so it lines up with the process block below. -->
     <DataTemplate DataType="vm:SyntheticNoticeViewModel" x:DataType="vm:SyntheticNoticeViewModel">
       <Border Classes="synthetic-notice"
               Classes.error="{Binding IsError}"

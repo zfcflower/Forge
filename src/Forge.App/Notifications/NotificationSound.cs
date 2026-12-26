@@ -15,12 +15,6 @@ internal interface INotificationSound
     void Play();
 }
 
-/// <summary>
-/// Plays Forge's notification sound: OpenCode's semantic <c>done</c> tone (<c>bip-bop-01.mp3</c>, decoded to 16-bit PCM at
-/// OpenCode's default 0.4 volume), through the platform's own player - WinMM <c>PlaySound</c> on Windows (asynchronous,
-/// in-process, replacing whatever played before), <c>afplay</c> on macOS and <c>paplay</c> on Linux. The file sits beside the
-/// executable (see the csproj and `THIRD_PARTY_NOTICES.md`), the same way the notification icon does.
-/// </summary>
 internal sealed class NotificationSound : INotificationSound
 {
     /// <summary>How long a desktop player may run before it is abandoned, like the notifier's own bound.</summary>

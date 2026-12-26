@@ -8,7 +8,6 @@ namespace Forge.App.Services;
 /// </summary>
 internal static class PaletteQuery
 {
-    /// <summary>Switches to the command source; VS Code's convention, so the gesture and the typed prefix agree.</summary>
     public const char CommandsPrefix = '>';
 
     /// <summary>Switches to the content source.</summary>

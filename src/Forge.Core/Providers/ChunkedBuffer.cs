@@ -50,12 +50,6 @@ internal sealed class ChunkedBuffer : IBufferWriter<byte>, IDisposable
     /// <summary>The bytes written so far.</summary>
     public long Length { get; private set; }
 
-    /// <summary>
-    /// The number of UTF-16 code units the written UTF-8 bytes decode to, without decoding: JavaScript's
-    /// <c>string.length</c> for the same JSON, which OpenCode compares against its 2 MB fast-gzip threshold. The buffer
-    /// always holds valid UTF-8 (a <see cref="System.Text.Json.Utf8JsonWriter"/> wrote it). Stops as soon as the count
-    /// is above <paramref name="stopAfter"/>, which is all a caller testing a threshold needs.
-    /// </summary>
     public long Utf16Length(long stopAfter = long.MaxValue)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(stopAfter);

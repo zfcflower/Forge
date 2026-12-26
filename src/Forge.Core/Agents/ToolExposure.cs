@@ -4,12 +4,6 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// OpenCode's tool exposure policy, in one place: permission action mapping, the direct-only (<c>codemode: false</c>)
-/// set, model hiding (<c>modelTools</c>: GPT edits with patch) and the session-layer permission rules layered after an
-/// agent's own rules (harness pointers and root conversation tools stay reachable whatever a policy says; subagent tools
-/// disappear at the depth limit; root-only tools disappear for children).
-/// </summary>
 public static class ToolExposure
 {
     /// <summary>Tools that stay direct calls whenever they are held; everything else defaults into the script catalog.</summary>
@@ -18,14 +12,10 @@ public static class ToolExposure
         [
             // The harness loop writes calls to these pointers and handles directly; they must never be hidden behind a script.
             "run_code", "session_read", "session_search", "cancel",
-            // Root/user conversation and delegation tools (OpenCode: codemode: false).
             "todo_update", "todo_write", "todo_plan_summary",
             "ask_user_question", "skill", "spawn_agent", "subagent", "message_session",
             // Forge-specific direct contracts.
             "extension", "git_diff", "git_commit", "mcp_tool_search",
-            // The direct tools of a Code Mode request, matching OpenCode's built-ins, plus the five language-server
-            // (code-intelligence) tools and the lightweight read-only orientation/history lookups: one call answers one
-            // question, and a script-only placement kept them out of the tool list where the model chooses its tools at all.
             "read", "write", "edit", "patch", "ls", "find", "grep", "shell", "web_fetch", "web_search",
             "repo_map", "git_status", "git_log", "todo_list", "review_comments", "review_comment_resolve",
             .. CodeToolNames.All,
@@ -39,7 +29,6 @@ public static class ToolExposure
             return false;
         }
 
-        // Unknown/external/plugin/MCP tools default to Code Mode, as OpenCode's defaultCodeMode (codemode !== false) does.
         return true;
     }
 
@@ -59,9 +48,6 @@ public static class ToolExposure
         };
     }
 
-    /// <summary>
-    /// OpenCode's <c>usesPatch</c>: GPT-5+ models edit with <c>patch</c>; every other model edits with edit/write.
-    /// </summary>
     public static bool UsesPatch(ModelSettings? model)
     {
         if (model is null || string.IsNullOrWhiteSpace(model.Model))
@@ -75,14 +61,6 @@ public static class ToolExposure
                && !id.Contains("gpt-4", StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// OpenCode's Code Mode catalog: a compact, budgeted list of the tools this request holds only inside <c>run_code</c>,
-    /// appended to the <c>run_code</c> definition. Built-in tools sort before external (MCP/plugin) tools, each segment sorted
-    /// by name, and cut at a 6,000-character budget so external tools can never crowd built-ins out of the catalog; tools past
-    /// the budget are still named in the closing line and stay reachable through the script's
-    /// <c>Tools.Names</c>/<c>Tools.Describe</c>. Each line states the tool's parameter shape (<see cref="ParameterShape"/>)
-    /// — including short enum value lists — so the request constructor does not have to be guessed or fetched.
-    /// </summary>
     public static string BuildScriptCatalog(IReadOnlyList<ITool> scripted, IReadOnlySet<string>? externalNames = null)
     {
         if (scripted.Count == 0)
@@ -292,12 +270,6 @@ public static class ToolExposure
         return text.Length <= 140 ? text : text[..140].TrimEnd() + "…";
     }
 
-    /// <summary>
-    /// Session-layer permission rules appended after the agent's own rules (OpenCode's permission layering: agent
-    /// permissions first, session permissions last). Harness pointers stay reachable whatever a policy says; the
-    /// root keeps its conversation and delegation tools; children lose root-only tools; a caller that cannot delegate
-    /// loses the subagent action (hiding both spawn_agent and subagent).
-    /// </summary>
     public static ToolPermissionRule[] SessionRules(bool canSpawn, bool isRoot)
     {
         var rules = new List<ToolPermissionRule>(

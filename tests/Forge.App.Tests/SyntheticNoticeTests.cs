@@ -14,10 +14,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// Synthetic replies (background job results, sub-agent reports and session reply receipts) keep OpenCode's notice shape:
-/// a compact actor/outcome line with the model-facing body on hover, never a user bubble carrying raw XML.
-/// </summary>
 [Collection("forge-app-ui")]
 public sealed class SyntheticNoticeTests
 {

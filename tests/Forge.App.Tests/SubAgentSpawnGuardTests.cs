@@ -26,7 +26,6 @@ public sealed class SubAgentSpawnGuardTests
     [Fact]
     public async Task Sub_agents_cannot_spawn_at_any_depth_while_the_root_passes_the_gate()
     {
-        // OpenCode agents may be unrestricted (null permissions); the depth gate alone decides delegation.
         var scheduler = Scheduler(Kind("open"));
 
         foreach (var depth in new[] { 1, 2 })

@@ -134,10 +134,6 @@ internal sealed class SessionApprovalHandler : IApprovalHandler, IDisposable
             return ApprovalDecision.Allow;
         }
 
-        // An automation turn has nobody in front of the window: a card there would wait until someone happened to notice it,
-        // and the automation would report a stall instead of a reason. It is refused instead - after a directory the user
-        // allowed for this session, which is a human answer the automation can still benefit from. Claude Code takes the same
-        // position (`permissions.denyInsteadOfPrompting`, `dontAsk`): an unattended run does not wait on a prompt.
         if (isUnattended?.Invoke(SessionId) == true)
         {
             AppLogs.Approval.ZLogInformation(

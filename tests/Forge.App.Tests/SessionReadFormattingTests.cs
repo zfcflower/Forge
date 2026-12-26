@@ -7,10 +7,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The session_read wire shape matches OpenCode's read formatter: conversation text is returned whole, while a shell
-/// message shows its command alone unless full is true, and message kinds keep their own type words.
-/// </summary>
 public sealed class SessionReadFormattingTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-session-read-format-");

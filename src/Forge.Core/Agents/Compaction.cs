@@ -115,7 +115,6 @@ internal readonly record struct CompactionEstimate(int Measured, int Estimated)
     public int Total => Measured + Estimated;
 }
 
-/// <summary>OpenCode's summarizer prompt template, rules and update/nudge instructions, copied verbatim.</summary>
 public static class CompactionPrompts
 {
     public const string Template =
@@ -224,7 +223,6 @@ public static class CompactionPrompts
     }
 }
 
-/// <summary>One message as the recent, verbatim part of a summary shows it; OpenCode's recent-text rules.</summary>
 internal static class SessionRecentText
 {
     public const int ToolOutputMaxChars = 1_250;
@@ -242,17 +240,12 @@ internal static class SessionRecentText
         return string.Empty;
     }
 
-    /// <summary>Whether a message is a user task input or an automation task (OpenCode's <c>isTaskInput</c>).</summary>
     public static bool IsTaskInput(ChatMessage? message) =>
         message is not null
         && ((message.Kind == MessageKind.Standard && message.Role == MessageRole.User)
             || (message.Kind == MessageKind.Synthetic
                 && string.Equals(message.Source, SyntheticSources.Automation, StringComparison.Ordinal)));
 
-    /// <summary>
-    /// The newest task inputs within <paramref name="keepTokens"/> tokens, shaped and bounded exactly as OpenCode's
-    /// <c>recentUserMessages</c> does before keeping them beside a trigger-based native checkpoint.
-    /// </summary>
     public static List<ChatMessage> RecentUserMessages(
         IReadOnlyList<ChatMessage> messages,
         int keepTokens,
@@ -295,10 +288,6 @@ internal static class SessionRecentText
         return false;
     }
 
-    /// <summary>
-    /// Groups entries into the messages OpenCode's recent text sees: an assistant row together with every immediately
-    /// following tool row, so each tool call and its result stay one logical message. Empty messages are left out.
-    /// </summary>
     public static List<RecentMessage> Group(IReadOnlyList<CompactionEntry> entries)
     {
         var groups = new List<RecentMessage>(entries.Count);
@@ -861,10 +850,6 @@ internal static class CompactionJobsMetadata
         }
     }
 
-    /// <summary>
-    /// The rendered lists a provider-native compaction carries as a trailing user message, with the notes that say what
-    /// those tags mean, or null when there are none (OpenCode's native window branch).
-    /// </summary>
     public static string? NativeTail(string? metadataJson)
     {
         var (notes, blocks, count) = Render(metadataJson);
@@ -924,7 +909,6 @@ internal static class CompactionJobsMetadata
         string.Join(' ', (value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
-/// <summary>Token estimates matching OpenCode's compaction arithmetic: four UTF-16 characters per token, media by kind.</summary>
 internal static class CompactionTokens
 {
     public const int CharsPerToken = 4;
@@ -936,7 +920,6 @@ internal static class CompactionTokens
     public static int Count(string? text) =>
         string.IsNullOrEmpty(text) ? 0 : CountLength(text.Length);
 
-    /// <summary>OpenCode's <c>Token.estimate</c> for an already known length: round(length / 4).</summary>
     public static int CountLength(long length) =>
         length <= 0 ? 0 : (int)Math.Min(int.MaxValue, (length + 2) / CharsPerToken);
 
@@ -1004,10 +987,6 @@ internal static class CompactionTokens
         return (int)Math.Min(int.MaxValue, total);
     }
 
-    /// <summary>
-    /// OpenCode's canonical native window keeps its retained messages countable while the encrypted compaction part
-    /// estimates as nothing; Forge stores that window as provider JSON items, so the same text and media are counted here.
-    /// </summary>
     private static int EstimateNativeWindow(NativeCompactionBlock window)
     {
         using var document = JsonDocument.Parse(window.ItemsJson);
@@ -1212,10 +1191,6 @@ internal static class CompactionTokens
     public static int MeasuredTokens(TokenUsage usage) =>
         (int)Math.Min(int.MaxValue, (long)usage.InputTokens + usage.OutputTokens);
 
-    /// <summary>
-    /// OpenCode's transcript-shortening levels: whole; tool outputs clipped; tool outputs removed and tool inputs clipped;
-    /// only user text clipped; omitted.
-    /// </summary>
     internal static class Transcript
     {
         public const int Whole = 0;

@@ -39,8 +39,6 @@ public static class ReviewReportParser
 
         if (!TryReadBlock(reviewerText, out var block))
         {
-            // ThinkRail also accepts a bare JSON object as the whole final answer; keep the same fallback while still
-            // rejecting ordinary prose or a malformed fenced block.
             var trimmed = reviewerText.Trim();
             if (trimmed.Length > 2 && trimmed[0] == '{' && trimmed[^1] == '}')
             {

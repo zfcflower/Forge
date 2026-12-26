@@ -16,10 +16,6 @@ public static class OutputText
     public static int ByteCount(string? text) =>
         string.IsNullOrEmpty(text) ? 0 : Encoding.UTF8.GetByteCount(text.AsSpan());
 
-    /// <summary>
-    /// Lines in <paramref name="text"/> under OpenCode's rule: empty is 0, a trailing newline does not open an extra empty
-    /// line, and every other <c>\n</c> starts one.
-    /// </summary>
     public static int LineCount(ReadOnlySpan<char> text) =>
         text.IsEmpty ? 0 : text[..^1].Count('\n') + 1;
 

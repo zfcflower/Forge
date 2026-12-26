@@ -7,10 +7,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// OpenCode's session_search/session_read tools: cross-session SQLite FTS over titles, user/assistant text and completed
-/// compaction summaries, listing/paging filters, and cursor-based transcript reads.
-/// </summary>
 public sealed class SessionSearchToolsTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-session-search-");

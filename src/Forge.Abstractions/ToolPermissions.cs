@@ -1,6 +1,5 @@
 namespace Forge.Abstractions;
 
-/// <summary>The effect of one permission rule, matching OpenCode's permission lattice.</summary>
 public enum ToolPermissionEffect
 {
     Allow,
@@ -11,12 +10,6 @@ public enum ToolPermissionEffect
 /// <summary>One ordered permission rule. Later rules win; <c>*</c> and <c>?</c> are wildcards in action and resource.</summary>
 public sealed record ToolPermissionRule(string Action, string Resource, ToolPermissionEffect Effect);
 
-/// <summary>
-/// OpenCode's permission policy for tools: an ordered ruleset (last match wins) whose action names are OpenCode's
-/// permission actions (<c>edit</c>, <c>glob</c>, <c>webfetch</c>, <c>websearch</c>, <c>subagent</c>, <c>execute</c>,
-/// <c>question</c>, or the tool's own name). Tool visibility and execution both derive from <see cref="IsDenied"/>, so a
-/// denied tool is never in the model's schema and never reachable through <c>run_code</c>.
-/// </summary>
 public sealed class ToolPermissions : IEquatable<ToolPermissions>
 {
     private ToolPermissions(IReadOnlyList<ToolPermissionRule> rules, IReadOnlyList<string>? allowList)
@@ -37,7 +30,6 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
     /// </summary>
     public IReadOnlyList<string>? AllowList { get; }
 
-    /// <summary>The OpenCode permission action for a Forge tool name (shared actions such as edit/write/patch).</summary>
     public static string PermissionAction(string toolName) =>
         toolName switch
         {
@@ -51,10 +43,6 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
             _ => toolName,
         };
 
-    /// <summary>
-    /// An OpenCode-style restriction to exactly <paramref name="names"/>: <c>deny *</c> followed by one allow per
-    /// tool action. Null means unrestricted (<see cref="AllowAll"/>); an empty list denies every action.
-    /// </summary>
     public static ToolPermissions FromAllowList(IReadOnlyList<string>? names)
     {
         if (names is null)
@@ -95,7 +83,6 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
         return new ToolPermissions(rules, names);
     }
 
-    /// <summary>Appends <paramref name="rules"/> as later layers, OpenCode's <c>fromRules(agent, session)</c>.</summary>
     public ToolPermissions Override(params ToolPermissionRule[] rules)
     {
         if (rules.Length == 0)
@@ -109,10 +96,6 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
         return new ToolPermissions(combined, null);
     }
 
-    /// <summary>
-    /// OpenCode's sound whole-action denial: true only when every resource for <paramref name="action"/> is denied.
-    /// This is the single predicate tool snapshots use to hide a tool.
-    /// </summary>
     public bool IsDenied(string action)
     {
         var actionSpan = action.AsSpan();
@@ -169,7 +152,6 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
 
     private static bool IsUniversalPattern(ReadOnlySpan<char> pattern)
     {
-        // OpenCode's /^\*+(?: \*)?$/: one or more '*' optionally followed by " *".
         if (pattern.EndsWith(" *", StringComparison.Ordinal))
         {
             pattern = pattern[..^2];
@@ -178,7 +160,6 @@ public sealed class ToolPermissions : IEquatable<ToolPermissions>
         return !pattern.IsEmpty && pattern.IndexOfAnyExcept('*') < 0;
     }
 
-    /// <summary>Case-sensitive glob match supporting <c>*</c> and <c>?</c> (OpenCode's wildcard rules).</summary>
     private static bool WildcardMatch(ReadOnlySpan<char> value, ReadOnlySpan<char> pattern)
     {
         if (pattern is "*")

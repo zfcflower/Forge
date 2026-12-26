@@ -6,12 +6,6 @@ using Forge.IO.Paths;
 
 namespace Forge.IO.Tools;
 
-/// <summary>
-/// OpenCode's <c>patch</c> tool: applies a <c>*** Begin Patch</c> ... <c>*** End Patch</c> V4A patch with
-/// <c>Add File</c>, <c>Delete File</c> and <c>Update File</c> (optionally <c>Move to</c>) operations. Parsing, matching
-/// (context, end-of-file and fuzzy whitespace/punctuation matching) and verification run in memory under one path lock
-/// per target before any file is touched; writes preserve each file's encoding and BOM.
-/// </summary>
 public sealed class PatchTool : ToolBase, IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
@@ -850,11 +844,6 @@ public sealed class PatchTool : ToolBase, IToolCallScope, IToolCallRefusal
         return builder.ToString();
     }
 
-    /// <summary>
-    /// Splits <paramref name="original"/> into line content and each line's own ending, so an untouched line keeps its
-    /// exact CRLF/LF/CR bytes while rewritten lines inherit the ending of the line they replace (a pure insertion uses
-    /// the file's dominant ending). The last line without a terminator still gets one on derive, as OpenCode does.
-    /// </summary>
     private static void SplitLines(string original, out List<string> lines, out List<string> endings, out string defaultEnding)
     {
         defaultEnding = LineEndings.Detect(original) switch

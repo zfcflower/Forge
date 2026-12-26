@@ -6,10 +6,6 @@ using Forge.Core.Storage;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// OpenCode's <c>opencode.session.search</c>: full-text search over session titles, user/assistant text and completed
-/// compaction summaries, or a newest-first session list when no query is given.
-/// </summary>
 public sealed class SessionSearchTool : ITool
 {
     public const string Name = "session_search";
@@ -255,10 +251,6 @@ public sealed class SessionSearchTool : ITool
     private static ToolResult Error(string message) => new(message, IsError: true);
 }
 
-/// <summary>
-/// OpenCode's <c>opencode.session.read</c>: paged transcript reading around a messageID, including pre-compaction messages
-/// and compaction rows. <c>sessionID</c> may be omitted to read the calling session.
-/// </summary>
 public sealed class SessionReadTool : ITool
 {
     public const string Name = "session_read";
@@ -475,7 +467,6 @@ public sealed class SessionReadTool : ITool
 
         if (message.Kind == MessageKind.Shell)
         {
-            // OpenCode's shell read shows the command alone unless full asks for the stored output too.
             var content = TextOf(message);
             const string marker = "\n\nOutput:\n";
             var start = content.LastIndexOf(marker, StringComparison.Ordinal);

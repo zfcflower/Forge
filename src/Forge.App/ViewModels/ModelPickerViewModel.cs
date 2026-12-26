@@ -93,10 +93,6 @@ internal sealed class ComposerModelOption : ObservableObject, IComposerModelRow
     /// </summary>
     public string ClipboardText => ProviderName.Length > 0 ? $"provider: {ProviderId} → model: {Name}" : $"model: {Name}";
 
-    /// <summary>
-    /// What the row shows as its title. The pinned section flattens the provider groups away, so its rows carry the provider
-    /// in the name ("Pi/claude-sonnet-4-5"); the group's own rows already sit under their provider's band and stay bare.
-    /// </summary>
     public string Label => IsPinned ? QualifiedName : Name;
 
     public bool IsSelected

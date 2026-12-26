@@ -7,11 +7,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The ThinkRail-aligned ask_user_question flow: a composer reply supersedes the waiting card as a deferred acknowledgement,
-/// a decline (the remote reply path's Deny) is a declined answered outcome, a Submit accepted before Stop wins, and the
-/// loop keeps one ask per assistant response and ends the turn on the deferred acknowledgement.
-/// </summary>
 public sealed class AskUserFlowTests
 {
     private static UserQuestionRequest Request() =>

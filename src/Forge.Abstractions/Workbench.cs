@@ -43,7 +43,6 @@ public enum TodoStatus { Pending, InProgress, Done }
 /// <summary>Who put the item on the checklist: the agent's plan, or the user's queue in the TODO panel.</summary>
 public enum TodoOrigin { Agent, User }
 
-/// <summary>Kind of artifact attached to a TODO step, aligned with ThinkRail's artifact model.</summary>
 public enum TodoArtifactKind { File, Spec, Change, Commit }
 
 /// <summary>One typed artifact attached to a TODO step (file path, spec path, changed file path, or commit SHA).</summary>
@@ -136,10 +135,6 @@ public sealed record TodoItem(
     TodoOrigin Origin = TodoOrigin.Agent,
     IReadOnlyList<TodoArtifact>? Artifacts = null)
 {
-    /// <summary>
-    /// Whether this step has a change set a reviewer can read: at least one commit or changed-path artifact. A step that only
-    /// ran checks, opened a pull request or answered a comment has none and is not reviewable (ThinkRail).
-    /// </summary>
     public bool HasReviewableChange
     {
         get

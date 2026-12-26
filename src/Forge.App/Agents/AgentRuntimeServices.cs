@@ -373,16 +373,13 @@ internal sealed record AgentRuntimeServices(
     /// <summary>Whether a model's route compacts natively (<c>compaction.type = native</c>), read per model.</summary>
     public Func<ModelSettings, bool>? NativeCompaction { get; set; }
 
-    /// <summary>Host hook consulted before a compaction request is sent (OpenCode's <c>session.compaction</c>); null when none.</summary>
     public Func<CompactionHookRequest, CompactionHookResult?>? CompactionHook { get; set; }
 
-    /// <summary>Host hook consulted before a title request is sent (OpenCode's <c>session.title</c>); null when none.</summary>
     public Func<TitleHookRequest, TitleHookResult?>? TitleHook { get; set; }
 
     /// <summary>Process-level shared ACP host pool (tests may inject a pool backed by scripted peers).</summary>
     public AcpHostPool? AcpHosts { get; set; }
 
-    /// <summary>Host override for compaction retry decisions (OpenCode's <c>session.retry</c>); null uses the built-in ModelRetry policy.</summary>
     public Func<CompactionRetryRequest, CompactionRetryDecision?>? CompactionRetry { get; set; }
 
     /// <summary>Opaque credential identity serving a model, used to scope provider-native compaction windows.</summary>

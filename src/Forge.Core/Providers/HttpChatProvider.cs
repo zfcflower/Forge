@@ -19,10 +19,8 @@ public abstract class HttpChatProvider : IChatProvider
     /// <summary>How long one stream read may wait for the next chunk before the turn is treated as stalled.</summary>
     public static TimeSpan DefaultIdleTimeout => TimeSpan.FromSeconds(120);
 
-    /// <summary>Environment switch matching OpenCode's <c>OPENCODE_DISABLE_GZIP</c>: <c>1</c> or <c>true</c> sends plain JSON.</summary>
     internal const string DisableGzipVariable = "FORGE_DISABLE_GZIP";
 
-    /// <summary>Bodies larger than this use gzip's fastest level, as OpenCode does for large multimodal payloads.</summary>
     private const long FastGzipThreshold = 2 * 1024 * 1024;
 
     private readonly ProviderConfig _config;

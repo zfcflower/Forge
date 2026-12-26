@@ -334,13 +334,6 @@ public sealed class OpenAiCompatibleProvider : HttpChatProvider
         return sentReasoning;
     }
 
-    /// <summary>
-    /// Lowers chronological system updates: a native <c>system</c> message when the model's catalog entry declares
-    /// <c>systemUpdates</c>, otherwise wrapped <c>&lt;system-update&gt;</c> user text (the Chat Completions default, since
-    /// generic compatible endpoints need not accept a mid-conversation system role). Like OpenCode's lowering, an update
-    /// arriving while an assistant tool call still awaits its result is held until the tool results have been written.
-    /// Native update text is defused before it enters a privileged system message; wrapped text is XML-escaped.
-    /// </summary>
     private static IReadOnlyList<ChatMessage> LowerSystemUpdates(IReadOnlyList<ChatMessage> messages, bool native)
     {
         var hasSystem = false;

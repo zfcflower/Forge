@@ -7,11 +7,6 @@ using Xunit.Sdk;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// What a rejected request leaves the user holding: one sentence the server actually said, with the hints that name a fix, and
-/// the body it came from kept for the phrase rules and for support. Two bodies here are pasted verbatim from this app's
-/// <c>turn_metrics</c> — the OpenCode gateway's opaque 400 and its deprecated-model 410.
-/// </summary>
 // The degradation table is process-wide: this class adds entries and clears the whole table in Dispose, and a
 // ProviderServices.Reload clears it too (the composer, the model-metadata window, the reopen statistics all call one).
 // See ProviderDegradationsCollection for why that collection runs alone.

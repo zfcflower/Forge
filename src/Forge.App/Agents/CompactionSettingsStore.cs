@@ -8,12 +8,6 @@ using Forge.IO;
 
 namespace Forge.App.Agents;
 
-/// <summary>
-/// The OpenCode-shaped compaction settings: <c>auto</c> (default true), <c>background</c> (default true),
-/// <c>keep.tokens</c> (default 15 000), <c>buffer</c> (a percentage from <c>"1%"</c> to <c>"99%"</c> or a token count;
-/// unset keeps 15% of the window free, at least 16 000 tokens when the window allows it), <c>idle_compaction</c>
-/// (default false) and <c>compaction_jobs</c> (default true).
-/// </summary>
 internal sealed record CompactionSettings(
     bool Auto = true,
     bool Background = true,

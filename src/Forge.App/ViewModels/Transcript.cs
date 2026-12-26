@@ -857,10 +857,6 @@ internal sealed class TranscriptViewModel : ObservableObject
         return notice;
     }
 
-    /// <summary>
-    /// Adds one synthetic completion notice (background job result, sub-agent report or session reply receipt) as its own
-    /// compact round, matching how OpenCode's transcript shows synthetic messages instead of user bubbles.
-    /// </summary>
     public SyntheticNoticeViewModel AddSyntheticNotice(SyntheticNoticeContent content)
     {
         var notice = new SyntheticNoticeViewModel(content);

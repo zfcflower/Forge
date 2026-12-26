@@ -2131,12 +2131,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         RefreshCanSend();
     }
 
-    /// <summary>
-    /// Whether the running turn can be taken back on an explicit Stop (the OpenCode TUI interrupt behavior): the user has
-    /// not typed or attached a new draft, no prompt is waiting in the queue or inbox, and the turn is a person's own root
-    /// prompt rather than an automation, receipt or synthetic delivery. Whether the model actually answered is checked when
-    /// the interrupted run settles.
-    /// </summary>
     private bool CanTakeBackStoppedTurn() =>
         !disposed && !isReadOnlyView && !automationTurn && Info.ParentSessionId is null
         && historyStore is not null && !HasDraft() && queued.Count == 0
@@ -2486,7 +2480,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
         var expanded = skill is null ? Composer.ExpandCommand(text) : text;
         if (string.IsNullOrWhiteSpace(expanded) && !Composer.HasAttachments)
         {
-            // The template's untouched markers stripped to nothing: keep the draft and its slot session as ThinkRail does.
             return null;
         }
 
@@ -3080,8 +3073,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             return;
         }
 
-        // Typing instead of answering supersedes the live question card (ThinkRail): the tool returns its pending marker
-        // and ends the turn, and this message waits at the front of the queue to start the next turn as the user's reply.
         if (pendingQuestion is not null && isRunning && runtime is { } questioning && questioning.TrySupersedeQuestion())
         {
             _ = PersistAttachmentsAsync(prompt);
@@ -4667,8 +4658,6 @@ internal sealed partial class SessionWorkspaceViewModel : NotifyingObject, IDisp
             OnQueueChanged();
         }
 
-        // A synthetic completion notice (background result, sub-agent report or session reply) stays a notice row on the card,
-        // the same way OpenCode steers synthetic input at a step boundary instead of faking a user message.
         if (interjected.Kind == MessageKind.Synthetic
             && SyntheticNotice.TryCreate(interjected.Text, interjected.Source, interjected.Description) is { } synthetic)
         {

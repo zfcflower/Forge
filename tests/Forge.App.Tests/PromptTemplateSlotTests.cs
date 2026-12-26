@@ -22,11 +22,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// Prompt templates keep ThinkRail's placeholder session in the composer: picking a <c>/</c> command replaces the draft with
-/// its body, selects the first placeholder, Tab/Shift+Tab step between them while mirroring repeated groups, and sending
-/// strips untouched markers.
-/// </summary>
 [Collection("forge-app-ui")]
 public sealed class PromptTemplateSlotTests : IDisposable
 {

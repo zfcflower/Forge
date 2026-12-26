@@ -7,11 +7,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// OpenCode's compaction settings arithmetic: the buffer keeps a share or token count of the window free below the
-/// ceiling, an unknown window never triggers automatic compaction, and summary output limits fit the room the prompt
-/// leaves.
-/// </summary>
 public class CompactionBudgetTests
 {
     [Fact]

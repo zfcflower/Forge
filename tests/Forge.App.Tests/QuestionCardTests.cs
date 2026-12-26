@@ -16,8 +16,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-// The ask_user_question contract, the ThinkRail-shaped model-facing envelope, the docked card's answer model and the
-// transcript receipt parser.
 public sealed class QuestionCardTests
 {
     private const string Arguments = """

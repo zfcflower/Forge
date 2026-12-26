@@ -66,9 +66,6 @@
     <Setter Property="HorizontalAlignment" Value="Left" />
   </Style>
 
-  <!-- User bubble hover actions: under the bubble, hidden until the bubble or the action footer itself is hovered (the
-       transparent wrapper covers both and the gap between them, so moving onto a button keeps them open). The buttons are
-       the 20px ghost-muted icon tier OpenCode's prompt footer uses. -->
   <Style Selector="views|UserMessageActions.user-actions">
     <Setter Property="Opacity" Value="0" />
     <Setter Property="IsHitTestVisible" Value="False" />
@@ -151,9 +148,6 @@
     <Setter Property="Foreground" Value="{DynamicResource StatusWarningBrush}" />
   </Style>
 
-  <!-- Synthetic completion notices: one quiet line naming the actor and outcome, with the body on hover (OpenCode's notice
-       row rather than the user's own bubble). Error and cancellation tint the rail while completed/running stay in the brand
-       info colour. -->
   <Style Selector="Border.synthetic-notice">
     <Setter Property="BorderBrush" Value="{DynamicResource BrandInteractiveBrush}" />
     <Setter Property="BorderThickness" Value="2,0,0,0" />

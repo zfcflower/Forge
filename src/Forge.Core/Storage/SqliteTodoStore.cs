@@ -1336,10 +1336,6 @@ public sealed partial class SqliteTodoStore : ITodoStore, ITodoGroupStore, IPlan
     private static string DecodeMarkdownIfAgent(string value, TodoOrigin origin) =>
         origin == TodoOrigin.Agent ? DecodeMarkdown(value) : value;
 
-    /// <summary>
-    /// ThinkRail's write-time rescue for agent-authored Markdown: <c>\uXXXX</c> everywhere, plus literal <c>\n</c>
-    /// only before a Markdown separator so paths and regexes stay verbatim.
-    /// </summary>
     private static string DecodeMarkdown(string value)
     {
         var decoded = DecodeUnicode(value);

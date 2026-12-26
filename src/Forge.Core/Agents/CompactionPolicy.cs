@@ -58,12 +58,6 @@ public readonly partial record struct CompactionBuffer
     private static partial Regex PercentPattern();
 }
 
-/// <summary>
-/// Context-compaction policy, matched to OpenCode's latest compaction settings and arithmetic: automatic compaction on by
-/// default, background summary precomputation on by default, 15 000 recent tokens kept verbatim, and a 15% reserve of the
-/// model's input window (at least 16 000 tokens when the window is large enough). The ceiling is the line the conversation
-/// has to reach before automatic compaction starts; an unknown window never triggers automatic compaction.
-/// </summary>
 public sealed partial record CompactionPolicy
 {
     public const bool DefaultAuto = true;
@@ -82,7 +76,6 @@ public sealed partial record CompactionPolicy
     /// <summary>Whether <paramref name="ttl"/> is a prompt-cache lifetime such as <c>5m</c>, <c>30m</c>, <c>1h</c> or <c>12h</c>.</summary>
     public static bool IsCacheTtl(string? ttl) => ttl is not null && CacheTtlPattern().IsMatch(ttl);
 
-    /// <summary>Milliseconds an OpenCode cache lifetime such as <c>"5m"</c> or <c>"1h"</c> lives; default five minutes when absent or malformed.</summary>
     public static long CacheLifetimeMs(string? ttl)
     {
         if (ttl is null || !CacheTtlPattern().IsMatch(ttl))
@@ -126,10 +119,6 @@ public sealed partial record CompactionPolicy
     /// <summary>The model's input window in tokens; null or non-positive when unknown.</summary>
     public Func<ModelSettings, int?>? ContextWindow { get; init; }
 
-    /// <summary>
-    /// The model's raw context window (<c>limit.context</c>) used to fit a summary request's output limit; null falls back to
-    /// <see cref="InputWindow"/>. OpenCode's output fitting reads <c>limit.context</c> while its ceiling reads <c>inputWindow</c>.
-    /// </summary>
     public Func<ModelSettings, int?>? ContextLimit { get; init; }
 
     /// <summary>The model's catalogue output limit in tokens; null uses the 32k fallback.</summary>

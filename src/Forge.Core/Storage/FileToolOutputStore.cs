@@ -5,11 +5,6 @@ using Forge.Logging;
 
 namespace Forge.Core.Storage;
 
-/// <summary>
-/// Retained files of oversized tool results: <c>&lt;data&gt;/tool-output/tool_&lt;12 hex&gt;</c>, swept when older than
-/// <see cref="Retention"/> (seven days, like OpenCode's tool-output directory). The full text is written before the loop
-/// builds its head+tail preview, so the path in the cut note always names a complete file.
-/// </summary>
 public sealed partial class FileToolOutputStore : IToolOutputStore
 {
     public const string FolderName = "tool-output";

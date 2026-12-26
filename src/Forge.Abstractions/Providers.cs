@@ -119,10 +119,6 @@ public sealed record MessageCompleted(ChatMessage Message, TokenUsage Usage, Sto
 {
     public ProviderRateLimit? RateLimit { get; init; }
 
-    /// <summary>
-    /// The lifetime the provider reported writing its prompt cache with (<c>5m</c>, <c>1h</c>, <c>30m</c>, <c>12h</c>),
-    /// or null when the response reported none. Used by idle compaction exactly as OpenCode's usage cache signal.
-    /// </summary>
     public string? CacheTtl { get; init; }
 
     /// <summary>

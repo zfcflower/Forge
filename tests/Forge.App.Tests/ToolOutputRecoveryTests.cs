@@ -11,12 +11,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// What a spilled tool result says about itself and how the complete text is reached: the OpenCode layout saves the whole
-/// text to a retained file, keeps a head and tail within the inline byte/line budget, and names the saved path in one cut
-/// note. The full file is the model's way back to the rest; a cut view without a path or with a path split across a UTF-8
-/// scalar is the failure these pin down.
-/// </summary>
 public sealed class ToolOutputRecoveryTests
 {
     private sealed class DumpTool(string answer) : ITool
@@ -715,8 +709,6 @@ public sealed class ToolOutputRecoveryTests
             Assert.True(SpillNote.TryParse(result, out var path, out var storedBytes));
             Assert.Equal(OutputText.ByteCount(text), storedBytes);
             Assert.Contains(" of 2001 cut (", result, StringComparison.Ordinal);
-            // The line budget bounds the retained head and tail; the cut note and its two blank separators add three lines,
-            // as in OpenCode's tool-output layout.
             Assert.Equal(1_003, OutputText.LineCount(result));
             Assert.True(OutputText.ByteCount(result) < OutputText.ByteCount(text));
             Assert.Equal(text, await File.ReadAllTextAsync(path, Encoding.UTF8, TestContext.Current.CancellationToken));

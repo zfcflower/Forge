@@ -54,12 +54,6 @@ public sealed record ToolResult(IReadOnlyList<ContentBlock> Blocks, bool IsError
     /// </summary>
     public string? Footer { get; init; }
 
-    /// <summary>
-    /// True when the tool already applied the inline output budget or owns a retrieval strategy for its result (paging,
-    /// narrowing, or a retained full-output file named in its own note). Mirrors OpenCode's <c>metadata.truncated</c>:
-    /// the loop skips its generic head+tail spill for this result, so a shaped view is never cut or saved twice. Only a
-    /// tool that guarantees its result is bounded, or whose result carries its own complete-output path, may set it.
-    /// </summary>
     public bool SelfBounded { get; init; }
 
     /// <summary>Whether the result carries a picture, without building a list of them.</summary>
@@ -152,11 +146,6 @@ public sealed record ToolContext(string SessionId, string WorkingDirectory, int 
     /// </summary>
     public string? ScratchDirectory { get; init; }
 
-    /// <summary>
-    /// The loop's retained tool-output store, so a tool that owns its output shaping (shell) can stream its complete output
-    /// to the same OpenCode-style <c>tool-output</c> location the loop uses. Null outside a loop (direct tool calls in tests,
-    /// bridges): the tool falls back to its session scratch folder or reports the save failure in its bounded view.
-    /// </summary>
     public IToolOutputStore? ToolOutputs { get; init; }
 
     /// <summary>

@@ -56,7 +56,6 @@ public enum UserQuestionDiscussReason
     Context,
 }
 
-/// <summary>How one question was answered; matches ThinkRail's questionnaire answer kinds.</summary>
 public enum UserQuestionAnswerKind
 {
     /// <summary>One authored option was picked (single-select).</summary>

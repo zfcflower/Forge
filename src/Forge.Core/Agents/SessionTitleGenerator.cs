@@ -6,11 +6,6 @@ namespace Forge.Core.Agents;
 /// <summary>The outcome of one title model call: the cleaned title (null when the model answered nothing readable) and the usage it reported.</summary>
 public sealed record TitleGenerationResult(string? Title, TokenUsage Usage);
 
-/// <summary>
-/// OpenCode's hidden conversation naming request: a dedicated, tool-less model call that names a session from its first
-/// user message or, when regenerating, from the original request and recent conversation. The response is reduced to its
-/// first non-empty line and cut to <see cref="MaxLength"/> UTF-16 code units; display labels truncate separately.
-/// </summary>
 public static class SessionTitleGenerator
 {
     public const int MaxLength = 100;

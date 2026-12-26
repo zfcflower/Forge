@@ -8,11 +8,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// A background job started by a sub-agent reports back to the child session that ran it, not to the main owner session.
-/// When the child is idle the scheduler wakes it for another round and reports that round's outcome to the child's parent,
-/// matching OpenCode's per-session inbox and repeated sub-agent completion reports.
-/// </summary>
 public sealed class SubAgentBackgroundWakeTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-subagent-wake-");

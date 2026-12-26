@@ -16,11 +16,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// OpenCode's tool placement as the session applies it: a caller holding <c>run_code</c> is offered only the direct-only
-/// tools as schemas and reaches every other held tool through the script catalog; a caller without <c>run_code</c> keeps
-/// every held tool direct, and MCP tools fall back to the configured cap plus search only when scripts cannot reach them.
-/// </summary>
 public sealed class ScriptPlacementRuntimeTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-script-placement-");

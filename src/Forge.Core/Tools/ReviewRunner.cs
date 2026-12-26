@@ -379,8 +379,6 @@ public sealed class ReviewRunner
                 }
             }
 
-            // A step review needs a step change set (a commit or changed-path artifact). Without one the request would fall
-            // through to a branch review, so refuse it before reading anything (ThinkRail's reviewableItem guard).
             if (request.Step is { HasReviewableChange: false } noChange)
             {
                 var reason = $"TODO \"{noChange.Id}\" has no change set to review.";
@@ -449,8 +447,6 @@ public sealed class ReviewRunner
             // range, a path filter that removed every change), so the changed paths decide, not the commit list.
             if (changeSet.Files.Count == 0)
             {
-                // A step with no change set is not reviewable (ThinkRail refuses it rather than recording a verdict). A delta
-                // review that found no new changes is the exception: its earlier verdict stands and nothing new is recorded.
                 var step = request.Step;
                 var nothing = step is not null && deltaFrom is null
                     ? $"TODO \"{step.Id}\" has no change set to review. No reviewer was started."
@@ -709,8 +705,6 @@ public sealed class ReviewRunner
             return (request.Brief, request.ChangeSet, null);
         }
 
-        // Multi-commit watermark delta (ThinkRail reviewedShas): when the step has new commits not yet in ReviewedShas,
-        // review only those unreviewed commits.
         var unreviewed = ledger.UnreviewedShas(request.Context.SessionId, step);
         if (unreviewed.Count > 0 && step.AllCommitIds().Count > unreviewed.Count)
         {
@@ -829,8 +823,6 @@ public sealed class ReviewRunner
             var verdict = readable ? report.Verdict : ReviewVerdict.Unstructured;
             var policy = fixPolicy?.Invoke() ?? ReviewFixPolicy.Default;
 
-            // A finding is sent only when the review hands the step back to the worker for an automatic fix round. With
-            // auto-fix off or the round budget spent, findings stay drafts for the user to resolve or dismiss (ThinkRail).
             var priorRounds = 0;
             if (ownsStep && step is not null && ledger is not null)
             {
@@ -872,12 +864,6 @@ public sealed class ReviewRunner
 
             var approveBlocked = readable && verdict == ReviewVerdict.Approve && (open.Count > 0 || openFindingsError is not null);
 
-            // The findings land before the verdict is recorded: a step marked done on this report has to see the findings the same
-            // review left open, or the gate would pass it before the panel shows what the reviewer found. Filing is all-or-nothing
-            // and a failure cancels the review before any round, guide or fix request can be recorded (ThinkRail). A step
-            // forgotten while the reviewer read records nothing, the same rule its verdict follows. An approval's advisory
-            // findings stay in the report and are not filed as open comments; branch reviews store their findings as branch-level
-            // notes in the same panel.
             var findings = FindingsRecord.None;
             string? findingsNote = null;
             if (readable)

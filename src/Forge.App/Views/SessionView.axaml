@@ -109,9 +109,6 @@
       </Grid>
     </Border>
 
-    <!-- The active ask_user_question card docks as a sheet directly above the message box (ThinkRail); the transcript
-         carries its stub/receipt. Its 1px bottom margin is the seam to the composer card, whose top inset goes to zero
-         while the sheet is shown (Grid.composer-row.docked). -->
     <ContentControl Grid.Row="2"
                     Margin="12,0,12,1"
                     HorizontalContentAlignment="Stretch"

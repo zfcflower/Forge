@@ -172,7 +172,6 @@ internal sealed class StepCommitter : IStepCommitter
         return result;
     }
 
-    /// <summary>The commit message of a step: single-line commit subject (falling back to title), aligned with ThinkRail.</summary>
     internal static string BuildMessage(TodoItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -308,11 +307,6 @@ internal sealed class StepCommitter : IStepCommitter
         }
     }
 
-    /// <summary>
-    /// Records the step's own uncommitted paths as change artifacts when the step completed with its commit skipped (for
-    /// example step commits switched off): the plan still knows the step has a reviewable change set (ThinkRail change
-    /// artifacts). Skipped because the session is not committable or the worktree is gone records nothing.
-    /// </summary>
     private async Task TryRecordSkippedChangesAsync(TodoItem item, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(item.SessionId))

@@ -4,13 +4,6 @@ using System.Text;
 
 namespace Forge.Abstractions;
 
-/// <summary>
-/// OpenCode's shared oversized-output shape: save the complete text to a retained file and keep a head and tail whose
-/// combined UTF-8 bytes and lines fit the inline budget, separated by one bracket fact naming the cut and the saved path.
-/// The layout, line/byte split, cut note and failure wording follow <c>packages/core/src/tool-output.ts</c>, so the loop's
-/// generic spill and tools that own their output formatting produce the same receipt. As in OpenCode, the byte and line
-/// budgets bound the retained head and tail; the cut note and its blank-line separators are added around them.
-/// </summary>
 public static class OutputSpill
 {
     public const string SavedMarker = "full output saved to ";

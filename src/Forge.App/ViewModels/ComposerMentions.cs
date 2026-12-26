@@ -42,7 +42,6 @@ internal static class ComposerMentions
 {
     public const string DirectoryMime = "application/x-directory";
 
-    /// <summary>The OpenCode attachment ceiling for one mentioned file, directory listing or media item (20 MiB).</summary>
     public const long MaxMentionFileBytes = 20L * 1024 * 1024;
 
     private const int MaxSkillFiles = 10;
@@ -108,7 +107,6 @@ internal static class ComposerMentions
 
         if (rest.IsEmpty)
         {
-            // `#7-` runs to the end of the file, matching OpenCode's range parser.
             return (query[..hash], start, 0);
         }
 
@@ -446,10 +444,6 @@ internal static class ComposerMentions
         return string.Join('\n', selected);
     }
 
-    /// <summary>
-    /// The OpenCode-shaped skill text for one <c>@skill</c> mention: body, base directory, and up to ten sorted relative
-    /// file paths sampled from the skill folder.
-    /// </summary>
     public static string BuildSkillText(string name, string body, string skillFilePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -458,7 +452,6 @@ internal static class ComposerMentions
         var fullPath = Path.GetFullPath(skillFilePath);
         var directory = Path.GetDirectoryName(fullPath) ?? string.Empty;
         var files = new List<string>();
-        // OpenCode samples supporting files only for directory-form skills (a SKILL.md manifest); a flat Markdown skill has none.
         if (directory.Length > 0
             && string.Equals(Path.GetFileName(fullPath), "SKILL.md", StringComparison.OrdinalIgnoreCase)
             && Directory.Exists(directory))

@@ -29,10 +29,6 @@ public sealed record ModelCatalogModel(
     /// </summary>
     public bool? Reasoning { get; init; }
 
-    /// <summary>
-    /// Whether the model's Chat Completions route accepts chronological system role messages mid-conversation (OpenCode's
-    /// <c>capabilities.systemUpdates</c>). <c>null</c> is unknown.
-    /// </summary>
     public bool? SystemUpdates { get; init; }
 
     /// <summary>The capability half, or <c>null</c> when the source described none of it.</summary>

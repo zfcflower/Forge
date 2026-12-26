@@ -97,7 +97,6 @@ public static class SessionReplies
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "A reply status added to the enum must be mapped here explicitly."),
     };
 
-    /// <summary>One definition of the origin frame OpenCode puts before a prompt another session delivered.</summary>
     public static string OriginNote(string sessionId) =>
         $"[From session {sessionId} — respond normally here, do not reply back unless asked]";
 

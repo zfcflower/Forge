@@ -665,13 +665,6 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         return text.ToString();
     }
 
-    /// <summary>
-    /// The bounded OpenCode-shaped answer when the whole text overflows: the run facts stay at the top, each stream keeps a
-    /// head and tail within the shared budget, and a cut stream names the retained file that holds all of it. A complete
-    /// stream that only overflows because the two streams together exceed the budget is saved first, so the path in the cut
-    /// note is real and `read` can page the rest. Each stream's actual note/path cost is reserved before content quotas are
-    /// divided, so the bounded answer stays inside the same budget the loop enforces.
-    /// </summary>
     private static async Task<string> FormatBoundedAsync(
         string header,
         StreamView stdout,

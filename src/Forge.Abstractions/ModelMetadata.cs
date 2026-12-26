@@ -46,11 +46,6 @@ public sealed record ModelCapabilities(ModelInputs? Inputs, IReadOnlyList<Thinki
     /// </summary>
     public bool? Reasoning { get; init; }
 
-    /// <summary>
-    /// Whether this Chat Completions route accepts a chronological <c>system</c> role message mid-conversation, the way
-    /// OpenCode's catalog <c>capabilities.systemUpdates</c> declares it. <c>null</c> or <c>false</c> keeps the wrapped
-    /// user-text fallback; Anthropic, Responses and Gemini routes decide native placement by their own protocol.
-    /// </summary>
     public bool? SystemUpdates { get; init; }
 
     /// <summary>At least one half carries a value.</summary>

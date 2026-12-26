@@ -125,12 +125,6 @@ public sealed record AgentCompactionFailed(string AgentId, CompactionReason Reas
 /// <summary>A compaction found in the Running state at startup or interruption: settled as interrupted, never hung.</summary>
 public sealed record AgentCompactionInterrupted(string AgentId, CompactionReason Reason, string? InputId = null) : AgentEvent(AgentId);
 
-/// <summary>
-/// The compacted conversation a host-level compaction hook sees before a compaction request is sent (OpenCode's
-/// <c>session.compaction</c> hook). The hook may edit <see cref="SystemPrompt"/>, <see cref="Tools"/>, <see cref="Messages"/>
-/// or <see cref="MaxTokens"/> (the request is built from the edited shape), return a supplied summary or native window to
-/// skip the provider call, or return null to let compaction call the provider.
-/// </summary>
 public sealed class CompactionHookRequest(
     string sessionId,
     string agentId,
@@ -167,11 +161,6 @@ public sealed class CompactionHookRequest(
     public string Prompt { get; } = prompt;
 }
 
-/// <summary>
-/// A checkpoint supplied by a <see cref="CompactionHookRequest"/> hook; <see cref="Usage"/> is billed when present.
-/// <see cref="MetadataJson"/> is a JSON object merged over the generated job lists (hook keys win), and
-/// <see cref="KeepSeq"/> overrides the retained tail's first sequence (OpenCode's <c>metadata.keepID</c>).
-/// </summary>
 public sealed record CompactionHookResult(
     string Summary,
     string? NativeJson = null,
@@ -179,12 +168,6 @@ public sealed record CompactionHookResult(
     string? MetadataJson = null,
     long? KeepSeq = null);
 
-/// <summary>
-/// The title request a host-level title hook sees before the model call (OpenCode's <c>session.title</c> hook). The hook
-/// may edit <see cref="SystemPrompt"/>, <see cref="Messages"/> or <see cref="Model"/> (request options such as the output
-/// limit), return a <see cref="TitleHookResult"/> to supply the title without a model call, or return null to let the model
-/// name the session.
-/// </summary>
 public sealed class TitleHookRequest(
     string sessionId,
     bool regenerate,
@@ -215,7 +198,6 @@ public sealed record CompactionRetryRequest(
     ModelSettings Model,
     Exception Error)
 {
-    /// <summary>The attempt number that would run after this decision (OpenCode's <c>session.retry</c> attempt).</summary>
     public int Attempt { get; init; }
 
     /// <summary>Whether the default policy considers the failure retryable.</summary>

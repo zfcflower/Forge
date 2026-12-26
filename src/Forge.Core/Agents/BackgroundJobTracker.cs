@@ -429,7 +429,6 @@ public sealed class BackgroundJobTracker : IDisposable
         return ChatMessage.Synthetic(text, description: SyntheticDescription(record), source: record.Kind);
     }
 
-    /// <summary>OpenCode's synthetic labels: a shell result carries its command, a script result the word Script.</summary>
     private static string SyntheticDescription(BackgroundJobRecord record) =>
         record.Kind == BackgroundJobKinds.CodeMode ? "Script" : record.Description;
 

@@ -1,9 +1,5 @@
 namespace Forge.Editor.Lsp;
 
-/// <summary>
-/// What Roslyn's language server must be told to load: it opens nothing by itself, so the client names a solution or the
-/// projects. Mirrors what the VS Code C# extension does: one solution file at the root wins, otherwise the project files.
-/// </summary>
 public sealed record RoslynWorkspace(string? Solution, IReadOnlyList<string> Projects)
 {
     /// <summary>Most projects opened when no solution exists; a folder of hundreds of unrelated projects is not a workspace.</summary>

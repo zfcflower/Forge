@@ -12,7 +12,7 @@ namespace Forge.App.Tests;
 /// <summary>
 /// A parent session's child sessions hang on one corner connector, so a row under a session reads as that session's child
 /// instead of as another row at the same indent. The tree hands every row its piece of the line - the session's stem
-/// leaving its expand chevron, each child's run and elbow, the last child ending it - and the view paints that piece
+/// dropping from its icon, each child's run and elbow, the last child ending it - and the view paints that piece
 /// over the row, which is why the connector must neither move a column nor take a click.
 /// </summary>
 [Collection("forge-app-ui")]

@@ -5,10 +5,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The shared estimate matches OpenCode's <c>Token.estimate</c>: four UTF-16 characters per token for every script,
-/// rounded to nearest, so CJK text and Latin text count alike and the value agrees with the compaction arithmetic.
-/// </summary>
 public class TokenCounterTests
 {
     private readonly ApproximateTokenCounter counter = new();

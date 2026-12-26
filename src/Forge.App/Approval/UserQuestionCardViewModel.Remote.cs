@@ -2,7 +2,6 @@ using Forge.Abstractions;
 
 namespace Forge.App.Approval;
 
-/// <summary>Remote reply path of the question card: applies validated ThinkRail-shaped answers through the same state and rules the UI uses.</summary>
 internal sealed partial class UserQuestionCardViewModel
 {
     internal bool TrySubmitAnswers(IReadOnlyList<UserQuestionAnswer> answers, out string error)

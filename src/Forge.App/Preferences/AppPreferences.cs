@@ -67,10 +67,6 @@ internal sealed class AppPreferences : ObservableObject
     /// <summary>Upper bound of the terminal scrollback; the emulator caps there too.</summary>
     public const int MaxScrollbackLines = 100000;
 
-    /// <summary>
-    /// Lines a fresh terminal keeps. The same order of magnitude as VS Code's <c>terminal.integrated.scrollback</c> (1 000):
-    /// each retained line costs its full width in cells, so a high default is paid per open terminal.
-    /// </summary>
     public const int DefaultScrollbackLines = 1000;
     /// <summary>The pull-strategy tokens of the <c>preferences</c> section; an unknown token falls back to <see cref="GitPullStrategyFastForwardOnly"/>.</summary>
     public const string GitPullStrategyFastForwardOnly = "ff-only";
@@ -560,15 +556,6 @@ internal sealed class AppPreferences : ObservableObject
         set => Set(ref agentsMaxParallelSubAgents, Math.Clamp(value, MinAgentsMaxParallelSubAgents, MaxAgentsMaxParallelSubAgents));
     }
 
-    /// <summary>
-    /// Whether the default orchestration is injected into the root agent: the skill index and the per-task routing rule
-    /// that sends features, behavior changes and bug fixes through the workflow skills. Read when a session's agent host
-    /// is built, so a change applies to the next host and never rewrites a cached prefix mid-turn.
-    /// </summary>
-    /// <summary>
-    /// Whether the agent may trigger step reviews itself (<c>agentReviewEnabled</c>, ThinkRail-aligned). Default off. Gates
-    /// the model-side review entry and its system-prompt guidance live; the review panel and auto-fix stay independent.
-    /// </summary>
     public bool AgentReviewEnabled { get => agentReviewEnabled; set => Set(ref agentReviewEnabled, value); }
 
     /// <summary>

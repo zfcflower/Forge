@@ -4,10 +4,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// Media names and tool-result files survive the message log: recent text names an attachment by its MIME type and name,
-/// and tool results may carry file blocks like OpenCode's tool content items.
-/// </summary>
 public sealed class MessageJsonMediaTests
 {
     [Fact]

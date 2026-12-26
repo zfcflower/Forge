@@ -10,16 +10,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// End to end through the whole stack the shell actually builds: a real <see cref="OpenAiCompatibleProvider"/> over a fake
-/// transport (so the 429 goes through the real status/body/header parsing), the shell's retry middleware with its real waits,
-/// the real agent loop, and the real session view model with its timeline and footnote.
-/// <para>
-/// The bodies are the shape the incident left in <c>turn_metrics</c> — the OpenCode gateway's
-/// <c>{"error":{"type":"server_error",…}}</c> overload refusal. Every case lets the server's own <c>Retry-After: 1</c> decide
-/// the wait, so the middleware runs with nothing injected and the run still costs seconds rather than the ladder's 32.
-/// </para>
-/// </summary>
 [Collection("forge-app-ui")]
 public sealed class OverloadEndToEndTests
 {

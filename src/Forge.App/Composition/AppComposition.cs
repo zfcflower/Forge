@@ -825,8 +825,6 @@ internal sealed class AppComposition : IAsyncDisposable
         runtimeServices.Projects = projects;
         runtimeServices.SubAgentCheckpoint = checkpoints;
         runtimeServices.SessionWrites = checkpoints;
-        // Compaction thresholds follow each model's original metadata: min(limit.input, limit.context), with no global
-        // defaultContextWindow applied (OpenCode's inputWindow reads the model's own limit only).
         runtimeServices.ContextWindow = model => providers.Catalog.CompactionWindow(model.Model, model.ProviderId);
         runtimeServices.ContextLimit = model => providers.Catalog.ContextLimit(model.Model, model.ProviderId);
         runtimeServices.MaxOutputTokens = model =>

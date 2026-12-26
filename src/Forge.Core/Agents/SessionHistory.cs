@@ -2,12 +2,6 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// Loads a session's active model context the way OpenCode does: the latest completed compaction checkpoint (with its
-/// recent context rebuilt from the messages it references) followed by every message stored after that compaction.
-/// The same load sanitizes crash leftovers and returns the entries, projected history and compaction state together so a
-/// resumed instance never rebuilds its request from an unsanitized store read.
-/// </summary>
 internal static class SessionHistory
 {
     internal const string InterruptedToolResultText = "This tool call was interrupted before its result was recorded.";
@@ -116,11 +110,6 @@ internal static class SessionHistory
         return new LoadedSession(sanitized, rows);
     }
 
-    /// <summary>
-    /// The raw stored messages after the latest completed non-native compaction, skipping provider-native windows the way
-    /// OpenCode's <c>SessionHistory.load(db, sessionID, "local")</c> does. Native trigger compaction keeps its recent user
-    /// task inputs from this view so an earlier native window never hides the original transcript.
-    /// </summary>
     internal static async Task<List<ChatMessage>> LoadLocalMessagesAsync(
         ISessionStore store,
         string sessionId,

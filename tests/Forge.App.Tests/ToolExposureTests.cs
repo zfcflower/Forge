@@ -5,10 +5,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// OpenCode's snapshot rules at the registry boundary: permission denial removes a tool from both the offered schema and
-/// inner call resolution, model policy swaps edit/write for patch on GPT-5+, and depth removes delegation tools.
-/// </summary>
 public sealed class ToolExposureTests
 {
     private sealed class ProbeTool(string name, ToolSideEffect effect = ToolSideEffect.ReadOnly, string schema = "{}", string? description = null) : ITool

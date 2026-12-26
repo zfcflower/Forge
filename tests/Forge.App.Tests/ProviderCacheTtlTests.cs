@@ -5,10 +5,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// The provider-reported cache lifetime OpenCode reads from raw usage: Anthropic's cache_creation split, and OpenAI's
-/// cache_write_tokens_details TTL buckets, with the documented precedence.
-/// </summary>
 [Collection(ProviderDegradationsCollection.Name)]
 public sealed class ProviderCacheTtlTests : IDisposable
 {

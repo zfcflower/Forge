@@ -5,11 +5,6 @@ using Forge.Core.Providers;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// Projects stored session entries into the messages one model sees, OpenCode's <c>toLLMMessages</c> boundary: history
-/// loading, request building, compaction and prompt estimation all read the same projection. Model-scoped provider
-/// metadata (thinking and tool-call signatures) is kept only for the provider and model that produced it.
-/// </summary>
 internal static class SessionProjection
 {
     private const char AnchorSeparator = '\u001f';
@@ -240,10 +235,6 @@ internal static class SessionProjection
     internal static ChatMessage NativeWindowMessage(string nativeJson) =>
         new(MessageRole.User, [new NativeCompactionBlock(NativeWindowFormat, nativeJson)]);
 
-    /// <summary>
-    /// Keeps provider metadata that belongs to the model that produced a message and drops it after a model switch, the
-    /// way OpenCode replays only same-model signatures and encrypted reasoning. Legacy rows without a model key replay as-is.
-    /// </summary>
     private static ChatMessage ModelScoped(ChatMessage message, string? storedKey, ModelSettings model)
     {
         if (message.Role != MessageRole.Assistant

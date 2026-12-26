@@ -1123,12 +1123,6 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         return row;
     }
 
-    /// <summary>
-    /// Places the question stub/receipt at the call's place in the transcript (ThinkRail), while the live form is docked
-    /// above the composer. The block seals whatever process bar was open so later tools start their own bar after it, and
-    /// it is added once per row whichever event (start or result) created the row first. Answers the stub it added, or
-    /// null when this call needs none (a different tool, or a stub this card already holds for the same call).
-    /// </summary>
     private TurnQuestionViewModel? AddQuestionBlock(ToolRowViewModel row)
     {
         if (!string.Equals(row.Name, Forge.Core.Agents.AskUserTool.Name, StringComparison.Ordinal)
@@ -1272,7 +1266,6 @@ internal sealed class TurnCardViewModel : TranscriptItemViewModel
         return block;
     }
 
-    /// <summary>Adds one synthetic completion notice to the card's blocks, shown like OpenCode's notice row.</summary>
     internal TurnSyntheticNoticeViewModel AddSyntheticNotice(SyntheticNoticeContent content)
     {
         SealText();

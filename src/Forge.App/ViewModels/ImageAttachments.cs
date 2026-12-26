@@ -7,10 +7,6 @@ using SkiaSharp;
 
 namespace Forge.App.ViewModels;
 
-/// <summary>
-/// The limits and format checks an attached image passes before it reaches a message: OpenCode's image normalization
-/// (2000x2000 maximum per edge, 5 MiB maximum base64 size, automatic resize/convert, PNG passthrough rules).
-/// </summary>
 internal static class ImageAttachmentRules
 {
     /// <summary>Images one message may carry.</summary>
@@ -30,7 +26,6 @@ internal static class ImageAttachmentRules
     /// <summary>Images with at most this many pixels try PNG before JPEG when normalized.</summary>
     public const int SmallPngMaxPixels = 256 * 256;
 
-    /// <summary>The JPEG qualities tried in order, matching OpenCode's normalizer.</summary>
     public static readonly int[] JpegQualities = [80, 70, 55, 40];
 
     public const string Png = "image/png";
@@ -93,16 +88,9 @@ internal static class ImageAttachmentRules
         return false;
     }
 
-    /// <summary>Whether an image of <paramref name="width"/> x <paramref name="height"/> and <paramref name="base64Length"/>
-    /// already fits OpenCode's limits and is left unchanged by auto-resize.
-    /// </summary>
     public static bool Fits(int width, int height, long base64Length) =>
         width <= MaxWidth && height <= MaxHeight && base64Length <= MaxBase64Bytes;
 
-    /// <summary>
-    /// OpenCode's candidate dimensions for an image outside the limits: the first 2000-bounded scale rounded to nearest,
-    /// then each candidate 75% of the previous (floored, at least 1) until the pair repeats or 32 candidates exist.
-    /// </summary>
     public static List<(int Width, int Height)> FitSizes(int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
@@ -146,12 +134,6 @@ internal sealed record PreparedImage(string MediaType, byte[] Bytes, Bitmap? Thu
 /// <summary>Decoding, scaling and re-encoding behind the composer; it can be swapped for one without a renderer.</summary>
 internal interface IImageCodec
 {
-    /// <summary>
-    /// Decodes <paramref name="data"/> (already sniffed as <paramref name="mediaType"/>) and normalizes it the way
-    /// OpenCode's photon normalizer does: pass through when it fits 2000x2000 and 5 MiB base64 (with PNG's passthrough
-    /// and opaque-to-JPEG rule), otherwise shrink/encode until it fits. Throws <see cref="InvalidDataException"/> when
-    /// the data does not decode and <see cref="ImageTooLargeException"/> when no candidate fits. Called off the UI thread.
-    /// </summary>
     PreparedImage Prepare(byte[] data, string mediaType);
 
     /// <summary>A small preview of an encoded image, or null when it cannot be decoded. Called off the UI thread.</summary>
@@ -165,7 +147,6 @@ internal interface IImageCodec
     Bitmap? Thumbnail(byte[] data, int maxLongEdge) => Thumbnail(data);
 }
 
-/// <summary>The production codec: Skia for decoding, scaling and encoding (as OpenCode's photon normalizer does), Avalonia only for preview bitmaps.</summary>
 internal sealed class AvaloniaImageCodec : IImageCodec
 {
     private const int ThumbnailWidth = 128;
@@ -184,8 +165,6 @@ internal sealed class AvaloniaImageCodec : IImageCodec
         {
             if (oversized)
             {
-                // Decode straight to the bound so an 8K screenshot never allocates its full-resolution pixel buffer; the
-                // header dimensions still drive the OpenCode scale calculation below.
                 var scale = Math.Min(
                     ImageAttachmentRules.MaxWidth / (double)headerWidth,
                     ImageAttachmentRules.MaxHeight / (double)headerHeight);
@@ -228,7 +207,6 @@ internal sealed class AvaloniaImageCodec : IImageCodec
             var transparent = !string.Equals(mediaType, ImageAttachmentRules.Jpeg, StringComparison.Ordinal)
                               && HasTransparency(decoded);
 
-            // A fitting PNG that is neither small nor transparent only changes when JPEG makes it smaller (OpenCode).
             if (fits)
             {
                 if (transparent)
@@ -331,7 +309,6 @@ internal sealed class AvaloniaImageCodec : IImageCodec
         return data.ToArray();
     }
 
-    /// <summary>OpenCode's 64x64 grid sample: more than 5% of sampled pixels have alpha below 250.</summary>
     private static bool HasTransparency(SKBitmap bitmap)
     {
         var width = bitmap.Width;

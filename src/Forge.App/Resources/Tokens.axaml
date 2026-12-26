@@ -291,8 +291,6 @@
       <SolidColorBrush x:Key="PanelBandBrush" Color="#ECECEC" />
       <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#EBEBEB" />
       <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#E5F0FA" />
-      <!-- Selected and then pointed at: the tables and trees need a second selected step, the way VS Code 2026 has one,
-           or a selected row gives no feedback under the pointer at all. -->
       <SolidColorBrush x:Key="SurfaceSelectedStrongBrush" Color="#D9E8FA" />
       <SolidColorBrush x:Key="SurfaceInputBrush" Color="#FFFFFF" />
       <!-- An input that cannot be edited: the static-inset grey, so an inert field reads as part of the surface it has
@@ -305,8 +303,6 @@
 
       <SolidColorBrush x:Key="TextPrimaryBrush" Color="#202020" />
       <SolidColorBrush x:Key="TextSecondaryBrush" Color="#606060" />
-      <!-- Not VS Code's own #8E8E90: that one is 3.27:1 on white and 2.74:1 on the hover surface, and muted still has to
-           be read. This one is 5.89:1 / 4.94:1 / 4.99:1 on white / hover / band. -->
       <SolidColorBrush x:Key="TextMutedBrush" Color="#63646B" />
       <!-- Disabled is not a dimmed Muted: Muted still has to be read, Disabled never does, and WCAG exempts it. -->
       <SolidColorBrush x:Key="TextDisabledBrush" Color="#BBBBBB" />
@@ -500,11 +496,6 @@
       <SolidColorBrush x:Key="DiffHunkBrush" Color="#F2F2F4" />
       <SolidColorBrush x:Key="ErrorBubbleBrush" Color="#F6E4E6" />
 
-      <!-- Extension: the editor palette (VS Code 2026 Light). Deliberately not re-derived — a syntax palette is a tuned
-           third-party artifact, and seeding it from the brand ramp would make code less readable, not more. These eight
-           are re-picked rather than copied: the 2026 Light set drops to 3.85-4.5 on the panel band and the subtle inset,
-           and every value below clears 4.5 on the panel, the band and the inset. Number is a teal of its own rather than
-           the keyword blue, so `const` and `42` stay two semantics the way they do in the dark palette. -->
       <SolidColorBrush x:Key="SyntaxKeywordBrush" Color="#0B4EA2" />
       <SolidColorBrush x:Key="SyntaxStringBrush" Color="#0A3069" />
       <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#5C6570" />
@@ -594,8 +585,6 @@
       <SolidColorBrush x:Key="PanelBandBrush" Color="#242526" />
       <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#323233" />
       <SolidColorBrush x:Key="SurfaceSelectedBrush" Color="#1E2C33" />
-      <!-- Selected and then pointed at: the tables and trees need a second selected step, the way VS Code 2026 has one,
-           or a selected row gives no feedback under the pointer at all. -->
       <SolidColorBrush x:Key="SurfaceSelectedStrongBrush" Color="#24363F" />
       <!-- The one surface that goes the other way in dark: an input sits below the card it lives on. -->
       <SolidColorBrush x:Key="SurfaceInputBrush" Color="#191A1B" />
@@ -751,10 +740,6 @@
       <SolidColorBrush x:Key="DiffHunkBrush" Color="#232326" />
       <SolidColorBrush x:Key="ErrorBubbleBrush" Color="#33201F" />
 
-      <!-- The editor palette in dark is VS Code 2026 Dark with keyword kept at its 2026-Dark+ value. It is deliberately
-           NOT the lighter #79B8F0 the 2026 Dark set uses: that one is the same hue as the number colour (208.2) and only
-           1.09 away from it, so `const` and `42` would paint as one blue at two lightnesses. At #569CD6 keyword sits 1.52
-           from the number and 1.25 from the information blue, which is as far as this set allows. -->
       <SolidColorBrush x:Key="SyntaxKeywordBrush" Color="#569CD6" />
       <SolidColorBrush x:Key="SyntaxStringBrush" Color="#A5D6FF" />
       <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#9BA6B2" />

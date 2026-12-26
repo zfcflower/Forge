@@ -85,7 +85,6 @@ public sealed class OpenCodeMentionAlignmentTests : IDisposable
         Assert.Null(rangedFile.Description);
         Assert.Equal("@src/app.cs#2-3", rangedFile.Mention!.Text);
 
-        // OpenCode's trailing dash runs from the start line to the end of the file.
         const string openRanged = "@src/app.cs#3-";
         composer.UpdateSuggestions(openRanged, openRanged.Length);
         var openItem = Assert.Single(

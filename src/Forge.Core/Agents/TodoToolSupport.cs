@@ -3,9 +3,6 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// Rendering, nudges and argument parsing shared by the seven ThinkRail-shaped todo tools.
-/// </summary>
 internal static class TodoToolSupport
 {
     public const string ConsistencyNudgeText = "note: nothing is in_progress — flip the step you're working on.";

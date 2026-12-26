@@ -937,10 +937,6 @@ internal static partial class StorageSchema
             .ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// The v25 step: the turn-ledger tables and the old layered summaries are gone; the OpenCode-shaped compaction table
-    /// takes the summaries' place, with its timestamp guards installed in the same step.
-    /// </summary>
     private static async Task MigrateToV25Async(
         SqliteConnection connection,
         SqliteTransaction transaction,

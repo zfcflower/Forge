@@ -3,13 +3,6 @@ using Forge.Abstractions;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// Chronological harness updates persisted in the session as system-role messages, the way OpenCode's
-/// <c>SessionMessage.System</c> entries live in history. They are ordinary history rows: stored, replayed, counted by the
-/// context estimate and lowered by each provider (native system/developer message where supported, wrapped
-/// <c>&lt;system-update&gt;</c> user text otherwise). The <see cref="ChatMessage.Source"/> tells the loop which update a
-/// row represents (including a withdrawal) without leaking into what the model reads.
-/// </summary>
 internal static class SystemUpdates
 {
     internal const string DynamicContextSource = "dynamic-context";

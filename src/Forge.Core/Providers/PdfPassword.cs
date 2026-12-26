@@ -6,11 +6,6 @@ using System.Text.RegularExpressions;
 
 namespace Forge.Core.Providers;
 
-/// <summary>
-/// OpenCode's <c>Pdf.needsPassword</c>: a PDF that can only be opened with a password is replaced with a text note before
-/// it reaches a provider that would reject it on every later turn. Permissions-only encryption (an empty open password)
-/// opens without one and counts as readable; a PDF this cannot parse is assumed to open.
-/// </summary>
 internal static class PdfPassword
 {
     private const string FileKeyPaddingHex = "28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a";

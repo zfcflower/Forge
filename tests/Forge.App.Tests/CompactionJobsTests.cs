@@ -8,11 +8,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// OpenCode's <c>compaction_jobs</c> metadata: direct active child sessions, running ones listed in full, idle ones limited
-/// to the ten most recently active, titles cleaned and cut to 120 characters, automation sessions omitted unless delegated,
-/// and a child with its own background shell/Code Mode work listed as running.
-/// </summary>
 public sealed class CompactionJobsTests : IDisposable
 {
     private readonly string directory = TempDirectories.Create("forge-compaction-jobs-");

@@ -37,11 +37,6 @@ internal sealed record OrchestrationBreakdown(
 /// </summary>
 internal static class OrchestrationPrompt
 {
-    /// <summary>
-    /// The always-on TODO rule a root that holds the todo tools is given (ThinkRail's pi-todos section): what the shared
-    /// list is, that a loose item is promoted before work, and when to read the todos skill and lay out a plan. The skill
-    /// carries how to work with the list; this block only makes the model aware of it.
-    /// </summary>
     public const string TodoRule =
         "This chat has a shared TODO list — your live plan for the conversation, which the user edits too.\n"
         + "A pending loose item already in that list is promoted into its own group when you take it into work, regardless of size.\n"

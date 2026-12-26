@@ -6,9 +6,6 @@ using Xunit;
 
 namespace Forge.App.Tests;
 
-/// <summary>
-/// OpenCode's image normalization thresholds and passthrough rules, exercised through the real Avalonia codec.
-/// </summary>
 [Collection("forge-app-ui")]
 public sealed class ImageNormalizationTests
 {

@@ -1013,13 +1013,6 @@ internal static class SpecTextSections
 /// <summary>What the index needs of one active spec: identity, metadata for the filters, and the body text.</summary>
 internal sealed record SpecSearchSource(string Path, string Id, string Title, string Type, SpecFrontmatter Frontmatter, string Body, int BodyStartLine);
 
-/// <summary>
-/// The section index behind <c>spec_search</c>: a port of ThinkRail 0.5.0's spec-graph search. Each section is scored
-/// with BM25 over three fields (the spec's title and id ×3, the heading trail ×2, the section body ×1), scaled by the
-/// square of the share of the query's words it matched and doubled when the exact phrase occurs; a word the corpus
-/// does not know expands to the known terms it prefixes. Several phrasings of one question are ranked separately and
-/// fused by reciprocal rank, so synonyms widen recall without one phrasing's scale drowning the other.
-/// </summary>
 internal sealed partial class SpecSearchIndex
 {
     private const int MaxCount = 65535;

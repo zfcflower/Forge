@@ -8,10 +8,6 @@ public sealed record PromptMention(int Start, int End, string Text);
 /// <summary>One session addressed by a <see cref="SessionMentionBlock"/>: the target's id, display name and <c>@</c> token.</summary>
 public sealed record SessionMentionRef(string SessionId, string Name, string Token, PromptMention? Mention = null);
 
-/// <summary>
-/// A file or directory the user mentioned with <c>@</c>: kept structured in history and projected for the model as
-/// OpenCode-style attached content.
-/// </summary>
 public sealed record FileMentionBlock(string Name, string Mime, string DataBase64, string? SourcePath = null) : ContentBlock
 {
     public string? Description { get; init; }

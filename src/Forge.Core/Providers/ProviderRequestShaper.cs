@@ -5,10 +5,6 @@ using Forge.Core.Agents;
 
 namespace Forge.Core.Providers;
 
-/// <summary>
-/// Request shaping copied from OpenCode's model request: media a model or wire format cannot take is replaced with a
-/// readable note (plus invalid base64/format checks), then the newest media is kept within the inline budgets.
-/// </summary>
 internal static class ProviderRequestShaper
 {
     private const long ImageBytesTrigger = 25L * 1024 * 1024;

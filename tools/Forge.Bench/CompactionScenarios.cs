@@ -4,11 +4,6 @@ using Forge.Core.Providers;
 
 namespace Forge.Bench;
 
-/// <summary>
-/// The OpenCode-shaped compaction paths a turn pays for: the ceiling arithmetic before every request, the token
-/// estimate behind the context reading, and the recent-text rendering and transcript flattening run by a compaction.
-/// Run with <c>--filter compaction</c>.
-/// </summary>
 internal static class CompactionScenarios
 {
     private const int HistoryMessages = 400;

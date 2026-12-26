@@ -4,16 +4,6 @@ using System.Text.RegularExpressions;
 
 namespace Forge.Core.Prompts.Templates;
 
-/// <summary>
-/// Turns <c>/name arguments</c> into the text that is sent, the way PI and Claude Code command files work:
-/// <list type="bullet">
-/// <item><c>$ARGUMENTS</c> and <c>$@</c> become the whole argument string (trimmed);</item>
-/// <item><c>$N</c> and <c>${N:-default}</c> become the n-th argument (whitespace-separated, <c>"double"</c> or <c>'single'</c> quotes group), empty or the default when absent;</item>
-/// <item><c>${@:N}</c> and <c>${@:N:L}</c> become the argument slice from N (1-based), optionally L arguments long;</item>
-/// <item>when the body uses none of them and arguments were given, they are appended after a blank line so nothing typed is lost.</item>
-/// </list>
-/// Substitution is a single left-to-right pass: an argument that itself contains <c>$1</c> is not expanded again.
-/// </summary>
 public static class CommandExpander
 {
     /// <summary>

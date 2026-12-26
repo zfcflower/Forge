@@ -4,10 +4,6 @@ using Forge.Logging;
 
 namespace Forge.Core.Agents;
 
-/// <summary>
-/// The loop's view of OpenCode's oversized-output shape: <see cref="OutputSpill"/> owns the head/tail view, cut note and
-/// retained-file write; this type reads the saved path back out of a tool result for the transcript and stats.
-/// </summary>
 public static partial class SpillNote
 {
     internal const string SavedMarker = OutputSpill.SavedMarker;
