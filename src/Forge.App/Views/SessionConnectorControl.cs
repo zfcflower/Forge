@@ -8,11 +8,11 @@ namespace Forge.App.Views;
 
 /// <summary>
 /// The corner connector a parent session's child sessions hang on, painted over the row it belongs to: the parent session
-/// row draws the short stem dropping from its icon's left edge downwards, and each child session row draws the vertical run
-/// under that edge plus the elbow turning into its own row, ended by an arrowhead before the row's icon. It measures to
-/// nothing and is laid out over the row, so no column moves: the stem sits on the parent icon's left edge (the parent row's
-/// <see cref="IndentMarks.IconIndent"/> inside its content), and the arrow tip stops <see cref="ArrowGap"/> before the
-/// child's icon.
+/// row draws the short stem dropping from its icon's centre downwards, and each child session row draws the vertical run
+/// under that centre plus the elbow turning into its own row, ended by an arrowhead before the row's icon. It measures to
+/// nothing and is laid out over the row, so no column moves: the stem sits on the parent icon's centre (the parent row's
+/// <see cref="IndentMarks.IconIndent"/> plus half its icon inside its content), and the arrow tip stops
+/// <see cref="ArrowGap"/> before the child's icon.
 /// </summary>
 internal sealed class SessionConnectorControl : Control
 {
@@ -26,12 +26,15 @@ internal sealed class SessionConnectorControl : Control
     private const double ArrowGap = 4;
 
     /// <summary>The elbow's corner radius, and the arrowhead's reach backwards from its tip and half its height.</summary>
-    private const double CornerRadius = 3;
+    private const double CornerRadius = 1.5;
     private const double HeadLength = 3;
     private const double HeadHalf = 2.2;
 
-    /// <summary>The session icon is 13 px tall and centred on the row, so its bottom is this far below the mid-line.</summary>
-    private const double IconHalfHeight = 6.5;
+    /// <summary>
+    /// The session icon is 13 px square and centred on the row: its centre from the left edge, and its bottom below the
+    /// mid-line.
+    /// </summary>
+    private const double IconHalf = 6.5;
 
     /// <summary>The gap between the icon glyph and the stem that leaves it.</summary>
     private const double StemGap = 2;
@@ -49,7 +52,7 @@ internal sealed class SessionConnectorControl : Control
         IsHitTestVisibleProperty.OverrideDefaultValue<SessionConnectorControl>(false);
     }
 
-    /// <summary>The row's indent level; the connector is anchored to the parent row's icon edge.</summary>
+    /// <summary>The row's indent level; the connector is anchored to the parent row's icon centre.</summary>
     public int Depth
     {
         get => GetValue(DepthProperty);
@@ -83,14 +86,14 @@ internal sealed class SessionConnectorControl : Control
             if (connector == TreeConnector.ParentStem)
             {
                 // From a 2 px gap under the icon to the row's bottom edge, where the first child session carries on.
-                var stem = indent + IndentMarks.IconIndent + 0.5;
-                path.BeginFigure(new Point(stem, height / 2 + IconHalfHeight + StemGap), isFilled: false);
+                var stem = indent + IndentMarks.IconIndent + IconHalf;
+                path.BeginFigure(new Point(stem, height / 2 + IconHalf + StemGap), isFilled: false);
                 path.LineTo(new Point(stem, height));
             }
             else
             {
                 var last = connector == TreeConnector.ChildLast;
-                var stem = indent - IndentMarks.Step + IndentMarks.IconIndent + 0.5;
+                var stem = indent - IndentMarks.Step + IndentMarks.IconIndent + IconHalf;
                 var tip = indent + IndentMarks.IconIndent - ArrowGap;
 
                 path.BeginFigure(new Point(stem, 0), isFilled: false);

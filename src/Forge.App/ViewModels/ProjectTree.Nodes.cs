@@ -129,7 +129,7 @@ internal enum TreeRowMark
 
 /// <summary>
 /// The corner connector a parent session's child sessions hang on. A session row draws only the short stem that drops
-/// from its icon while its child sessions are shown; every child session row draws the vertical run under that edge plus
+/// from its icon while its child sessions are shown; every child session row draws the vertical run under that centre plus
 /// the elbow turning into its own row, and the last child ends the run instead of carrying it on into the row below.
 /// </summary>
 internal enum TreeConnector
