@@ -101,8 +101,9 @@ public sealed class ChatRenderingPromptTests
     }
 
     /// <summary>The whole Diagrams line the shipped preferences produce: the wording a model reads before writing its first
-    /// diagram. "architectures" was dropped from the shapes list because the architecture and c4 types are off by default,
-    /// so a model that took the hint drew a diagram the renderer turns into a plain code block.</summary>
+    /// diagram, the "when to draw" clause included — a model told only the syntax draws nothing. "architectures" was dropped
+    /// from the shapes list because the architecture and c4 types are off by default, so a model that took the hint drew a
+    /// diagram the renderer turns into a plain code block.</summary>
     [Fact]
     public void The_default_whitelist_shows_the_five_shipped_types()
     {
@@ -110,7 +111,7 @@ public sealed class ChatRenderingPromptTests
         var prompt = ChatRenderingPrompt.Build();
 
         Assert.Equal(
-            "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, sequences, states, schemas). One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), and avoid HTML, click/href callbacks, or init directives. Enabled types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram.",
+            "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, sequences, states, schemas); use one when a diagram explains something to the user more clearly than prose. One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), and avoid HTML, click/href callbacks, or init directives. Enabled types: flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram.",
             Line(prompt, "- Diagrams:"));
     }
 

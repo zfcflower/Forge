@@ -18,7 +18,7 @@ internal static class ChatRenderingPrompt
         """;
 
     private const string DiagramHead =
-        "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, sequences, states, schemas). " +
+        "- Diagrams: fenced `mermaid` blocks render as vector diagrams (flows, sequences, states, schemas); use one when a diagram explains something to the user more clearly than prose. " +
         "One valid diagram per block, close the fence, keep labels short, quote labels with brackets/parens/punctuation (`A[\"parse (v2)\"]`), " +
         "and avoid HTML, click/href callbacks, or init directives. Enabled types: ";
 
