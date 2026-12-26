@@ -443,6 +443,35 @@ public sealed class ReviewRunner
                 return new ReviewRunResult(ReviewRunStatus.Failed, reason);
             }
 
+            if (changeSet.Files.Count == 0
+                && deltaFrom is not null
+                && request.Step is { } reviewedStep
+                && ledger is not null
+                && ledger.Find(context.SessionId, reviewedStep.Id) is { Verdict: not ReviewVerdict.Approve })
+            {
+                // A delta that changes no files (the findings were resolved or dismissed without an edit, or an empty or
+                // net-zero commit) would leave a non-approving verdict standing forever: review the full step change set
+                // again so the step can earn a new verdict.
+                const string fullAgain = "RE-REVIEW: no new changes since the last review; reviewing the full step change set again under the current findings.";
+                brief = request.Brief with
+                {
+                    Focus = string.IsNullOrWhiteSpace(request.Brief.Focus)
+                        ? fullAgain
+                        : request.Brief.Focus.TrimEnd() + Environment.NewLine + fullAgain,
+                };
+                wanted = request.ChangeSet;
+                deltaFrom = null;
+                result = await changeSets.BuildAsync(wanted, ct).ConfigureAwait(false);
+                if (result.ChangeSet is not { } fullSet)
+                {
+                    var reason = "The change set could not be read: " + (result.Error ?? "the change set source returned no change set.");
+                    NotifyCompleted(context, request.Step, ReviewCompletionStatus.Failed, ReviewVerdict.Unstructured, reason);
+                    return new ReviewRunResult(ReviewRunStatus.Failed, reason);
+                }
+
+                changeSet = fullSet;
+            }
+
             // An empty change set is no change set at all: git can still list commits (an empty commit, a net-zero
             // range, a path filter that removed every change), so the changed paths decide, not the commit list.
             if (changeSet.Files.Count == 0)
@@ -863,6 +892,11 @@ public sealed class ReviewRunner
             }
 
             var approveBlocked = readable && verdict == ReviewVerdict.Approve && (open.Count > 0 || openFindingsError is not null);
+            var blockedRounds = 0;
+            if (approveBlocked && ownsStep && step is not null && ledger is not null)
+            {
+                blockedRounds = ledger.NoteBlockedApproval(context.SessionId, step.Id);
+            }
 
             var findings = FindingsRecord.None;
             string? findingsNote = null;
@@ -973,7 +1007,8 @@ public sealed class ReviewRunner
                 verdict,
                 policy,
                 round,
-                approveBlocked ? open.Count : 0,
+                approveBlocked ? open : [],
+                blockedRounds,
                 openFindingsError,
                 step is not null,
                 step is not null && AdoptedCommitItem.TryParseId(step.Id, out _)));

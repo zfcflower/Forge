@@ -287,6 +287,40 @@ public sealed class ReviewBackgroundTests : IDisposable
     }
 
     [Fact]
+    public async Task A_disputed_open_finding_asks_the_user_instead_of_looping_and_counts_the_block()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var todos = new SqliteTodoStore(Path.Combine(dir, "todos-disputed"));
+        var step = await AddReviewableStepAsync(todos, ct);
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Scheduler(reply);
+        var ledger = new StepReviewLedger();
+        var runner = new ReviewRunner(
+            scheduler,
+            new ChangeSets(),
+            todos,
+            ledger: ledger,
+            fixPolicy: () => new ReviewFixPolicy(AutoFix: true, MaxRounds: 3),
+            openFindings: new OpenFindings(new BlockingReviewFinding(41, "src/A.cs", 2, 2, AwaitsUser: true)));
+        var reported = new TaskCompletionSource<BackgroundChildReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler.BackgroundReports = report =>
+        {
+            reported.TrySetResult(report);
+            return ValueTask.CompletedTask;
+        };
+
+        await Review(Tool(scheduler, runner), step.Id, ct);
+        reply.SetResult("```json\n{\"verdict\":\"approve\",\"findings\":[]}\n```");
+        var delivery = await reported.Task.WaitAsync(TimeSpan.FromMinutes(1), ct);
+
+        Assert.Null(ledger.Find(Session, step.Id));
+        Assert.Equal(1, ledger.BlockedRounds(Session, step.Id));
+        Assert.Contains("ask_user_question", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("waiting for the user's decision ([#41])", delivery.Report, StringComparison.Ordinal);
+        Assert.Contains("- [#41] src/A.cs:2 (awaiting user decision)", delivery.Report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_unreadable_open_findings_store_blocks_the_approval()
     {
         var ct = TestContext.Current.CancellationToken;

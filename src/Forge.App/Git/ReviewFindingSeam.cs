@@ -43,7 +43,11 @@ internal sealed class ReviewFindingSeam(ReviewStore reviews, ITodoStore todos, G
             }
 
             findings.Add(new CoreBlockingFinding(
-                finding.Id, finding.FilePath, finding.NewLineStart, finding.NewLineEnd));
+                finding.Id,
+                finding.FilePath,
+                finding.NewLineStart,
+                finding.NewLineEnd,
+                finding.State is ReviewCommentState.Disputed or ReviewCommentState.Awaiting));
         }
 
         return findings;

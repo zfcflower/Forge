@@ -12,10 +12,12 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
         var entries = new List<StepReviewEntry>(rows.Count);
         foreach (var row in rows)
         {
-            entries.Add(new StepReviewEntry(
-                row.StepId,
-                new StepReviewRecord((ReviewVerdict)row.Verdict, row.CommitId, row.At, row.ReviewedShas),
-                row.Rounds));
+            // Verdict 0 is the placeholder of a row that only carries blocked-approval rounds: it holds no verdict, so a
+            // restarted host still has to review the step again.
+            StepReviewRecord? record = row.Verdict == (int)ReviewVerdict.Unstructured
+                ? null
+                : new StepReviewRecord((ReviewVerdict)row.Verdict, row.CommitId, row.At, row.ReviewedShas);
+            entries.Add(new StepReviewEntry(row.StepId, record, row.Rounds, row.BlockedRounds));
         }
 
         return entries;
@@ -26,11 +28,12 @@ internal sealed class StepReviewLedgerStore(ReviewStore reviews) : IStepReviewSt
             new StepVerdictRow(
                 sessionId,
                 entry.StepId,
-                (int)entry.Record.Verdict,
-                entry.Record.CommitId,
-                entry.Record.At,
+                entry.Record is { } record ? (int)record.Verdict : (int)ReviewVerdict.Unstructured,
+                entry.Record?.CommitId,
+                entry.Record?.At ?? DateTimeOffset.UtcNow,
                 entry.Rounds,
-                entry.Record.ReviewedShas),
+                entry.Record?.ReviewedShas,
+                entry.BlockedRounds),
             ct);
 
     public Task DeleteAsync(string sessionId, string stepId, CancellationToken ct) =>

@@ -73,6 +73,7 @@ public sealed partial class ReviewStore : IDisposable
             at TEXT NOT NULL,
             rounds INTEGER NOT NULL DEFAULT 0,
             reviewed_shas_json TEXT NULL,
+            blocked_rounds INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (session_id, step_id)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS review_conclusions (
@@ -1140,6 +1141,7 @@ public sealed partial class ReviewStore : IDisposable
                 command.CommandText = SchemaSql;
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 await EnsureColumnAsync(connection, "review_comments", "origin_json", "TEXT NULL", ct).ConfigureAwait(false);
+                await EnsureColumnAsync(connection, "step_review_verdicts", "blocked_rounds", "INTEGER NOT NULL DEFAULT 0", ct).ConfigureAwait(false);
                 initialized = true;
             }
             finally

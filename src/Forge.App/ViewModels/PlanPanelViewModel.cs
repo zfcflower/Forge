@@ -461,7 +461,17 @@ internal sealed class PlanPanelViewModel : NotifyingObject, IDisposable, ICopyab
         try
         {
             var entries = await reviews.LoadAsync(sessionId, ct).ConfigureAwait(false);
-            return entries.ToDictionary(static entry => entry.StepId, StringComparer.Ordinal);
+            var verdicts = new Dictionary<string, StepReviewEntry>(entries.Count, StringComparer.Ordinal);
+            foreach (var entry in entries)
+            {
+                // A row that only carries blocked-approval rounds has no verdict to show in the plan panel.
+                if (entry.Record is not null)
+                {
+                    verdicts[entry.StepId] = entry;
+                }
+            }
+
+            return verdicts;
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
         {

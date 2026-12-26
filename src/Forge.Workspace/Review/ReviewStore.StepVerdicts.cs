@@ -12,7 +12,8 @@ public sealed record StepVerdictRow(
     string? CommitId,
     DateTimeOffset At,
     int Rounds,
-    IReadOnlyList<string>? ReviewedShas = null);
+    IReadOnlyList<string>? ReviewedShas = null,
+    int BlockedRounds = 0);
 
 public sealed partial class ReviewStore
 {
@@ -22,7 +23,7 @@ public sealed partial class ReviewStore
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT step_id, verdict, commit_id, at, rounds, reviewed_shas_json FROM step_review_verdicts WHERE session_id = $session";
+        command.CommandText = "SELECT step_id, verdict, commit_id, at, rounds, reviewed_shas_json, blocked_rounds FROM step_review_verdicts WHERE session_id = $session";
         command.Parameters.AddWithValue("$session", sessionId);
         var rows = new List<StepVerdictRow>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -35,7 +36,8 @@ public sealed partial class ReviewStore
                 reader.IsDBNull(2) ? null : reader.GetString(2),
                 ParseTimestamp(reader.GetString(3)),
                 reader.GetInt32(4),
-                reader.IsDBNull(5) ? null : DeserializeReviewedShas(reader.GetString(5))));
+                reader.IsDBNull(5) ? null : DeserializeReviewedShas(reader.GetString(5)),
+                reader.IsDBNull(6) ? 0 : reader.GetInt32(6)));
         }
 
         return rows;
@@ -50,11 +52,12 @@ public sealed partial class ReviewStore
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO step_review_verdicts (session_id, step_id, verdict, commit_id, at, rounds, reviewed_shas_json)
-            VALUES ($session, $step, $verdict, $commit, $at, $rounds, $reviewedShas)
+            INSERT INTO step_review_verdicts (session_id, step_id, verdict, commit_id, at, rounds, reviewed_shas_json, blocked_rounds)
+            VALUES ($session, $step, $verdict, $commit, $at, $rounds, $reviewedShas, $blockedRounds)
             ON CONFLICT (session_id, step_id) DO UPDATE SET
                 verdict = excluded.verdict, commit_id = excluded.commit_id, at = excluded.at,
-                rounds = excluded.rounds, reviewed_shas_json = excluded.reviewed_shas_json;
+                rounds = excluded.rounds, reviewed_shas_json = excluded.reviewed_shas_json,
+                blocked_rounds = excluded.blocked_rounds;
             """;
         command.Parameters.AddWithValue("$session", row.SessionId);
         command.Parameters.AddWithValue("$step", row.StepId);
@@ -63,6 +66,7 @@ public sealed partial class ReviewStore
         command.Parameters.AddWithValue("$at", row.At.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$rounds", row.Rounds);
         command.Parameters.AddWithValue("$reviewedShas", (object?)SerializeReviewedShas(row.ReviewedShas) ?? DBNull.Value);
+        command.Parameters.AddWithValue("$blockedRounds", row.BlockedRounds);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         // A verdict row has no workspace of its own; the session scope is enough for the plan panel, while workspace-scoped
         // surfaces (changes, overlays) ignore the empty path.

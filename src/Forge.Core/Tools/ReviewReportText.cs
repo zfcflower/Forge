@@ -37,11 +37,10 @@ public static class ReviewReportText
     /// <param name="verdict">What the reviewer's report block said.</param>
     /// <param name="policy">The auto-fix settings, read on every result.</param>
     /// <param name="round">How many non-approving review rounds the step already has.</param>
-    /// <param name="blockedByOpenFindings">
-    /// How many open reviewer findings of the same step still stood when an approving report arrived. Non-zero means the
-    /// step is NOT settled: the verdict is approval, but the verdict was not recorded until the findings are closed and the
-    /// step is reviewed again.
-    /// </param>
+    /// <param name="openFindings">The step's open reviewer findings when an approving report arrived; non-empty means the
+    /// step is NOT settled: the verdict is approval, but it was not recorded until the findings are closed and the step is
+    /// reviewed again.</param>
+    /// <param name="blockedRounds">How many approving reports of this step were blocked by open findings so far.</param>
     /// <param name="openFindingsError">Why the open findings of the approving report could not be read, when that read failed.</param>
     /// <param name="stepReview">True for a step review, false for a branch review.</param>
     /// <param name="adoptedCommit">True when the reviewed step is a synthetic adopted commit (<c>commit:&lt;sha&gt;</c>) outside the plan.</param>
@@ -49,13 +48,21 @@ public static class ReviewReportText
         ReviewVerdict verdict,
         ReviewFixPolicy policy,
         int round,
-        int blockedByOpenFindings,
+        IReadOnlyList<BlockingReviewFinding> openFindings,
+        int blockedRounds,
         string? openFindingsError,
         bool stepReview,
         bool adoptedCommit)
     {
         if (verdict == ReviewVerdict.Approve)
         {
+            var limit = Math.Max(1, policy.MaxRounds);
+            if (blockedRounds > limit)
+            {
+                return $"Review verdict: approve, but the {(stepReview ? "step" : "branch")} could not be settled: this approval has been blocked {blockedRounds} times, beyond the limit of {limit}. Stop requesting reviews: summarize the open findings that still stand and ask the user with ask_user_question how to proceed."
+                    + (stepReview && !adoptedCommit ? " Do not mark the step done while any reviewer finding on it is open." : string.Empty);
+            }
+
             if (!string.IsNullOrWhiteSpace(openFindingsError))
             {
                 return "Review verdict: approve, but the " + (stepReview ? "step" : "branch")
@@ -65,12 +72,53 @@ public static class ReviewReportText
                     + (stepReview ? " Do not mark the step done while its open findings are unknown." : string.Empty);
             }
 
-            if (blockedByOpenFindings > 0)
+            if (openFindings.Count > 0)
             {
-                var count = blockedByOpenFindings.ToString(CultureInfo.InvariantCulture);
-                return "Review verdict: approve, but the step is NOT settled: " + count
-                    + (blockedByOpenFindings == 1 ? " earlier finding on this step is" : " earlier findings on this step are")
-                    + " still open in the review panel. Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any reviewer finding on it is open.";
+                var count = openFindings.Count.ToString(CultureInfo.InvariantCulture);
+                var head = "Review verdict: approve, but the step is NOT settled: " + count
+                    + (openFindings.Count == 1 ? " earlier finding on this step is" : " earlier findings on this step are")
+                    + " still open in the review panel.";
+                var awaiting = 0;
+                var ordinary = 0;
+                var awaitingIds = new StringBuilder();
+                for (var index = 0; index < openFindings.Count; index++)
+                {
+                    var finding = openFindings[index];
+                    if (finding.AwaitsUser)
+                    {
+                        awaiting++;
+                        if (awaitingIds.Length > 0)
+                        {
+                            awaitingIds.Append(", ");
+                        }
+
+                        awaitingIds.Append("[#").Append(finding.Id.ToString(CultureInfo.InvariantCulture)).Append(']');
+                    }
+                    else
+                    {
+                        ordinary++;
+                    }
+                }
+
+                if (awaiting == 0)
+                {
+                    return head + " Resolve each one you actually addressed with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request). Do not mark the step done while any reviewer finding on it is open.";
+                }
+
+                var ask = " " + awaiting.ToString(CultureInfo.InvariantCulture)
+                    + (awaiting == 1 ? " of them is" : " of them are")
+                    + " waiting for the user's decision (" + awaitingIds + "): ask the user with ask_user_question — name each id and your reason — and wait; the user decides, then continue from their answer. Do not retry review_comment_resolve on those findings.";
+                var rest = ordinary > 0
+                    ? " Resolve the " + ordinary.ToString(CultureInfo.InvariantCulture)
+                        + (ordinary == 1 ? " other finding you actually addressed" : " other findings you actually addressed")
+                        + " with review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). After the user decides, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request)."
+                    : " After the user decides, request this step's review again with spawn_agent (kind \"Reviewer\" and the same review request).";
+                return head + ask + rest + " Do not mark the step done while any reviewer finding on it is open.";
+            }
+
+            if (stepReview && !adoptedCommit)
+            {
+                return "Nothing blocking was found. The step is approved: call `todo_update` with status `done` to finish it, and state in the step's verification (or in your reply) what was reviewed and that the review approved.";
             }
 
             return stepReview
@@ -91,23 +139,26 @@ public static class ReviewReportText
                 return "Address the findings in the working tree, resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then request the same scope review again with spawn_agent (kind Reviewer and the same review request). Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.";
             }
 
+            var limit = Math.Max(1, policy.MaxRounds);
+            if (round < 0)
+            {
+                return "The automatic fix rounds for this step are over (terminal): stop fixing and do not start another review. Summarize the findings that still stand and ask the user with ask_user_question how to proceed."
+                    + (adoptedCommit ? string.Empty : " Do not report the step as done.");
+            }
+
+            if (round > limit)
+            {
+                return $"This was review round {round}, beyond the limit of {limit} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed."
+                    + (adoptedCommit ? string.Empty : " Do not report the step as done.");
+            }
+
             if (adoptedCommit)
             {
                 return "Address the findings in the working tree and resolve addressed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many). This commit belongs to no plan step, so there is nothing to reopen; make the fix and commit it, then review the follow-up commit when it appears as a new adopted entry.";
             }
 
-            if (round < 0)
-            {
-                return "The automatic fix rounds for this step are over (terminal): stop fixing and do not start another review. Summarize the findings that still stand and ask the user with ask_user_question how to proceed. Do not report the step as done.";
-            }
-
-            if (round > Math.Max(1, policy.MaxRounds))
-            {
-                return $"This was review round {round}, beyond the limit of {Math.Max(1, policy.MaxRounds)} automatic fix rounds. Stop fixing and do not start another review: summarize the findings that still stand and ask the user with ask_user_question how to proceed. Do not report the step as done.";
-            }
-
-            return "Fix all reviewer findings of this review together in the working tree (do not commit manually — marking the step done commits it), resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then dispatch the step review again yourself with spawn_agent (kind Reviewer and the same review request)"
-                + (round > 0 ? $" (round {round} of {Math.Max(1, policy.MaxRounds)} used)" : string.Empty)
+            return "Fix all reviewer findings of this review together in the working tree, resolve fixed findings via review_comment_resolve (commentId is the number in [#N] from the findings list or from review_comments; batch via run_code when resolving many), then mark the step done with todo_update to commit the fix (the step stays not done until its review approves) and dispatch the step review again yourself with spawn_agent (kind Reviewer and the same review request)"
+                + (round > 0 ? $" (round {round} of {limit} used)" : string.Empty)
                 + ". Do not report the step as done while any reviewer finding on it remains open.";
         }
 
@@ -141,19 +192,47 @@ public static class ReviewReportText
     {
         ArgumentNullException.ThrowIfNull(finding);
         return "- [#" + finding.Id.ToString(CultureInfo.InvariantCulture) + "] "
-            + Location(finding.Path, finding.StartLine, finding.EndLine);
+            + Location(finding.Path, finding.StartLine, finding.EndLine)
+            + (finding.AwaitsUser ? " (awaiting user decision)" : string.Empty);
     }
 
-    /// <summary>The open findings an approving report still has to see closed, capped and honest about the rest.</summary>
+    /// <summary>
+    /// The open findings an approving report still has to see closed, capped and honest about the rest. Findings waiting for
+    /// the user's decision are marked and listed first, so the cap never hides the ones only the user can close.
+    /// </summary>
     public static string OpenFindingsBlock(IReadOnlyList<BlockingReviewFinding> open)
     {
         ArgumentNullException.ThrowIfNull(open);
-        var builder = new StringBuilder(96 + Math.Min(open.Count, MaxListedOpenFindings) * 40);
-        builder.Append("Open findings still to resolve:");
-        var listed = Math.Min(open.Count, MaxListedOpenFindings);
-        for (var index = 0; index < listed; index++)
+        var awaiting = 0;
+        for (var index = 0; index < open.Count; index++)
         {
-            builder.Append('\n').Append(OpenFindingLine(open[index]));
+            if (open[index].AwaitsUser)
+            {
+                awaiting++;
+            }
+        }
+
+        var builder = new StringBuilder(96 + Math.Min(open.Count, MaxListedOpenFindings) * 40);
+        builder.Append(open.Count > 0 && awaiting == open.Count
+            ? "Open findings waiting for the user's decision:"
+            : "Open findings still to resolve:");
+        var listed = 0;
+        for (var index = 0; index < open.Count && listed < MaxListedOpenFindings; index++)
+        {
+            if (open[index].AwaitsUser)
+            {
+                builder.Append('\n').Append(OpenFindingLine(open[index]));
+                listed++;
+            }
+        }
+
+        for (var index = 0; index < open.Count && listed < MaxListedOpenFindings; index++)
+        {
+            if (!open[index].AwaitsUser)
+            {
+                builder.Append('\n').Append(OpenFindingLine(open[index]));
+                listed++;
+            }
         }
 
         if (open.Count > listed)

@@ -66,9 +66,10 @@ public sealed record ReviewReport(
 /// <summary>
 /// One unresolved review finding that holds a step back, as the gate reads it: <see cref="Id"/> is the review comment id in
 /// <c>review_comments</c>, and <see cref="Path"/> with the <see cref="StartLine"/>/<see cref="EndLine"/> range says where it
-/// points, null when it points nowhere (a review-level finding has no file and no line).
+/// points, null when it points nowhere (a review-level finding has no file and no line). <see cref="AwaitsUser"/> is true when
+/// only the user can close it: a disputed comment waiting for adjudication or one awaiting an answer.
 /// </summary>
-public sealed record BlockingReviewFinding(long Id, string? Path, int? StartLine, int? EndLine);
+public sealed record BlockingReviewFinding(long Id, string? Path, int? StartLine, int? EndLine, bool AwaitsUser = false);
 
 /// <summary>
 /// The review pipeline's database read: the reviewer findings a step still has open, which keep an approving report from

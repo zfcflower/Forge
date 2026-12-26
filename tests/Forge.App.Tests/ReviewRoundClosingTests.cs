@@ -386,35 +386,108 @@ public sealed class ReviewRoundClosingTests : IDisposable
     {
         var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
 
-        var first = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        var first = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
         Assert.Contains("Fix all reviewer findings", first, StringComparison.Ordinal);
         // The host never re-reviews on its own: the report tells the agent to dispatch the Reviewer again itself.
         Assert.Contains("dispatch the step review again yourself with spawn_agent", first, StringComparison.Ordinal);
+        // The fix reaches the review through a step commit: the agent marks the step done (still not done until approved).
+        Assert.Contains("mark the step done with todo_update to commit the fix", first, StringComparison.Ordinal);
+        Assert.DoesNotContain("do not commit manually", first, StringComparison.Ordinal);
         Assert.DoesNotContain("beyond the limit", first, StringComparison.Ordinal);
 
         // The third non-approving review still delivers the third fix round; the fourth stops.
-        var third = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 3, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        var third = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 3, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
         Assert.Contains("Fix all reviewer findings", third, StringComparison.Ordinal);
-        var fourth = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 4, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        var fourth = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 4, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
         Assert.Contains("beyond the limit", fourth, StringComparison.Ordinal);
         Assert.Contains("Do not report the step as done", fourth, StringComparison.Ordinal);
 
-        var terminal = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: StepReviewLedger.TerminalRounds, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        var terminal = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: StepReviewLedger.TerminalRounds, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
         Assert.Contains("terminal", terminal, StringComparison.Ordinal);
 
         // Branch review respects the auto-fix setting the same way, and adopted commits never tell the worker to reopen a step.
         var off = new ReviewFixPolicy(AutoFix: false, MaxRounds: 3);
-        var branchOff = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
+        var branchOff = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
         Assert.Contains("Do not fix these findings on your own", branchOff, StringComparison.Ordinal);
         Assert.DoesNotContain("spawn_agent", branchOff, StringComparison.Ordinal);
-        var offStep = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        var offStep = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, off, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
         Assert.Contains("do not start another review until they ask for it", offStep, StringComparison.Ordinal);
         Assert.DoesNotContain("spawn_agent", offStep, StringComparison.Ordinal);
-        var branchOn = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 0, blockedByOpenFindings: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
+        var branchOn = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
         Assert.Contains("Scope-review findings do not gate a step; they are the reviewer's findings the user sees in the review panel.", branchOn, StringComparison.Ordinal);
-        var adopted = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, blockedByOpenFindings: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
+        var adopted = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 1, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
         Assert.Contains("belongs to no plan step", adopted, StringComparison.Ordinal);
         Assert.DoesNotContain("Do not report the step as done", adopted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_awaiting_user_finding_routes_the_approved_report_to_ask_user_question()
+    {
+        var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
+        var disputed = new BlockingReviewFinding(41, "src/A.cs", 2, 2, AwaitsUser: true);
+
+        var report = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 1, openFindings: [disputed], blockedRounds: 1, openFindingsError: null, stepReview: true, adoptedCommit: false);
+
+        Assert.Contains("NOT settled", report, StringComparison.Ordinal);
+        Assert.Contains("ask_user_question", report, StringComparison.Ordinal);
+        Assert.Contains("[#41]", report, StringComparison.Ordinal);
+        Assert.Contains("Do not retry review_comment_resolve", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("Resolve each one you actually addressed", report, StringComparison.Ordinal);
+        Assert.Contains("[#41] src/A.cs:2 (awaiting user decision)", ReviewReportText.OpenFindingsBlock([disputed]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mixed_open_and_awaiting_findings_resolve_the_ordinary_ones_and_ask_the_user_about_the_rest()
+    {
+        var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
+        var open = new[] { new BlockingReviewFinding(41, "src/A.cs", 2, 2, AwaitsUser: true), new BlockingReviewFinding(42, "src/B.cs", 5, 5) };
+
+        var report = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 1, openFindings: open, blockedRounds: 1, openFindingsError: null, stepReview: true, adoptedCommit: false);
+
+        Assert.Contains("waiting for the user's decision ([#41])", report, StringComparison.Ordinal);
+        Assert.Contains("Resolve the 1 other finding you actually addressed with review_comment_resolve", report, StringComparison.Ordinal);
+        var block = ReviewReportText.OpenFindingsBlock(open);
+        Assert.StartsWith("Open findings still to resolve:\\n- [#41] src/A.cs:2 (awaiting user decision)", block, StringComparison.Ordinal);
+        Assert.EndsWith("\\n- [#42] src/B.cs:5", block, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Blocked_approvals_are_bounded_and_stop_by_asking_the_user()
+    {
+        var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
+        var open = new[] { new BlockingReviewFinding(41, "src/A.cs", 2, 2, AwaitsUser: true) };
+
+        var within = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: open, blockedRounds: 3, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("ask_user_question", within, StringComparison.Ordinal);
+        var second = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: open, blockedRounds: 4, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("beyond the limit of 3", second, StringComparison.Ordinal);
+        Assert.Contains("Stop requesting reviews", second, StringComparison.Ordinal);
+        Assert.Contains("Do not mark the step done", second, StringComparison.Ordinal);
+        Assert.DoesNotContain("request this step's review again", second, StringComparison.Ordinal);
+        // A store read failure is bounded the same way.
+        var broken = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: [], blockedRounds: 4, openFindingsError: "db down", stepReview: true, adoptedCommit: false);
+        Assert.Contains("Stop requesting reviews", broken, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_adopted_commit_over_the_round_limit_gets_the_stop_text_without_the_step_wording()
+    {
+        var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
+        var over = ReviewReportText.NextStep(ReviewVerdict.RequestChanges, policy, round: 4, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
+        Assert.Contains("beyond the limit", over, StringComparison.Ordinal);
+        Assert.DoesNotContain("Do not report the step as done", over, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_settled_step_approval_tells_the_agent_to_finish_the_step_with_todo_update()
+    {
+        var policy = new ReviewFixPolicy(AutoFix: true, MaxRounds: 3);
+        var approved = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: false);
+        Assert.Contains("call `todo_update` with status `done` to finish it", approved, StringComparison.Ordinal);
+        var adopted = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: true, adoptedCommit: true);
+        Assert.DoesNotContain("todo_update", adopted, StringComparison.Ordinal);
+        var branch = ReviewReportText.NextStep(ReviewVerdict.Approve, policy, round: 0, openFindings: [], blockedRounds: 0, openFindingsError: null, stepReview: false, adoptedCommit: false);
+        Assert.DoesNotContain("todo_update", branch, StringComparison.Ordinal);
     }
 
     private static SubAgentScheduler Scheduler(TaskCompletionSource<string> reply)

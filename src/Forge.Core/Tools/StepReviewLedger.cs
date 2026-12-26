@@ -54,8 +54,11 @@ public sealed record StepReviewRecord(
     }
 }
 
-/// <summary>One persisted ledger entry: a step's last verdict and its count of non-approving rounds.</summary>
-public sealed record StepReviewEntry(string StepId, StepReviewRecord Record, int Rounds);
+/// <summary>
+/// One persisted ledger entry: a step's last verdict (null when only blocked-approval rounds are recorded), its count of
+/// non-approving rounds and its count of approvals blocked by open findings.
+/// </summary>
+public sealed record StepReviewEntry(string StepId, StepReviewRecord? Record, int Rounds, int BlockedRounds = 0);
 
 /// <summary>One review that is running and has not reported yet.</summary>
 public sealed record StepReviewPending();
@@ -181,10 +184,19 @@ public sealed class StepReviewLedger
                     continue;
                 }
 
-                records[key] = entry.Record;
+                if (entry.Record is { } record)
+                {
+                    records[key] = record;
+                }
+
                 if (entry.Rounds != 0)
                 {
                     rounds[key] = entry.Rounds;
+                }
+
+                if (entry.BlockedRounds != 0)
+                {
+                    blocked[key] = entry.BlockedRounds;
                 }
             }
         }
@@ -271,7 +283,8 @@ public sealed class StepReviewLedger
                 count = rounds.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
             }
 
-            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, count));
+            blocked.TryGetValue((sessionId, stepId), out var blockedCount);
+            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, count, blockedCount));
         }
     }
 
@@ -294,7 +307,8 @@ public sealed class StepReviewLedger
             }
 
             rounds[(sessionId, stepId)] = TerminalRounds;
-            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, TerminalRounds));
+            blocked.TryGetValue((sessionId, stepId), out var blockedCount);
+            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, TerminalRounds, blockedCount));
         }
     }
 
@@ -403,7 +417,11 @@ public sealed class StepReviewLedger
 
         lock (chainLock)
         {
-            return blocked.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
+            var count = blocked.AddOrUpdate((sessionId, stepId), 1, static (_, existing) => existing + 1);
+            records.TryGetValue((sessionId, stepId), out var record);
+            rounds.TryGetValue((sessionId, stepId), out var stepRounds);
+            PersistLocked(sessionId, stepId, new StepReviewEntry(stepId, record, stepRounds, count));
+            return count;
         }
     }
 
