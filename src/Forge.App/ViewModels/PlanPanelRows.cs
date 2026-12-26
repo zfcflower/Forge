@@ -212,7 +212,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
     }
 
     /// <summary>True while the last review asked for changes and no review is currently reading the step.</summary>
-    public bool IsChangesRequested => review?.Record.Verdict == ReviewVerdict.RequestChanges && !IsReviewing;
+    public bool IsChangesRequested => review?.Record?.Verdict == ReviewVerdict.RequestChanges && !IsReviewing;
 
     public bool NeedsFix => IsChangesRequested;
 
@@ -223,7 +223,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
 
     /// <summary>True when the step is approved at its latest commit: no open revision delta remains.</summary>
     public bool IsReviewSettled =>
-        IsReviewable && review?.Record.Verdict == ReviewVerdict.Approve && unreviewedShas.Count == 0;
+        IsReviewable && review?.Record?.Verdict == ReviewVerdict.Approve && unreviewedShas.Count == 0;
 
     /// <summary>Commit shas of this step not yet covered by its review watermark.</summary>
     public IReadOnlyList<string> UnreviewedShas => unreviewedShas;
@@ -340,7 +340,7 @@ internal sealed class PlanRowViewModel : NotifyingObject
     /// </summary>
     public string ReviewText => IsReviewing
         ? PlanStrings.PlanItemChecking
-        : PlanStrings.ReviewLine(review?.Record.Verdict, review is { } entry ? entry.Rounds : 0, openBlocking);
+        : PlanStrings.ReviewLine(review?.Record?.Verdict, review is { } entry ? entry.Rounds : 0, openBlocking);
 
     /// <summary>True when the receipt has a review line to show, verdict, open findings or an in-flight review.</summary>
     public bool HasReview => ReviewText.Length > 0;

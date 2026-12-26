@@ -158,7 +158,7 @@ return string.Join("\n---\n", locs.Select((x, i) => reads[i].IsSuccess ? $"{x.Pa
 
 **Batch resolve review comments:**
 ```csharp
-var resolved = new (int Id, string Verdict, string Note)[] { (12, "apply", "Fixed null check."), (15, "push_back", "Intentional per spec-1.") };
+var resolved = new (int Id, string Verdict, string Note)[] { (12, "apply", "Fixed null check."), (15, "push_back", "The spec (spec-1) requires this order, so the current line is intentional.") };
 var results = await Tools.WhenAll(resolved.Select(c => Tools.CallAsync(new ReviewCommentResolveRequest(c.Id, c.Verdict, c.Note))));
 return string.Join('\n', resolved.Select((c, i) => $"#{c.Id}: {(results[i].IsSuccess ? "ok" : results[i].Error)}"));
 ```

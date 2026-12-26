@@ -12,11 +12,12 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer one local review comment of this session, sent or a reviewer finding still in draft (`apply` resolves after fixing; `push_back` with `note` disputes until user decides; `clarify` with `note` asks the user and stays open). " +
+    "Answer one local review comment of this session, sent or a reviewer finding still in draft (`apply` resolves after fixing; `push_back` with `note` disputes it until the user decides; `clarify` with `note` asks the user and stays open). " +
+    "A `push_back` `note` must explain in clear, concise plain words (no jargon) why the comment is wrong or out of scope: the user reads it and decides. " +
     "Refuses user-written drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. " +
     "Call directly for one comment, or batch multiple via `run_code` (`Tools.WhenAll`).",
     """
-    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id: the number in `[#N]` from the review report, or an id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of fix, disagreement reason, or question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
+    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id: the number in `[#N]` from the review report, or an id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of the fix (`apply`) or your reason/question in clear, concise plain words (required for `push_back`/`clarify`; the user reads a `push_back` reason and decides)."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
@@ -46,7 +47,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
             return new ToolResult(
                 ToolArgumentError.Refusal(
                     Definition.Name,
-                    "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding."),
+                    "push_back needs 'note': explain in clear, concise plain words why the comment is wrong or out of scope — the user reads it and decides."),
                 IsError: true);
         }
 

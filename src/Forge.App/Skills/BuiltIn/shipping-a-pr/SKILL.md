@@ -77,8 +77,8 @@ A CI failure or a review finding is never answered on the pull request: Forge ha
 
 For each comment — a pull request thread read with `shell` (`gh pr view <n> --comments`), or a local comment from `review_comments` — read the code it points at and its context, then decide:
 
-- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, review the step again (`spawn_agent` with `kind: "Reviewer"` and `review.stepId` when step reviews are enabled — the `review` object offers `stepId`; otherwise review the change by scope with `review.base` + `to`, `commit`, `uncommitted` or `steps`) and mark it done, which commits it. Publish with `git_sync`.
-- **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. The reason is the code, the requirement, or the test that shows it.
+- **apply**: the comment is right. Reopen the todo step it belongs to, fix it there, mark it done (`todo_update` commits the fix; with step reviews on the step stays not done until its review approves), review the step (`spawn_agent` with `kind: "Reviewer"` and `review.stepId` when step reviews are enabled — the `review` object offers `stepId`; otherwise review the change by scope with `review.base` + `to`, `commit`, `uncommitted` or `steps`), and mark it done again once the review approves. Publish with `git_sync`.
+- **push_back**: the comment is wrong, out of scope, or conflicts with a requirement. The reason is the code, the requirement, or the test that shows it — write the `note` in clear, concise plain words (no jargon) for the user, who decides whether the push back stands.
 - **clarify**: you cannot judge without more information. There is nothing to change yet; the question belongs to the user, who posts it.
 
 List the threads first, group them by file, and judge all of them before changing anything. Then make the changes through the steps they belong to and publish once. Report the verdict for every thread to the user: they post the answers, and a thread nobody answered is the one failure mode left, so name it instead of leaving it out.

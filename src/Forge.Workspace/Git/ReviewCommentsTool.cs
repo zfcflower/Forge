@@ -20,7 +20,7 @@ internal sealed class ReviewCommentsTool(
     "List this session's local review comments (user comments + step-reviewer findings; isolated per session). " +
     "Shows id, location, author, severity, state (with `sent`/`draft` while the comment is open), and `stale` (a reviewer finding counts sent or draft; a user draft is the user's to send or dismiss). " +
     "Open non-stale step-bound reviewer findings block step approval whether sent or draft until `apply` via `review_comment_resolve` or user dismissal (`push_back` stays open; stale/branch-wide findings do not gate). " +
-    "Judge all open non-stale comments before editing, then resolve each with `review_comment_resolve`; a reviewer finding, draft or sent, is closed by answering it with `apply` (batch via `run_code` when resolving many).",
+    "Judge all open non-stale comments before editing, then resolve each with `review_comment_resolve`; a reviewer finding, draft or sent, is closed by answering it with `apply` (batch via `run_code` when resolving many). A `push_back` needs a clear, concise plain-words reason for the user to decide on.",
     """
     {"type":"object","properties":{"all":{"type":"boolean","description":"Include resolved and dismissed comments (default false: open only)."}},"additionalProperties":false}
     """,
@@ -175,7 +175,7 @@ internal sealed class ReviewCommentsTool(
             }
         }
 
-        text.Append("\nNext: judge each open non-stale comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. The reviewer reads the verdict and note in the review panel.\n");
+        text.Append("\nNext: judge each open non-stale comment first (apply, push_back, or clarify when you cannot judge it), then change code, then review_comment_resolve with your verdict. apply resolves, push_back disputes it until the user decides, clarify asks the user and keeps it open. The reviewer reads the verdict and note in the review panel. A push_back's note must explain in clear, concise plain words why the comment is wrong or out of scope — the user reads it and decides.\n");
         return new ToolResult(text.ToString());
     }
 

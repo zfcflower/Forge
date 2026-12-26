@@ -1542,7 +1542,7 @@ public readonly record struct ReviewCommentResolveRequest : IScriptToolRequest
         return Verdict switch
         {
             "push_back" when string.IsNullOrWhiteSpace(Note) =>
-                "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding.",
+                "push_back needs 'note': explain in clear, concise plain words why the comment is wrong or out of scope — the user reads it and decides.",
             "clarify" when string.IsNullOrWhiteSpace(Note) =>
                 "clarify needs 'note' with your question: the reviewer reads it in the review panel, and without it there is nothing to answer.",
             _ => null,

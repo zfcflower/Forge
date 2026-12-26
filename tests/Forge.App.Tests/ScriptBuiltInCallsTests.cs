@@ -612,7 +612,7 @@ public sealed class ScriptBuiltInCallsTests
                 Refused("review_comment_resolve", "Unknown verdict 'bogus'; use apply, push_back or clarify."),
                 Refused(
                     "review_comment_resolve",
-                    "push_back needs 'note' with your reasons: a comment you disagree with must say why, and the user reads it before deciding."),
+                    "push_back needs 'note': explain in clear, concise plain words why the comment is wrong or out of scope — the user reads it and decides."),
                 Refused("mcp_resource", "mcp_resource: 'action' must be 'list' or 'read'."),
                 Refused("mcp_resource", "mcp_resource: 'server' is required when action is 'read'."),
                 Refused("mcp_resource", "mcp_resource: 'uri' is required when action is 'read'."),
