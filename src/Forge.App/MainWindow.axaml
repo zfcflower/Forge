@@ -34,11 +34,6 @@
                   BodyBleed="True">
     <wc:WindowShell.HeaderLeading>
         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <StackPanel.Styles>
-            <!-- The speech button's state inks (`.speech-mic`) live in ChromeStyles, which this sheet only needs on the
-                 leading row's subtree: a sheet applied to the whole window would cost every control a match. -->
-            <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
-          </StackPanel.Styles>
           <!-- The title row carries the logo lockup only: the project tree on the left already shows the open session
           and its branch, so repeating them here was redundant. The wordmark is the product's own name, so it is
           not translated. -->
@@ -61,8 +56,8 @@
                      Text="FORGE" />
           <!-- The status entries the title row carries after the lockup are one cluster: one 2 px gap between them, the
                rhythm the right icon buttons keep, so the lockup's own 6 px stays on the row above them instead of on
-               every entry. -->
-          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+               every entry; the cluster then sits 16 px off the wordmark (6 px row gap + its own 10 px leading margin). -->
+          <StackPanel Orientation="Horizontal" Spacing="2" Margin="10,0,0,0" VerticalAlignment="Center">
             <!-- The CLR worker's readout sits here, beside the automations entry, because it reports a background thing
             that belongs to the machine rather than a window action: the dot is the live state (green running / yellow
             starting / red failed / grey otherwise) and the tooltip carries the details the removed status bar left homeless
@@ -94,13 +89,17 @@
             </Button>
             <!-- The active verification mode: always present, reflecting the effective policy of the active session's
             workspace (workspace override first, global default otherwise). It opens Settings > Verification and updates
-            live when the policy changes without restarting or rebuilding a session host. -->
+            live when the policy changes without restarting or rebuilding a session host. The shield-check glyph is the
+            same mark the settings section carries, so the entry reads before its mode text does. -->
             <Button Classes="flat"
                     Command="{Binding OpenVerificationCommand}"
                     ToolTip.Tip="{Binding Status.Verification.Tooltip}"
                     AutomationProperties.AutomationId="verification-badge"
                     AutomationProperties.Name="{Binding Status.Verification.Text}">
-              <TextBlock Classes="caption" Text="{Binding Status.Verification.Text}" />
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <wc:FluentIcon Data="{StaticResource IconShieldCheck}" Width="14" Height="14" />
+                <TextBlock Classes="caption" Text="{Binding Status.Verification.Text}" />
+              </StackPanel>
             </Button>
             <!-- Automations entry: opens Settings > Automations; the badge counts the running and waiting runs only and
             is hidden at zero. -->
@@ -127,32 +126,11 @@
                 </Border>
               </StackPanel>
             </Button>
-            <!-- Speech input: the shell's one microphone control, beside the automations entry. The button is pure binding -
-                 the state flags come from Speech (MainWindowViewModel.Speech), the click runs the same toggle the shortcut
-                 runs, and the tooltip is the state's own sentence (idle names the shortcut, recording names what to do).
-                 Recording paints the glyph and its live "recording" label in the theme accent, transcribing mutes it, and a
-                 failure names the error. -->
-            <Button Classes="ghost icon speech-mic"
-                    Classes.recording="{Binding Speech.IsRecording}"
-                    Classes.transcribing="{Binding Speech.IsTranscribing}"
-                    Classes.error="{Binding Speech.HasError}"
-                    Command="{Binding ToggleSpeechCommand}"
-                    ToolTip.Tip="{Binding Speech.Tooltip}"
-                    AutomationProperties.AutomationId="speech-mic"
-                    AutomationProperties.Name="{Binding Speech.AutomationName}">
-              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
-                <TextBlock Classes="caption"
-                           IsVisible="{Binding Speech.IsRecording, FallbackValue=False}"
-                           Text="{Binding [speech.recording.label], Source={x:Static loc:Loc.Instance}}"
-                           AutomationProperties.AutomationId="speech-recording-label" />
-              </StackPanel>
-            </Button>
           </StackPanel>
         </StackPanel>
     </wc:WindowShell.HeaderLeading>
 
-    <!-- The right side is one cluster: search, the terminal, settings, then the shell's caption buttons.
+    <!-- The right side is one cluster: the microphone, search, the terminal, settings, then the shell's caption buttons.
     One box (30x26) and one gap (2 px) for all of them - a row of icons is spaced evenly or it reads as two rows; the same
     rule covers every other title row (SPEC, 控件形态「一行里的图标按钮是一个簇」). -->
     <wc:WindowShell.HeaderActions>
@@ -160,6 +138,32 @@
                     Spacing="2"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center">
+          <StackPanel.Styles>
+            <!-- The speech button's state inks (`.speech-mic`) live in ChromeStyles, which this sheet only needs on the
+                 actions row's subtree: a sheet applied to the whole window would cost every control a match. -->
+            <StyleInclude Source="avares://Forge.App/Resources/ChromeStyles.axaml" />
+          </StackPanel.Styles>
+          <!-- Speech input: the shell's one microphone control, at the head of the actions cluster so it sits left of search.
+               The button is pure binding - the state flags come from Speech (MainWindowViewModel.Speech), the click runs the
+               same toggle the shortcut runs, and the tooltip is the state's own sentence (idle names the shortcut, recording
+               names what to do). Recording paints the glyph and its live "recording" label in the theme accent, transcribing
+               mutes it, and a failure names the error. -->
+          <Button Classes="ghost icon speech-mic"
+                  Classes.recording="{Binding Speech.IsRecording}"
+                  Classes.transcribing="{Binding Speech.IsTranscribing}"
+                  Classes.error="{Binding Speech.HasError}"
+                  Command="{Binding ToggleSpeechCommand}"
+                  ToolTip.Tip="{Binding Speech.Tooltip}"
+                  AutomationProperties.AutomationId="speech-mic"
+                  AutomationProperties.Name="{Binding Speech.AutomationName}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <wc:FluentIcon Data="{StaticResource IconMic}" Width="15" Height="15" />
+              <TextBlock Classes="caption"
+                         IsVisible="{Binding Speech.IsRecording, FallbackValue=False}"
+                         Text="{Binding [speech.recording.label], Source={x:Static loc:Loc.Instance}}"
+                         AutomationProperties.AutomationId="speech-recording-label" />
+            </StackPanel>
+          </Button>
           <Button Classes="ghost icon title-box"
                   Command="{Binding OpenPaletteCommand}"
                   ToolTip.Tip="{Binding [shell.searchPlaceholder], Source={x:Static loc:Loc.Instance}}"
