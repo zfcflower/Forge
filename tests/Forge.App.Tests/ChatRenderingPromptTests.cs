@@ -114,6 +114,19 @@ public sealed class ChatRenderingPromptTests
             Line(prompt, "- Diagrams:"));
     }
 
+    /// <summary>The chat draws formulas and a model that is not told writes <c>E = mc^2</c> as plain text. The line also
+    /// carries the two rules whose violation fails silently — a space just inside the inline dollars, and a closing dollar
+    /// that touches a letter or digit, both leave the TeX on screen as source.</summary>
+    [Fact]
+    public void The_prompt_tells_the_model_formulas_render()
+    {
+        MermaidSettings.Reset();
+
+        Assert.Equal(
+            """- Math: `$…$` renders an inline formula (on one line, no space just inside the dollars) and `$$…$$` or a fenced `math` block a display one — fractions, roots, scripts, big operators, Greek letters, accents, `\text`, `\left…\right`, matrices and `cases`; a closing `$` must not touch a letter or digit, and anything outside that subset shows its TeX source.""",
+            Line(ChatRenderingPrompt.Build(), "- Math:"));
+    }
+
     /// <summary>Nothing to draw means nothing promised: a disabled whitelist must not tell the model it can draw diagrams.</summary>
     [Fact]
     public void An_empty_whitelist_promises_no_diagrams()
