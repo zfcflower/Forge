@@ -61,7 +61,7 @@ internal static class ChatRenderingPrompt
     }
 
     /// <summary>
-    /// The header a model writes for an allowlist token: the Mermaid keyword that declares the diagram, which for most types
+    /// The header a model writes for an allowlist token: the Mermaid keyword that declares the diagram, which for many types
     /// is not the setting's own token (<c>sequence</c> is <c>sequenceDiagram</c>, <c>quadrant</c> is <c>quadrantChart</c>).
     /// Four types are declared with a <c>-beta</c> suffix, and Mermaider's detector knows radar and venn by no other name.
     /// <c>c4</c> is one type behind the five <c>C4…</c> headers; the prompt can name only one, so it names the entry one.

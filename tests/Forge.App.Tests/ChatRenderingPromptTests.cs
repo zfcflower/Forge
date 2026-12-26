@@ -22,33 +22,47 @@ public sealed class ChatRenderingPromptTests
 {
     /// <summary>The header the prompt tells the model to write for each whitelist token, spelled out — a duplicate of
     /// ChatRenderingPrompt's own table on purpose: if one drifts, the model is handed a header that draws nothing.</summary>
-    public static TheoryData<string, string> Headers => new()
+    private static readonly (string Token, string Header)[] HeaderTable =
+    [
+        ("flowchart", "flowchart"),
+        ("sequence", "sequenceDiagram"),
+        ("state", "stateDiagram-v2"),
+        ("class", "classDiagram"),
+        ("er", "erDiagram"),
+        ("pie", "pie"),
+        ("quadrant", "quadrantChart"),
+        ("timeline", "timeline"),
+        ("gitgraph", "gitGraph"),
+        ("mindmap", "mindmap"),
+        ("gantt", "gantt"),
+        ("journey", "journey"),
+        ("c4", "C4Context"),
+        ("requirement", "requirement"),
+        ("kanban", "kanban"),
+        ("radar", "radar-beta"),
+        ("treemap", "treemap-beta"),
+        ("venn", "venn-beta"),
+        ("sankey", "sankey"),
+        ("xychart", "xychart"),
+        ("packet", "packet"),
+        ("architecture", "architecture"),
+        ("block", "block"),
+        ("treeview", "treeView-beta"),
+    ];
+
+    public static TheoryData<string, string> Headers
     {
-        { "flowchart", "flowchart" },
-        { "sequence", "sequenceDiagram" },
-        { "state", "stateDiagram-v2" },
-        { "class", "classDiagram" },
-        { "er", "erDiagram" },
-        { "pie", "pie" },
-        { "quadrant", "quadrantChart" },
-        { "timeline", "timeline" },
-        { "gitgraph", "gitGraph" },
-        { "mindmap", "mindmap" },
-        { "gantt", "gantt" },
-        { "journey", "journey" },
-        { "c4", "C4Context" },
-        { "requirement", "requirement" },
-        { "kanban", "kanban" },
-        { "radar", "radar-beta" },
-        { "treemap", "treemap-beta" },
-        { "venn", "venn-beta" },
-        { "sankey", "sankey" },
-        { "xychart", "xychart" },
-        { "packet", "packet" },
-        { "architecture", "architecture" },
-        { "block", "block" },
-        { "treeview", "treeView-beta" },
-    };
+        get
+        {
+            var rows = new TheoryData<string, string>();
+            foreach (var (token, header) in HeaderTable)
+            {
+                rows.Add(token, header);
+            }
+
+            return rows;
+        }
+    }
 
     [Theory]
     [MemberData(nameof(Headers))]
@@ -72,6 +86,18 @@ public sealed class ChatRenderingPromptTests
         {
             MermaidSettings.Reset();
         }
+    }
+
+    /// <summary>The table above has to grow with the whitelist: a type added to <see cref="MermaidDiagramTypes.All"/> with no
+    /// row here would have its raw token handed to the model by <c>Keyword</c>'s default arm, and the theory would stay green
+    /// because it never asks about the new type.</summary>
+    [Fact]
+    public void The_header_table_covers_every_type_the_setting_offers()
+    {
+        var covered = HeaderTable.Select(static row => row.Token).OrderBy(static token => token, StringComparer.Ordinal);
+        var offered = MermaidDiagramTypes.All.Select(static diagram => diagram.Token).OrderBy(static token => token, StringComparer.Ordinal);
+
+        Assert.Equal(offered, covered);
     }
 
     /// <summary>The whole Diagrams line the shipped preferences produce: the wording a model reads before writing its first
