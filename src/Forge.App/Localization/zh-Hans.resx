@@ -8630,6 +8630,9 @@
   <data name="session.synthetic.status.running" feature="session" xml:space="preserve">
     <value>运行中</value>
   </data>
+  <data name="session.message.forkNotice" feature="session" xml:space="preserve">
+    <value>分支会话</value>
+  </data>
   <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
     <value>{0} 会话回复 #{1} · 来自 {2}</value>
   </data>

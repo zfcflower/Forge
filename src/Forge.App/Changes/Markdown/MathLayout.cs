@@ -103,6 +103,26 @@ internal static class MathParser
         ["ldots"] = "…", ["dots"] = "…", ["cdots"] = "⋯", ["vdots"] = "⋮", ["ddots"] = "⋱", ["prime"] = "′", ["degree"] = "°",
         ["langle"] = "⟨", ["rangle"] = "⟩", ["lceil"] = "⌈", ["rceil"] = "⌉", ["lfloor"] = "⌊", ["rfloor"] = "⌋",
         ["lbrace"] = "{", ["rbrace"] = "}", ["lbrack"] = "[", ["rbrack"] = "]", ["vert"] = "|", ["Vert"] = "‖", ["backslash"] = "\\",
+        ["top"] = "⊤", ["bot"] = "⊥", ["vdash"] = "⊢", ["dashv"] = "⊣", ["models"] = "⊨", ["vDash"] = "⊨",
+        ["nvdash"] = "⊬", ["nvDash"] = "⊭", ["trianglelefteq"] = "⊴", ["trianglerighteq"] = "⊵",
+        ["bigtriangleup"] = "△", ["bigtriangledown"] = "▽", ["odot"] = "⊙", ["ominus"] = "⊖", ["oslash"] = "⊘",
+        ["sqcup"] = "⊔", ["sqcap"] = "⊓", ["uplus"] = "⊎", ["wr"] = "≀", ["amalg"] = "⨿", ["diamond"] = "⋄",
+        ["bigcirc"] = "◯", ["prec"] = "≺", ["succ"] = "≻", ["preceq"] = "⪯", ["succeq"] = "⪰", ["asymp"] = "≍",
+        ["doteq"] = "≐", ["lesssim"] = "≲", ["gtrsim"] = "≳", ["nless"] = "≮", ["ngtr"] = "≯", ["nleq"] = "≰",
+        ["ngeq"] = "≱", ["nsubset"] = "⊄", ["nsupset"] = "⊅", ["nsubseteq"] = "⊈", ["nsupseteq"] = "⊉",
+        ["nparallel"] = "∦", ["nmid"] = "∤", ["colon"] = ":", ["beth"] = "ℶ", ["gimel"] = "ℷ", ["daleth"] = "ℸ",
+        ["hslash"] = "ℏ", ["imath"] = "ı", ["jmath"] = "ȷ", ["square"] = "□", ["blacksquare"] = "■", ["lozenge"] = "◊",
+        ["blacklozenge"] = "◆", ["clubsuit"] = "♣", ["diamondsuit"] = "♢", ["heartsuit"] = "♡", ["spadesuit"] = "♠",
+        ["flat"] = "♭", ["natural"] = "♮", ["sharp"] = "♯", ["checkmark"] = "✓", ["complement"] = "∁", ["wp"] = "℘",
+        ["eth"] = "ð", ["eqqcolon"] = "≕", ["bowtie"] = "⋈", ["Join"] = "⋈", ["smile"] = "⌣", ["frown"] = "⌢",
+        ["smallsetminus"] = "∖", ["lVert"] = "‖", ["rVert"] = "‖", ["lvert"] = "|", ["rvert"] = "|",
+        ["ulcorner"] = "⌜", ["urcorner"] = "⌝", ["llcorner"] = "⌞", ["lrcorner"] = "⌟",
+        ["nleftarrow"] = "↚", ["nrightarrow"] = "↛", ["twoheadrightarrow"] = "↠", ["hookrightarrow"] = "↪",
+        ["hookleftarrow"] = "↩", ["rightsquigarrow"] = "⇝", ["leadsto"] = "⇝", ["longleftarrow"] = "⟵",
+        ["longrightarrow"] = "⟶", ["longleftrightarrow"] = "⟷", ["Longrightarrow"] = "⟹", ["Longleftarrow"] = "⟸",
+        ["Longleftrightarrow"] = "⟺", ["updownarrow"] = "↕", ["Updownarrow"] = "⇕", ["Uparrow"] = "⇑", ["Downarrow"] = "⇓",
+        ["nearrow"] = "↗", ["searrow"] = "↘", ["swarrow"] = "↙", ["nwarrow"] = "↖", ["triangleleft"] = "◁",
+        ["triangleright"] = "▷", ["blacktriangle"] = "▴", ["blacktriangledown"] = "▾", ["maltese"] = "✠",
     };
 
     private static readonly HashSet<string> BigOperators = new(StringComparer.Ordinal)
@@ -120,6 +140,7 @@ internal static class MathParser
     {
         "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "log", "ln", "lg", "exp",
         "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "dim", "gcd", "deg", "arg", "ker", "Pr", "mod", "sgn",
+        "hom", "tr", "diag", "rank", "span", "var", "cov", "corr", "median", "lg",
     };
 
     private static readonly HashSet<string> LimitFunctions = new(StringComparer.Ordinal) { "lim", "limsup", "liminf", "max", "min", "sup", "inf" };
@@ -465,8 +486,12 @@ internal static class MathParser
 
             if (Functions.TryGetValue(name, out var function))
             {
-                var text = new MathText(function, italic: false);
-                return LimitFunctions.Contains(function) ? new LimitName(text) : text;
+                if (LimitFunctions.Contains(function))
+                {
+                    return new LimitName(new MathText(function, italic: false));
+                }
+
+                return new MathText(function + "\u2009", italic: false);
             }
 
             if (Symbols.TryGetValue(name, out var glyph2))

@@ -18,7 +18,8 @@ public sealed class MoveTool() : ToolBase("move", Description, Schema, ToolSideE
         """{"type":"object","properties":{"from":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"to":{"type":"string","description":"Destination path or target directory (trailing `/` = into dir)."},"overwrite":{"type":"boolean","description":"Replace an existing file from a file source (default false; a directory is never replaced)."}},"required":["from","to"],"additionalProperties":false}""";
 
     private const string Description =
-        "Move or rename files/directories (`mv`; creates parent dirs). Target rule: single plain file -> exact `to` (or inside `to` if existing dir); single plain dir -> exact `to`; multiple sources, globs, or trailing `/` -> inside dir `to`. "
+        "Move or rename files/directories (`mv`; creates parent dirs; `overwrite: true` for file->file).\n"
+        + "Target rule: single plain file -> exact `to` (or inside `to` if existing dir); single plain dir -> exact `to`; multiple sources, globs, or trailing `/` -> inside dir `to`. "
         + "Existing targets fail unless `overwrite: true`; an existing directory is never replaced and a directory source never overwrites a file. "
         + "Globs skip dot-names unless segment starts with `.`, and empty match errors. A destination inside the OS temp folder is refused.";
 

@@ -16,6 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- One source of truth for the plural rules: the runtime selects with it and the generator validates against it. -->
-    <Compile Include="../Forge.App/Localization/PluralRules.cs" Link="PluralRules.cs" />
+    <Compile Include="../Forge.App.Cushty/Localization/PluralRules.cs" Link="PluralRules.cs" />
   </ItemGroup>
 </Project>

@@ -608,7 +608,7 @@ public sealed class ScriptBuiltInCallsTests
                 Refused("verify_specs", "verify_specs: 'rules' must contain non-empty strings."),
                 Refused(
                     "review_comment_resolve",
-                    "'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments)."),
+                    "'commentId' must be a positive integer (the number in [rc/N] from a review comment message, [#N] from a review report, or the id from review_comments)."),
                 Refused("review_comment_resolve", "Unknown verdict 'bogus'; use apply, push_back or clarify."),
                 Refused(
                     "review_comment_resolve",

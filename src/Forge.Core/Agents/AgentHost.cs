@@ -219,6 +219,12 @@ public sealed record AgentHostOptions
     public Action<AgentEvent>? SessionEvents { get; init; }
 
     /// <summary>
+    /// Raised (on any thread) whenever <see cref="AgentHost.HasLiveSubAgents"/> may have changed, so a window waiting for a
+    /// session to settle can re-check instead of relying on a one-shot signal.
+    /// </summary>
+    public Action? LiveRunsChanged { get; init; }
+
+    /// <summary>
     /// The shared background-job tracker when a session runtime owns it across host rebuilds; null creates and owns one for
     /// this host alone (scripts and tests).
     /// </summary>
@@ -237,6 +243,7 @@ public sealed class AgentHost : IDisposable
     private readonly IPromptComposer composer;
     private readonly Func<AgentInstance, string?>? stableContext;
     private readonly SubAgentScheduler scheduler;
+    private readonly Action? liveRunsChanged;
     private readonly ToolSurface toolSurface;
     private readonly AgentLoop loop;
     private readonly ISessionStore? store;
@@ -350,6 +357,12 @@ public sealed class AgentHost : IDisposable
         }
 
         scheduler = new SubAgentScheduler(catalog, layers, composer, options.Store, this.options);
+        liveRunsChanged = options.LiveRunsChanged;
+        if (liveRunsChanged is not null)
+        {
+            scheduler.LiveRunsChanged += liveRunsChanged;
+        }
+
         // A background child outlives the turn that started it, so its events go to the session that shows it - the same seam
         // every other session event takes - instead of a turn channel that may already be gone.
         scheduler.SessionEvents = options.SessionEvents;
@@ -467,6 +480,11 @@ public sealed class AgentHost : IDisposable
         if (Interlocked.Exchange(ref disposed, 1) == 1)
         {
             return;
+        }
+
+        if (liveRunsChanged is not null)
+        {
+            scheduler.LiveRunsChanged -= liveRunsChanged;
         }
 
         // The loop first: a delivery that is still unwinding on the messenger holds the loop's approval gate while it

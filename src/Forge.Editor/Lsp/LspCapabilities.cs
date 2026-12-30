@@ -38,7 +38,8 @@ public sealed record LspServerCapabilities(
     bool SupportsDocumentHighlight = false,
     bool SupportsFormatting = false,
     bool SupportsRangeFormatting = false,
-    bool SupportsWorkspaceSymbol = false)
+    bool SupportsWorkspaceSymbol = false,
+    bool SupportsImplementation = false)
 {
     public static LspServerCapabilities Parse(JsonElement result, PositionEncoding preferred)
     {
@@ -124,7 +125,8 @@ public sealed record LspServerCapabilities(
             SupportsDocumentHighlight: Has(capabilities, "documentHighlightProvider"),
             SupportsFormatting: Has(capabilities, "documentFormattingProvider"),
             SupportsRangeFormatting: Has(capabilities, "documentRangeFormattingProvider"),
-            SupportsWorkspaceSymbol: Has(capabilities, "workspaceSymbolProvider"));
+            SupportsWorkspaceSymbol: Has(capabilities, "workspaceSymbolProvider"),
+            SupportsImplementation: Has(capabilities, "implementationProvider"));
     }
 
     /// <summary>Characters that open or keep signature help (<c>triggerCharacters</c> and <c>retriggerCharacters</c>), single characters only.</summary>

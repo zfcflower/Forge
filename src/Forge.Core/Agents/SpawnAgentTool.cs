@@ -52,34 +52,31 @@ public sealed class SpawnAgentTool : ITool
         "the 'review' object only applies to kind \"Reviewer\": drop it, or name the Reviewer to review the change set.";
 
     private const string SchemaHead =
-        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds above."},"task":{"type":"string","description":"Self-contained task when starting a child; the delta only when continuing or resuming one."},"resumeId":{"type":"string","description":"The child's agentId from spawn_agent or its sessionID from the <background-result> report: resumes that finished same-kind child, even after the 1h auto-reuse window."},"fresh":{"type":"boolean","description":"Force a new child instead of continuing an idle one (incompatible with resumeId)."}""";
+        """{"type":"object","properties":{"kind":{"type":"string","description":"Agent kind from Kinds."},"task":{"type":"string","description":"Self-contained task for a new child; delta only when continuing/resuming."},"resumeId":{"type":"string","description":"Child agentId or report sessionID to resume that finished same-kind child (works past 1h auto-reuse)."},"fresh":{"type":"boolean","description":"Force a new child instead of reusing an idle one (incompatible with resumeId)."}""";
 
     private const string OverrideFields =
-        ""","model":{"type":"string","description":"Per-spawn model id from `models` (via `run_code`: `new ModelsRequest()` when `run_code` is active; incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Per-spawn reasoning step: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
+        ""","model":{"type":"string","description":"Per-spawn model id from `models` (via `run_code` when active; incompatible with resumeId)."},"provider":{"type":"string","description":"Connected provider id or display name to disambiguate `model`."},"thinking":{"type":"string","description":"Reasoning effort: off, minimal, low, medium, high, xhigh, max (clamped)."}""";
 
     private const string ReviewScopeFields =
-        ""","review":{"type":"object","description":"Reviewer options (only with kind \"Reviewer\", when the user asks for a review or a review step applies).","properties":{"base":{"type":"string","description":"Range start: with `to` the commits from their merge-base to `to`; alone the branch plus working tree against it (default: the repository's default branch). One revision, not a range."},"to":{"type":"string","description":"Range end commit/ref; needs `base`. Reads base..to with no working tree; `to` need not be HEAD."},"commit":{"type":"string","description":"One commit/ref against its first parent (no working tree)."},"uncommitted":{"type":"boolean","description":"Review only the uncommitted working-tree changes against HEAD."},"steps":{"type":"array","items":{"type":"string"},"description":"Review the changes of these checklist steps by id (read-only scope review: no step ledger, no completion gate)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict the reviewed change set to these paths."},"focus":{"type":"string","description":"Specific areas to focus on."}""";
+        ""","review":{"type":"object","description":"Reviewer scope options (kind \"Reviewer\" only).","properties":{"base":{"type":"string","description":"Range start (single rev, not a range): with `to` = merge-base..to; alone = branch + working tree vs it (default: repo default branch)."},"to":{"type":"string","description":"Range end rev (needs `base`; merge-base..to, no working tree; need not be HEAD)."},"commit":{"type":"string","description":"Single commit/ref vs first parent (no working tree)."},"uncommitted":{"type":"boolean","description":"Uncommitted working-tree changes vs HEAD only."},"steps":{"type":"array","items":{"type":"string"},"description":"Checklist step ids for read-only scope review (no ledger/gate)."},"paths":{"type":"array","items":{"type":"string"},"description":"Restrict review to these paths."},"focus":{"type":"string","description":"Areas to focus on."}""";
 
     private const string ReviewStepField =
-        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews that step's committed change set and records its verdict in the step review ledger (its approval is needed before the step can be marked done)."}""";
+        ""","stepId":{"type":"string","description":"Checklist step id from `todo_list`; reviews committed step changes and records gating verdict."}""";
 
     private const string ReviewFieldsTail = """},"additionalProperties":false}""";
 
     private const string SchemaTail = """},"required":["kind","task"],"additionalProperties":false}""";
 
     private const string OverrideHelp =
-        "\n\nModel override (this spawn only): `model`/`provider`/`thinking` per `models` (via `run_code`: `new ModelsRequest()` when `run_code` is active); incompatible with `resumeId`.";
+        "\n\nModel override (this spawn only): `model`/`provider`/`thinking` from `models` (via `run_code` when active); incompatible with `resumeId`.";
 
     private const string ReviewScopeHelp =
-        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline (never a bare child) and returns a verdict plus findings in the review panel. "
-        + "Without `review` it reviews the branch + uncommitted tree against the default branch, with `task` as the intent. "
-        + "`review` names what the user asked to review: `base` + `to` (a commit range; `to` need not be HEAD), `commit` (one commit), `uncommitted` (working tree only), `steps` (the changes of the listed checklist steps), or `base` alone; `paths` narrows any scope and `focus` says what to concentrate on. "
-        + "A scope review never writes a step's review record or gates a step: after an automatic fix, request the same scope review again. "
-        + "Follow the next action stated in its background report. "
-        + "Takes `model`/`provider`/`thinking`, `resumeId` and `fresh` like any kind.";
+        "\n\nReviewer (`kind: \"Reviewer\"`): runs the review pipeline, never a bare child (verdict + findings in review panel; no `review` = branch + uncommitted tree vs default branch, `task` = intent). "
+        + "`review`: `base`+`to`, `commit`, `uncommitted`, `steps`, or `base` (+ `paths`/`focus`). "
+        + "Scope reviews never gate/record steps — re-request the same scope after fixes. Follow the next action in its report; supports `model`/`provider`/`thinking`, `resumeId`, `fresh`.";
 
     private const string ReviewStepHelp =
-        "\n\nWhen `agentReviewEnabled` is on, marking a plan step done commits its changes but does not complete it until its step review approves: review that committed step with `review.stepId` (the verdict is recorded in the step's review ledger and gates the step), then call `todo_update` with status done again once it approves. A step that changed no files has no change set and is not gated.";
+        "\n\nStep reviews (`agentReviewEnabled`): marking a changed plan step `done` commits it without completing until `review.stepId` approves (records verdict & gates step), then call `todo_update` `done` again. No-change steps are not gated.";
 
     private readonly SubAgentScheduler scheduler;
     private readonly Func<SpawnModelRequest, SpawnModelChoice>? spawnModels;
@@ -690,9 +687,9 @@ public sealed class SpawnAgentTool : ITool
     private static string Describe(IReadOnlyList<AgentDefinition> kinds)
     {
         var builder = new StringBuilder(256);
-        builder.Append("Delegate one self-contained task to an async background sub-agent (fresh context; the built-in kinds hold no `ask_user_question` or todo tools).\n")
-            .Append("- Returns immediately: each child reports separately via `<background-result kind=\"subagent\" sessionID=\"...\" state=\"...\" description=\"...\">`; a report that lands once your turn ended starts a new turn. Keep advancing work that does not overlap the child, and end your turn when nothing else is left instead of polling. Integrate only once all ids have reported; use `subagent` (`steer`|\"follow_up\"|\"stop\") to control running children.\n")
-            .Append("- Reuse: an idle same-kind child of this session with the same provider, model and thinking (finished within the last hour) is continued automatically, most recently finished first - even one whose history had left memory or came from a previous process; send only the delta as `task`. `subagent` with `action: \"list\"` lists the children of this session you can continue (or steer and stop). Pass `resumeId` (the child's agentId, or its sessionID from the report) to continue a specific child, even after that hour; `fresh: true` starts a new child instead. Continue the child that already did this work rather than starting another.\n\nKinds:\n");
+        builder.Append("Delegate one scoped task to an async background sub-agent (fresh context; built-in kinds hold no `ask_user_question` or todo tools).\n")
+            .Append("- Returns immediately; each child reports via `<background-result kind=\"subagent\">` (wakes you if turn ended). Advance non-overlapping work, end turn instead of polling, integrate after all ids report; control with `subagent` (`list`|`steer`|`follow_up`|`stop`).\n")
+            .Append("- Reuse: auto-reuses an idle same-kind/provider/model/thinking child finished within 1h, most recently finished first (incl. evicted/prior-process; send delta `task` only). Check `subagent` `action: \"list\"` for continuable children; pass `resumeId` (agentId or report sessionID) to resume a specific child (even after 1h), or `fresh: true` for a new one.\n\nKinds:\n");
         foreach (var kind in kinds)
         {
             builder.Append("- ").Append(kind.Name).Append(": ").Append(kind.Description).Append('\n');

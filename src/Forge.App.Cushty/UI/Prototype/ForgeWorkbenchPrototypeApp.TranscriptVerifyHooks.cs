@@ -1,0 +1,966 @@
+using System.Globalization;
+using CushtyUI;
+using Forge.Abstractions;
+using Forge.App.Cushty.Backend;
+using Forge.App.Cushty.Models;
+using Forge.App.Localization;
+using Forge.Core.Storage;
+using Forge.UI.Cushty;
+
+namespace Forge.App.Cushty.UI.Prototype;
+
+public sealed partial class ForgeWorkbenchPrototypeApp
+{
+    internal string FirstUserPromptForTest
+    {
+        get
+        {
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                if (_transcriptItems[i].Kind == ForgeTranscriptRowKind.UserMessage)
+                {
+                    return _transcriptItems[i].Text;
+                }
+            }
+
+            return string.Empty;
+        }
+    }
+
+    internal bool HasTextSelectionForTest => HasTextSelection;
+
+    internal string ComposerTextForTest => _composerEditor.Value;
+
+    internal string ComposerPlaceholderForTest
+    {
+        get
+        {
+            _ = Context;
+            return DefaultComposerPlaceholder;
+        }
+    }
+
+    internal string OrchestrationAutoLabelForTest =>
+        _orchestrationOptions.Length > 0 ? _orchestrationOptions[0].Label : string.Empty;
+
+    internal string FixtureStageSummaryForTest => FindFixtureRowForTest("row_stage_1")?.StepSummaryText ?? string.Empty;
+
+    internal string FixtureNarrationBadgeForTest => FindFixtureRowForTest("row_narration_1")?.NarrationBadge ?? string.Empty;
+
+    internal void SeedTranscriptInteractionFixtureForTest()
+    {
+        _transcriptItems.Clear();
+        _transcriptItems.Add(new ForgeTranscriptItem
+        {
+            Id = "row_user_1",
+            Kind = ForgeTranscriptRowKind.UserMessage,
+            AuthorLabel = ForgeTranscriptLocalization.UserAuthor,
+            HasRailBelow = true,
+            Text = "Verify transcript interactions prompt",
+        });
+
+        var diffLines = new string[100];
+        diffLines[0] = "@@ -1,1 +1,1 @@";
+        for (var d = 1; d < diffLines.Length; d++)
+        {
+            diffLines[d] = (d % 2 == 1 ? "-line " : "+line ") + d.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var stage = new ForgeTranscriptItem
+        {
+            Id = "row_stage_1",
+            Kind = ForgeTranscriptRowKind.TurnProcess,
+            TurnStatus = ForgeTurnStatus.Completed,
+            TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Completed),
+            HasRailAbove = true,
+            HasRailBelow = true,
+            StepSummaryText = ForgeTranscriptLocalization.StageHeaderText(1, "edit", 8, 6, 17.7),
+            ElapsedText = "17.7s",
+            IsStepsExpanded = false,
+            Segments =
+            [
+                new ForgeDurationSegment(ForgeStepFamily.Thinking, Loc.Instance["timeline.name.thinking"], 15.7f, "15.7s", DurationMs: 15700, HoverPreview: "thinking · 15.7s"),
+                new ForgeDurationSegment(ForgeStepFamily.Edit, "edit", 0.12f, "120ms", DurationMs: 120, HoverPreview: "edit · 120ms"),
+            ],
+            Steps =
+            [
+                new ForgeStepItem
+                {
+                    Id = "step_fixture_1",
+                    Family = ForgeStepFamily.Edit,
+                    Title = "edit · fixture step",
+                    TargetSummary = "fixture.txt",
+                    DurationText = "120ms",
+                    IsExpanded = true,
+                    DiffLines = diffLines,
+                },
+            ],
+        };
+        stage.SetRefresh(ForgeTranscriptRefreshKind.StageFixture, new ForgeStageFixtureRefresh(1, "edit", 8, 6, 17.7));
+        _transcriptItems.Add(stage);
+
+        var narration = new ForgeTranscriptItem
+        {
+            Id = "row_narration_1",
+            Kind = ForgeTranscriptRowKind.AssistantResponse,
+            AuthorLabel = Loc.Instance["lifecycle.alreadyRunning.title"],
+            HasRailAbove = true,
+            Text = "Fixture narration text",
+        };
+        narration.SetRefresh(ForgeTranscriptRefreshKind.Narration, TimeSpan.FromSeconds(22.1));
+        narration.NarrationBadge = ForgeTranscriptLocalization.NarrationBadge(TimeSpan.FromSeconds(22.1));
+        _transcriptItems.Add(narration);
+        _transcriptRows.Reset(_transcriptItems.Count);
+        Invalidate();
+    }
+
+    private List<ForgeTranscriptItem>? _historicalProbeRows;
+
+    internal void AppendHistoricalProbeRowsForTest()
+    {
+        var at = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var messages = new List<StoredMessage>
+        {
+            new(1, ChatMessage.User("probe question"), null, at),
+            new(2, ChatMessage.Assistant("probe answer"), null, at.AddSeconds(5)),
+            new(3, ChatMessage.User("usage probe question"), null, at.AddSeconds(6)),
+            new(4, ChatMessage.Assistant("usage probe answer"), new TokenUsage(3322, 222, 3222, 142, 42), at.AddSeconds(7)),
+        };
+        var metrics = new List<TurnMetric>
+        {
+            new(
+                "probe-session",
+                1,
+                at,
+                at.AddSeconds(67),
+                TurnMetricStatus.Failed,
+                Error: "probe failure",
+                InputTokens: 1234,
+                OutputTokens: 567,
+                StreamElapsed: TimeSpan.FromSeconds(10),
+                LastSeq: 2),
+            new(
+                "probe-session",
+                2,
+                at.AddSeconds(6),
+                at.AddSeconds(16),
+                TurnMetricStatus.Completed,
+                Provider: "openai",
+                Model: "gpt-5.4",
+                InputTokens: 3322,
+                OutputTokens: 222,
+                CacheReadTokens: 3222,
+                CacheWriteTokens: 142,
+                CacheWrite1hTokens: 42,
+                StreamElapsed: TimeSpan.FromSeconds(10),
+                LastSeq: 4),
+        };
+        var compactions = new List<CompactionRecord>
+        {
+            new(
+                "probe-session",
+                3,
+                CompactionStatus.Failed,
+                CompactionReason.Auto,
+                string.Empty,
+                At: at.AddSeconds(70))
+            {
+                ErrorType = "compaction.interrupted",
+            },
+        };
+        var rows = ForgeTranscriptMapper.MapMessages(
+            messages,
+            compactions,
+            null,
+            metrics,
+            resolveCost: static (_, _, _) => "$0.0123");
+        _historicalProbeRows = rows;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            _transcriptItems.Add(rows[i]);
+        }
+
+        _transcriptRows.Add(rows.Count);
+    }
+
+    internal string HistoricalProbeMetaForTest
+    {
+        get
+        {
+            if (_historicalProbeRows is not null)
+            {
+                for (var i = 0; i < _historicalProbeRows.Count; i++)
+                {
+                    if (_historicalProbeRows[i].Kind == ForgeTranscriptRowKind.TurnMeta)
+                    {
+                        return _historicalProbeRows[i].TurnHeaderMeta + "|" + _historicalProbeRows[i].TurnStatusBadge;
+                    }
+                }
+            }
+
+            return string.Empty;
+        }
+    }
+
+    internal string HistoricalProbeDividerForTest
+    {
+        get
+        {
+            if (_historicalProbeRows is not null)
+            {
+                for (var i = 0; i < _historicalProbeRows.Count; i++)
+                {
+                    if (_historicalProbeRows[i].Kind == ForgeTranscriptRowKind.SystemDivider)
+                    {
+                        return _historicalProbeRows[i].DividerLine + "|" + _historicalProbeRows[i].DividerTooltip;
+                    }
+                }
+            }
+
+            return string.Empty;
+        }
+    }
+
+    internal string HistoricalUsageProbeDividerForTest
+    {
+        get
+        {
+            var divider = FindProbeDividerForTest(1);
+            return divider is null
+                ? string.Empty
+                : divider.DividerLine + "|" + divider.DividerSpendText + "|" + divider.DividerTooltip;
+        }
+    }
+
+    internal int SpendDividerRowIndexForTest
+    {
+        get
+        {
+            for (var i = _transcriptItems.Count - 1; i >= 0; i--)
+            {
+                if (_transcriptItems[i].Kind == ForgeTranscriptRowKind.SystemDivider &&
+                    !string.IsNullOrEmpty(_transcriptItems[i].DividerSpendText))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+    }
+
+    private ForgeTranscriptItem? FindProbeDividerForTest(int ordinal)
+    {
+        if (_historicalProbeRows is null)
+        {
+            return null;
+        }
+
+        var seen = 0;
+        for (var i = 0; i < _historicalProbeRows.Count; i++)
+        {
+            if (_historicalProbeRows[i].Kind != ForgeTranscriptRowKind.SystemDivider)
+            {
+                continue;
+            }
+
+            if (seen == ordinal)
+            {
+                return _historicalProbeRows[i];
+            }
+
+            seen++;
+        }
+
+        return null;
+    }
+
+    internal string HistoricalProbeCompactionForTest
+    {
+        get
+        {
+            if (_historicalProbeRows is not null)
+            {
+                for (var i = 0; i < _historicalProbeRows.Count; i++)
+                {
+                    if (_historicalProbeRows[i].Kind == ForgeTranscriptRowKind.CompactionDivider)
+                    {
+                        return _historicalProbeRows[i].CompactionTitle + "|" + _historicalProbeRows[i].CompactionError;
+                    }
+                }
+            }
+
+            return string.Empty;
+        }
+    }
+
+    private ForgeTranscriptItem? FindFixtureRowForTest(string id)
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            var item = _transcriptItems[i];
+            if (string.Equals(item.Id, id, StringComparison.Ordinal))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    internal string ApplyLanguageForTest(string language)
+    {
+        Loc.Instance.Apply(language);
+        Language = Loc.Instance.Language.Tag;
+        RefreshLocalizedCachesAfterLanguageChange();
+        Invalidate();
+        return Loc.Instance.Language.Tag;
+    }
+
+    internal bool HasPendingRevertForTest => _pendingRevert is not null;
+
+    internal string? ActiveLiveSessionIdForTest => _activeLiveSession?.Id;
+
+    internal bool IsLiveSessionLoadingForTest => _liveSessionLoading;
+
+    internal IReadOnlyList<string> LiveSessionIdsForTest =>
+        [.. _liveSessions.Select(static session => session.Id)];
+
+    internal bool OpenLiveSidebarSessionByIdForTest(string sessionId) => OpenLiveSidebarSessionById(sessionId);
+
+    internal void AddComposerTextAttachmentForTest(string name, string content)
+    {
+        var block = Forge.Core.Storage.TextAttachment.Create(name, content);
+        RestoreComposerAttachments([block], []);
+    }
+
+    internal string FirstComposerAttachmentNameForTest => _attachments.Count > 0 ? _attachments[0].Name : string.Empty;
+
+    internal void AddComposerMentionForTest(string token, string id, string name)
+    {
+        var text = _composerEditor.Value;
+        var start = text.IndexOf(token, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return;
+        }
+
+        _composerPickedMentions.Add(new ForgePickedMention(
+            ForgePickedMentionKind.File,
+            start,
+            start + token.Length,
+            token,
+            id,
+            name,
+            0,
+            0,
+            "src/note.cs"));
+        _composerPickedMentions.Sort(static (left, right) => left.Start.CompareTo(right.Start));
+        UpdateComposerSuggestionsCore();
+        Invalidate();
+    }
+
+    internal bool HasComposerMentionForTest(string token)
+    {
+        for (var i = 0; i < _composerPickedMentions.Count; i++)
+        {
+            if (string.Equals(_composerPickedMentions[i].Token, token, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal bool IsRunningForTest => _isRunning;
+
+    internal bool IsLiveTurnActiveForTest => _liveTurn is { Finalized: false };
+
+    internal bool BeginSyntheticLiveTurnForTest(string prompt)
+    {
+        if (_activeLiveSession is not { } session)
+        {
+            return false;
+        }
+
+        ForgeConfiguredModel? model = null;
+        for (var i = 0; i < _configuredModels.Count; i++)
+        {
+            if (_configuredModels[i].IsConfigured)
+            {
+                model = _configuredModels[i];
+                break;
+            }
+        }
+
+        model ??= _configuredModels.Count > 0 ? _configuredModels[0] : null;
+        if (model is null)
+        {
+            return false;
+        }
+
+        var turnGen = NextTurnGeneration();
+        Interlocked.Exchange(ref _turnGeneration, turnGen);
+        _isRunning = true;
+        _runningLiveSessionId = session.Id;
+        StartLiveTurn(session.Id, model, prompt, null);
+        Invalidate();
+        return true;
+    }
+
+    internal void EmitBackgroundTextDeltaForTest(string sessionId, string text)
+    {
+        EnqueueAgentEvent(new AgentTextDelta("root", text), null, sessionId, Interlocked.Read(ref _turnGeneration));
+    }
+
+    internal bool TranscriptContainsTextForTest(string text)
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (_transcriptItems.IsRealRow(i) &&
+                _transcriptItems[i].Text.Contains(text, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Drives the real live-transcript event handlers with synthetic root events and checks the parity behaviours:
+    /// gap baseline, sub-agent isolation, per-turn tool counters, live persisted seq/retain boundary normalization and
+    /// standalone compaction failure rows. Returns an empty string on success.
+    /// </summary>
+    internal string RunLiveTranscriptSelfChecksForTest()
+    {
+        var errors = new List<string>();
+        void Check(bool condition, string message)
+        {
+            if (!condition)
+            {
+                errors.Add(message);
+            }
+        }
+
+        int IndexOfRow(ForgeTranscriptItem? item)
+        {
+            if (item is null)
+            {
+                return -1;
+            }
+
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                if (ReferenceEquals(_transcriptItems[i], item))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        _transcriptItems.Clear();
+        _transcriptRows.Reset(0);
+        _liveTurn = null;
+        _liveSubAgentByIdClearForTest();
+
+        const string sessionId = "verify-live-session";
+        var model = new ForgeConfiguredModel(
+            "verify",
+            "Verify",
+            "openai-compatible",
+            "http://127.0.0.1:9",
+            "verify-model",
+            "Verify Model",
+            null,
+            null,
+            ThinkingEffort.Off,
+            200_000,
+            true);
+        _lastLiveUserMessageAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        StartLiveTurn(sessionId, model, "live stats prompt", null);
+        var rootTurn = _liveTurn;
+        Check(rootTurn is not null && rootTurn.Gap > TimeSpan.FromMinutes(4),
+            $"Expected a 5-minute gap from the replayed user timestamp [gap={rootTurn?.Gap}]");
+        var baselineBeforeSubAgent = _lastLiveUserMessageAt;
+        var child = new ForgeLiveSubAgent
+        {
+            ParentSessionId = sessionId,
+            AgentId = "verify-child",
+            ChildSessionId = "verify-child-session",
+            BottomTabId = "verify-child-tab",
+        };
+        StartLiveTurn(sessionId, model, "child task", null, child);
+        Check(_lastLiveUserMessageAt == baselineBeforeSubAgent, "Expected a sub-agent turn not to move the root gap baseline");
+        Check(_liveTurn == rootTurn, "Expected a sub-agent turn not to replace the root live turn");
+        ClearTestSubAgentTurn(child);
+
+        if (rootTurn is not null)
+        {
+            HandleLiveAgentEvent(new AgentUserMessagePersisted("root", 101), null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "answer one"), null);
+            HandleLiveAgentEvent(new AgentAssistantPersisted("root", 102, 0), null);
+            HandleLiveAgentEvent(new AgentToolStarted("root", new ToolCall("call_live_1", "run_code", "{}")), null);
+            HandleLiveAgentEvent(
+                new AgentToolFinished("root", new ToolCall("call_live_1", "run_code", "{}"), new ToolResult("tool output"))
+                {
+                    Executed = true,
+                },
+                null);
+            HandleLiveAgentEvent(new AgentInnerToolFinished(
+                "root",
+                new ToolCall("call_live_1", "run_code", "{}"),
+                new InnerToolCall("read", "{}", InnerCallOutcome.Ok, "ok")), null);
+            Check(rootTurn.StatToolCalls == 1 && rootTurn.StatScriptCalls == 1 && rootTurn.StatInnerCalls == 1,
+                $"Expected live tool statistics to count a script call and its inner call [tools={rootTurn.StatToolCalls}; scripts={rootTurn.StatScriptCalls}; inner={rootTurn.StatInnerCalls}]");
+            Check(rootTurn.StatResultBytes > 0, $"Expected live tool statistics to count result bytes [bytes={rootTurn.StatResultBytes}]");
+
+            HandleLiveAgentEvent(new AgentCompactionStarted("root", CompactionReason.Auto), null);
+            HandleLiveAgentEvent(
+                new AgentCompactionEnded("root", CompactionReason.Auto, "first summary")
+                {
+                    KeepSeq = 102,
+                },
+                null);
+            var firstKeep = _transcriptItems.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.KeepBoundary);
+            var firstAssistant = _transcriptItems.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse);
+            Check(firstKeep is { Seq: 102 } && firstAssistant is not null &&
+                   IndexOfRow(firstKeep) < IndexOfRow(firstAssistant),
+                $"Expected the live retain boundary before the assistant row with seq 102 [keep={firstKeep?.Seq}; idx={IndexOfRow(firstKeep)}; assistant={IndexOfRow(firstAssistant)}]");
+
+            HandleLiveAgentEvent(new AgentTextDelta("root", "answer two"), null);
+            HandleLiveAgentEvent(new AgentAssistantPersisted("root", 103, 0), null);
+            HandleLiveAgentEvent(new AgentCompactionStarted("root", CompactionReason.Auto), null);
+            HandleLiveAgentEvent(
+                new AgentCompactionEnded("root", CompactionReason.Auto, "second summary")
+                {
+                    KeepSeq = 103,
+                },
+                null);
+            var keeps = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.KeepBoundary).ToList();
+            var compactions = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.CompactionDivider).ToList();
+            Check(keeps.Count == 1 && keeps[0].Seq == 103,
+                $"Expected a newer compaction to replace the old retain boundary [count={keeps.Count}; seq={keeps.FirstOrDefault()?.Seq}]");
+            Check(compactions.Count == 2 &&
+                   compactions.Count(static row => row.CompactionKind == ForgeCompactionKind.Divider) == 1 &&
+                   compactions.Count(static row => row.CompactionKind == ForgeCompactionKind.Superseded) == 1,
+                "Expected the older live compaction to become superseded and keep one divider");
+
+            HandleLiveAgentEvent(
+                new AgentTurnCompleted(
+                    "root",
+                    new TokenUsage(100, 20, 0, 0, 0),
+                    StopReason.EndTurn,
+                    TimeSpan.FromSeconds(1),
+                    DateTimeOffset.UtcNow.AddSeconds(-2),
+                    DateTimeOffset.UtcNow,
+                    103),
+                null);
+            Check(_liveTurn is null, "Expected a completed live turn to close the live state");
+        }
+
+        // Regression: a persisted assistant message binds only the reasoning stretches it carried, so an older
+        // thinking step keeps its own stored position while a newer reasoning step is open.
+        StartLiveTurn(sessionId, model, "thinking binding prompt", null);
+        if (_liveTurn is not null)
+        {
+            var probeCall = new ToolCall("call_live_think_probe", "read", "{}");
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "older reasoning"), null);
+            HandleLiveAgentEvent(new AgentAssistantPersisted("root", 201, 1), null);
+            HandleLiveAgentEvent(new AgentToolStarted("root", probeCall), null);
+            HandleLiveAgentEvent(
+                new AgentToolFinished("root", probeCall, new ToolResult("tool output"))
+                {
+                    Executed = true,
+                },
+                null);
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "current reasoning"), null);
+            HandleLiveAgentEvent(new AgentAssistantPersisted("root", 202, 1), null);
+            var thinkingStage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var oldThinking = thinkingStage?.Steps?.FirstOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
+            var currentThinking = thinkingStage?.Steps?.LastOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
+            Check(oldThinking is { ThinkingSeq: 201, ThinkingBlockIndex: 0, NeedsStoreLoad: true } &&
+                  currentThinking is { ThinkingSeq: 202, ThinkingBlockIndex: 0 } &&
+                  !ReferenceEquals(oldThinking, currentThinking),
+                $"Expected persisted thinking steps to keep their own stored positions [old={oldThinking?.ThinkingSeq}/{oldThinking?.ThinkingBlockIndex}; current={currentThinking?.ThinkingSeq}/{currentThinking?.ThinkingBlockIndex}]");
+            var closeCall = new ToolCall("call_live_think_close", "read", "{}");
+            HandleLiveAgentEvent(new AgentToolStarted("root", closeCall), null);
+            HandleLiveAgentEvent(
+                new AgentToolFinished("root", closeCall, new ToolResult("tool output"))
+                {
+                    Executed = true,
+                },
+                null);
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "mismatched reasoning"), null);
+            HandleLiveAgentEvent(new AgentAssistantPersisted("root", 203, 2), null);
+            var mismatchCall = new ToolCall("call_live_think_mismatch", "read", "{}");
+            HandleLiveAgentEvent(new AgentToolStarted("root", mismatchCall), null);
+            var mismatchStage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var fallbackThinking = mismatchStage?.Steps?.LastOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
+            Check(fallbackThinking is { ThinkingSeq: 0, NeedsStoreLoad: false, DetailText: "mismatched reasoning" },
+                $"Expected an unbound thinking step to keep its streamed text [seq={fallbackThinking?.ThinkingSeq}; detail={fallbackThinking?.DetailText}]");
+            HandleLiveAgentEvent(
+                new AgentToolFinished("root", mismatchCall, new ToolResult("tool output"))
+                {
+                    Executed = true,
+                },
+                null);
+            HandleLiveAgentEvent(
+                new AgentTurnCompleted(
+                    "root",
+                    new TokenUsage(10, 2, 0, 0, 0),
+                    StopReason.EndTurn,
+                    TimeSpan.FromSeconds(1),
+                    DateTimeOffset.UtcNow.AddSeconds(-2),
+                    DateTimeOffset.UtcNow,
+                    203),
+                null);
+        }
+
+        HandleLiveAgentEvent(new AgentCompactionFailed("root", CompactionReason.Manual, "verify boom"), null);
+        var failedCompaction = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.CompactionDivider);
+        Check(failedCompaction is { CompactionKind: ForgeCompactionKind.Failed } &&
+               failedCompaction.CompactionError == "verify boom",
+            $"Expected a standalone failed compaction without a Started event to draw a failed row [kind={failedCompaction?.CompactionKind}; error={failedCompaction?.CompactionError}]");
+
+        // TTL null and language refresh checks on the composer readout.
+        SetComposerCacheTtl("1h");
+        NoteComposerContextMeasured(5_000, 100_000, 90_000, null);
+        Check(_composerCacheTtlMeasured && _composerCacheTtlLabel.Length == 0,
+            $"Expected a null measured cache TTL to clear the configured seed [label={_composerCacheTtlLabel}]");
+        var zhTooltip = _composerContextTooltip;
+        Loc.Instance.Apply("en");
+        RefreshLocalizedCachesAfterLanguageChange();
+        var enTooltip = _composerContextTooltip;
+        Check(zhTooltip.Length > 0 && enTooltip.Length > 0 && !string.Equals(zhTooltip, enTooltip, StringComparison.Ordinal),
+            $"Expected language switching to rebuild the composer context tooltip [zh={zhTooltip}][en={enTooltip}]");
+        Loc.Instance.Apply("zh-Hans");
+        RefreshLocalizedCachesAfterLanguageChange();
+
+        return string.Join(" | ", errors);
+    }
+
+    private void _liveSubAgentByIdClearForTest()
+    {
+        _liveSubAgentsById.Clear();
+        _liveSubAgentList.Clear();
+    }
+
+    private static void ClearTestSubAgentTurn(ForgeLiveSubAgent child)
+    {
+        child.Turn = null;
+        child.Items.Clear();
+        child.Rows.Reset(0);
+    }
+
+    internal bool PrepareBackgroundQueuedTurnForTest(string sessionId) =>
+        TryDispatchBackgroundQueuedPromptCore(sessionId, launchBackend: false);
+
+    internal void SelectConversationTabForTest()
+    {
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            if (_tabs[i].Kind == WorkbenchTabKind.Conversation)
+            {
+                _activeTabIndex = i;
+                Invalidate();
+                return;
+            }
+        }
+    }
+
+    internal void SetComposerDraftForTest(string text)
+    {
+        _composerRestoringDraft = true;
+        try
+        {
+            ClearComposerDraftCompletely();
+            if (text.Length > 0)
+            {
+                SetComposerEditorText(text, text.Length, text.Length);
+            }
+        }
+        finally
+        {
+            _composerRestoringDraft = false;
+        }
+    }
+
+    internal void PrepareSpeechInsertionCheckForTest(
+        string projectUrl,
+        int projectUrlCaret,
+        string projectName,
+        int projectNameCaret,
+        string composerText,
+        int composerCaret)
+    {
+        _addProjectUrlEditor.SetText(projectUrl);
+        _addProjectUrlEditor.MoveTo(projectUrlCaret, false);
+        _addProjectNameEditor.SetText(projectName);
+        _addProjectNameEditor.MoveTo(projectNameCaret, false);
+        _composerEditor.SetText(composerText);
+        _composerEditor.MoveTo(composerCaret, false);
+        Invalidate();
+    }
+
+    internal string SpeechProjectUrlForTest => _addProjectUrlEditor.Value;
+
+    internal int SpeechProjectUrlCaretForTest => _addProjectUrlEditor.Caret;
+
+    internal string SpeechProjectNameForTest => _addProjectNameEditor.Value;
+
+    internal int SpeechProjectNameCaretForTest => _addProjectNameEditor.Caret;
+
+    internal int SpeechComposerCaretForTest => _composerEditor.Caret;
+
+    internal RectF SpeechInputBoundsForTest(ElementId id) => BoundsOf(id);
+
+    internal void CompleteSpeechTranscriptionForTest(string text) => OnSpeechTranscriptionCompleted(text);
+
+    internal bool BeginRevertFirstPersistedUserMessageForTest()
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var item = _transcriptItems[i];
+            if (item.Kind == ForgeTranscriptRowKind.UserMessage && item.Seq > 0)
+            {
+                BeginRevertToUserRow(i);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal void ShowTranscriptRowAtTopForTest(int rowIndex)
+    {
+        if (rowIndex >= 0 && rowIndex < _transcriptItems.Count)
+        {
+            _transcriptRows.ShowAtTop(rowIndex, 0f);
+            Invalidate();
+        }
+    }
+
+    internal void OpenFirstTurnDrawerForTest()
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var item = _transcriptItems[i];
+            if (item.Kind != ForgeTranscriptRowKind.TurnProcess || item.Steps is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            CloseOtherTurnDrawers(i, null);
+            item.IsStepsExpanded = true;
+            item.ActiveClusterFirst = -1;
+            item.ActiveClusterCount = 0;
+            item.DrilledFromCluster = false;
+            item.ActiveSegmentIndex = 0;
+            _transcriptRows.ShowAtTop(i, 0f);
+            LoadStepFromStoreIfNeeded(item, 0, _activeLiveSession?.Id);
+            Invalidate();
+            return;
+        }
+    }
+
+    internal float FirstExpandedDrawerHeightForTest
+    {
+        get
+        {
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                var item = _transcriptItems[i];
+                if (item.Kind == ForgeTranscriptRowKind.TurnProcess && item.IsStepsExpanded)
+                {
+                    return item.DrawerHeight;
+                }
+            }
+
+            return -1f;
+        }
+    }
+
+    internal float FirstExpandedDrawerContentMaxHeightForTest
+    {
+        get
+        {
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                var item = _transcriptItems[i];
+                if (item.Kind == ForgeTranscriptRowKind.TurnProcess && item.IsStepsExpanded)
+                {
+                    return BoundsOf(ForgeTranscript.DrawerContentId(i)).Height;
+                }
+            }
+
+            return -1f;
+        }
+    }
+
+    internal void ScrollFirstExpandedDrawerToBottomForTest()
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            var item = _transcriptItems[i];
+            if (item.Kind == ForgeTranscriptRowKind.TurnProcess && item.IsStepsExpanded)
+            {
+                ScrollTo(ForgeTranscript.DrawerSelectableId(i), float.MaxValue);
+                Invalidate();
+                return;
+            }
+        }
+    }
+
+    internal float FirstExpandedDrawerScrollOffsetForTest
+    {
+        get
+        {
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                var item = _transcriptItems[i];
+                if (item.Kind == ForgeTranscriptRowKind.TurnProcess && item.IsStepsExpanded)
+                {
+                    return ScrollOffsetOf(ForgeTranscript.DrawerSelectableId(i)).Y;
+                }
+            }
+
+            return 0f;
+        }
+    }
+
+    internal float FirstExpandedDrawerScrollRangeForTest
+    {
+        get
+        {
+            for (var i = 0; i < _transcriptItems.Count; i++)
+            {
+                var item = _transcriptItems[i];
+                if (item.Kind == ForgeTranscriptRowKind.TurnProcess && item.IsStepsExpanded)
+                {
+                    return ScrollRangeOf(ForgeTranscript.DrawerSelectableId(i)).Y;
+                }
+            }
+
+            return 0f;
+        }
+    }
+
+    internal void InjectInvalidMermaidRowForTest()
+    {
+        var doc = CushtyUI.Text.MarkdownDocument.Parse(
+            "```mermaid\nflowchart ZZZ\n    A --> B\n```");
+        _transcriptItems.Add(new ForgeTranscriptItem
+        {
+            Id = "verify_bad_mermaid",
+            Kind = ForgeTranscriptRowKind.AssistantResponse,
+            Timestamp = "00:00:00",
+            AuthorLabel = "助手",
+            Text = "```mermaid\nflowchart ZZZ\n    A --> B\n```",
+            MarkdownDoc = doc,
+            HasRailAbove = true,
+        });
+        _transcriptRows.Add(1);
+        ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+        Invalidate();
+    }
+
+    internal bool SeedDockedQuestionForTest()
+    {
+        var sessionId = _activeLiveSession?.Id ?? string.Empty;
+        var question = new UserQuestion(
+            "选择",
+            "请选择一个选项",
+            [
+                new UserQuestionOption("选项甲", "第一个选项"),
+                new UserQuestionOption("选项乙", "第二个选项"),
+            ]);
+        var request = new UserQuestionRequest(sessionId, "root", null, [question])
+        {
+            WorkingDirectory = _activeLiveSession?.WorkspacePath ?? string.Empty,
+        };
+        var prompt = ForgeQuestionPrompt.Create(request, "req_verify");
+        var row = new ForgeTranscriptItem
+        {
+            Id = "verify_question_row",
+            Kind = ForgeTranscriptRowKind.QuestionCard,
+            Timestamp = "00:00:00",
+            Question = prompt,
+            QuestionPrompt = question.Question,
+            HasRailAbove = true,
+        };
+        _transcriptItems.Add(row);
+        _transcriptRows.Add(1);
+        _questionBindings.Add(new ForgeLiveQuestionBinding
+        {
+            CallId = string.Empty,
+            RequestId = "req_verify",
+            SessionId = sessionId,
+            Prompt = prompt,
+            RowIndex = _transcriptItems.Count - 1,
+        });
+        FocusDockedQuestionOption(prompt);
+        Invalidate();
+        return true;
+    }
+
+    private ForgeLiveQuestionBinding? FindSeededQuestionForTest()
+    {
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            if (string.Equals(_questionBindings[i].RequestId, "req_verify", StringComparison.Ordinal))
+            {
+                return _questionBindings[i];
+            }
+        }
+
+        return null;
+    }
+
+    internal int SeededQuestionActiveOptionForTest => FindSeededQuestionForTest()?.Prompt.ActiveOptionIndex ?? -1;
+
+    internal int SeededQuestionSelectedOptionForTest
+    {
+        get
+        {
+            var prompt = FindSeededQuestionForTest()?.Prompt;
+            return prompt is { SingleSelections.Length: > 0 } ? prompt.SingleSelections[0] : -1;
+        }
+    }
+
+    internal bool SeededQuestionDiscussingForTest
+    {
+        get
+        {
+            var prompt = FindSeededQuestionForTest()?.Prompt;
+            return prompt is { IsDiscussing.Length: > 0 } && prompt.IsDiscussing[0];
+        }
+    }
+
+    internal bool SeededQuestionNoteEditorExistsForTest
+    {
+        get
+        {
+            var prompt = FindSeededQuestionForTest()?.Prompt;
+            return prompt is { OptionNoteEditors.Length: > 0 } &&
+                   prompt.OptionNoteEditors[0] is { Length: > 0 } editors &&
+                   editors[0] is not null;
+        }
+    }
+
+    internal ForgeQuestionState SeededQuestionStateForTest =>
+        FindSeededQuestionForTest()?.Prompt.State ?? ForgeQuestionState.Cancelled;
+}

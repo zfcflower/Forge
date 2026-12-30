@@ -10,12 +10,12 @@ namespace Forge.RunCodeHost;
 /// through the script worker supervisor. The base description is built from the budgets alone, so it stays byte-identical
 /// while tools change.
 /// </summary>
-public sealed class RunCodeTool : ITool
+public sealed class RunCodeTool : ITool, IToolChangesWorkingTree
 {
     public const string Name = "run_code";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Wall-clock timeout in whole seconds (clamped to max)."},"background":{"type":"boolean","description":"Run the script in the background and return immediately; you will be notified when it finishes. Do not poll for completion."}},"required":["code"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"code":{"type":"string","description":"C# script body (top-level await/var/return; final expression is result)."},"timeoutSeconds":{"type":"integer","minimum":1,"description":"Wall-clock timeout in whole seconds (clamped to max)."},"background":{"type":"boolean","description":"Run in background and return immediately; notifies via <background-result> (do not poll)."}},"required":["code"],"additionalProperties":false}""";
 
     private readonly RunCodeService service;
     private readonly IToolRegistry registry;

@@ -80,6 +80,7 @@ public sealed partial class PluginRuntimeService
     {
         ThrowIfDisposed();
         var id = RequirePluginId(pluginId);
+        InstalledPlugin result;
         await mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -104,12 +105,15 @@ public sealed partial class PluginRuntimeService
             }
 
             await WriteStateAsync(id, state with { Enabled = enabled }, ct).ConfigureAwait(false);
-            return await BuildInstalledViewAsync(id, active, enabled, ct).ConfigureAwait(false);
+            result = await BuildInstalledViewAsync(id, active, enabled, ct).ConfigureAwait(false);
         }
         finally
         {
             mutationGate.Release();
         }
+
+        RaiseChanged();
+        return result;
     }
 
     /// <summary>Uninstalls a plugin for good: stops its worker and removes its package directory; the id and version can be installed again.</summary>
@@ -131,6 +135,8 @@ public sealed partial class PluginRuntimeService
         {
             mutationGate.Release();
         }
+
+        RaiseChanged();
     }
 
     /// <summary>Invokes one declared tool through the plugin's worker, lazily starting it and verifying the recorded hashes.</summary>

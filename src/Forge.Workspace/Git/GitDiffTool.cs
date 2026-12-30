@@ -9,12 +9,11 @@ namespace Forge.Workspace;
 internal sealed class GitDiffTool(GitCli git, Func<int> inlineBytes, Func<int> maxLines) : GitToolBase(
     git,
     GitTools.DiffName,
-    "Show changes by scope: the branch diff (`git diff <base>...HEAD`) plus uncommitted working-tree diff and untracked files " +
-    "(`base` defaults to the repo's default branch: `origin/<name>` when `refs/remotes/origin/HEAD` resolves, else `main`/`master`/`trunk`); one commit (`commit`, against its first parent); a commit range (`base` + `to`, " +
-    "from their merge-base to `to`, no working tree); or only uncommitted changes (`uncommitted: true`). " +
-    "Stops at session inline byte and line budgets and lists omitted files (read them with `paths`); pass `statOnly: true` for file counts only.",
+    "Show git diff by scope: default = branch (`<base>...HEAD`, default base: `origin/<default>` or `main`/`master`/`trunk`) + uncommitted/untracked; " +
+    "or `commit` (vs first parent); or `base`+`to` (`merge-base..to`, no working tree); or `uncommitted: true`. " +
+    "Bounded by inline budget (lists omitted files for `paths`); `statOnly: true` for counts only.",
     """
-    {"type":"object","properties":{"base":{"type":"string","description":"Base commit/ref; alone = branch diff against it (default: the repo's default branch, `origin/<name>` when the remote HEAD resolves), with `to` = commits from their merge-base to `to`. One revision, not a range."},"to":{"type":"string","description":"Range end commit/ref; needs `base`. Reads merge-base(base, to)..to with no working tree."},"commit":{"type":"string","description":"One commit/ref against its first parent (root: empty tree). No working tree."},"uncommitted":{"type":"boolean","description":"Only the uncommitted working-tree changes against HEAD (default false)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Return per-file line counts instead of diff text (default false)."}},"additionalProperties":false}
+    {"type":"object","properties":{"base":{"type":"string","description":"Base ref (one revision, not a range); alone vs HEAD+tree (default: repo default branch), with `to` = merge-base..to."},"to":{"type":"string","description":"Range end ref (needs `base`; no working tree)."},"commit":{"type":"string","description":"Single commit/ref vs first parent (root: empty tree; no working tree)."},"uncommitted":{"type":"boolean","description":"Uncommitted changes vs HEAD only (default false)."},"paths":{"type":"array","items":{"type":"string"},"description":"Limit diff to these paths."},"statOnly":{"type":"boolean","description":"Per-file line counts only (default false)."}},"additionalProperties":false}
     """,
     ToolSideEffect.ReadOnly)
 {

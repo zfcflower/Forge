@@ -35,6 +35,8 @@ public enum TurnMetricStatus
 /// with nothing and read "—", never with a guess. <see cref="StepsJson"/> is the turn's own step list (see
 /// <see cref="TurnStepsJson"/>): the per-step durations nothing in the message stream can reconstruct, keyed by call id so
 /// a replay hands each step the arguments and result its messages carry. Null on a row written before the column existed.
+/// <see cref="SpillCount"/> and <see cref="SpillBytes"/> count the tool results this turn moved to retained files; null
+/// on a row written before the columns existed means unknown, never zero.
 /// </summary>
 public sealed record TurnMetric(
     string SessionId,
@@ -54,7 +56,9 @@ public sealed record TurnMetric(
     TimeSpan StreamElapsed = default,
     ThinkingEffort? Effort = null,
     long? LastSeq = null,
-    string? StepsJson = null);
+    string? StepsJson = null,
+    int? SpillCount = null,
+    long? SpillBytes = null);
 
 /// <summary>
 /// Per-turn metrics of main sessions, keyed by <c>(session_id, turn)</c> — the table records the number the transcript

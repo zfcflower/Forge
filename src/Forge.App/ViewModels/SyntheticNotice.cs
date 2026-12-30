@@ -111,6 +111,11 @@ internal static class SyntheticNotice
             SyntheticSources.Subagent => BackgroundResult(text, source, description, [], 0),
             SyntheticSources.Background => BackgroundResult(text, source, description, [], 0),
             SyntheticSources.Session => SessionReply(text, description),
+            SyntheticSources.Fork => new SyntheticNoticeContent(
+                LocText.Literal(Loc.Instance["session.message.forkNotice"]),
+                string.Empty,
+                text,
+                SyntheticNoticeTone.Info),
             _ => null,
         };
     }

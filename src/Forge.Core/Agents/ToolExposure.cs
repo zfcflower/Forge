@@ -87,7 +87,7 @@ public static class ToolExposure
             return string.CompareOrdinal(left.Definition.Name, right.Definition.Name);
         });
         var builder = new System.Text.StringBuilder(512)
-            .Append("Script catalog (call built-ins with `Tools.CallAsync(new <Tool>Request(...))` and MCP/plugin tools with `Tools.CallExternalAsync(name, args)`; after a tool name, the parenthesised names are its schema properties, required first with `?` on optional ones and `: a|b` for short enum sets - a built-in request constructor takes them in that order, an MCP/plugin call passes them by name; `Tools.Describe(name)` returns the full schema; `Tools.Names` is authoritative):\n");
+            .Append("Script catalog (params in schema order: required first, `?` optional, `: a|b` enums; full schema via `Tools.Describe(name)`):\n");
         var used = 0;
         var listed = 0;
         foreach (var tool in ordered)

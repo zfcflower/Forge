@@ -19,6 +19,7 @@ internal sealed class QuestionPreviewViewModel : NotifyingObject
     {
         MarkdownText = markdown ?? string.Empty;
         this.resolvedFile = resolvedFile ?? string.Empty;
+        ImageDirectory = this.resolvedFile.Length > 0 ? Path.GetDirectoryName(this.resolvedFile) ?? string.Empty : string.Empty;
         IsFile = !string.IsNullOrWhiteSpace(file);
         Title = IsFile
             ? !string.IsNullOrWhiteSpace(before) ? $"{before} → {file}" : file!
@@ -45,6 +46,9 @@ internal sealed class QuestionPreviewViewModel : NotifyingObject
     public bool HasRenderableMarkdown { get; }
 
     public string MarkdownText { get; }
+
+    /// <summary>Directory of the resolved preview file, for resolving relative images in its markdown; empty for inline previews.</summary>
+    public string ImageDirectory { get; }
 
     public string Title { get; }
 

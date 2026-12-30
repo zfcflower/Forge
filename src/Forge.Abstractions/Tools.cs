@@ -306,6 +306,16 @@ public interface IToolSideEffectResolver
 }
 
 /// <summary>
+/// A tool whose call can change files in the working tree that its arguments do not name: a command, a script, an MCP tool,
+/// a plugin's own tool. The agent loop snapshots the worktree before and after such a call, so the paths it wrote are recorded
+/// for the session that ran it - the write journal the session's commit scope and review narrowing answer from. The file
+/// tools name every path they change and are recorded from their arguments instead, so they do not declare this.
+/// </summary>
+public interface IToolChangesWorkingTree
+{
+}
+
+/// <summary>
 /// A tool that must always be confirmed for some of its calls, whatever the approval policy would decide. It exists for the
 /// one tool that merged two intents behind an <c>action</c> argument: removing an extension for good is the only extension
 /// change that asks, and a name-keyed rule can no longer say that once <c>disable</c> and <c>delete</c> are one name. The

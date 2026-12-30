@@ -9,6 +9,26 @@ public sealed record ProviderOptions
     public static ProviderOptions Default { get; } = new();
 
     /// <summary>
+    /// The wire cache switches a provider entry asks for: the two body fields for the protocols that define them unless
+    /// the entry sets <paramref name="sendPromptCacheKey"/> false, and the vendor-specific headers for xAI and Copilot.
+    /// </summary>
+    public static ProviderOptions ForPromptCache(
+        ProviderProtocol protocol,
+        ProviderCacheWiring wiring,
+        bool? sendPromptCacheKey)
+    {
+        var bodyFields = sendPromptCacheKey
+            ?? protocol is ProviderProtocol.OpenAiCompatible or ProviderProtocol.OpenAiResponses;
+        return new ProviderOptions
+        {
+            SendPromptCacheKey = bodyFields,
+            SendPromptCacheRetention = bodyFields,
+            SendConversationCacheHeader = wiring is ProviderCacheWiring.XAi,
+            SendInteractionId = wiring is ProviderCacheWiring.Copilot,
+        };
+    }
+
+    /// <summary>
     /// OpenAI-compatible only: send <c>prompt_cache_key</c> = <see cref="Forge.Abstractions.ChatRequest.CacheRoutingKey"/>.
     /// Off by default because strict endpoints may reject unknown fields; never sent to DeepSeek whatever the setting.
     /// </summary>

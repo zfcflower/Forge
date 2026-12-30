@@ -7,10 +7,10 @@ namespace Forge.Workspace;
 internal sealed class GitSyncTool(GitCli git, GitToolSettings settings) : GitToolBase(
     git,
     GitTools.SyncName,
-    "Sync branch or tag with remote. `pull` uses configured strategy (fast-forward only by default). " +
-    "`push` checks remote tip via `ls-remote` immediately first (`forceWithLease` leases that fresh sha; no plain force; `setUpstream` defaults true when absent). " +
-    "`push` with `tag` pushes that local tag (`refs/tags/<tag>`) instead of the branch — create it with `git tag` via shell, and the remote tag is leased the same way. " +
-    "`rebase`/`merge` never fetch (`onto` defaults to the branch's upstream, else `origin/<default>` as last fetched when that ref resolves, else the local default branch). " +
+    "Sync branch or tag with remote (never plain force-push; `rebase`/`merge` never fetch).\n" +
+    "`pull` uses configured strategy (fast-forward only by default). " +
+    "`push` checks remote tip via `ls-remote` immediately first (`forceWithLease` leases that fresh sha; `setUpstream` defaults true when absent; `tag` pushes `refs/tags/<tag>` created via shell `git tag`, leased the same way). " +
+    "`rebase`/`merge` default `onto` to branch upstream, else `origin/<default>` when it resolves, else local default branch. " +
     "On conflicts, inspect both sides via `git_log` (`patch: true`, `paths: [<file>]`), resolve combining both intents, stage (`git add` via `shell`), then `continue` (or `abort`).",
     """
     {"type":"object","properties":{"operation":{"type":"string","enum":["pull","push","rebase","merge","continue","abort"],"description":"Sync action."},"onto":{"type":"string","description":"Target ref for rebase/merge (default: the branch's upstream, else `origin/<default>` as last fetched, else the local default branch)."},"remote":{"type":"string","description":"Push remote (default: branch push remote or `origin`)."},"setUpstream":{"type":"boolean","description":"Push with `-u` (default true if no upstream; branch push only — refused with `tag`)."},"forceWithLease":{"type":"boolean","description":"Push with `--force-with-lease=<ref>:<live sha>` (default false)."},"tag":{"type":"string","description":"Push this local tag (refs/tags/<tag>) instead of the branch; create it with `git tag` first. Not with setUpstream."}},"required":["operation"],"additionalProperties":false}

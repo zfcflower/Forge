@@ -7,7 +7,8 @@ public enum MessageKind { Standard, Synthetic, Skill, Shell, LocationSwitched }
 /// <summary>
 /// The <c>metadata.source</c> values of synthetic messages. <see cref="Shell"/> and <see cref="CodeMode"/> are the background
 /// job kinds, <see cref="Subagent"/> a spawned child's report, <see cref="Session"/> a session-to-session reply receipt,
-/// and <see cref="Automation"/> scheduled task input. <see cref="Background"/> is read from older stored rows.
+/// <see cref="Automation"/> scheduled task input and <see cref="Fork"/> the fork notice. <see cref="Background"/> is read
+/// from older stored rows.
 /// </summary>
 public static class SyntheticSources
 {
@@ -20,6 +21,8 @@ public static class SyntheticSources
     public const string Session = "session";
 
     public const string Automation = "automation";
+
+    public const string Fork = "fork";
 
     public const string Background = "background";
 }

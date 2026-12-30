@@ -4,6 +4,7 @@ using CushtyUI.Imaging;
 using Forge.Abstractions;
 using Forge.App.Cushty.Backend;
 using Forge.App.Cushty.Models;
+using Forge.Core.Agents;
 using Forge.UI.Cushty;
 using Forge.Workspace;
 
@@ -85,11 +86,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private string _reviewSummaryText = string.Empty;
     private bool _reviewSummaryFailure;
-    private string _reviewSelectionLabel = "已选 0";
-    private string _reviewSendSelectedLabel = "发送所选 0";
-    private string _reviewDeleteSelectedLabel = "删除所选 0";
-    private string _reviewArchiveSelectedLabel = "归档所选 0";
-    private string _reviewSendAllLabel = "发送全部 0";
+    private string _reviewSelectionLabel = Loc.Instance.Format("review.panel.selectedCount", "0");
+    private string _reviewSendSelectedLabel = Loc.Instance.Format("review.panel.sendSelected", "0");
+    private string _reviewDeleteSelectedLabel = Loc.Instance.Format("review.panel.deleteSelected", "0");
+    private string _reviewArchiveSelectedLabel = Loc.Instance.Format("review.panel.archiveSelected", "0");
+    private string _reviewSendAllLabel = Loc.Instance.Format("review.panel.sendAllCount", "0");
     private bool _reviewHasSelection;
     private bool _reviewHasSelectedDrafts;
     private bool _reviewHasSelectedClosed;
@@ -119,6 +120,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _selectedReviewClosed.Clear();
         _outdatedRegionIds.Clear();
         _expandedReviewPaths.Clear();
+        _deliveredUnmarkedDrafts.Clear();
         _openReviewActionId = 0;
         _reviewLoadError = null;
         _reviewLoading = false;
@@ -157,6 +159,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _reviewContextSessionId = session.Id;
         var workspace = session.WorkspacePath;
         var sessionId = session.Id;
+        RetryUnmarkedReviewDrafts();
         _ = Task.Run(async () =>
         {
             try
@@ -201,8 +204,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 var subject = notice.StepId is { Length: > 0 } stepId ? "step #" + stepId : "this review";
                 var detail = string.IsNullOrWhiteSpace(notice.Detail) ? notice.Status.ToString() : notice.Detail;
-                var message = "评审失败：" + subject + "：" + detail;
+                var message = Loc.Instance.Format("review.status", subject, detail);
                 _statusMessage = message;
+                ForgeNotificationCenter.Current.Notify(
+                    ForgeNotificationLevel.Error,
+                    new LocText("notifications.title.reviewFailed"),
+                    new LocText("notifications.body.reviewFailed", [subject, detail]),
+                    "review-failed:" + notice.SessionId + ":" + (notice.StepId ?? string.Empty));
                 if (isActiveSession && _planOverlayOpen)
                 {
                     SetPlanStatus(message, true);
@@ -310,6 +318,83 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     private readonly HashSet<long> _deliveredUnmarkedDrafts = [];
+    private bool _unmarkedRetryRunning;
+
+    private void ClearDeliveredUnmarkedIds(IReadOnlyList<long> ids)
+    {
+        for (var i = 0; i < ids.Count; i++)
+        {
+            _deliveredUnmarkedDrafts.Remove(ids[i]);
+        }
+    }
+
+    /// <summary>
+    /// Retries marking the drafts a previous send delivered but could not mark as sent. Mirrors
+    /// <c>ReviewSurfaceCore.RetryUnmarkedAsync</c>: ids that became sent or disappeared leave the ledger, and any that
+    /// are still drafts stay blocked so a retry never sends the same message twice.
+    /// </summary>
+    private void RetryUnmarkedReviewDrafts()
+    {
+        if (_backend is not { } backend || _deliveredUnmarkedDrafts.Count == 0 || _unmarkedRetryRunning)
+        {
+            return;
+        }
+
+        _unmarkedRetryRunning = true;
+        var ids = new List<long>(_deliveredUnmarkedDrafts).ToArray();
+        _ = Task.Run(async () =>
+        {
+            IReadOnlyList<ReviewComment>? marked = null;
+            try
+            {
+                marked = await backend.MarkReviewsSentAsync(ids).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+            {
+                Forge.Logging.ForgeLog.Warn("review", $"retrying to mark review drafts sent failed: {ex.Message}");
+            }
+
+            EnqueueUiUpdate(() =>
+            {
+                _unmarkedRetryRunning = false;
+                if (marked is null)
+                {
+                    return;
+                }
+
+                var released = false;
+                for (var i = 0; i < ids.Length; i++)
+                {
+                    var id = ids[i];
+                    if (!_deliveredUnmarkedDrafts.Contains(id))
+                    {
+                        continue;
+                    }
+
+                    var stillDraft = false;
+                    for (var m = 0; m < marked.Count; m++)
+                    {
+                        if (marked[m].Id == id && marked[m].IsDraft)
+                        {
+                            stillDraft = true;
+                            break;
+                        }
+                    }
+
+                    if (!stillDraft)
+                    {
+                        _deliveredUnmarkedDrafts.Remove(id);
+                        released = true;
+                    }
+                }
+
+                if (released)
+                {
+                    RequestReviewReload();
+                }
+            });
+        });
+    }
 
     private void ApplyReviewSnapshot(IReadOnlyList<ReviewComment> comments, IReadOnlyList<long>? outdatedRegions = null)
     {
@@ -317,17 +402,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             foreach (var id in new List<long>(_deliveredUnmarkedDrafts))
             {
+                var present = false;
                 var stillDraft = false;
                 for (var i = 0; i < comments.Count; i++)
                 {
-                    if (comments[i].Id == id && comments[i].IsDraft)
+                    if (comments[i].Id != id)
                     {
-                        stillDraft = true;
-                        break;
+                        continue;
                     }
+
+                    present = true;
+                    stillDraft = comments[i].IsDraft;
+                    break;
                 }
 
-                if (!stillDraft)
+                if (present && !stillDraft)
                 {
                     _deliveredUnmarkedDrafts.Remove(id);
                 }
@@ -383,8 +472,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (comment.Region is { } region)
         {
-            var where = "区域 · " + region.Describe();
-            return _outdatedRegionIds.Contains(comment.Id) ? where + " · 已过期" : where;
+            var where = Loc.Instance["review.panel.region"] + " · " + region.Describe();
+            return _outdatedRegionIds.Contains(comment.Id) ? where + " · " + Loc.Instance["review.panel.stale"] : where;
         }
 
         var range = comment.NewLineStart == comment.NewLineEnd
@@ -392,13 +481,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             : "L" + comment.NewLineStart.ToString(CultureInfo.InvariantCulture)
                 + "–" + comment.NewLineEnd.ToString(CultureInfo.InvariantCulture);
         return comment.Side == ReviewCommentSide.Base
-            ? "旧侧 · " + range
+            ? Loc.Instance["review.panel.baseSide"] + " · " + range
             : range;
     }
 
     private static string FormatReviewMeta(ReviewComment comment)
     {
-        var who = comment.Author == ReviewAuthor.Reviewer ? Loc.Instance["agents.groupReview"] : "我";
+        var who = comment.Author == ReviewAuthor.Reviewer
+            ? Loc.Instance["agents.groupReview"]
+            : Loc.Instance["review.panel.author.user"];
         var severity = comment.Severity switch
         {
             ReviewSeverity.Minor => Loc.Instance["review.panel.severity.minor"],
@@ -558,9 +649,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             }
 
-            var counts = "草稿 " + drafts.Count.ToString(CultureInfo.InvariantCulture)
-                + " · 未解决 " + open.Count.ToString(CultureInfo.InvariantCulture)
-                + " · 已解决 " + closed.Count.ToString(CultureInfo.InvariantCulture);
+            var counts = InspectorStrings.ReviewPanelFileCounts(
+                drafts.Count.ToString(CultureInfo.InvariantCulture),
+                open.Count.ToString(CultureInfo.InvariantCulture),
+                closed.Count.ToString(CultureInfo.InvariantCulture));
             var group = new ReviewGroupEntry
             {
                 Path = path,
@@ -571,7 +663,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 BlockingCount = blocking,
                 BlockingCountText = blocking.ToString(CultureInfo.InvariantCulture),
                 CountsText = counts,
-                BlockingLabel = blocking > 0 ? blocking.ToString(CultureInfo.InvariantCulture) + " 条待处理" : string.Empty,
+                BlockingLabel = blocking > 0 ? InspectorStrings.ReviewPanelBlockingCount(blocking) : string.Empty,
             };
             group.Drafts.AddRange(drafts);
             group.Open.AddRange(open);
@@ -610,11 +702,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _reviewDraftCount = draftTotal;
         _reviewSelectionCount = selectedDraftCount + selectedClosedCount;
-        _reviewSelectionLabel = "已选 " + _reviewSelectionCount.ToString(CultureInfo.InvariantCulture);
-        _reviewSendSelectedLabel = "发送所选 " + selectedDraftCount.ToString(CultureInfo.InvariantCulture);
-        _reviewDeleteSelectedLabel = "删除所选 " + selectedDraftCount.ToString(CultureInfo.InvariantCulture);
-        _reviewArchiveSelectedLabel = "归档所选 " + selectedClosedCount.ToString(CultureInfo.InvariantCulture);
-        _reviewSendAllLabel = "发送全部 " + draftTotal.ToString(CultureInfo.InvariantCulture);
+        _reviewSelectionLabel = Loc.Instance.Format("review.panel.selectedCount", _reviewSelectionCount.ToString(CultureInfo.InvariantCulture));
+        _reviewSendSelectedLabel = Loc.Instance.Format("review.panel.sendSelected", selectedDraftCount.ToString(CultureInfo.InvariantCulture));
+        _reviewDeleteSelectedLabel = Loc.Instance.Format("review.panel.deleteSelected", selectedDraftCount.ToString(CultureInfo.InvariantCulture));
+        _reviewArchiveSelectedLabel = Loc.Instance.Format("review.panel.archiveSelected", selectedClosedCount.ToString(CultureInfo.InvariantCulture));
+        _reviewSendAllLabel = Loc.Instance.Format("review.panel.sendAllCount", draftTotal.ToString(CultureInfo.InvariantCulture));
         _reviewHasSelection = _reviewSelectionCount > 0;
         _reviewHasSelectedDrafts = selectedDraftCount > 0;
         _reviewHasSelectedClosed = selectedClosedCount > 0;
@@ -1022,24 +1114,50 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void QueueReviewMessage(string prompt, Action onWithdrawn) =>
         EnqueueComposerPromptFromPanel(NewReviewPrompt(prompt), onWithdrawn);
 
-    private void RestoreReviewGroupQuietly(string path, IReadOnlyList<long> ids)
+    private void RestoreReviewGroupQuietly(string path, IReadOnlyList<long> ids, string? restoreSessionId = null)
     {
-        if (_backend is null)
+        if (_backend is not { } backend)
         {
             return;
         }
 
-        _ = Task.Run(async () =>
+        _ = Task.Run(() => RestoreReviewDraftsWithOwnerAsync(backend, path, ids, restoreSessionId));
+    }
+
+    /// <summary>
+    /// Restores withdrawn drafts, returns their ownership to <paramref name="restoreSessionId"/> when the send had
+    /// reassigned them, and drops the unmarked ledger entries only after the restore actually succeeded.
+    /// </summary>
+    private async Task<bool> RestoreReviewDraftsWithOwnerAsync(
+        ForgeBackendService backend,
+        string path,
+        IReadOnlyList<long> ids,
+        string? restoreSessionId)
+    {
+        try
+        {
+            await backend.RestoreReviewDraftsAsync(ids).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            Forge.Logging.ForgeLog.Warn("review", $"restoring review drafts of {path} after withdrawal failed: {ex.Message}");
+            return false;
+        }
+
+        if (restoreSessionId is { Length: > 0 })
         {
             try
             {
-                await _backend.RestoreReviewDraftsAsync(ids).ConfigureAwait(false);
+                await backend.ReassignReviewSessionAsync(ids, restoreSessionId).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
             {
-                Forge.Logging.ForgeLog.Warn("review", $"restoring review drafts of {path} after withdrawal failed: {ex.Message}");
+                Forge.Logging.ForgeLog.Warn("review", $"returning withdrawn review drafts of {path} to session '{restoreSessionId}' failed: {ex.Message}");
             }
-        });
+        }
+
+        EnqueueUiUpdate(() => ClearDeliveredUnmarkedIds(ids));
+        return true;
     }
 
     private static string FormatReviewSendSummary(
@@ -1048,19 +1166,27 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (failures.Count == 0)
         {
-            return sentFiles.ToString(CultureInfo.InvariantCulture) + " 个文件已发送";
+            return InspectorStrings.ReviewPanelSentFiles(sentFiles);
         }
 
         var parts = new List<string>(failures.Count);
         for (var i = 0; i < failures.Count; i++)
         {
             var name = failures[i].Path.Length > 0 ? failures[i].Path : Loc.Instance["review.panel.reviewLevel"];
-            parts.Add(name + "（" + failures[i].Reason + "）");
+            parts.Add(Loc.Instance.Format("review.panel.sendFailure", name, failures[i].Reason));
         }
 
-        return sentFiles.ToString(CultureInfo.InvariantCulture) + " 个文件已发送 · "
-            + failures.Count.ToString(CultureInfo.InvariantCulture) + " 个文件未发出："
-            + string.Join("；", parts);
+        var joined = parts[0];
+        for (var i = 1; i < parts.Count; i++)
+        {
+            joined = Loc.Instance.Format("review.panel.sendFailures", joined, parts[i]);
+        }
+
+        return Loc.Instance.Format(
+            "review.panel.sendFailed",
+            InspectorStrings.ReviewPanelSentFiles(sentFiles),
+            InspectorStrings.ReviewPanelUnsentFiles(failures.Count),
+            joined);
     }
 
     private void SendReviewDrafts(IReadOnlyList<long> ids)
@@ -1093,14 +1219,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        if (validDraftIds.Count == 0)
+        if (skippedUnmarked > 0)
         {
-            if (skippedUnmarked > 0)
+            RetryUnmarkedReviewDrafts();
+            if (validDraftIds.Count == 0)
             {
-                SetReviewSummary("这些草稿此前已交给会话，但状态尚未同步；为避免重复发送，已跳过。", failure: true);
-                FinishPendingReviewComposer(false, "草稿已交给会话，但状态尚未同步。");
+                SetReviewSummary("这些草稿此前已交给会话，状态尚未同步；已重试标记，请稍后再试。", failure: true);
+                FinishPendingReviewComposer(false, "草稿已交给会话，正在重试同步状态。");
+                return;
             }
-
+        }
+        else if (validDraftIds.Count == 0)
+        {
             return;
         }
 
@@ -1276,6 +1406,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 if (ready.Count == 0)
                 {
                     _reviewBusy = false;
+                    if (reassigned)
+                    {
+                        RollbackReviewReassignQuietly(reassignIds, sessionId);
+                    }
+
                     SetReviewSummary(FormatReviewSendSummary(0, failures), failure: false);
                     FinishPendingReviewComposer(false, failures.Count > 0 ? failures[0].Reason : "发送失败");
                     return;
@@ -1455,7 +1590,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var entry = CreateComposerQueueEntry(NewReviewPrompt(prompt), [], isInterjection: false, handle: null);
+        entry.InboxSessionId = session.Id;
         entry.OnWithdrawn = onWithdrawn;
+        PersistComposerQueueInbox(entry, SessionInboxDelivery.Queue);
         queue.Entries.Add(entry);
         if (!SuppressReviewBackendLaunchForTest
             && _backend is not null
@@ -1490,6 +1627,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var sessionId = session.Id;
         _ = Task.Run(async () =>
         {
+            var report = new RootReportText();
+            var outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, "turn aborted");
             try
             {
                 await backend.RunAgentTurnAsync(
@@ -1497,24 +1636,27 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     model,
                     effort,
                     message,
-                    static _ => { },
+                    report.Observe,
                     (req, approvalId) => EnqueueUiUpdate(() => QueueReviewApprovalForSession(sessionId, req, approvalId)),
                     rootDefinition: rootDefinition,
-                    onQuestionRequested: (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(sessionId, request, questionId))).ConfigureAwait(false);
+                    onQuestionRequested: (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(sessionId, request, questionId)),
+                    generateTitle: false).ConfigureAwait(false);
+                outcome = DeliveredOutcomeOf(report, SessionReplyStatus.Completed, null);
+            }
+            catch (OperationCanceledException)
+            {
+                outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"]);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 Forge.Logging.ForgeLog.Warn("review", $"direct review delivery to session '{sessionId}' failed: {ex.Message}");
+                outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, ex.Message);
             }
             finally
             {
                 EnqueueUiUpdate(() =>
                 {
-                    if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
-                    {
-                        MarkSidebarSessionUnread(sessionId);
-                    }
-
+                    FinishDeliveredTurnOnUi(sessionId, outcome.Status, outcome.Reason);
                     NotifyTodoTurnCompleted(sessionId);
                     RefreshLiveSidebarTree();
                 });
@@ -1628,6 +1770,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _queuedApprovals[approvalId] = new QueuedApproval(sessionId, req);
+        NotifyApprovalRequestOnce(sessionId, req, approvalId);
     }
 
     private static string BuildCombinedReviewPrompt(List<(string Path, ReviewDispatch Dispatch)> ready)
@@ -1854,7 +1997,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 void OnWithdrawn()
                 {
                     Volatile.Write(ref group.Withdrawn, 1);
-                    RestoreReviewGroupQuietly(group.Path, group.Ids);
+                    RestoreReviewGroupQuietly(group.Path, group.Ids, reassigned ? ownerSessionId : null);
                 }
 
                 if (backgroundSession is null)
@@ -1871,13 +2014,40 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        if (pendingMarks.Count == 0)
+        if (reassigned && reassignedIds.Count > 0)
         {
-            if (reassigned)
+            HashSet<long>? delivered = null;
+            if (pendingMarks.Count > 0)
             {
-                RollbackReviewReassignQuietly(reassignedIds, ownerSessionId);
+                delivered = [];
+                for (var i = 0; i < pendingMarks.Count; i++)
+                {
+                    var ids = pendingMarks[i].Ids;
+                    for (var k = 0; k < ids.Count; k++)
+                    {
+                        delivered.Add(ids[k]);
+                    }
+                }
             }
 
+            var undelivered = new List<long>();
+            for (var i = 0; i < reassignedIds.Count; i++)
+            {
+                var id = reassignedIds[i];
+                if (delivered is null || !delivered.Contains(id))
+                {
+                    undelivered.Add(id);
+                }
+            }
+
+            if (undelivered.Count > 0)
+            {
+                RollbackReviewReassignQuietly(undelivered, ownerSessionId);
+            }
+        }
+
+        if (pendingMarks.Count == 0)
+        {
             FinishReviewSend(ownerWorkspace, ownerSessionId, 0, failures);
             return;
         }
@@ -1907,17 +2077,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     var marked = await backend.MarkReviewsSentAsync(group.Ids).ConfigureAwait(false);
                     if (Volatile.Read(ref group.Withdrawn) != 0)
                     {
-                        try
-                        {
-                            await backend.RestoreReviewDraftsAsync(group.Ids).ConfigureAwait(false);
-                            markFailures.Add((group.Path, Loc.Instance["review.panel.reason.withdrawn"]));
-                        }
-                        catch (Exception ex)
-                        {
-                            Forge.Logging.ForgeLog.Warn("review", $"restoring review drafts after withdrawal failed: {ex.Message}");
-                            markFailures.Add((group.Path, Loc.Instance["review.panel.reason.restoreFailed"]));
-                        }
-
+                        var restored = await RestoreReviewDraftsWithOwnerAsync(
+                            backend,
+                            group.Path,
+                            group.Ids,
+                            reassigned ? ownerSessionId : null).ConfigureAwait(false);
+                        markFailures.Add((group.Path, Loc.Instance[restored
+                            ? "review.panel.reason.withdrawn"
+                            : "review.panel.reason.restoreFailed"]));
                         continue;
                     }
 
@@ -2022,6 +2189,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             ClearRichRegionPending(composer);
             composer.Close();
+            RestoreActiveCodeEditorFocus();
             return;
         }
 
@@ -2130,7 +2298,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 EnqueueUiUpdate(() =>
                 {
                     _reviewBusy = false;
-                    SetReviewSummary("已删除 " + removed.ToString(CultureInfo.InvariantCulture) + " 条草稿", failure: false);
+                    ClearDeliveredUnmarkedIds(ids);
+                    SetReviewSummary(InspectorStrings.ReviewPanelDeletedCount(removed), failure: false);
                 });
             }
             catch (Exception ex)
@@ -2185,7 +2354,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 EnqueueUiUpdate(() =>
                 {
                     _reviewBusy = false;
-                    SetReviewSummary("已归档 " + archived.ToString(CultureInfo.InvariantCulture) + " 条意见", failure: false);
+                    SetReviewSummary(InspectorStrings.ReviewPanelArchivedCount(archived), failure: false);
                 });
             }
             catch (Exception ex)
@@ -2200,24 +2369,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
-    private void ResolveReview(long id) => ApplyReviewFieldChange(id, static c => c with { IsResolved = true, UpdatedAt = DateTimeOffset.UtcNow }, (b, ct) => b.ResolveReviewAsync(id, resolved: true, ct));
+    private void ResolveReview(long id) => ApplyReviewFieldChange((b, ct) => b.ResolveReviewAsync(id, resolved: true, ct));
 
     [Command]
-    private void DismissReview(long id) => ApplyReviewFieldChange(id, static c => c with { State = ReviewCommentState.Dismissed, UpdatedAt = DateTimeOffset.UtcNow }, (b, ct) => b.DismissReviewAsync(id, ct));
+    private void DismissReview(long id) => ApplyReviewFieldChange((b, ct) => b.DismissReviewAsync(id, ct));
 
     [Command]
-    private void AcceptReviewDismissal(long id) => ApplyReviewFieldChange(id, static c => c with { State = ReviewCommentState.Dismissed, UpdatedAt = DateTimeOffset.UtcNow }, (b, ct) => b.AdjudicateReviewAsync(id, true, ct));
+    private void AcceptReviewDismissal(long id) => ApplyReviewFieldChange((b, ct) => b.AdjudicateReviewAsync(id, true, ct));
 
     [Command]
-    private void KeepReviewComment(long id) => ApplyReviewFieldChange(id, static c => c with { State = ReviewCommentState.None, UpdatedAt = DateTimeOffset.UtcNow }, (b, ct) => b.AdjudicateReviewAsync(id, false, ct));
+    private void KeepReviewComment(long id) => ApplyReviewFieldChange((b, ct) => b.AdjudicateReviewAsync(id, false, ct));
 
     [Command]
-    private void AnswerReview(long id) => ApplyReviewFieldChange(id, static c => c with { State = ReviewCommentState.None, UpdatedAt = DateTimeOffset.UtcNow }, (b, ct) => b.AnswerReviewAsync(id, ct));
+    private void AnswerReview(long id) => ApplyReviewFieldChange((b, ct) => b.AnswerReviewAsync(id, ct));
 
-    private void ApplyReviewFieldChange(
-        long id,
-        Func<ReviewComment, ReviewComment> mutate,
-        Func<ForgeBackendService, CancellationToken, Task<bool>> storeAction)
+    private void ApplyReviewFieldChange(Func<ForgeBackendService, CancellationToken, Task<bool>> storeAction)
     {
         if (_backend is null || _reviewBusy)
         {
@@ -2423,7 +2589,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     {
                         ui.Text(group.BlockingCountText)
                             .FontSize(10f)
-                            .UiBold()
                             .TextColor(p.TextSecondary);
                     }
                 }

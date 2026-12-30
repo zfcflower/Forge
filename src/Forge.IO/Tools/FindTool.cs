@@ -18,7 +18,7 @@ public sealed class FindTool : ToolBase
     private const string DefaultPattern = "*";
 
     private const string Schema =
-        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth; default `*`)."},"path":{"type":"string","description":"Directory to search (default: workspace root)."},"depth":{"type":"integer","description":"Max levels to descend (default 16, max 64).","minimum":1},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline budget; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build-output entries (default false; `.git`/symlinks stay skipped)."}},"additionalProperties":false}""";
+        """{"type":"object","properties":{"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; no `/` matches name at any depth; default `*`)."},"path":{"type":"string","description":"Dir to search (default: workspace root)."},"depth":{"type":"integer","description":"Max depth (default 16, max 64).","minimum":1},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build dirs (default false; `.git`/symlinks stay skipped)."}},"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
 
@@ -35,9 +35,9 @@ public sealed class FindTool : ToolBase
     public FindTool(Func<ToolOptions> options)
         : base(
             "find",
-            "Find files and directories by path glob below a directory in walk order, one path per line (dirs end with `/`; use `grep` for content). "
-            + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped). "
-            + "Returns workspace-relative paths (absolute outside workspace) up to `totalBytes` and 2000 lines, reporting omitted count.",
+            "Find files/dirs by path glob in walk order, one path/line (dirs end with `/`; use `grep` for content). "
+            + "Excludes `.gitignore`/build dirs below `path` (not `path` itself; `.git`/symlinks always skipped). "
+            + "Returns workspace-relative paths (absolute outside workspace) up to `totalBytes` / 2000 lines with omitted count.",
             Schema,
             ToolSideEffect.ReadOnly)
     {

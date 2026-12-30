@@ -120,7 +120,10 @@ public sealed partial class RunCodeService
                     var approvalTask = approval(
                         run.Context.SessionId,
                         new ApprovalRequest(
-                            call.ToolName, argumentsJson, sideEffect, run.Context.WorkingDirectory, scope),
+                            call.ToolName, argumentsJson, sideEffect, run.Context.WorkingDirectory, scope)
+                        {
+                            AgentId = run.Context.AgentId,
+                        },
                         token);
                     if (approvalTask.IsCompletedSuccessfully)
                     {

@@ -336,27 +336,18 @@ internal sealed partial class ForgeBackendService
         return (purged, warning, null);
     }
 
-    private void ReleaseSidebarSessionHosts(string sessionId)
+    internal void ReleaseIdleSessionHost(string sessionId)
     {
-        if (string.IsNullOrEmpty(sessionId))
+        if (string.IsNullOrEmpty(sessionId) || IsSessionOpenInUi(sessionId) || HasLiveWork(sessionId))
         {
             return;
         }
 
-        if (HasLiveWork(sessionId))
-        {
-            // Work still owns this session's host (a turn, a background job, a running child, a receipt on its way in):
-            // releasing it now would pull it out from under that work. The session is remembered and released the moment
-            // the last of it settles, which is how the old app defers a runtime release instead of dropping it.
-            _pendingHostReleases[sessionId] = 0;
-            return;
-        }
+        DisposeSessionHosts(sessionId);
+    }
 
-        _pendingHostReleases.TryRemove(sessionId, out _);
-
-        // The session is going away (archived, purged): a background child or shell job that outlived its turn must not keep
-        // running with nobody able to stop it or read its report. Neither is delivered - there is no reader left.
-        _backgroundJobTracker.Stop(sessionId, deliver: false);
+    private void DisposeSessionHosts(string sessionId)
+    {
         var prefix = sessionId + "|";
         foreach (var key in _hostByKey.Keys)
         {
@@ -385,8 +376,36 @@ internal sealed partial class ForgeBackendService
             }
         }
 
+        ReleaseAcpHandlesForSession(sessionId);
         _rootBySession.TryRemove(sessionId, out _);
-        _hostLayerFilesBySession.TryRemove(sessionId, out _);
+        StopPromptWatcher(sessionId);
+    }
+
+    private void ReleaseSidebarSessionHosts(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        if (HasLiveWork(sessionId))
+        {
+            // Work still owns this session's host (a turn, a background job, a running child, a receipt on its way in):
+            // releasing it now would pull it out from under that work. The session is remembered and released the moment
+            // the last of it settles, which is how the old app defers a runtime release instead of dropping it.
+            _pendingHostReleases[sessionId] = 0;
+            return;
+        }
+
+        _pendingHostReleases.TryRemove(sessionId, out _);
+
+        // The session is going away (archived, purged): a background child or shell job that outlived its turn must not keep
+        // running with nobody able to stop it or read its report. Neither is delivered - there is no reader left.
+        _backgroundJobTracker.Stop(sessionId, deliver: false);
+        DisposeSessionHosts(sessionId);
+        _approvalHandler.ReleaseSession(sessionId);
+        _questionHandler.ReleaseSession(sessionId);
+        _uiOpenSessions.TryRemove(sessionId, out _);
         _sessionEventCallbacks.TryRemove(sessionId, out _);
         _pendingDeliveries.TryRemove(sessionId, out _);
     }

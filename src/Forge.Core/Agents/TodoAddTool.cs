@@ -11,7 +11,8 @@ public sealed class TodoAddTool : ITool
         """{"type":"object","properties":{"title":{"type":"string","description":"Imperative outcome title."},"group":{"type":"string","description":"Task group title (created if new). Omit `group` and `after` for a loose item."},"after":{"type":"string","description":"Id of a grouped step to insert right after (overrides `group`)."},"note":{"type":"string","description":"Short secondary detail."}},"required":["title"],"additionalProperties":false}""";
 
     private const string Description =
-        "Add one item to the TODO plan without touching other items. Pass `group` to append to a task, `after` to insert after a grouped step, or omit both for a loose item (promote loose items before executing). Prefer over `todo_write` for single additions.";
+        "Add one item to the TODO plan (`group` to append, `after` to insert, or omit both for a loose item).\n"
+        + "Promote loose items before executing; prefer over `todo_write` for single additions.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;

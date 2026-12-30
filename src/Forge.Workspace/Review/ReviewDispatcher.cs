@@ -229,6 +229,7 @@ public sealed class ReviewDispatcher
             builder.Append('\n').Append(comment.Body.TrimEnd()).Append('\n');
         }
 
+        builder.Append("\nAddress these review comments, then resolve each one with `review_comment_resolve` (`apply` after fixing; `push_back` with a plain-words reason; `clarify` with a question).");
         return builder.ToString().TrimEnd() + "\n";
     }
 

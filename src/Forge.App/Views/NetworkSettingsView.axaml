@@ -151,15 +151,15 @@
       <Border Classes="group-row">
         <StackPanel Spacing="8">
           <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBox Text="{Binding TestHost, Mode=TwoWay}"
+                     MinWidth="220"
+                     PlaceholderText="{Binding [network.test.host], Source={x:Static loc:Loc.Instance}}"
+                     AutomationProperties.AutomationId="network-test-host" />
             <Button Classes="primary"
                     Content="{Binding [network.apply], Source={x:Static loc:Loc.Instance}}"
                     Command="{Binding ApplyCommand}"
                     IsEnabled="{Binding IsValid}"
                     AutomationProperties.AutomationId="network-apply" />
-            <TextBox Text="{Binding TestHost, Mode=TwoWay}"
-                     MinWidth="220"
-                     PlaceholderText="{Binding [network.test.host], Source={x:Static loc:Loc.Instance}}"
-                     AutomationProperties.AutomationId="network-test-host" />
             <Button Classes="ghost"
                     Content="{Binding [network.test], Source={x:Static loc:Loc.Instance}}"
                     Command="{Binding TestCommand}"

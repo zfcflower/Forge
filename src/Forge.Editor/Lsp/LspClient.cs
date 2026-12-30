@@ -691,6 +691,9 @@ public sealed partial class LspClient : IAsyncDisposable
     public Task<IReadOnlyList<LspLocation>> RequestDefinitionAsync(TextDocument document, int offset, CancellationToken ct = default) =>
         RequestLocationsAsync("textDocument/definition", document, offset, Capabilities is { SupportsDefinition: false }, null, ct);
 
+    public Task<IReadOnlyList<LspLocation>> RequestImplementationAsync(TextDocument document, int offset, CancellationToken ct = default) =>
+        RequestLocationsAsync("textDocument/implementation", document, offset, Capabilities is { SupportsImplementation: false }, null, ct);
+
     /// <summary>
     /// Asks the server for foldable line ranges. The result uses the same shape as the structural heuristic, so the editor
     /// treats both alike; an undeclared capability is an empty result, never an error.

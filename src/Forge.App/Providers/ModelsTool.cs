@@ -28,7 +28,7 @@ internal sealed class ModelsTool(Func<ProviderCatalog> catalog, Func<string, boo
     // Four facts and nothing else: what comes back, which two arguments narrow it, and the one rule the caller must follow with
     // the ids (spawn_agent takes them exactly as printed).
     private const string Description =
-        "List connected providers' models and supported thinking steps for `spawn_agent` (`model`/`provider`/`thinking`). Pass returned ids verbatim to `spawn_agent`.";
+        "List connected providers' models and supported thinking steps for `spawn_agent` (pass returned ids verbatim).";
 
     protected override ValueTask<ToolResult> InvokeCoreAsync(
         JsonElement arguments,

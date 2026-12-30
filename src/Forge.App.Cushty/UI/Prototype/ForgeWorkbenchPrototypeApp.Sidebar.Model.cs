@@ -115,6 +115,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                       or SidebarNodeKind.Worktree or SidebarNodeKind.History
                                       or SidebarNodeKind.SubAgent)
                                  && Children.Count > 0;
+
+        private string? _rowElementId;
+
+        public string RowElementId => _rowElementId ??= "sidebar_row:" + Key;
     }
 
     private readonly Dictionary<string, bool> _sidebarExpanded = new(StringComparer.Ordinal);
@@ -584,6 +588,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         BuildSidebarTreeFromSnapshots(snapshots);
+        WakeSidebarBlockedSessions();
     }
 
     private void BuildSidebarTreeFromSnapshots(IReadOnlyList<ForgeProjectSnapshot> snapshots)
@@ -1030,6 +1035,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void RefreshLiveSidebarTree()
     {
+        PruneStaleSidebarAgentStates();
+        RefreshPanelLocalizedTextIfLanguageChanged();
         _lastSidebarSnapshots = IncludeActiveSessionInSnapshots(_lastSidebarSnapshots);
         BuildSidebarTreeFromSnapshots(_lastSidebarSnapshots);
     }
@@ -1178,29 +1185,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         HashSet<string> built)
     {
         var title = sub.DisplayName;
-        if (string.IsNullOrEmpty(title))
-        {
-            title = Loc.Instance["subagent.title"];
-        }
-
         var state = sub.OutcomeUnknown
             ? SidebarAgentState.Ended
-            : sub.Status switch
-            {
-                SubAgentStatus.Queued => SidebarAgentState.Queued,
-                SubAgentStatus.Running => SidebarAgentState.Running,
-                SubAgentStatus.Completed => SidebarAgentState.Completed,
-                SubAgentStatus.Stopped => SidebarAgentState.Stopped,
-                SubAgentStatus.Failed => SidebarAgentState.Failed,
-                _ => SidebarAgentState.Ended,
-            };
+            : SidebarAgentStateOf(sub.Status);
         var node = new SidebarNode
         {
             Kind = SidebarNodeKind.SubAgent,
             Key = "agent:" + (string.IsNullOrEmpty(sub.ChildSessionId) ? sub.AgentId : sub.ChildSessionId),
             Title = title,
             FullTitle = title,
-            Tooltip = null,
             LiveSubAgent = sub,
             ParentSessionId = sub.ParentSessionId,
             AgentParentId = string.IsNullOrEmpty(sub.ParentAgentId) ? "root" : sub.ParentAgentId,
@@ -1244,6 +1237,227 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _ => string.Empty,
     };
 
+    private static SidebarAgentState SidebarAgentStateOf(SubAgentStatus status) => status switch
+    {
+        SubAgentStatus.Queued => SidebarAgentState.Queued,
+        SubAgentStatus.Running => SidebarAgentState.Running,
+        SubAgentStatus.Completed => SidebarAgentState.Completed,
+        SubAgentStatus.Stopped => SidebarAgentState.Stopped,
+        SubAgentStatus.Failed => SidebarAgentState.Failed,
+        _ => SidebarAgentState.Ended,
+    };
+
+    /// <summary>What one parked session's sub-agent was last seen doing, keyed by the child's agent id.</summary>
+    private sealed class SidebarAgentLive
+    {
+        public string ChildSessionId { get; set; } = string.Empty;
+        public SubAgentStatus Status { get; set; }
+    }
+
+    /// <summary>
+    /// Live status of the sub-agents of every session that is <b>not</b> on screen, by the root session it belongs to and
+    /// then by the child's agent id. The session on screen reads its own live rows; this roster is what a parked session
+    /// (its tab closed or another session shown) is read from, seeded when the session is parked and then kept current by
+    /// the event stream, which reaches the window for every session.
+    /// </summary>
+    private readonly Dictionary<string, Dictionary<string, SidebarAgentLive>> _sidebarAgentStates = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Folds one stamped agent event into the roster of a session that is not on screen; true when it changed something, so
+    /// the caller refreshes the tree. The active session is skipped on purpose - its children are tracked by the live
+    /// rows, so each session has a single source of truth. Only the four lifecycle events say anything about a child.
+    /// </summary>
+    private bool UpdateSidebarAgentState(StampedAgentEvent stamped)
+    {
+        var rootSessionId = stamped.SessionId;
+        if (string.IsNullOrEmpty(rootSessionId)
+            || string.Equals(_activeLiveSession?.Id, rootSessionId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        switch (stamped.Event)
+        {
+            case AgentSubAgentStarted started when started.ChildId.Length > 0:
+                if (!SetSidebarAgentState(rootSessionId, started.ChildId, started.ChildSessionId, SubAgentStatus.Queued))
+                {
+                    return false;
+                }
+
+                // A child of a session that is not on screen is a stored row only: pull its session in instead of waiting
+                // for the tree's own refresh.
+                RefreshSidebarChildSessions(rootSessionId, started.ChildSessionId);
+                return true;
+            case AgentSubAgentQueued queued:
+                return SetSidebarAgentState(rootSessionId, queued.AgentId, null, SubAgentStatus.Queued);
+            case AgentSubAgentRunning running:
+                return SetSidebarAgentState(rootSessionId, running.AgentId, null, SubAgentStatus.Running);
+            case AgentSubAgentFinished finished:
+                return SetSidebarAgentState(rootSessionId, finished.AgentId, null, finished.Status);
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Seeds the roster from the rows a session shows at the moment it is parked: from then on
+    /// <see cref="UpdateSidebarAgentState"/> keeps it current. Stored (read-only history) rows are not seeded - they never
+    /// run again.
+    /// </summary>
+    private void SeedSidebarAgentStates(string sessionId, List<ForgeLiveSubAgent> subAgents)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return;
+        }
+
+        Dictionary<string, SidebarAgentLive>? agents = null;
+        for (var i = 0; i < subAgents.Count; i++)
+        {
+            var sub = subAgents[i];
+            if (sub.IsReadOnly || string.IsNullOrEmpty(sub.AgentId))
+            {
+                continue;
+            }
+
+            (agents ??= new Dictionary<string, SidebarAgentLive>(StringComparer.Ordinal))[sub.AgentId] = new SidebarAgentLive
+            {
+                ChildSessionId = sub.ChildSessionId,
+                Status = sub.Status,
+            };
+        }
+
+        if (agents is null)
+        {
+            _sidebarAgentStates.Remove(sessionId);
+            return;
+        }
+
+        _sidebarAgentStates[sessionId] = agents;
+    }
+
+    /// <summary>
+    /// Drops roster rows no run backs any more: a child whose <c>AgentSubAgentFinished</c> never reached the window (a
+    /// worker killed mid-run, a lost event) would otherwise keep its row running forever, and its pulse would hold the
+    /// render loop at 10 Hz for the rest of the process. The host's own live-run count is the authority: a root session
+    /// the backend holds no live sub-agent for cannot have a child still queued or running.
+    /// </summary>
+    private void PruneStaleSidebarAgentStates()
+    {
+        List<string>? empty = null;
+        foreach (var pair in _sidebarAgentStates)
+        {
+            if (!HasLiveSidebarAgent(pair.Value) || (_backend?.HasLiveSubAgents(pair.Key) ?? false))
+            {
+                continue;
+            }
+
+            List<string>? stale = null;
+            foreach (var agent in pair.Value)
+            {
+                if (agent.Value.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+                {
+                    (stale ??= []).Add(agent.Key);
+                }
+            }
+
+            if (stale is not null)
+            {
+                for (var i = 0; i < stale.Count; i++)
+                {
+                    pair.Value.Remove(stale[i]);
+                }
+            }
+
+            if (pair.Value.Count == 0)
+            {
+                (empty ??= []).Add(pair.Key);
+            }
+        }
+
+        if (empty is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < empty.Count; i++)
+        {
+            _sidebarAgentStates.Remove(empty[i]);
+        }
+    }
+
+    private static bool HasLiveSidebarAgent(Dictionary<string, SidebarAgentLive> agents)
+    {
+        foreach (var live in agents.Values)
+        {
+            if (live.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool SetSidebarAgentState(string rootSessionId, string agentId, string? childSessionId, SubAgentStatus status)
+    {
+        if (!_sidebarAgentStates.TryGetValue(rootSessionId, out var agents))
+        {
+            agents = new Dictionary<string, SidebarAgentLive>(StringComparer.Ordinal);
+            _sidebarAgentStates[rootSessionId] = agents;
+        }
+
+        if (!agents.TryGetValue(agentId, out var live))
+        {
+            agents[agentId] = new SidebarAgentLive
+            {
+                ChildSessionId = childSessionId ?? string.Empty,
+                Status = status,
+            };
+            return true;
+        }
+
+        var changed = false;
+        if (!string.IsNullOrEmpty(childSessionId)
+            && !string.Equals(live.ChildSessionId, childSessionId, StringComparison.Ordinal))
+        {
+            live.ChildSessionId = childSessionId;
+            changed = true;
+        }
+
+        if (live.Status != status)
+        {
+            live.Status = status;
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// The state the parked session's roster holds for the sub-agent whose session is <paramref name="childSessionId"/>
+    /// under <paramref name="rootSessionId"/>; null when the session was not parked with that child or this run never saw
+    /// it.
+    /// </summary>
+    private SidebarAgentState? SidebarAgentRecordedState(string rootSessionId, string childSessionId)
+    {
+        if (string.IsNullOrEmpty(childSessionId)
+            || !_sidebarAgentStates.TryGetValue(rootSessionId, out var agents))
+        {
+            return null;
+        }
+
+        foreach (var live in agents.Values)
+        {
+            if (string.Equals(live.ChildSessionId, childSessionId, StringComparison.Ordinal))
+            {
+                return SidebarAgentStateOf(live.Status);
+            }
+        }
+
+        return null;
+    }
+
     private List<SidebarNode> BuildStoredAgentNodes(
         ProjectInfo project,
         string parentSessionId,
@@ -1254,8 +1468,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var children = new List<SidebarNode>();
         foreach (var child in byParent[parentSessionId])
         {
-            var title = SidebarSessionNameFromTask(child.Task, child.AgentKind)
-                        ?? (string.IsNullOrWhiteSpace(child.AgentKind) ? Loc.Instance["subagent.title"] : child.AgentKind);
+            var title = string.IsNullOrWhiteSpace(child.AgentKind)
+                ? Loc.Instance["subagent.title"]
+                : child.AgentKind;
+            var recorded = SidebarAgentRecordedState(rootSessionId, child.Id);
             var node = new SidebarNode
             {
                 Kind = SidebarNodeKind.SubAgent,
@@ -1271,9 +1487,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 AgentSessionId = rootSessionId,
                 WorkspacePath = child.WorkspacePath,
                 WorktreePath = child.WorktreePath,
-                AgentState = SidebarAgentState.Ended,
-                AgentStatusText = null,
-                IsRunning = IsSidebarLiveSessionRunning(child.Id),
+                AgentState = recorded ?? SidebarAgentState.Ended,
+                AgentStatusText = recorded is { } known ? SidebarAgentStatusText(known) : null,
+                IsRunning = recorded is SidebarAgentState.Queued or SidebarAgentState.Running,
                 ProjectId = project.Id,
                 RootPath = project.RootPath,
                 LiveProject = project,
@@ -1457,46 +1673,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private static string? SidebarSessionName(string? raw, string? agentKind = null)
+    private static string? SidebarSessionName(string? raw)
     {
         var text = FoldSidebarTitle(raw);
-        if (text is null)
-        {
-            return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(agentKind))
-        {
-            return text.Length <= 24 ? text : CutSidebarTitle(text, 24);
-        }
-
-        var kind = FoldSidebarTitle(agentKind);
-        if (kind is null)
-        {
-            return text.Length <= 24 ? text : CutSidebarTitle(text, 24);
-        }
-
-        var suffix = " · " + kind;
-        var budget = 24 - suffix.Length;
-        if (budget < 1)
-        {
-            return CutSidebarTitle(text + suffix, 24);
-        }
-
-        return (text.Length <= budget ? text : CutSidebarTitle(text, budget)) + suffix;
-    }
-
-    internal static string? SidebarSessionNameFromTask(string? task, string? agentKind)
-    {
-        var words = DeriveSidebarWords(task);
-        return words is null ? null : SidebarSessionName(words, agentKind);
+        return text is null || text.Length <= 24 ? text : CutSidebarTitle(text, 24);
     }
 
     private static readonly char[] SidebarTitleEdges =
         [' ', '\t', '.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '"', '\'', '`', '，', '。', '、', '：', '；', '！', '？', '（', '）', '「', '」', '“', '”'];
-
-    private static readonly char[] SidebarTitleSentenceBreaks =
-        ['，', '。', '、', '：', '；', '！', '？', '（', '）', '「', '」', '“', '”', ',', ';', '!', '?', '(', ')', '[', ']', '"'];
 
     private static readonly char[] SidebarTitleCutBreaks =
         ['，', '。', '、', '；', '！', '？', ',', ';', '!', '?'];
@@ -1562,104 +1746,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
     }
 
-    private static string? DeriveSidebarWords(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        string? line = null;
-        foreach (var raw in text.Split('\n'))
-        {
-            var candidate = raw.TrimStart(' ', '\t', '-', '*', '>', '#', '\r').Trim();
-            if (candidate.StartsWith("```", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var readable = false;
-            for (var i = 0; i < candidate.Length; i++)
-            {
-                if (char.IsLetterOrDigit(candidate[i]))
-                {
-                    readable = true;
-                    break;
-                }
-            }
-
-            if (readable)
-            {
-                line = candidate;
-                break;
-            }
-        }
-
-        if (line is null)
-        {
-            return null;
-        }
-
-        var kept = new List<string>();
-        foreach (var word in line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (var part in word.Split(SidebarTitleSentenceBreaks, StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (IsSidebarReference(part) || !SidebarKeepsMeaning(part))
-                {
-                    continue;
-                }
-
-                var trimmed = part.Trim(SidebarTitleEdges);
-                if (trimmed.Length > 0)
-                {
-                    kept.Add(trimmed);
-                }
-            }
-        }
-
-        return kept.Count == 0 ? null : string.Join(' ', kept);
-    }
-
-    private static bool IsSidebarReference(string word) =>
-        word.StartsWith("http:", StringComparison.OrdinalIgnoreCase)
-        || word.StartsWith("https:", StringComparison.OrdinalIgnoreCase)
-        || word.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
-        || word.Contains("://", StringComparison.Ordinal)
-        || word.Contains('/') || word.Contains('\\') || word.Contains('`')
-        || word.StartsWith('@') || word.StartsWith('#');
-
-    private static bool SidebarKeepsMeaning(string word)
-    {
-        var dot = word.LastIndexOf('.');
-        if (dot > 0 && word.Length - dot is > 1 and <= 6)
-        {
-            var allLetters = true;
-            for (var i = dot + 1; i < word.Length; i++)
-            {
-                if (!char.IsLetter(word[i]))
-                {
-                    allLetters = false;
-                    break;
-                }
-            }
-
-            if (allLetters)
-            {
-                return false;
-            }
-        }
-
-        for (var i = 0; i < word.Length; i++)
-        {
-            if (char.IsLetter(word[i]))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }
 
 internal sealed class ForgeSidebarDrawerControlState : ControlState

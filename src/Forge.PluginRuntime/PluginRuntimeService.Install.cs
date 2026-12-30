@@ -196,6 +196,7 @@ public sealed partial class PluginRuntimeService
     {
         var pluginId = metadata.PluginId;
         var version = metadata.Version;
+        PluginInstallResult result;
         await mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -258,7 +259,7 @@ public sealed partial class PluginRuntimeService
                 await WriteStateAsync(pluginId, newState, ct).ConfigureAwait(false);
                 stateWritten = true;
                 InvalidateVerifiedPackages(pluginId);
-                return new PluginInstallResult
+                result = new PluginInstallResult
                 {
                     Success = true,
                     Diagnostics = [.. metadata.Diagnostics],
@@ -276,6 +277,9 @@ public sealed partial class PluginRuntimeService
         {
             mutationGate.Release();
         }
+
+        RaiseChanged();
+        return result;
     }
 
     private async Task RollBackInstallAsync(

@@ -1101,30 +1101,55 @@ public sealed partial class SqliteSessionStore
         }
     }
 
-    /// <summary>Aggregates every recorded token usage of a session (messages, compactions and auxiliary requests).</summary>
-    public async Task<TokenUsage> GetTokenUsageAsync(string sessionId, CancellationToken ct)
+    /// <summary>
+    /// Aggregates the recorded token usage of a session: messages and compactions with sequence below
+    /// <paramref name="beforeSeq"/>, plus auxiliary requests (title and similar, which carry no sequence).
+    /// </summary>
+    public async Task<TokenUsage> GetTokenUsageAsync(string sessionId, long beforeSeq, CancellationToken ct)
     {
         StoragePaths.SafeSegment(sessionId, nameof(sessionId));
         await EnsureInitializedAsync().ConfigureAwait(false);
         await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
         var total = TokenUsage.Empty;
-        foreach (var sql in new[]
-                 {
-                     "SELECT usage_json FROM messages WHERE session_id = $id AND usage_json IS NOT NULL",
-                     "SELECT usage_json FROM session_compactions WHERE session_id = $id AND usage_json IS NOT NULL",
-                     "SELECT json_object('input', input_tokens, 'output', output_tokens, 'cache_read', cache_read_tokens, 'cache_write', cache_write_tokens, 'cache_write_1h', cache_write_1h_tokens) FROM session_usage WHERE session_id = $id",
-                 })
+        await using (var command = connection.CreateCommand())
         {
-            await using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            command.CommandText =
+                """
+                SELECT usage_json FROM messages
+                WHERE session_id = $id AND seq < $before AND usage_json IS NOT NULL
+                UNION ALL
+                SELECT usage_json FROM session_compactions
+                WHERE session_id = $id AND seq < $before AND usage_json IS NOT NULL
+                """;
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$before", beforeSeq);
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                if (!reader.IsDBNull(0) && MessageJson.ParseUsage(reader.GetFieldValue<byte[]>(0)) is { } usage)
+                {
+                    total += usage;
+                }
+            }
+        }
+
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                """
+                SELECT input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens
+                FROM session_usage WHERE session_id = $id
+                """;
             command.Parameters.AddWithValue("$id", sessionId);
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                if (!reader.IsDBNull(0) && MessageJson.ParseUsage(reader.GetString(0)) is { } usage)
-                {
-                    total += usage;
-                }
+                total += new TokenUsage(
+                    reader.GetInt32(0),
+                    reader.GetInt32(1),
+                    reader.GetInt32(2),
+                    reader.GetInt32(3),
+                    reader.GetInt32(4));
             }
         }
 

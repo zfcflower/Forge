@@ -272,8 +272,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         using var approvalBinding = bridge?.BindApproval(
             async (request, token) =>
             {
-                var mode = services.Policy.Evaluate(request);
-                return await DecideAsync(mode, request, token).ConfigureAwait(false);
+                var attributed = request with { AgentId = request.AgentId ?? instance.Id };
+                var mode = services.Policy.Evaluate(attributed);
+                return await DecideAsync(mode, attributed, token).ConfigureAwait(false);
             });
 
         await ResolveCacheStateAsync(instance, ct).ConfigureAwait(false);
@@ -1395,19 +1396,16 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
     }
 
     /// <summary>
-    /// Whether a call can change files its arguments do not name, judged by call source and name: a provider-owned call
-    /// (<see cref="ToolCallSource.ProviderOwned"/>, another agent's own tool call) enters it by source,
-    /// as does <c>shell</c> and a script whose code reaches a command (any mention of `shell` or `bash` in its arguments —
-    /// covers <c>new ShellRequest(...)</c> and <c>CallExternalAsync("shell", ...)</c>). A plain-text check of a script is enough: it
-    /// decides only whether the working tree is looked at, never what counts; a false positive costs one snapshot.
+    /// Whether the working tree is snapshotted before and after this call, which is how the paths a call wrote without
+    /// naming them reach the session's write journal: another agent's own tool call
+    /// (<see cref="ToolCallSource.ProviderOwned"/>) enters it by source, and a registered tool that declares
+    /// <see cref="IToolChangesWorkingTree"/> - a command, a script, an MCP or plugin tool - by declaration. A file tool
+    /// (edit, write, delete, copy, move, patch) names every path it changes and is recorded from its arguments instead, so it
+    /// is never snapshotted.
     /// </summary>
-    private bool MayChangeTree(ToolCall call) =>
+    private bool MayChangeTree(ToolCall call, ITool? tool) =>
         services.WorkingTree is not null
-        && (call.Source == ToolCallSource.ProviderOwned
-            || string.Equals(call.Name, "shell", StringComparison.Ordinal)
-            || (string.Equals(call.Name, ToolRegistry.ScriptToolName, StringComparison.Ordinal)
-                && (call.ArgumentsJson.Contains("shell", StringComparison.OrdinalIgnoreCase)
-                    || call.ArgumentsJson.Contains("bash", StringComparison.OrdinalIgnoreCase))));
+        && (call.Source == ToolCallSource.ProviderOwned || tool is IToolChangesWorkingTree);
 
     /// <summary>
     /// The paths one batch's own calls changed: the argument-named paths of the file tools whose calls did not fail (a
@@ -2081,7 +2079,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         var call = new ToolCall(block.Id, block.Name, block.ArgumentsJson) { Source = ToolCallSource.ProviderOwned, ToolKind = block.ToolKind };
         sink.Emit(new AgentToolStarted(instance.Id, call, AwaitingApproval: false) { MessageSeq = messageSeq });
         ToolResult result;
-        var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) : null;
+        var before = MayChangeTree(call, tool: null) ? await SnapshotAsync(instance.WorkingDirectory, ct).ConfigureAwait(false) : null;
         try
         {
             if (bridge is null)
@@ -2166,7 +2164,10 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
             call.ArgumentsJson,
             sideEffect,
             instance.WorkingDirectory,
-            Scope: scope);
+            Scope: scope)
+        {
+            AgentId = instance.Id,
+        };
 
         // A call the tool refuses outright never reaches the card: the answer is the tool's own text, and a click on a call that
         // is going to fail anyway is a click the user pays for nothing. Only calls that resolved outside the workspace can be
@@ -2233,7 +2234,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
             // A command changes files no argument names (a build's generated file, a one-file app's rewrite): the working
             // tree before and after it is the only record of what it touched.
-            var before = MayChangeTree(call) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
+            var before = MayChangeTree(call, tool) ? await SnapshotAsync(instance.WorkingDirectory, callSource.Token).ConfigureAwait(false) : null;
             result = await tool.InvokeAsync(call, callContext, callSource.Token).ConfigureAwait(false);
 
             // The one place untrusted text enters the context: a file's own bytes, a command's output, a web page, an MCP

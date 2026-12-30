@@ -113,7 +113,22 @@ internal sealed class MarkdownImageView : Border
         }
         else
         {
-            picture = await ChatPictures.AcquireAsync(url, LinkLauncher.WorkDirOf(this)).ConfigureAwait(true);
+            var workDir = LinkLauncher.WorkDirOf(this);
+            var imageDirectory = this.FindAncestorOfType<MarkdownTextView>()?.ImageDirectory;
+            if (!string.IsNullOrEmpty(imageDirectory))
+            {
+                picture = await ChatPictures.AcquireAsync(url, imageDirectory).ConfigureAwait(true);
+                if (picture is null &&
+                    !string.Equals(imageDirectory, workDir, StringComparison.OrdinalIgnoreCase) &&
+                    LinkTarget.Classify(url, null).Kind == LinkTargetKind.None)
+                {
+                    picture = await ChatPictures.AcquireAsync(url, workDir).ConfigureAwait(true);
+                }
+            }
+            else
+            {
+                picture = await ChatPictures.AcquireAsync(url, workDir).ConfigureAwait(true);
+            }
         }
 
         if (picture is null)

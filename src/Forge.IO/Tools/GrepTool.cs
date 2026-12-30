@@ -17,7 +17,7 @@ public sealed class GrepTool : ToolBase
     private const int MaxContextLines = ToolOptions.MaxGrepContextLines;
 
     private const string Schema =
-        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex (`regex: true`)."},"path":{"type":"string","description":"Directory or file to search (default: workspace root)."},"glob":{"type":"string","description":"Filter paths (`*` segment, `**` recursive, `?`, `[...]`, `{a,b}`; without `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Interpret `pattern` as .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Case-sensitive match (default true)."},"context":{"type":"integer","description":"Context lines before/after match (default 0)."},"limit":{"type":"integer","description":"Max matching lines (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return only `path: N matching line(s)` per file (default false)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget for whole answer (default/max: session inline budget; trims densest file first; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Search `.gitignore`/build-output directories too (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"pattern":{"type":"string","description":"Literal text or .NET regex."},"path":{"type":"string","description":"Dir or file (default: workspace root)."},"glob":{"type":"string","description":"Path glob (`*`, `**`, `?`, `[...]`, `{a,b}`; no `/` matches name at any depth)."},"regex":{"type":"boolean","description":"Use .NET regex (default false)."},"caseSensitive":{"type":"boolean","description":"Default true."},"context":{"type":"integer","description":"Context lines (default 0)."},"limit":{"type":"integer","description":"Max matches (default 100, max 10000).","minimum":1},"filesOnly":{"type":"boolean","description":"Return `path: N matching line(s)` only (default false)."},"totalBytes":{"type":"integer","description":"UTF-8 byte budget (default/max: session inline; trims densest file first; 2000 lines max)."},"includeIgnored":{"type":"boolean","description":"Include `.gitignore`/build dirs (default false; `.git`/symlinks stay skipped)."}},"required":["pattern"],"additionalProperties":false}""";
 
     private readonly Func<ToolOptions> options;
     private readonly IProcessRunner? runner;
@@ -35,9 +35,9 @@ public sealed class GrepTool : ToolBase
     public GrepTool(Func<ToolOptions> options, IProcessRunner? runner = null)
         : base(
             "grep",
-            "Search files for a literal string (default) or .NET regex (`regex: true`); returns sorted `path:line:text` (context: `path-line-text`). "
-            + "Applies `.gitignore`/build-dir exclusions below `path` (never to `path` itself; `includeIgnored: true` disables them; `.git`/symlinks always skipped), skips binary/oversized files. "
-            + "Zero hits is not an error (reports scanned count). Shape large output with `filesOnly` or `totalBytes` (trims densest file first with omitted counts; answer stays within the budget and 2000 lines).",
+            "Search files for literal text (default) or .NET regex (`regex: true`); returns sorted `path:line:text` (context: `path-line-text`). "
+            + "Excludes `.gitignore`/build dirs below `path` (not `path` itself; `.git`/symlinks always skipped) and binary/oversized files. "
+            + "Zero hits is not an error (reports scanned count). Use `filesOnly`/`totalBytes` to shape large output (with omitted counts; max 2000 lines).",
             Schema,
             ToolSideEffect.ReadOnly)
     {

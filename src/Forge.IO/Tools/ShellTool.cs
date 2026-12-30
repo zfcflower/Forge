@@ -15,12 +15,12 @@ namespace Forge.IO.Tools;
 /// A non-zero exit code is a normal answer — compilers and tests fail on purpose — so only a command that could not start,
 /// a work directory the user did not allow outside the workspace, or a bad argument is an error result.
 /// </summary>
-public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver
+public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolver, IToolChangesWorkingTree
 {
     public const string Name = "shell";
 
     private const string Schema = """
-        {"type":"object","properties":{"command":{"type":"string","description":"Command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill command and children after N seconds (default 120s or configured, max 600s).","minimum":1},"workdir":{"type":"string","description":"Working directory (default: workspace root; outside workspace prompts)."},"background":{"type":"boolean","description":"Run the command in the background and return immediately; you will be notified when it finishes. Do not poll for completion."}},"required":["command"],"additionalProperties":false}
+        {"type":"object","properties":{"command":{"type":"string","description":"Command line to run."},"timeoutSeconds":{"type":"integer","description":"Kill command & children after N s (default 120s/configured, max 600s).","minimum":1},"workdir":{"type":"string","description":"Working directory (default: workspace root; prompts outside)."},"background":{"type":"boolean","description":"Run in background and return immediately; notifies via <background-result> (do not poll)."}},"required":["command"],"additionalProperties":false}
         """;
 
     /// <summary>
@@ -68,12 +68,12 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     public ShellTool(IProcessRunner runner, Func<ToolOptions> options, ExecutionGate executionGate)
         : base(
             "shell",
-            "Run a command; returns exit code, duration, stdout, stderr (exit 0 + empty stdout = no output; a non-zero exit is never an error - errors are startup/policy failures, a workspace busy past the 10-minute queue cap, a build output held open by another process, a missing `workdir`, or a context without background jobs). " +
+            "Run a command; returns exit code, duration, stdout, stderr (exit 0 + empty stdout = no output; non-zero exit is normal, not an error; errors: startup/policy/10m-queue-cap/locked-output/missing-workdir/no-background-context). " +
             Dialect() +
-            "Use for builds, tests, package managers and CLIs; prefer built-in tools when held (`read`/`write`/`edit`/`patch`/`ls`/`find`/`grep`/`repo_map`/`git_status`/`git_log`/`git_diff`/`web_fetch`; script-only tools such as `copy`/`move`/`delete`/`git_branch`/`git_sync`/`git_fetch` are reached through `run_code` when it is active). " +
-            "Git: reads are open (a `git -c …` line is not a read); writes: branch/checkout/switch → `git_branch`, pull/push/rebase/merge → `git_sync`, commit → `git_commit` when held (it stages the paths it commits itself); `git add` stays allowed while `git_branch`/`git_sync` is held, and every other write needs those two held - `git add` is how a resolved conflict is staged before `git_sync continue`; aliases and `gh`/`glab` PR/CI writes are refused. " +
-            $"Approval: read-only `|` pipelines (no redirection/`~`/`find` globs) never prompt; others prompt only for out-of-workspace paths (network open); OS temp targets (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused on a command that can write (a read-only line may read them) — use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`. " +
-            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`) and a backgrounded one holds that place until it finishes, so start no second build or test in the same workspace meanwhile. Long commands (full build, test suite, watcher, server, slow fetch) take `background: true`: the call returns at once and the result arrives as a <background-result>; the transcript segment opens its live details and cancel action; a session holds at most 16 background jobs at a time.",
+            "Use for builds, tests, package managers, CLIs; prefer held built-in file/search/git/web tools (or script-catalog tools via `run_code` when active). " +
+            "Git: reads open (`git -c …` is not a read); writes: branch/checkout/switch → `git_branch`, pull/push/rebase/merge → `git_sync`, commit → `git_commit` when held (it stages the paths it commits itself); `git add` stays allowed while `git_branch`/`git_sync` is held (for conflict staging before `git_sync continue`), and every other write needs those two held; aliases and `gh`/`glab` PR/CI writes refused. " +
+            $"Approval: read-only `|` pipelines (no redirection/`~`/`find` globs) never prompt; others prompt only outside workspace (network open); writes to OS temp (`/tmp`, `/var/tmp`, `AppData/Local/Temp`) are refused (reads allowed) — use `{WorkspaceLayout.ContextDirectory}/{WorkspaceLayout.ScratchFolder}/<session-id>/`. " +
+            "Non-trivial commands serialize per workspace (queue wait excluded from `timeoutSeconds`; backgrounded ones keep the lock — start no second build/test meanwhile). Use `background: true` for long runs (max 16/session; notifies via `<background-result>`).",
             Schema,
             ToolSideEffect.Execute)
     {
@@ -92,10 +92,8 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
     /// </summary>
     private static string Dialect() =>
         OperatingSystem.IsWindows()
-            ? "Dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` fallback), not POSIX (`export`, `ls -la`, `$VAR`, `/bin/sh`); "
-                + "`[--- mode: direct ---]` means no shell parsed the line, `[--- mode: script (pwsh|cmd) ---]` names the shell that did; write multi-line or nested-quoted commands to a file first. "
-            : "Dialect: bash (`-c`; `/bin/sh` fallback), not PowerShell (`$env:NAME`, `Get-ChildItem`); "
-                + "`[--- mode: direct ---]` means no shell parsed the line, `[--- mode: script (bash|sh) ---]` names the shell that did; write multi-line or nested-quoted commands to a file first. ";
+            ? "Dialect: PowerShell 7 (`pwsh -Command`; `cmd.exe` fallback), not POSIX (`export`, `ls -la`, `$VAR`, `/bin/sh`); `[--- mode: direct ---]` = no shell parsed it, `script (pwsh|cmd)` = shell used; write multi-line or nested-quoted commands to a file first. "
+            : "Dialect: bash (`-c`; `/bin/sh` fallback), not PowerShell (`$env:NAME`, `Get-ChildItem`); `[--- mode: direct ---]` = no shell parsed it, `script (bash|sh)` = shell used; write multi-line or nested-quoted commands to a file first. ";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) => CallScope.OfCommand(workingDirectory, call);
 

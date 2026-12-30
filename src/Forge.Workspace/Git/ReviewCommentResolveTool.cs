@@ -12,12 +12,10 @@ namespace Forge.Workspace;
 internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) : GitToolBase(
     git,
     ReviewCommentResolveTool.Name,
-    "Answer one local review comment of this session, sent or a reviewer finding still in draft (`apply` resolves after fixing; `push_back` with `note` disputes it until the user decides; `clarify` with `note` asks the user and stays open). " +
-    "A `push_back` `note` must explain in clear, concise plain words (no jargon) why the comment is wrong or out of scope: the user reads it and decides. " +
-    "Refuses user-written drafts, other sessions' comments, and `disputed` comments; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. " +
-    "Call directly for one comment, or batch multiple via `run_code` (`Tools.WhenAll`).",
+    "Answer one local review comment of this session (sent, or reviewer finding in draft): `apply` resolves after fixing; `push_back` (plain-words `note`, no jargon) disputes until user decides; `clarify` (`note`) asks user and stays open. " +
+    "Refuses user drafts, other sessions, and `disputed`; on resolved/dismissed, `apply` is a no-op and `push_back`/`clarify` fail. Batch multiple via `run_code` (`Tools.WhenAll`).",
     """
-    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id: the number in `[#N]` from the review report, or an id from `review_comments`."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Summary of the fix (`apply`) or your reason/question in clear, concise plain words (required for `push_back`/`clarify`; the user reads a `push_back` reason and decides)."}},"required":["commentId","verdict"],"additionalProperties":false}
+    {"type":"object","properties":{"commentId":{"type":"integer","description":"Comment id (`[rc/N]`, `[#N]`, or from `review_comments`)."},"verdict":{"type":"string","enum":["apply","push_back","clarify"],"description":"Resolution verdict."},"note":{"type":"string","description":"Fix summary (`apply`), or clear plain-words reason/question (required for `push_back`/`clarify`)."}},"required":["commentId","verdict"],"additionalProperties":false}
     """,
     ToolSideEffect.Write)
 {
@@ -66,7 +64,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
         var idText = id.ToString(CultureInfo.InvariantCulture);
         if (comment is null || !string.Equals(comment.SessionId, context.SessionId, StringComparison.Ordinal))
         {
-            return new ToolResult($"There is no local review comment {idText}. Use the number in [#N] from the review report or copy the id from review_comments.", IsError: true);
+            return new ToolResult($"There is no local review comment {idText}. Use the number in [rc/N] from a review comment message, [#N] from a review report, or copy the id from review_comments.", IsError: true);
         }
 
         if (!WorkspacePaths.Equals(comment.WorkspacePath, context.WorkingDirectory))
@@ -186,7 +184,7 @@ internal sealed class ReviewCommentResolveTool(GitCli git, ReviewStore reviews) 
             || !value.TryGetInt64(out var id)
             || id <= 0)
         {
-            throw new ToolArgumentException("'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).");
+            throw new ToolArgumentException("'commentId' must be a positive integer (the number in [rc/N] from a review comment message, [#N] from a review report, or the id from review_comments).");
         }
 
         return id;

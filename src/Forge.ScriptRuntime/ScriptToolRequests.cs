@@ -1531,7 +1531,7 @@ public readonly record struct ReviewCommentResolveRequest : IScriptToolRequest
     {
         if (CommentId <= 0)
         {
-            return "'commentId' must be a positive integer (the number in [#N] from the review report, or the id from review_comments).";
+            return "'commentId' must be a positive integer (the number in [rc/N] from a review comment message, [#N] from a review report, or the id from review_comments).";
         }
 
         if (Verdict is not ("apply" or "push_back" or "clarify"))

@@ -18,17 +18,14 @@ public sealed class SubAgentControlTool : ITool
     public const string StopAction = "stop";
 
     private const string SchemaJson =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["list","steer","follow_up","stop"],"description":"list: this session's sub-agents (running, or idle and still continuable) with id, kind, model, state and task; steer: redirect a running sub-agent at its next tool-batch boundary; follow_up: queue an instruction after its current task; stop: end it and return its partial output."},"agentId":{"type":"string","description":"Sub-agent id from spawn_agent or subagent list, or its sessionID from the background-result report. Required for steer, follow_up and stop; omit for list."},"instruction":{"type":"string","description":"Required for steer and follow_up: the redirect or follow-up instruction."},"reason":{"type":"string","description":"Optional for stop: stop reason included with partial output."}},"required":["action"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["list","steer","follow_up","stop"],"description":"Operation to perform."},"agentId":{"type":"string","description":"Child agentId (from spawn_agent or subagent list) or report sessionID. Required for steer/follow_up/stop."},"instruction":{"type":"string","description":"Redirect or follow-up text (required for steer/follow_up)."},"reason":{"type":"string","description":"Optional stop reason (included with partial output)."}},"required":["action"],"additionalProperties":false}""";
 
     private const string Description =
-        "Inspect or control the sub-agents started by `spawn_agent` in this session. "
-        + "`action: \"list\"` lists the session's running sub-agents and the idle ones it can still continue (idle inside the reuse window, "
-        + "in memory or stored): check it before spawning work a child of the same kind already did, then pass that child's agentId as "
-        + "`resumeId` to `spawn_agent` to continue it. "
-        + "`action: \"steer\"` redirects a running sub-agent at its next tool-batch boundary (skips remaining calls in the current batch), or appends to a queued sub-agent's task; `\"follow_up\"` "
-        + "queues an instruction to run after its current task while keeping its context; `\"stop\"` ends a running or queued sub-agent "
-        + "without affecting caller or siblings and returns its partial output later as a `&lt;background-result kind=\"subagent\"&gt;` message. "
-        + "Requires `agentId` for steer/follow_up/stop and `instruction` for steer/follow_up; optional `reason` for stop.";
+        "Inspect or control this session's `spawn_agent` sub-agents. "
+        + "`action: \"list\"` lists running and continuable idle children (within reuse window, in memory or stored; check before spawning to pass `agentId` as `resumeId`); "
+        + "`\"steer\"` redirects a running child at its next tool-batch boundary (skipping remaining batch calls) or appends to a queued task; "
+        + "`\"follow_up\"` queues a post-task instruction keeping context; "
+        + "`\"stop\"` ends a running/queued child without affecting caller/siblings (returns partial `<background-result kind=\"subagent\">`).";
 
     private readonly ISubAgentControl control;
 

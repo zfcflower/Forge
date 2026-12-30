@@ -21,8 +21,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
     private readonly List<ProjectInfo> _liveProjects = [];
     private readonly List<SessionInfo> _liveSessions = [];
     private readonly List<TodoItem> _liveTodos = [];
-    private readonly List<string> _terminalOutputLines = [];
-    private readonly TextEditor _terminalInputEditor = new() { Multiline = false };
 
     private ForgeComposerOption[] _activeModelOptions = [];
     private readonly List<ChangedFileEntry> _activeChangedFiles = [];
@@ -43,7 +41,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
     private long _gitShipStateGeneration;
     private bool _backendLoaded;
     private Task? _liveBackendLoadTask;
-    private bool _terminalStarted;
     private long _sessionLoadGeneration;
     private long _gitRefreshGeneration;
 
@@ -84,11 +81,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         _backend.ReviewsChanged += OnBackendReviewChanged;
         _backend.PlanReviewPendingChanged += OnBackendPlanReviewPendingChanged;
         _backend.ReviewCompleted += OnBackendReviewCompleted;
+        _backend.SessionTitled += OnBackendSessionTitled;
+        _backend.SessionLiveWorkSettled += OnBackendSessionLiveWorkSettled;
+        _backend.SessionsArchived += OnBackendSessionsArchived;
+        _backend.ResourceStateChanged += OnBackendResourceStateChanged;
         LoadPersistedThemePreference();
         _backend.SessionOwnedEvents = (sid, ev) => EnqueueAgentEvent(ev, null, sid, 0, sessionOwned: true);
         // The window is where a receipt becomes the session's next task: Core hands every background result, sub-agent
         // report and message_session delivery to it instead of only writing it down.
         _backend.SessionMessagesEndpoint = this;
+        _backend.AutomationTurnRunner = RunAutomationTurnInWindowAsync;
+        _backend.AutomationSessionVisibility = EnsureAutomationSessionVisibleAsync;
+        _backend.ModelCatalogRefreshed += OnBackendModelCatalogRefreshed;
         var providerResult = _backend.LoadProviders();
         lock (_configuredModelsLock)
         {
@@ -112,6 +116,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
 
         OnComposerProvidersLoaded(providerResult.DefaultModelIndex);
         _statusMessage = "正在加载 FORGE 数据库与工作区…";
+        _usageSeedLoadInProgress = true;
 
         _liveBackendLoadTask = Task.Run(async () =>
         {
@@ -156,15 +161,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                         pageLoad.Metrics,
                         turnsBefore: pageLoad.Page.TurnsBefore,
                         resolveCost: ResolveTurnCostText);
-                var initialUsage = pageLoad is null
-                    ? default
-                    : ForgeTranscriptMapper.AggregateSessionUsage(pageLoad.Page.Messages, pageLoad.Metrics);
                 var usageSeed = activeSession is not null && pageLoad is not null
                     ? await _backend.LoadSessionUsageSeedAsync(
                         activeSession.Id,
                         pageLoad.Page.Messages,
                         pageLoad.Metrics,
-                        pageLoad.Compactions).ConfigureAwait(false)
+                        pageLoad.Compactions,
+                        pageLoad.MetricsKnown).ConfigureAwait(false)
                     : null;
                 var backgroundJobs = activeSession is not null
                     ? _backend.LoadBackgroundJobSnapshots(activeSession.Id)
@@ -172,7 +175,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
 
                 EnqueueUiUpdate(() =>
                 {
-                    ApplyLoadedWorkspace(snapshots, activeSession, mappedRows, initialUsage, initialTodos, initialTodoGroups, gitSnapshot, providerResult.StatusSummary);
+                    ApplyLoadedWorkspace(snapshots, activeSession, mappedRows, initialTodos, initialTodoGroups, gitSnapshot, providerResult.StatusSummary);
                     StartGitShipStateRead(
                         _activeLiveSession?.Id,
                         _activeLiveSession?.WorkspacePath ?? workspaceDir,
@@ -189,13 +192,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                         _liveHasOlderMessages = pageLoad.Page.HasMore && _liveHistoryPagesLoaded < LiveHistoryPageLimit;
                         _liveSessionMetrics = _liveHasOlderMessages ? pageLoad.Metrics : null;
                         _liveOlderLoadFailed = false;
-                        _liveLoadedSessionId = activeSession.Id;
                     }
 
                     RestoreComposerSelectionForSession(activeSession, pageLoad?.Metrics);
                     if (usageSeed is not null)
                     {
-                        ApplySessionUsageSeed(usageSeed, GetActiveModelContextWindow());
+                        ApplySessionUsageSeed(usageSeed);
+                    }
+                    else
+                    {
+                        _usageSeedLoadInProgress = false;
+                        _liveTurnsDuringSeedLoad.Clear();
                     }
 
                     RefreshOrchestrationAndResources(workspaceDir);
@@ -206,10 +213,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             {
                 EnqueueUiUpdate(() =>
                 {
+                    _usageSeedLoadInProgress = false;
+                    _liveTurnsDuringSeedLoad.Clear();
                     _backendLoaded = true;
                     _liveSessionLoading = false;
                     _sidebarProjectStatus = ForgeSidebarText.ProjectTreeFailed(ex.Message);
                     _statusMessage = "加载 FORGE 后端失败：" + ex.Message;
+                    _backend?.Runtime.StartAutomationScheduler();
                 });
             }
         });
@@ -219,7 +229,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         IReadOnlyList<ForgeProjectSnapshot> snapshots,
         SessionInfo? activeSession,
         List<ForgeTranscriptItem> mappedRows,
-        ForgeSessionUsageTotals historicalUsage,
         IReadOnlyList<TodoItem> todos,
         IReadOnlyList<TodoGroup> todoGroups,
         ForgeGitChangeSnapshot gitSnapshot,
@@ -248,7 +257,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             LoadLiveArtifactsTree(rootDir);
         }
 
-        ApplyHistoricalSessionUsage(historicalUsage, GetActiveModelContextWindow());
         ApplyLiveTodos(todos, todoGroups);
         ApplyGitSnapshot(gitSnapshot);
         LoadLiveReviewMarks();
@@ -258,18 +266,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         _liveSessionLoading = false;
         _statusMessage = $"已连接 forge.db（{_liveSessions.Count} 个项目会话 · {_regularChats.Count} 个常规对话 · {_activeGitBranch}）· {providerSummary}";
         RefreshTelemetryText();
+        RefreshAutomationBannerState();
+        _backend?.Runtime.StartAutomationScheduler();
     }
-
-    private int GetActiveModelContextWindow() =>
-        _selectedModelIndex >= 0 && _selectedModelIndex < _configuredModels.Count
-            ? _configuredModels[_selectedModelIndex].ContextWindowTokens
-            : 200_000;
 
     private void ApplyTranscriptRows(List<ForgeTranscriptItem> rows, SessionInfo? session)
     {
+        ApplyTranscriptRows(rows, session, resetUsageStats: true);
+    }
+
+    private void ApplyTranscriptRows(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats)
+    {
         AdoptLiveBackgroundJobsForSession(session?.Id);
         ClearLiveSessionTranscriptState();
-        ApplyTranscriptRowsClean(rows, session);
+        ApplyTranscriptRowsClean(rows, session, resetUsageStats);
     }
 
     private bool GitSnapshotMatches(ForgeGitChangeSnapshot snapshot)
@@ -583,26 +593,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         _gitLabAvailable = false;
     }
 
-    private void LoadLiveSession(int index)
-    {
-        if (_backend is null || index < 0 || index >= _liveSessions.Count)
-        {
-            return;
-        }
-
-        LoadLiveSessionCore(_liveSessions[index]);
-    }
-
-    private void LoadLiveRegularSession(int index)
-    {
-        if (_backend is null || index < 0 || index >= _regularChats.Count || _regularChats[index].LiveSession is not { } session)
-        {
-            return;
-        }
-
-        LoadLiveSessionCore(session);
-    }
-
     private void ActivateSessionUi(SessionInfo session)
     {
         var previousSessionId = _activeLiveSession?.Id;
@@ -619,9 +609,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             _transcriptRows.Reset(0);
             _pendingRevert = null;
             _contextMenuRowIndex = -1;
+            SignalSessionIdle(previousSessionId);
         }
 
         _activeLiveSession = session;
+        _backend?.MarkSessionOpenInUi(session.Id);
+        HibernateInactivePreviewTabs();
+        RefreshAutomationBannerState();
         FollowHomeProject(session.ProjectId);
         InitializeComposerForSessionSwitch();
     }
@@ -630,6 +624,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
     {
         if (_backend is null)
         {
+            return;
+        }
+
+        if (_revertOperationRunning || _revertCommitStarting)
+        {
+            _statusMessage = Loc.Instance["session.message.revertInProgress"];
             return;
         }
 
@@ -695,6 +695,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
 
         _liveSessionLoading = true;
         ApplyTranscriptRows([], session);
+        _usageSeedLoadInProgress = true;
 
         _ = Task.Run(async () =>
         {
@@ -711,12 +712,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                     pageLoad.Metrics,
                     turnsBefore: pageLoad.Page.TurnsBefore,
                     resolveCost: ResolveTurnCostText);
-                var sessionUsage = ForgeTranscriptMapper.AggregateSessionUsage(pageLoad.Page.Messages, pageLoad.Metrics);
                 var usageSeed = await _backend.LoadSessionUsageSeedAsync(
                     session.Id,
                     pageLoad.Page.Messages,
                     pageLoad.Metrics,
-                    pageLoad.Compactions).ConfigureAwait(false);
+                    pageLoad.Compactions,
+                    pageLoad.MetricsKnown).ConfigureAwait(false);
                 var backgroundJobs = _backend.LoadBackgroundJobSnapshots(session.Id);
 
                 EnqueueUiUpdate(() =>
@@ -728,7 +729,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                     }
 
                     _liveSessionLoading = false;
-                    ApplyTranscriptRows(mapped, session);
+                    ApplyTranscriptRows(mapped, session, resetUsageStats: false);
+                    ApplyPendingAutomationOriginNotice(session.Id);
                     ApplyLiveBackgroundJobSnapshots(session.Id, backgroundJobs);
                     _liveOldestSeq = pageLoad.Page.Messages.Count > 0 ? pageLoad.Page.Messages[0].Seq : 0;
                     _liveHistoryPagesLoaded = 1;
@@ -736,11 +738,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                     _liveHasOlderMessages = pageLoad.Page.HasMore && _liveHistoryPagesLoaded < LiveHistoryPageLimit;
                     _liveSessionMetrics = _liveHasOlderMessages ? pageLoad.Metrics : null;
                     _liveOlderLoadFailed = false;
-                    _liveLoadedSessionId = session.Id;
+                    if (TryTakeEvictedScrollPosition(session.Id, out var savedTopRow, out var savedTopWithin, out var savedWasAtEnd) &&
+                        _transcriptItems.Count > 0)
+                    {
+                        var restoreRow = savedWasAtEnd
+                            ? _transcriptItems.Count - 1
+                            : Math.Clamp(savedTopRow, 0, _transcriptItems.Count - 1);
+                        var restoreWithin = savedWasAtEnd ? 0f : Math.Max(0f, savedTopWithin);
+                        _transcriptRows.ShowAtTop(restoreRow, restoreWithin);
+                        ScrollToRow(TranscriptListId, restoreRow);
+                    }
+
                     LoadLiveArtifactsTree(session.WorkspacePath);
                     RestoreComposerSelectionForSession(session, pageLoad.Metrics);
-                    ApplyHistoricalSessionUsage(sessionUsage, GetActiveModelContextWindow());
-                    ApplySessionUsageSeed(usageSeed, GetActiveModelContextWindow());
+                    ApplySessionUsageSeed(usageSeed);
                     ApplyLiveTodos(todos, todoGroups);
                     ApplyGitSnapshot(git);
                     StartGitShipStateRead(session.Id, session.WorkspacePath, readOnly);
@@ -779,6 +790,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
     {
         if (_backend is null)
         {
+            return;
+        }
+
+        if (_revertOperationRunning || _revertCommitStarting)
+        {
+            _statusMessage = Loc.Instance["session.message.revertInProgress"];
             return;
         }
 
@@ -831,46 +848,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         });
     }
 
-    private void ReloadLiveProjectsAndSessions(SessionInfo? preferredSession = null)
-    {
-        if (_backend is null)
-        {
-            return;
-        }
-
-        var targetPreferred = preferredSession ?? _activeLiveSession;
-        var workspaceDir = targetPreferred?.WorkspacePath ?? _backend.Paths.WorkspaceDirectory;
-        var readOnly = _activeLiveSessionReadOnly;
-        var gen = Interlocked.Increment(ref _gitRefreshGeneration);
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var snapshots = await _backend.LoadProjectsAndSessionsAsync().ConfigureAwait(false);
-                var git = await _backend.LoadGitChangesAsync(workspaceDir).ConfigureAwait(false);
-                EnqueueUiUpdate(() =>
-                {
-                    if (gen != Interlocked.Read(ref _gitRefreshGeneration))
-                    {
-                        return;
-                    }
-
-                    RebuildLiveProjectAndSessionLists(snapshots, targetPreferred);
-                    ApplyGitSnapshot(git);
-                    StartGitShipStateRead(
-                        _activeLiveSession?.Id,
-                        _activeLiveSession?.WorkspacePath ?? workspaceDir,
-                        readOnly);
-                    _statusMessage = $"已刷新项目与会话树（{_liveProjects.Count} 个项目 · {_sessions.Count} 个会话 · {_regularChats.Count} 个常规对话）";
-                });
-            }
-            catch (Exception ex)
-            {
-                EnqueueUiUpdate(() => _statusMessage = "刷新项目树失败：" + ex.Message);
-            }
-        });
-    }
-
     private void CreateLiveSession()
     {
         var project = _liveProjects.Count > 0 ? _liveProjects[0] : null;
@@ -884,6 +861,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
     {
         if (_backend is null)
         {
+            return;
+        }
+
+        if (_revertOperationRunning || _revertCommitStarting)
+        {
+            _statusMessage = Loc.Instance["session.message.revertInProgress"];
             return;
         }
 
@@ -978,146 +961,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             null));
     }
 
-    private void ResolveLiveApproval(int rowIndex, bool allow)
-    {
-        HandleLiveApprovalDecision(rowIndex, allow);
-    }
-
-    [Command]
-    private void StartLiveTerminal()
-    {
-        if (_backend is null || _terminalStarted)
-        {
-            return;
-        }
-
-        var dir = _activeLiveSession?.WorkspacePath ?? _backend.Paths.WorkspaceDirectory;
-        if (_backend.TryStartTerminal(
-            dir,
-            chunk => EnqueueUiUpdate(() => AppendTerminalOutput(chunk)),
-            exitCode => EnqueueUiUpdate(() => AppendTerminalOutput($"\n[终端已退出，退出码: {exitCode?.ToString(CultureInfo.InvariantCulture) ?? "N/A"}]\n")),
-            out var err))
-        {
-            _terminalStarted = true;
-            SyncLiveTerminalSize();
-            _terminalOutputLines.Add($"[FORGE PTY 终端已启动 · {dir}]");
-        }
-        else
-        {
-            _terminalOutputLines.Add("[启动终端失败] " + (err ?? "未知错误"));
-        }
-    }
-
-    [Command]
-    private void SendTerminalCommand()
-    {
-        if (_backend is null || _terminalInputEditor.Text.IsEmpty)
-        {
-            return;
-        }
-
-        var cmd = _terminalInputEditor.Text.ToString().Trim();
-        _terminalInputEditor.SetText(string.Empty);
-        if (cmd.Length == 0)
-        {
-            return;
-        }
-
-        if (!_terminalStarted)
-        {
-            StartLiveTerminal();
-        }
-
-        _ = _backend.WriteTerminalLineAsync(cmd);
-    }
-
-    private void RenderLiveTerminalBody(Ui<Command> ui, ForgePalette p)
-    {
-        using (ui.Column().Grow().MinHeight(0f).Fill(p.SurfaceInput))
-        {
-            using (ui.Column()
-                .Grow()
-                .MinHeight(0f)
-                .Pad(10f)
-                .Gap(3f)
-                .ScrollY()
-                .Scrollbars(ForgeMetrics.ScrollBarSize, false)
-                .Selectable(true))
-            {
-                if (_terminalOutputLines.Count == 0)
-                {
-                    ui.Text("点击右侧「启动终端」或在下方输入命令并回车，即可运行真实 PTY 终端。")
-                        .Font(ForgeFonts.Code)
-                        .FontSize(ForgeMetrics.FontSizeXs)
-                        .TextColor(p.TextMuted)
-                        .Wrap();
-                }
-                else
-                {
-                    for (var i = 0; i < _terminalOutputLines.Count; i++)
-                    {
-                        ui.Text(_terminalOutputLines[i], id: i)
-                            .Font(ForgeFonts.Code)
-                            .FontSize(ForgeMetrics.FontSizeXs)
-                            .TextColor(p.TextSecondary)
-                            .Wrap();
-                    }
-                }
-            }
-
-            using (ui.Row()
-                .FillWidth()
-                .Height(30f)
-                .PadX(8f)
-                .Gap(6f)
-                .Fill(p.CardBg)
-                .BorderTop(1f, p.Border)
-                .ItemsCenter())
-            {
-                ui.Text("$").Font(ForgeFonts.CodeBold).FontSize(ForgeMetrics.FontSizeXs).TextColor(p.BrandAction);
-                ui.ForgeTextField(
-                    _terminalInputEditor,
-                    "输入 Shell 命令并回车…",
-                    grow: true,
-                    onSubmit: SendTerminalCommandCommand,
-                    id: "live_terminal_input");
-                ui.ForgeButton(
-                    _terminalStarted ? Loc.Instance["review.panel.send"] : "启动终端",
-                    _terminalStarted ? SendTerminalCommandCommand : StartLiveTerminalCommand,
-                    ForgeButtonTier.Flat,
-                    ForgeButtonSize.Compact);
-            }
-        }
-    }
-
-    private void AppendTerminalOutput(string chunk)
-    {
-        if (string.IsNullOrEmpty(chunk))
-        {
-            return;
-        }
-
-        var clean = chunk.Replace("\r", string.Empty, StringComparison.Ordinal);
-        var parts = clean.Split('\n');
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (i == 0 && _terminalOutputLines.Count > 0)
-            {
-                _terminalOutputLines[^1] += parts[i];
-            }
-            else if (parts[i].Length > 0 || i < parts.Length - 1)
-            {
-                _terminalOutputLines.Add(parts[i]);
-            }
-        }
-
-        const int maxLines = 400;
-        if (_terminalOutputLines.Count > maxLines)
-        {
-            _terminalOutputLines.RemoveRange(0, _terminalOutputLines.Count - maxLines);
-        }
-    }
-
     private static string FormatRelativeTime(DateTimeOffset at)
     {
         var diff = DateTimeOffset.UtcNow - at;
@@ -1197,40 +1040,110 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
     private void TrimIdleCaches()
     {
         ForgeMarkdownCache.ClearIfOver(8);
+        var visibleFirst = Math.Max(0, _transcriptRows.TopRow - 8);
+        var visibleLast = _transcriptRows.TopRow + 40;
         for (var i = 0; i < _transcriptItems.Count; i++)
         {
-            if (_transcriptItems.IsRealRow(i))
+            if (!_transcriptItems.IsRealRow(i))
             {
-                _transcriptItems[i].ReleaseClosedDrawerDetails();
+                continue;
+            }
+
+            var item = _transcriptItems[i];
+            item.ReleaseClosedDrawerDetails();
+            if (i < visibleFirst || i > visibleLast)
+            {
+                ReleaseRowImages(item);
             }
         }
 
+        TrimSubAgentsForCache(_liveSubAgentList);
+        HibernateInactivePreviewTabs();
         TrimTranscriptImageCache(8);
         ForgeMermaid.ClearCache();
-        ForgeFontCatalog.ClearCache();
+        ForgeMath.ClearCache();
+        ForgeMarkdownPaths.ClearCache();
+        ForgeDiffDocument.ClearHighlightCache();
+        if (_changesDocSelectionBuffer.Length > 4096)
+        {
+            _changesDocSelectionBuffer = new char[1024];
+        }
+
         ForgeWavyLine.TrimCache();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
 
     private int _disposedFlag;
+    private bool _windowTracked;
+    private CushtyUI.AppWindow? _trackedWindow;
 
     public override void OnClosed(CushtyUI.UiContext ui)
     {
+        UntrackWindow();
         ForgeFonts.UnregisterWindow(this);
         base.OnClosed(ui);
     }
 
     public void Dispose()
     {
-        Interlocked.Exchange(ref _disposedFlag, 1);
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0)
+        {
+            return;
+        }
+
+        DisposeUiResources();
+        Task.Run(async () => await FlushComposerInboxWritesAsync().ConfigureAwait(false)).GetAwaiter().GetResult();
+        _backend?.Dispose();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0)
+        {
+            return;
+        }
+
+        DisposeUiResources();
+        await FlushComposerInboxWritesAsync().ConfigureAwait(false);
+        if (_backend is { } backend)
+        {
+            await backend.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private void UntrackWindow()
+    {
+        if (_windowTracked && _trackedWindow is { } window)
+        {
+            _windowTracked = false;
+            _trackedWindow = null;
+            ForgeNotificationWindowTracker.Untrack(window);
+        }
+    }
+
+    private void DisposeUiResources()
+    {
+        _turnDone.ClearAll();
+        _notificationCenter.DetachUi(this);
+        UntrackWindow();
+
         DisposeIdleTrimTimer();
+        Interlocked.Increment(ref _changesScopeRestoreGeneration);
+        _changesScopeStore?.Dispose();
+        _changesScopeStore = null;
+        for (var i = 0; i < _previewTabs.Count; i++)
+        {
+            DisposePreviewContent(_previewTabs[i]);
+        }
+
+        DisposeCodeLsp();
         ForgeFonts.UnregisterWindow(this);
         ForgeMarkdownCache.Clear();
+        ForgeComposer.ClearContextGaugeCache();
         ClearTranscriptImageCache();
         DisposeSessionStateCaches();
         DisposeComposerParity();
         DisposeParityA();
         ResetGitShipState();
-        _backend?.Dispose();
     }
 }

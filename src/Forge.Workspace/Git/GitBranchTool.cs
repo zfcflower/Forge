@@ -7,7 +7,8 @@ namespace Forge.Workspace;
 internal sealed class GitBranchTool(GitCli git) : GitToolBase(
     git,
     GitTools.BranchName,
-    "Manage branches. `create` creates without switching (`name`, optional `startPoint`); " +
+    "Manage branches (`create` without switching, `switch`, `set_upstream`, `delete`).\n" +
+    "`create` takes `name` + optional `startPoint`; " +
     "`switch` refuses dirty tracked files and tracks `origin/<name>` if only remote exists; " +
     "`set_upstream` sets `upstream` (e.g. `origin/main`) on `name` or current branch; `delete` refuses current/worktree branches and unmerged commits unless `force: true`.",
     """

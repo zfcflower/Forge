@@ -228,8 +228,14 @@ public sealed partial class SqliteSessionStore
                                  (session_id, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
                                   metadata_json, native_json, input_id, error_type, input_delivery, credential_id, at)
                              SELECT $target, seq, status, reason, summary, provider, model, keep_seq, error, usage_json,
-                                    metadata_json, native_json, NULL, error_type, input_delivery, credential_id, at
-                             FROM session_compactions WHERE session_id = $source AND seq < $before
+                                    CASE
+                                        WHEN metadata_json IS NULL THEN NULL
+                                        WHEN json_valid(metadata_json) THEN json_remove(metadata_json, '$.subagents', '$.background')
+                                        ELSE NULL
+                                    END,
+                                    native_json, NULL, error_type, input_delivery, credential_id, at
+                             FROM session_compactions
+                             WHERE session_id = $source AND seq < $before AND status <> 'running'
                              """))
             {
                 compactions.Parameters.AddWithValue("$target", targetSessionId);
@@ -247,10 +253,10 @@ public sealed partial class SqliteSessionStore
                     INSERT INTO turn_metrics
                         (session_id, turn, started_at, ended_at, provider, model, status, error,
                          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens,
-                         tool_calls, stream_ms, effort, last_seq, steps_json)
+                         tool_calls, stream_ms, effort, last_seq, steps_json, spill_count, spill_bytes)
                     SELECT $target, turn, started_at, ended_at, provider, model, status, error,
                            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens,
-                           tool_calls, stream_ms, effort, last_seq, steps_json
+                           tool_calls, stream_ms, effort, last_seq, steps_json, spill_count, spill_bytes
                     FROM turn_metrics WHERE session_id = $source AND turn < $boundary
                     """);
                 metrics.Parameters.AddWithValue("$target", targetSessionId);

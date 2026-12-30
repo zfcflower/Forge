@@ -1,0 +1,81 @@
+---
+name: brainstorming
+workflow: true
+description: >-
+  Use when choosing-a-workflow routes a product behavior change (feature, behavior change, bug fix, proposal): phased
+  product/design interviews, task spec, todo plan, reviewed steps. Not for questions, read-only lookups, non-behavior
+  edits, or PR delivery (`shipping-a-pr`).
+---
+
+# Brainstorming
+
+Agree on product behavior and design before touching source files so requirements are not renegotiated mid-implementation.
+
+## Sequence
+
+1. **Product** — why, for whom, observable behavior.
+2. **Design** — owning module/spec, minimal approach, verification.
+3. **Task spec & acceptance** — write `.forge/context/_work/TASK-<slug>.md` and get acceptance.
+4. **Plan** — load `skill {"name": "todos"}` and lay out steps.
+5. **Implement & review** — execute step by step, fanning independent pieces of a step out to parallel `Worker` sub-agents (see `todos`); when step reviews are enabled (the `review` object offers `stepId`), review each code step via `spawn_agent` with `kind: "Reviewer"` and `review.stepId` — otherwise complete the steps yourself and leave review to the user's request (any scope through `spawn_agent` Reviewer's `review` fields). For follow-up work of the same kind (another review, another Scout question), continue the child that already did it (`subagent {"action":"list"}` shows this session's running and continuable children) instead of starting a fresh one. In a verification workspace, run a full `verify_specs` (via `run_code` when active) when finishing the plan.
+6. **Promote spec & close** — load `skill {"name": "writing-specs"}`, promote only durable standards into the owning spec with their verification tags and layer bindings, run `spec_validate` and `verify_specs` (batch in one `run_code` script when active), delete the task spec, then either load `shipping-a-pr` if delivering a PR or report the verified outcome and stop.
+
+For proposal-only requests, stop after step 3 (write the accepted design where requested and finish). Still resolve open user choices before writing the proposal — never dump unresolved choices at its end.
+
+## Phase 1: Product
+
+Settle before any technical question:
+- Target user and problem solved.
+- Observable behavior for happy path, empty state, errors, and boundaries (0/1/many, oversized input, slow/no permission).
+- Observable done criterion.
+- Existing behavior, defaults, or flows that must not regress.
+
+Never ask the user facts you can verify in code, specs, or AGENTS.md. Ask only user-owned decisions (preferences between valid options, missing requirements, trade-offs).
+
+## Phase 2: Design
+
+- **Owning spec/module**: query `spec_get` / `spec_graph` through `run_code` when active (or directly without it; fall back to `grep`/`read` if unavailable).
+- **Minimal design**: prefer extending existing code over parallel implementations; name what you reuse.
+- **Rejected alternatives**: note what was rejected and why in one line each.
+- **Verification**: exact build/test commands and test scope ("it builds" is not verification for a behavior change). When the workspace has active Spec rules, name each rule's tag and layer (`[invariant]`, `[formal:*]`, `[e2e]`, `[unit]`, `[manual]`), its `.FormalTests`/`.E2ETests`/`.UnitTests` `[SpecRule]` bindings, and the `verify_specs` run; in `FormalE2E` mode plan no unit-test edits or Mock frameworks.
+- **Repo constraints**: check AGENTS.md and specs for runtime targets, dependencies, layering, and naming.
+
+For codebase discovery, delegate to `Scout` (`spawn_agent`) — one Scout per independent question, all spawned in the same response; a later question of an idle Scout you already ran continues that child (`resumeId`) rather than a new one. For a second design opinion on large changes, use `Plan`.
+
+## Interview rules (`ask_user_question`)
+
+When open decisions require asking the user, load `skill {"name": "asking-user-questions"}` for shared interview norms, with these brainstorming-specific rules:
+
+- **Separate phases:** settle **product** before **design** — never mix "what should it do" with "which class owns it" in one call.
+- **Pre-approved input:** record already-stated requirements, edge cases, or design choices directly in the task spec without re-asking; if both product and design are settled, write the task spec and ask nothing.
+- **Unconfirmed assumptions:** record skipped or declined decisions in `## Unconfirmed assumptions`.
+
+## Task spec (`.forge/context/_work/TASK-<slug>.md`)
+
+Update after each round. Exactly five sections:
+- `## Request`: one-paragraph summary plus referenced paths/issues.
+- `## Product`: phase 1 answers (including empty, error, boundary behavior, done criterion; for bugs, root cause in one sentence).
+- `## Design`: chosen design, 1-line rejected alternatives, affected modules/files, verification plan.
+- `## Unconfirmed assumptions`: assumption, how to settle it, owner.
+- `## Out of scope`: explicit exclusions.
+
+**Gate**: Do not edit source files or create todo plan steps until the design is accepted (explicitly approved by the user, or already fully specified in the request).
+
+In step 6, load `skill {"name": "writing-specs"}` and promote **only** durable standards (contracts, invariants, boundaries) into the owning spec — never interview notes, background stories, measurements/evidence, or plans — with a verification tag on every rule and a `[SpecRule]` binding in the required layer; then delete the task spec. When that creates the project's first spec, seed the spec rules into the workspace's `AGENTS.md` too (its `AGENTS.md` section says exactly what to write): the system prompt carries no spec rule, so a project that keeps none stays unbound. Run `spec_validate` and a full `verify_specs` (via `run_code` when active) before closing.
+
+## Bug-fix fast path
+
+1. **Reproduce first**: failing command, test, or trace. If unreproducible, state what is missing and ask — never fix a guess.
+2. **Find root cause**: trace callers (`find_references` / `grep`) and recent changes (`git_log`/`git_diff`); record root cause in `## Product`.
+3. **Minimal fix + regression test**: no opportunistic refactoring; add/update a test that fails before and passes after (if the layer has no test suite, state that honestly in verification). In a verification workspace bind the rule with `[SpecRule]` in the allowed layer and verify with `verify_specs`.
+4. Ask only about genuinely unclear expected behavior or impact.
+
+## Scaling
+
+- **Small** (message, default, narrow condition): ≤1 short product round, brief task spec, one step.
+- **Medium** (new option, changed flow): product round, design round, steps split by what lands separately.
+- **Large / cross-module**: update owning specs first as their own step, split by module (and fan independent module implementations out to parallel `Worker` sub-agents), consider a `Plan` sub-agent.
+
+Step count follows what can be reviewed and committed separately, never the number of actions — `todos` defines the test. Padding a plan to look thorough is the failure mode, not thoroughness.
+
+Sequence always holds: product → design → accepted → planned → implemented & reviewed → spec updated → task spec deleted → (`shipping-a-pr` if delivering a PR, else done).

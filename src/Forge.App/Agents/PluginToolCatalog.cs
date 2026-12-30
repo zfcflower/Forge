@@ -369,7 +369,10 @@ internal sealed class PluginToolCatalog : IDisposable
                                 argumentsJson,
                                 sideEffect,
                                 run.Context.WorkingDirectory,
-                                scope),
+                                scope)
+                            {
+                                AgentId = run.Context.AgentId,
+                            },
                             callToken)
                         .ConfigureAwait(false);
                 }

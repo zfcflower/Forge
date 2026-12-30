@@ -289,7 +289,7 @@ internal sealed partial class RemoteApiRouter
 
     private async Task<SessionSummary> BuildSessionSummaryAsync(SessionInfo info, RemoteLiveState? live, CancellationToken ct)
     {
-        var usage = await store.GetTokenUsageAsync(info.Id, ct).ConfigureAwait(false);
+        var usage = await store.GetTokenUsageAsync(info.Id, long.MaxValue, ct).ConfigureAwait(false);
         var modelId = live?.Model ?? info.Model?.Model;
         var providerId = live?.ProviderId ?? info.Model?.ProviderId;
         var agent = live?.Agent ?? info.AgentKind;

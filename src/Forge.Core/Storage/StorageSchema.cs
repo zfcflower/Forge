@@ -12,7 +12,7 @@ namespace Forge.Core.Storage;
 internal static partial class StorageSchema
 {
     /// <summary>Schema version this build writes and reads.</summary>
-    public const int Version = 35;
+    public const int Version = 36;
 
     public const string StatusActive = "Active";
     public const string StatusArchived = "Archived";
@@ -165,6 +165,8 @@ internal static partial class StorageSchema
             effort                TEXT NULL,
             last_seq              INTEGER NULL,
             steps_json            TEXT NULL,
+            spill_count           INTEGER NULL,
+            spill_bytes           INTEGER NULL,
             PRIMARY KEY (session_id, turn)
         ) WITHOUT ROWID;
         """;
@@ -614,6 +616,9 @@ internal static partial class StorageSchema
                 break;
             case 34:
                 await MigrateToV35Async(connection, transaction, ct).ConfigureAwait(false);
+                break;
+            case 35:
+                await MigrateToV36Async(connection, transaction, ct).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"No migration from schema {current.ToString(CultureInfo.InvariantCulture)}.");
@@ -1199,6 +1204,25 @@ internal static partial class StorageSchema
         }
 
         await InstallTimestampGuardsAsync(connection, transaction, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The v36 step: the spill count and bytes a turn's tool results moved to retained files. The columns are in the V1
+    /// create script for a fresh database; an older table gains them here, and rows written before it keep NULL (unknown).
+    /// </summary>
+    private static async Task MigrateToV36Async(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        CancellationToken ct)
+    {
+        var tables = await ExistingColumnsAsync(connection, transaction, ct).ConfigureAwait(false);
+        if (!tables.ContainsKey("turn_metrics"))
+        {
+            return;
+        }
+
+        await AddColumnIfMissingAsync(connection, transaction, "turn_metrics", "spill_count", "INTEGER NULL", ct).ConfigureAwait(false);
+        await AddColumnIfMissingAsync(connection, transaction, "turn_metrics", "spill_bytes", "INTEGER NULL", ct).ConfigureAwait(false);
     }
 
     private const string V34SchemaSql = """

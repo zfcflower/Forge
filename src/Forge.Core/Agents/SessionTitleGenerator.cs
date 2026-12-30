@@ -11,6 +11,7 @@ public static class SessionTitleGenerator
     public const int MaxLength = 100;
     public const int MaxFirstMessageLength = 2_000;
     public const int MaxContextLength = 8_000;
+    public const int MaxOutputTokens = 128;
     private const int TruncatedLength = MaxLength - 3;
 
     private const string SystemPrompt = """
@@ -83,7 +84,12 @@ public static class SessionTitleGenerator
         ArgumentNullException.ThrowIfNull(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        return new ChatRequest(SystemPrompt, [], [ChatMessage.User(prompt)], model)
+        // A title is one short line: never let it spend reasoning tokens or run past the cap for a much larger reply.
+        var cap = model.MaxOutputTokens is > 0 and var configured
+            ? Math.Min(configured, MaxOutputTokens)
+            : MaxOutputTokens;
+        var titleModel = model with { Thinking = ThinkingEffort.Off, MaxOutputTokens = cap };
+        return new ChatRequest(SystemPrompt, [], [ChatMessage.User(prompt)], titleModel)
         {
             SessionId = sessionId,
         };

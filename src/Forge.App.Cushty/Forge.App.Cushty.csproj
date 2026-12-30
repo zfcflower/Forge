@@ -1,0 +1,68 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
+    <ApplicationIcon>Assets\forge.ico</ApplicationIcon>
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <DefineConstants Condition="'$(Configuration)' == 'Debug' or '$(ForgeIncludeVerifyHarnesses)' == 'true'">$(DefineConstants);FORGE_VERIFY_HARNESS</DefineConstants>
+    <CushtyDevTools Condition="'$(Configuration)' == 'Release' and '$(ForgeIncludeVerifyHarnesses)' != 'true'">false</CushtyDevTools>
+    <OptimizationPreference Condition="'$(Configuration)' == 'Release'">Size</OptimizationPreference>
+    <EventSourceSupport Condition="'$(Configuration)' == 'Release'">false</EventSourceSupport>
+    <MetricsSupport Condition="'$(Configuration)' == 'Release'">false</MetricsSupport>
+    <HttpActivityPropagationSupport Condition="'$(Configuration)' == 'Release'">false</HttpActivityPropagationSupport>
+    <DebuggerSupport Condition="'$(Configuration)' == 'Release'">false</DebuggerSupport>
+    <UseSystemResourceKeys Condition="'$(Configuration)' == 'Release'">true</UseSystemResourceKeys>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' != 'Debug' and '$(ForgeIncludeVerifyHarnesses)' != 'true'">
+    <Compile Remove="Program.Fake*.cs" />
+    <Compile Remove="Program.*Verify.cs" />
+    <Compile Remove="UI\Prototype\ForgeWorkbenchPrototypeApp.TranscriptVerifyHooks.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CushtyUI" Version="0.2.4" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="11.*" />
+    <PackageReference Include="SoundFlow" Version="1.4.2" />
+    <PackageReference Include="ZLogger" Version="2.6.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Forge.Abstractions\Forge.Abstractions.csproj" />
+    <ProjectReference Include="..\Forge.Localization.Generator\Forge.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Forge.Logging\Forge.Logging.csproj" />
+    <ProjectReference Include="..\Forge.Acp\Forge.Acp.csproj" />
+    <ProjectReference Include="..\Forge.Core\Forge.Core.csproj" />
+    <ProjectReference Include="..\Forge.Workspace\Forge.Workspace.csproj" />
+    <ProjectReference Include="..\Forge.Mcp\Forge.Mcp.csproj" />
+    <ProjectReference Include="..\Forge.Editor\Forge.Editor.csproj" />
+    <ProjectReference Include="..\Forge.IO\Forge.IO.csproj" />
+    <ProjectReference Include="..\Forge.PluginRuntime\Forge.PluginRuntime.csproj" />
+    <ProjectReference Include="..\Forge.RunCodeHost\Forge.RunCodeHost.csproj" />
+    <ProjectReference Include="..\Forge.TerminalHost\Forge.TerminalHost.csproj" />
+    <ProjectReference Include="..\Forge.Worker.Contracts\Forge.Worker.Contracts.csproj" />
+    <ProjectReference Include="..\Forge.WorkerHost\Forge.WorkerHost.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Remove="Localization\*.resx" />
+    <AdditionalFiles Include="Localization\*.resx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Backend\Prerequisites\deps.snapshot.json" />
+    <EmbeddedResource Include="Skills\BuiltIn\**\*.md" />
+    <None Update="Assets\forge.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\forge.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets\notification-done.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="Assets\Fonts\*-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

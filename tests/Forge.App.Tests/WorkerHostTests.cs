@@ -386,13 +386,12 @@ public sealed class WorkerHostTests
                 "artifacts",
                 "run",
                 "Forge.ClrWorker",
-                "bin",
                 "Debug",
                 "net11.0",
                 WorkerHostOptions.DefaultWorkerFileName);
             Directory.CreateDirectory(Path.GetDirectoryName(worker)!);
             File.WriteAllText(worker, "worker");
-            var appDirectory = Path.Combine(root, "artifacts", "run", "Forge.App", "bin", "Debug", "net11.0");
+            var appDirectory = Path.Combine(root, "artifacts", "run", "Forge.App", "Debug", "net11.0");
             Directory.CreateDirectory(appDirectory);
 
             Assert.Equal(worker, WorkerHostOptions.Locate(appDirectory));

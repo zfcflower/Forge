@@ -20,6 +20,155 @@ using Forge.App.Localization;
 
 namespace Forge.App.Cushty.UI.Prototype;
 
+/// <summary>
+/// Wheel acceleration and glide state for one virtualized transcript list. The main transcript and every sub-agent
+/// transcript own an independent instance so their scroll velocities never bleed into each other.
+/// </summary>
+internal sealed class ForgeTranscriptScrollState
+{
+    public WheelState Wheel { get; } = new(static w => MathF.Abs(w.Delta.Y) > 0.01f);
+    private double _lastWheelTime;
+    private double _lastScrollAnimTime;
+    private float _accel = 1f;
+    public float PendingPx;
+
+    public void HandleWheel(ListRows rows, int itemCount, double now) =>
+        HandleWheel(rows, itemCount, Wheel, now, ref _lastWheelTime, ref _accel, ref PendingPx, ref _lastScrollAnimTime);
+
+    public void Step(ListRows rows, double now) =>
+        Step(rows, now, ref PendingPx, ref _lastScrollAnimTime);
+
+    public void Reset()
+    {
+        _lastWheelTime = 0;
+        _lastScrollAnimTime = 0;
+        _accel = 1f;
+        PendingPx = 0f;
+    }
+
+    public static void HandleWheel(
+        ListRows rows,
+        int itemCount,
+        WheelState wheel,
+        double now,
+        ref double lastWheelTime,
+        ref float accel,
+        ref float pendingPx,
+        ref double lastScrollAnimTime)
+    {
+        var dy = wheel.Delta.Y;
+        if (MathF.Abs(dy) <= 0.01f || rows.Count <= 0)
+        {
+            return;
+        }
+
+        var dt = now - lastWheelTime;
+        lastWheelTime = now;
+
+        // Immediate 1:1 tracking on slow ticks; ramp smoothly with rapid wheel spins on large (100k) transcripts.
+        var maxAccel = itemCount >= 10_000 ? 6f : 2.5f;
+        if (dt is > 0.0 and < 0.09)
+        {
+            accel = Math.Min(accel * 1.25f + 0.25f, maxAccel);
+        }
+        else if (dt > 0.18)
+        {
+            accel = 1f;
+        }
+
+        var deltaPx = dy * accel;
+        if ((pendingPx > 0f && deltaPx < 0f) ||
+            (pendingPx < 0f && deltaPx > 0f))
+        {
+            // Cancel residual opposite-direction glide immediately on direction reversal.
+            pendingPx = 0f;
+        }
+
+        pendingPx = Math.Clamp(pendingPx + deltaPx, -12_000f, 12_000f);
+
+        // Apply an immediate initial slice for zero-latency feel, then glide the remainder at ~120Hz.
+        var immediate = MathF.Abs(pendingPx) < 1f
+            ? pendingPx
+            : pendingPx * 0.24f;
+        pendingPx -= immediate;
+        lastScrollAnimTime = now;
+        Advance(rows, ref pendingPx, immediate);
+    }
+
+    public static void Step(ListRows rows, double now, ref float pendingPx, ref double lastScrollAnimTime)
+    {
+        if (MathF.Abs(pendingPx) < 0.5f || rows.Count <= 0)
+        {
+            pendingPx = 0f;
+            return;
+        }
+
+        var dt = Math.Clamp((float)(now - lastScrollAnimTime), 0.004f, 0.05f);
+        lastScrollAnimTime = now;
+
+        var factor = 1f - MathF.Exp(-18f * dt);
+        var step = pendingPx * factor;
+        if (MathF.Abs(pendingPx - step) < 0.5f)
+        {
+            step = pendingPx;
+            pendingPx = 0f;
+        }
+        else
+        {
+            pendingPx -= step;
+        }
+
+        Advance(rows, ref pendingPx, step);
+    }
+
+    private static void Advance(ListRows rows, ref float pendingPx, float deltaPx)
+    {
+        if (MathF.Abs(deltaPx) <= 0.001f || rows.Count <= 0)
+        {
+            return;
+        }
+
+        var row = Math.Clamp(rows.TopRow, 0, rows.Count - 1);
+        var within = rows.TopWithin + deltaPx;
+
+        while (within < 0f && row > 0)
+        {
+            row--;
+            within += Math.Max(1f, rows.HeightOf(row));
+        }
+
+        if (row == 0 && within < 0f)
+        {
+            within = 0f;
+            pendingPx = 0f;
+        }
+
+        while (row < rows.Count - 1)
+        {
+            var rowHeight = Math.Max(1f, rows.HeightOf(row));
+            if (within < rowHeight)
+            {
+                break;
+            }
+
+            within -= rowHeight;
+            row++;
+        }
+
+        if (row == rows.Count - 1)
+        {
+            var lastRowHeight = Math.Max(1f, rows.HeightOf(row));
+            if (within >= lastRowHeight)
+            {
+                within = lastRowHeight;
+                pendingPx = 0f;
+            }
+        }
+
+        rows.ShowAtTop(row, Math.Max(0f, within));
+    }
+}
+
 internal sealed class ForgeLiveStepState
 {
     public required ForgeStepItem Item { get; init; }
@@ -28,7 +177,6 @@ internal sealed class ForgeLiveStepState
     public bool IsTool { get; init; }
     public string? CallId { get; init; }
     public int QuestionRowIndex { get; set; } = -1;
-    public string? PersistedThinkingDropped { get; set; }
 }
 
 internal sealed class ForgeLiveTurnState
@@ -63,38 +211,48 @@ internal sealed class ForgeLiveTurnState
     public ForgeLiveStepState? OpenThinking { get; set; }
     public int OpenResponseIndex { get; set; } = -1;
     public ForgeTranscriptItem? OpenResponse { get; set; }
+    public ForgeTranscriptItem? LastResponseRow { get; set; }
+    public bool TurnCompletionCounted { get; set; }
+    public int StatToolCalls { get; set; }
+    public int StatScriptCalls { get; set; }
+    public int StatInnerCalls { get; set; }
+    public long StatResultBytes { get; set; }
+    public int StatSpillCalls { get; set; }
+    public long StatSpilledBytes { get; set; }
+    public int StatHistoryReads { get; set; }
+    public int StatSearchReads { get; set; }
     public readonly StringBuilder TextBuffer = new();
     public DateTimeOffset ResponseStartedAt { get; set; }
     public long LastMarkdownTick { get; set; }
+    public bool HasMathDelimiters { get; set; }
     public long LastThinkingTick { get; set; }
     public long LastSegmentTick { get; set; }
+    public int LastDurationTenth { get; set; } = -1;
+    public int LastMetaSecond { get; set; } = -1;
+    public int LastMetaStepCount { get; set; } = -1;
+    public int LastMetaStageCount { get; set; } = -1;
+    public int LastMetaToolCount { get; set; } = -1;
+    public bool LastMetaStopping { get; set; }
     public bool IsRunning { get; set; } = true;
     public bool IsStopping { get; set; }
-    public StopReason StopReason { get; set; } = StopReason.EndTurn;
     public TokenUsage TurnUsage { get; set; } = TokenUsage.Empty;
     public bool HasTurnUsage { get; set; }
-    public TokenUsage StartCumulativeUsage { get; set; } = TokenUsage.Empty;
     public TimeSpan StartStreamElapsed { get; set; }
     public TimeSpan StreamElapsed { get; set; }
     public bool HasError { get; set; }
     public string? ErrorText { get; set; }
-    public string? FootnoteText { get; set; }
     public int FootnoteRowIndex { get; set; } = -1;
     public int DividerRowIndex { get; set; } = -1;
     public int RetryCount { get; set; }
     public long RetryWaitMs { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
+    public long PersistedLastSeq { get; set; }
     public int ActiveCompactionRowIndex { get; set; } = -1;
-    public string? ActiveCompactionId { get; set; }
     public readonly StringBuilder CompactionBuffer = new();
     public long LastCompactionTick { get; set; }
-    public bool HasAssistantOutput { get; set; }
     public bool Finalized { get; set; }
     public string? ModelBadge { get; init; }
-    public List<ForgeQuestionPrompt> Questions { get; } = [];
     public bool IsSubAgent => Owner is not null;
-    public List<ForgeTranscriptItem> Items => Owner?.Items ?? [];
-    public ListRows Rows => Owner?.Rows ?? null!;
 }
 
 internal sealed class ForgeLiveSubAgent
@@ -103,12 +261,12 @@ internal sealed class ForgeLiveSubAgent
     public string ParentAgentId { get; set; } = "root";
     public string ParentSessionTitle { get; init; } = string.Empty;
     public required string AgentId { get; init; }
-    public required string ChildSessionId { get; init; }
-    public string Kind { get; init; } = string.Empty;
+    public required string ChildSessionId { get; set; }
+    public string Kind { get; set; } = string.Empty;
     public string Task { get; init; } = string.Empty;
-    public string Model { get; init; } = string.Empty;
-    public string? ProviderId { get; init; }
-    public ThinkingEffort? Thinking { get; init; }
+    public string Model { get; set; } = string.Empty;
+    public string? ProviderId { get; set; }
+    public ThinkingEffort? Thinking { get; set; }
     public string BottomTabId { get; init; } = string.Empty;
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
@@ -122,8 +280,8 @@ internal sealed class ForgeLiveSubAgent
     public string? CacheTtl { get; set; }
     public int ApiCalls { get; set; }
     public int ToolCalls { get; set; }
-    public int SpillCount { get; set; }
-    public long SpillBytes { get; set; }
+    public int? SpillCount { get; set; } = 0;
+    public long? SpillBytes { get; set; } = 0;
     public int CompletedTurns { get; set; }
     public TimeSpan CompletedDuration { get; set; }
     public ProviderRateLimit? RateLimit { get; set; }
@@ -156,7 +314,14 @@ internal sealed class ForgeLiveSubAgent
     public bool IsReadOnly { get; set; }
     public bool FromStoredRow { get; init; }
     public bool HistoryLoaded { get; set; }
+    public bool HistoryLoading { get; set; }
     public bool IsResumed { get; set; }
+    public ForgeTranscriptScrollState ScrollState { get; } = new();
+    internal ForgeTranscriptCallbacks<Command>? WrappedCommandCallbacks;
+    internal Func<Command, Command>? CommandWrapper;
+    internal Command? WrappedWheelCommand;
+    internal Command? WrappedWheelStepCommand;
+    internal ForgeSubAgentWrapCache? WrapCache;
     private bool _wasLiveThisRun;
     public bool WasLiveTab => _wasLiveThisRun || !FromStoredRow;
     public void MarkLiveThisRun() => _wasLiveThisRun = true;
@@ -166,6 +331,7 @@ internal sealed class ForgeLiveSubAgent
     public TimeSpan LastStreamElapsed { get; set; }
     public TokenUsage RunStartCardUsage { get; set; } = TokenUsage.Empty;
     public TokenUsage RunStartLiveUsage { get; set; } = TokenUsage.Empty;
+    public bool RunCompletedTurn { get; set; }
     public long OldestSeq { get; set; }
     public long TurnsBefore { get; set; }
     public int PagesLoaded { get; set; }
@@ -179,46 +345,13 @@ internal sealed class ForgeLiveSubAgent
     public readonly ListRows Rows = new(estimate: 76f, capacity: 64);
     public ForgeLiveTurnState? Turn { get; set; }
     public ForgeLiveTurnState? LastTurn { get; set; }
-    public string? ActiveTabId => BottomTabId;
     public bool IsRunning => Status is SubAgentStatus.Queued or SubAgentStatus.Running;
     public bool CanStop => Status == SubAgentStatus.Running && !StopRequested;
-    private bool _derivedNameResolved;
-    private string? _derivedNameFromTask;
-    private bool _displayNameResolved;
-    private string? _displayName;
+    public bool IsAutomation { get; set; }
+    private string? _resourceRowId;
+    public string ResourceRowId => _resourceRowId ??= "resource_agent_row_" + AgentId;
 
-    /// <summary>Old <c>SessionTitles.NameFromTask(task, kind)</c>; null when the task has no readable words.</summary>
-    public string? DerivedNameFromTask
-    {
-        get
-        {
-            if (!_derivedNameResolved)
-            {
-                _derivedNameResolved = true;
-                _derivedNameFromTask = ForgeWorkbenchPrototypeApp.SidebarSessionNameFromTask(
-                    Task,
-                    Kind.Length == 0 ? null : Kind);
-            }
-
-            return _derivedNameFromTask;
-        }
-    }
-
-    public string DisplayName
-    {
-        get
-        {
-            if (!_displayNameResolved)
-            {
-                _displayNameResolved = true;
-                _displayName = DerivedNameFromTask ?? FallbackDisplayName(Kind, AgentId, ChildSessionId);
-            }
-
-            return _displayName ?? string.Empty;
-        }
-    }
-
-    public string DerivedName => DisplayName;
+    public string DisplayName => string.IsNullOrWhiteSpace(Kind) ? Loc.Instance["subagent.title"] : Kind;
 
     public string StatusText => OutcomeUnknown
         ? Loc.Instance["subagent.ended"]
@@ -235,150 +368,19 @@ internal sealed class ForgeLiveSubAgent
     public string BackToParentLabel => ParentSessionTitle.Length == 0
         ? string.Empty
         : SessionStrings.SessionBreadcrumbBackToParent(ParentSessionTitle);
+}
 
-    private string? _historyName;
-
-    /// <summary>Finished menu row: a task-derived name already carries the task; the fallback appends a task summary.</summary>
-    public string HistoryName => _historyName ??= Task.Length == 0 || DerivedNameFromTask is not null
-        ? DisplayName
-        : DisplayName + " · " + CompactForMenu(Task, 120);
-
-    private string? _historyToolTip;
-    private SubAgentStatus _historyToolTipStatus;
-    private bool _historyToolTipUnknown;
-
-    /// <summary>Finished menu tooltip: lived-in-this-run rows carry the fate words under the task (dot is brand-tinted).</summary>
-    public string HistoryToolTip
-    {
-        get
-        {
-            if (_historyToolTip is null ||
-                _historyToolTipStatus != Status ||
-                _historyToolTipUnknown != OutcomeUnknown)
-            {
-                _historyToolTipStatus = Status;
-                _historyToolTipUnknown = OutcomeUnknown;
-                _historyToolTip = WasLiveTab ? Task + "\n" + StatusText : Task;
-            }
-
-            return _historyToolTip;
-        }
-    }
-
-    private static string FallbackDisplayName(string kind, string agentId, string childSessionId)
-    {
-        var displayKind = kind.Length == 0 ? Loc.Instance["subagent.title"] : kind;
-        if (agentId.Length == 0 || string.Equals(agentId, childSessionId, StringComparison.Ordinal))
-        {
-            return displayKind;
-        }
-
-        return agentId.StartsWith(displayKind, StringComparison.OrdinalIgnoreCase)
-            ? agentId
-            : displayKind + " · " + agentId;
-    }
-
-    // Port of Forge.App Transcript.Tools.Compact: one-line collapse + ellipsis, exact 1:1 utf16 text.
-    private static string CompactForMenu(string text, int limit)
-    {
-        if (text.Length == 0 || limit <= 0)
-        {
-            return string.Empty;
-        }
-
-        if (text.Length <= limit && !NeedsCompact(text))
-        {
-            return text;
-        }
-
-        Span<char> stack = limit <= 255 ? stackalloc char[256] : default;
-        var builder = limit > 255 ? new StringBuilder(Math.Min(text.Length, limit)) : null;
-        var length = 0;
-        var pendingSpace = false;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var character = text[i];
-            if (char.IsWhiteSpace(character))
-            {
-                pendingSpace = length > 0;
-                continue;
-            }
-
-            if (length + (pendingSpace ? 1 : 0) >= limit)
-            {
-                if (length > 0 && char.IsHighSurrogate(builder is null ? stack[length - 1] : builder[length - 1]))
-                {
-                    length--;
-                    if (builder is not null)
-                    {
-                        builder.Length = length;
-                    }
-                }
-
-                if (builder is null)
-                {
-                    stack[length++] = '…';
-                }
-                else
-                {
-                    builder.Append('…');
-                }
-
-                break;
-            }
-
-            if (pendingSpace)
-            {
-                if (builder is null)
-                {
-                    stack[length++] = ' ';
-                }
-                else
-                {
-                    builder.Append(' ');
-                    length++;
-                }
-
-                pendingSpace = false;
-            }
-
-            if (builder is null)
-            {
-                stack[length++] = character;
-            }
-            else
-            {
-                builder.Append(character);
-                length++;
-            }
-        }
-
-        return builder is null ? new string(stack[..length]) : builder.ToString();
-    }
-
-    private static bool NeedsCompact(string text)
-    {
-        var previousSpace = true;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var ch = text[i];
-            if (char.IsWhiteSpace(ch))
-            {
-                if (ch != ' ' || previousSpace || i == text.Length - 1)
-                {
-                    return true;
-                }
-
-                previousSpace = true;
-            }
-            else
-            {
-                previousSpace = false;
-            }
-        }
-
-        return false;
-    }
+internal sealed class ForgeSubAgentWrapCache
+{
+    public required Func<Command, Command> Wrap { get; init; }
+    public required ForgeTranscriptCallbacks<Command> Callbacks { get; init; }
+    public required Command BackToParent { get; init; }
+    public required Command Stop { get; init; }
+    public required Command ToggleUsage { get; init; }
+    public required Command DismissUsage { get; init; }
+    public required Command LoadOlder { get; init; }
+    public required Command Wheel { get; init; }
+    public required Command WheelStep { get; init; }
 }
 
 internal sealed class ForgeLiveQuestionBinding
@@ -407,6 +409,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private bool _backendDrainPosted;
 
     private ForgeLiveTurnState? _liveTurn;
+    private const int EarlyChildDeltaLimit = 8192;
+    private readonly Dictionary<string, EarlyChildDeltas> _earlyChildDeltas = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ForgeLiveSubAgent> _liveSubAgentsById = new(StringComparer.Ordinal);
     private readonly List<ForgeLiveSubAgent> _liveSubAgentList = [];
     private List<ForgeBackgroundJobItem> _liveBackgroundJobs = [];
@@ -414,9 +418,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private readonly List<ForgeLiveQuestionBinding> _questionBindings = [];
     private readonly Dictionary<string, ForgeQueuedQuestion> _queuedQuestions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pendingQuestionSessionIds = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _pendingTurnDoneSessions = new(StringComparer.Ordinal);
-    private bool _windowActive = true;
+    private const int MaxNotifiedRequestIds = 256;
+    private readonly ForgeTurnDoneTracker _turnDone;
+    private readonly HashSet<string> _notifiedApprovalRequestIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _notifiedApprovalOrder = new();
+    private readonly HashSet<string> _notifiedQuestionRequestIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _notifiedQuestionOrder = new();
     private readonly Dictionary<string, ForgeApprovalRecord> _approvalRecords = new(StringComparer.Ordinal);
+    private ForgeLiveSubAgent? _commandSubAgentTarget;
     private int _liveTurnNumber;
     private long _turnGeneration;
     private DateTimeOffset? _lastLiveUserMessageAt;
@@ -426,10 +435,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private bool _liveOlderLoadFailed;
     private int _liveHistoryPagesLoaded;
     private long _liveTurnsBefore;
-    private string? _liveLoadedSessionId;
     private IReadOnlyList<TurnMetric>? _liveSessionMetrics;
     private const int LiveHistoryPageLimit = 8;
     private ForgePendingRevert? _pendingRevert;
+    private bool _revertOperationRunning;
+    private bool _forkOperationRunning;
+    private bool IsRevertNavigationBlocked => _revertOperationRunning || _revertCommitStarting;
     private readonly PointerDrag _transcriptDrawerDrag = new();
     private float _drawerDragStartHeight;
     private float _drawerDragFloorHeight;
@@ -445,7 +456,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         string Text,
         IReadOnlyList<ContentBlock> Blocks,
         IReadOnlyList<ForgeComposerAttachment> Views,
-        IReadOnlyList<ForgePickedMention> Mentions);
+        IReadOnlyList<ForgePickedMention> Mentions,
+        ComposerPromptState? RedirectPrompt);
 
     private sealed record ComposerQueuedBackup(
         ComposerPromptState Prompt,
@@ -460,13 +472,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         string RestoredText,
         ComposerDraftBackup PreviousDraft,
         List<ComposerQueuedBackup> PreviousQueue,
-        int PreviousQueuePaused);
+        int PreviousQueuePaused,
+        int PreviousSessionTurnCount);
 
     private sealed record ForgeApprovalRecord(
         string Id,
-        int RowIndex,
         ForgeTranscriptItem Row,
-        ApprovalRequest Request);
+        ApprovalRequest Request,
+        ForgeLiveSubAgent? Owner);
 
     private sealed class PendingBackendDelta
     {
@@ -602,6 +615,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 if (_backendIncoming.Count == 0)
                 {
+                    if (_backendIncoming.Capacity > 256)
+                    {
+                        _backendIncoming.TrimExcess();
+                    }
+
+                    if (_backendDraining.Capacity > 256)
+                    {
+                        _backendDraining.TrimExcess();
+                    }
+
                     _backendDrainPosted = false;
                     return;
                 }
@@ -624,7 +647,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     }
                     else
                     {
-                        ProcessBackendSessionEntry(entry);
+                        ProcessBackendSessionEntry(entry, replay: false);
                     }
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -637,7 +660,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private void ProcessBackendSessionEntry(object entry)
+    private void ProcessBackendSessionEntry(object entry, bool replay)
     {
         var targetSessionId = entry switch
         {
@@ -645,6 +668,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             StampedAgentEvent stampedEntry => stampedEntry.SessionId,
             _ => null,
         };
+        // The sidebar reads the parked-session roster, so it follows the events of a session that is not on screen; the
+        // session on screen keeps its live rows, whose handlers refresh the tree themselves.
+        if (entry is StampedAgentEvent agentEvent && UpdateSidebarAgentState(agentEvent))
+        {
+            RefreshLiveSidebarTree();
+        }
+
+        // A replay (opening a parked tab or restoring a floating tab) re-delivers events that were already seen live;
+        // the quota hook must not run twice for the same exhausted turn.
+        if (!replay
+            && entry is StampedAgentEvent quotaEntry
+            && quotaEntry.Event is AgentQuotaExhausted { AgentId: "root" } quotaExhausted
+            && _backend is not null
+            && !string.IsNullOrEmpty(quotaEntry.SessionId))
+        {
+            var quotaSession = FindLiveSessionInfoById(quotaEntry.SessionId);
+            _backend.Runtime.EnsureAutomationRuntime()
+                .OnQuotaExhausted(quotaEntry.SessionId, quotaSession?.Title ?? string.Empty, quotaExhausted.Quota);
+        }
         if (!string.IsNullOrEmpty(targetSessionId) &&
             !string.Equals(_activeLiveSession?.Id, targetSessionId, StringComparison.Ordinal) &&
             IsFloatingConversationTab(targetSessionId) &&
@@ -652,7 +694,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             try
             {
-                ProcessBackendSessionEntry(entry);
+                ProcessBackendSessionEntry(entry, replay: true);
             }
             finally
             {
@@ -674,29 +716,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var text = delta.Text.ToString();
             if (delta.IsCompaction)
             {
-                HandleLiveCompactionDelta(delta.AgentId, text, delta.SessionOwned, delta.SessionId);
+                HandleLiveCompactionDelta(delta.AgentId, text);
             }
-            else if (delta.SessionOwned && delta.AgentId != "root")
+            else if (delta.AgentId != "root" && !_liveSubAgentsById.ContainsKey(delta.AgentId))
             {
-                if (_liveSubAgentsById.TryGetValue(delta.AgentId, out var child))
-                {
-                    if (delta.IsThinking)
-                    {
-                        HandleChildThinkingDelta(child, text);
-                    }
-                    else
-                    {
-                        HandleChildTextDelta(child, text);
-                    }
-                }
+                // A child's first deltas can outrun its started event on the queue; keep them until the tab exists.
+                BufferEarlyChildDelta(delta.AgentId, text, delta.IsThinking);
             }
             else if (delta.IsThinking)
             {
-                HandleLiveThinkingDelta(delta.AgentId, text, sessionOwned: false, delta.SessionId);
+                HandleLiveThinkingDelta(delta.AgentId, text);
             }
             else
             {
-                HandleLiveTextDelta(delta.AgentId, text, sessionOwned: false, delta.SessionId);
+                HandleLiveTextDelta(delta.AgentId, text);
             }
         }
         else if (entry is StampedAgentEvent stamped)
@@ -718,18 +751,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             HandleComposerAgentEvent(stamped.Event);
-            if (stamped.SessionOwned)
-            {
-                HandleSessionOwnedAgentEvent(stamped.SessionId, stamped.Event);
-            }
-            else
-            {
-                HandleRootAgentEvent(stamped.Event, stamped.SessionId);
-            }
+            HandleLiveAgentEvent(stamped.Event, stamped.SessionId);
         }
     }
 
-    private void ApplyTranscriptRowsClean(List<ForgeTranscriptItem> rows, SessionInfo? session)
+    private void ApplyTranscriptRowsClean(List<ForgeTranscriptItem> rows, SessionInfo? session, bool resetUsageStats)
     {
         _transcriptScrollPendingPx = 0f;
         _approvalRecords.Clear();
@@ -738,6 +764,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _liveTurn = null;
         _backgroundJobRows.Clear();
         _liveTurnNumber = 0;
+        _lastLiveUserMessageAt = null;
         ForgeMarkdownCache.Clear();
         ClearTranscriptImageCache();
         _transcriptItems.Clear();
@@ -754,9 +781,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (rows[i].Kind == ForgeTranscriptRowKind.UserMessage)
             {
-                if (rows[i].SequencedUser())
+                if (rows[i].SequencedUser() && rows[i].At != default)
                 {
-                    _lastLiveUserMessageAt = rows[i].Seq > 0 ? DateTimeOffset.UtcNow : _lastLiveUserMessageAt;
+                    _lastLiveUserMessageAt = rows[i].At;
                 }
             }
         }
@@ -771,9 +798,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         _liveTurnNumber = maxRound;
-        ResetSessionUsageStats();
+        if (resetUsageStats)
+        {
+            ResetSessionUsageStats();
+        }
+
         SeedPromptHistoryFromTranscript();
         _transcriptRows.Reset(_transcriptItems.Count);
+        NormalizeMainCompactionBoundary(promoteNewestCompleted: false);
         if (_transcriptItems.Count > 0)
         {
             ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
@@ -793,7 +825,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void LoadOlderLiveMessages()
     {
-        if (_backend is null || _activeLiveSession is null || _liveLoadingOlderMessages || !_liveHasOlderMessages || _liveOldestSeq <= 1)
+        if (_backend is null || _activeLiveSession is null || _liveLoadingOlderMessages || !_liveHasOlderMessages || _liveOldestSeq <= 1 ||
+            _revertOperationRunning || _revertCommitStarting)
         {
             return;
         }
@@ -840,25 +873,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     if (mapped.Count == 0)
                     {
                         _liveHasOlderMessages = false;
+                        _liveOlderLoadFailed = false;
                         _liveSessionMetrics = null;
                         _statusMessage = Loc.Instance["session.noOlder"];
                         return;
                     }
 
-                    // Skip a duplicate retain boundary if it is already present at the top.
+                    var (anchorItem, anchorWithin) = CaptureTranscriptAnchor(_transcriptRows, _transcriptItems);
                     var insertCount = mapped.Count;
-                    if (_transcriptItems.Count > 0 && mapped[0].Kind == ForgeTranscriptRowKind.KeepBoundary &&
-                        _transcriptItems[0].Kind == ForgeTranscriptRowKind.KeepBoundary &&
-                        mapped[0].Seq == _transcriptItems[0].Seq)
-                    {
-                        mapped.RemoveAt(0);
-                        insertCount = mapped.Count;
-                    }
-
                     if (insertCount > 0)
                     {
                         _transcriptItems.InsertRange(0, mapped);
                         _transcriptRows.Insert(0, insertCount);
+                        ShiftMainRowIndicesForInsert(0, insertCount);
                     }
 
                     _liveHistoryPagesLoaded++;
@@ -871,6 +898,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         _liveSessionMetrics = null;
                     }
 
+                    NormalizeMainCompactionBoundary(promoteNewestCompleted: false);
+                    RestoreTranscriptAnchor(_transcriptRows, _transcriptItems, anchorItem, anchorWithin);
                     _liveOlderLoadFailed = false;
                     _statusMessage = Loc.Instance.Format("session.loadedOlderCount", insertCount.ToString(CultureInfo.InvariantCulture));
                     RefreshTelemetryText();
@@ -890,6 +919,198 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 });
             }
         });
+    }
+
+    private static (ForgeTranscriptItem? Item, float Within) CaptureTranscriptAnchor(
+        ListRows rows,
+        IReadOnlyList<ForgeTranscriptItem> items) =>
+        items.Count == 0
+            ? (null, 0f)
+            : (items[Math.Clamp(rows.TopRow, 0, items.Count - 1)], Math.Max(0f, rows.TopWithin));
+
+    private static void RestoreTranscriptAnchor(
+        ListRows rows,
+        IReadOnlyList<ForgeTranscriptItem> items,
+        ForgeTranscriptItem? anchorItem,
+        float anchorWithin)
+    {
+        if (anchorItem is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (ReferenceEquals(items[i], anchorItem))
+            {
+                rows.ShowAtTop(i, anchorWithin);
+                return;
+            }
+        }
+    }
+
+    private void ShiftMainRowIndicesForInsert(int at, int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        ShiftTurnRows(_liveTurn);
+
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            var binding = _questionBindings[i];
+            if (binding.Owner is null && binding.RowIndex >= at)
+            {
+                binding.RowIndex += count;
+            }
+        }
+
+        foreach (var key in _backgroundJobRows.Keys.ToArray())
+        {
+            var entry = _backgroundJobRows[key];
+            if (entry.Owner is null && entry.RowIndex >= at)
+            {
+                _backgroundJobRows[key] = (entry.Owner, entry.RowIndex + count);
+            }
+        }
+
+        if (_pendingRevert is { } pending && pending.RowIndex >= at)
+        {
+            _pendingRevert = pending with { RowIndex = pending.RowIndex + count };
+        }
+
+        if (_contextMenuRowIndex >= at)
+        {
+            _contextMenuRowIndex += count;
+        }
+
+        void ShiftTurnRows(ForgeLiveTurnState? turn)
+        {
+            if (turn is null)
+            {
+                return;
+            }
+
+            if (turn.UserRowIndex >= at) turn.UserRowIndex += count;
+            if (turn.MetaRowIndex >= at) turn.MetaRowIndex += count;
+            if (turn.ProcessRowIndex >= at) turn.ProcessRowIndex += count;
+            if (turn.OpenResponseIndex >= at) turn.OpenResponseIndex += count;
+            if (turn.FootnoteRowIndex >= at) turn.FootnoteRowIndex += count;
+            if (turn.DividerRowIndex >= at) turn.DividerRowIndex += count;
+            if (turn.ActiveCompactionRowIndex >= at) turn.ActiveCompactionRowIndex += count;
+            for (var i = 0; i < turn.AllSteps.Count; i++)
+            {
+                if (turn.AllSteps[i].QuestionRowIndex >= at)
+                {
+                    turn.AllSteps[i].QuestionRowIndex += count;
+                }
+            }
+        }
+    }
+
+    private void ShiftMainRowIndicesForRemove(int at, int count)
+    {
+        if (count <= 0 || at < 0)
+        {
+            return;
+        }
+
+        var end = at + count;
+        int Map(int index) => index >= end ? index - count : index >= at ? -1 : index;
+
+        ShiftTurnRows(_liveTurn);
+
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            var binding = _questionBindings[i];
+            if (binding.Owner is null && binding.RowIndex >= at)
+            {
+                binding.RowIndex = Map(binding.RowIndex);
+            }
+        }
+
+        foreach (var key in _backgroundJobRows.Keys.ToArray())
+        {
+            var entry = _backgroundJobRows[key];
+            if (entry.Owner is null && entry.RowIndex >= at)
+            {
+                _backgroundJobRows[key] = (entry.Owner, Map(entry.RowIndex));
+            }
+        }
+
+        if (_pendingRevert is { } pending && pending.RowIndex >= at)
+        {
+            _pendingRevert = pending with { RowIndex = Map(pending.RowIndex) };
+        }
+
+        if (_contextMenuRowIndex >= at)
+        {
+            _contextMenuRowIndex = Map(_contextMenuRowIndex);
+        }
+
+        void ShiftTurnRows(ForgeLiveTurnState? turn)
+        {
+            if (turn is null)
+            {
+                return;
+            }
+
+            if (turn.UserRowIndex >= at) turn.UserRowIndex = Map(turn.UserRowIndex);
+            if (turn.MetaRowIndex >= at) turn.MetaRowIndex = Map(turn.MetaRowIndex);
+            if (turn.ProcessRowIndex >= at) turn.ProcessRowIndex = Map(turn.ProcessRowIndex);
+            if (turn.OpenResponseIndex >= at) turn.OpenResponseIndex = Map(turn.OpenResponseIndex);
+            if (turn.FootnoteRowIndex >= at) turn.FootnoteRowIndex = Map(turn.FootnoteRowIndex);
+            if (turn.DividerRowIndex >= at) turn.DividerRowIndex = Map(turn.DividerRowIndex);
+            if (turn.ActiveCompactionRowIndex >= at) turn.ActiveCompactionRowIndex = Map(turn.ActiveCompactionRowIndex);
+            for (var i = 0; i < turn.AllSteps.Count; i++)
+            {
+                if (turn.AllSteps[i].QuestionRowIndex >= at)
+                {
+                    turn.AllSteps[i].QuestionRowIndex = Map(turn.AllSteps[i].QuestionRowIndex);
+                }
+            }
+        }
+    }
+
+    private void NormalizeMainCompactionBoundary(bool promoteNewestCompleted = true)
+    {
+        if (_transcriptItems.Count == 0)
+        {
+            return;
+        }
+
+        var plan = ForgeTranscriptMapper.PlanCompactionBoundary(_transcriptItems, promoteNewestCompleted);
+        var insertAt = plan.InsertBeforeIndex;
+        for (var i = plan.KeepBoundaryIndices.Length - 1; i >= 0; i--)
+        {
+            var index = plan.KeepBoundaryIndices[i];
+            _transcriptItems.RemoveAt(index);
+            _transcriptRows.Remove(index, 1);
+            ShiftMainRowIndicesForRemove(index, 1);
+            if (insertAt is { } at && index < at)
+            {
+                insertAt = at - 1;
+            }
+        }
+
+        if (insertAt is { } target && plan.KeepSeq is { } seq)
+        {
+            var index = Math.Clamp(target, 0, _transcriptItems.Count);
+            _transcriptItems.InsertRange(index, [ForgeTranscriptMapper.BuildKeepBoundary(seq)]);
+            _transcriptRows.Insert(index, 1);
+            ShiftMainRowIndicesForInsert(index, 1);
+        }
+    }
+
+    private void RefreshResourceInspectorIfOpen()
+    {
+        if (_isResourceInspectorOpen)
+        {
+            RefreshResourceSnapshot(GetComposerWorkingDirectory());
+            Invalidate();
+        }
     }
 
     /// <summary>
@@ -919,9 +1140,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var gapLabel = gap > TimeSpan.Zero ? ForgeTranscriptLocalization.GapLabel(gap) : string.Empty;
 
-        _lastLiveUserMessageAt = now;
         if (!isSubAgent)
         {
+            _lastLiveUserMessageAt = now;
             for (var i = 0; i < _transcriptItems.Count; i++)
             {
                 var previousRow = _transcriptItems[i];
@@ -991,7 +1212,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Owner = owner,
             UserRow = userRow,
             ModelBadge = FormatLiveModelBadge(model),
-            StartCumulativeUsage = _lastAgentCumulativeUsage.TryGetValue(owner?.AgentId ?? "root", out var prevCum) ? prevCum : TokenUsage.Empty,
             StartStreamElapsed = _lastAgentStreamElapsed.TryGetValue(owner?.AgentId ?? "root", out var prevStream) ? prevStream : TimeSpan.Zero,
         };
 
@@ -1040,66 +1260,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RefreshLiveTurnMeta(turn, force: true, scroll: false);
     }
 
-    private static IReadOnlyList<ForgeMessageAttachment> BuildLiveAttachments(IReadOnlyList<ContentBlock>? blocks)
-    {
-        if (blocks is null || blocks.Count == 0)
-        {
-            return [];
-        }
-
-        var list = new List<ForgeMessageAttachment>();
-        var index = 0;
-        foreach (var block in blocks)
-        {
-            switch (block)
-            {
-                case ImageBlock img:
-                    list.Add(new ForgeMessageAttachment
-                    {
-                        Id = "live_att_" + (index++).ToString(CultureInfo.InvariantCulture),
-                        IsImage = true,
-                        Name = img.Name ?? Loc.Instance["session.attachments.kind.image"],
-                        MediaType = img.MediaType,
-                        MetaText = img.Name ?? img.MediaType,
-                        Base64Data = img.Data,
-                        SourceBlock = block,
-                    });
-                    break;
-                case FileBlock file:
-                    list.Add(new ForgeMessageAttachment
-                    {
-                        Id = "live_att_" + (index++).ToString(CultureInfo.InvariantCulture),
-                        IsImage = false,
-                        Name = file.Name ?? Loc.Instance["files.name"],
-                        MediaType = file.MediaType,
-                        MetaText = file.MediaType,
-                        Base64Data = file.Data,
-                        SourceBlock = block,
-                    });
-                    break;
-                case TextBlock text when TextAttachment.IsAttachment(text) && TextAttachment.TryParse(text.Text, out var name, out var bytes):
-                    list.Add(new ForgeMessageAttachment
-                    {
-                        Id = "live_att_" + (index++).ToString(CultureInfo.InvariantCulture),
-                        IsImage = false,
-                        Name = name,
-                        MediaType = "text/plain",
-                        MetaText = FormatLiveByteSize(bytes),
-                        SourceBlock = block,
-                    });
-                    break;
-            }
-        }
-
-        return list;
-    }
-
-    private static string FormatLiveByteSize(long bytes) => bytes switch
-    {
-        >= 1024 * 1024 => (bytes / (1024.0 * 1024.0)).ToString("0.#", CultureInfo.InvariantCulture) + " MB",
-        >= 1024 => (bytes / 1024.0).ToString("0.#", CultureInfo.InvariantCulture) + " KB",
-        _ => bytes.ToString(CultureInfo.InvariantCulture) + " B",
-    };
+    private static IReadOnlyList<ForgeMessageAttachment> BuildLiveAttachments(IReadOnlyList<ContentBlock>? blocks) =>
+        blocks is null || blocks.Count == 0
+            ? []
+            : ForgeTranscriptMapper.BuildAttachments(blocks, "live_att_");
 
     private static string FormatLiveModelBadge(ForgeConfiguredModel? model)
     {
@@ -1136,7 +1300,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 0,
                 0,
                 0.0),
-            TurnModelLabel = turn.ModelBadge,
             HasRailBelow = true,
         };
         meta.SetRefresh(
@@ -1229,9 +1392,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return -1;
     }
 
-    private void HandleLiveThinkingDelta(string agentId, string text, bool sessionOwned, string? sessionId)
+    private void HandleLiveThinkingDelta(string agentId, string text)
     {
-        var turn = ResolveLiveTurn(agentId, sessionId, sessionOwned);
+        var turn = ResolveLiveTurn(agentId);
         if (turn is null || turn.Finalized)
         {
             return;
@@ -1295,10 +1458,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.StageSteps = [];
         turn.StageStepItems = [];
         turn.StageSegments = [];
+        var turnSeq = turn.UserRow is { Seq: > 0 } userRow ? userRow.Seq : turn.MetaRow?.Seq ?? 0;
         var proc = new ForgeTranscriptItem
         {
             Id = "live_proc_" + Guid.NewGuid().ToString("N")[..8],
             Kind = ForgeTranscriptRowKind.TurnProcess,
+            Seq = turnSeq,
             Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
             StageIndex = turn.StageCount,
             TurnStatus = ForgeTurnStatus.Running,
@@ -1510,6 +1675,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         proc.BarLayoutVersion++;
         turn.ProcessRow = null;
         turn.ProcessRowIndex = -1;
+        if (turn.MetaRow is { } meta)
+        {
+            meta.IsWorking = turn.IsRunning && !turn.IsStopping;
+        }
     }
 
     private static void CloseLiveThinking(ForgeLiveTurnState turn, DateTimeOffset now)
@@ -1535,7 +1704,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             step.Item.DetailText = null;
             step.Item.NeedsStoreLoad = true;
         }
-        else if (turn.ProcessRow is not null && turn.ProcessRow.IsStepsExpanded)
+        else
         {
             step.Item.DetailText = turn.ThinkingBuffer.ToString();
         }
@@ -1544,9 +1713,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.ThinkingBuffer.Clear();
     }
 
-    private void HandleLiveTextDelta(string agentId, string text, bool sessionOwned, string? sessionId)
+    private void HandleLiveTextDelta(string agentId, string text)
     {
-        var turn = ResolveLiveTurn(agentId, sessionId, sessionOwned);
+        var turn = ResolveLiveTurn(agentId);
         if (turn is null || turn.Finalized)
         {
             return;
@@ -1574,13 +1743,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             };
             AddTurnRow(turn, row);
             turn.OpenResponse = row;
+            turn.LastResponseRow = row;
             turn.OpenResponseIndex = FindRowIndex(turn, row);
             turn.TextBuffer.Clear();
+            turn.HasMathDelimiters = false;
             turn.ResponseStartedAt = DateTimeOffset.UtcNow;
-            turn.HasAssistantOutput = true;
         }
 
         turn.TextBuffer.Append(text);
+        if (!turn.HasMathDelimiters && ForgeMath.ContainsMathDelimiters(text))
+        {
+            turn.HasMathDelimiters = true;
+        }
+
         var nowTick = Environment.TickCount64;
         if (nowTick - turn.LastMarkdownTick < 33 && turn.OpenResponse.MarkdownDoc is not null)
         {
@@ -1590,15 +1765,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.LastMarkdownTick = nowTick;
         var raw = turn.TextBuffer.ToString();
         turn.OpenResponse.Text = raw;
-        var prepared = ForgeMath.ContainsMathDelimiters(raw) ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
-        turn.OpenResponse.MarkdownDoc = MarkdownDocument.Parse(prepared, turn.OpenResponse.MarkdownDoc, streaming: true);
+        var prevDoc = turn.OpenResponse.MarkdownDoc;
+        var prepared = turn.HasMathDelimiters ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
+        var newDoc = MarkdownDocument.Parse(prepared, prevDoc, streaming: true);
+        turn.OpenResponse.MarkdownDoc = newDoc;
+        ForgeMarkdownPaths.Linkify(newDoc, TranscriptWorkspaceRoot, prevDoc);
         if (turn.Owner is null && _transcriptRows.AtEnd)
         {
             ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
         }
     }
 
-    private static void SealLiveResponse(ForgeLiveTurnState turn, bool intermediate)
+    private void SealLiveResponse(ForgeLiveTurnState turn, bool intermediate)
     {
         if (turn.OpenResponse is not { } row)
         {
@@ -1606,10 +1784,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var raw = turn.TextBuffer.ToString();
-        var prepared = ForgeMath.ContainsMathDelimiters(raw) ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
+        var prepared = turn.HasMathDelimiters ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
         row.IsStreaming = false;
         row.Text = raw;
-        row.MarkdownDoc = MarkdownDocument.Parse(prepared, row.MarkdownDoc, streaming: false);
+        var prevDoc = row.MarkdownDoc;
+        var newDoc = MarkdownDocument.Parse(prepared, prevDoc, streaming: false);
+        row.MarkdownDoc = newDoc;
+        ForgeMarkdownPaths.Linkify(newDoc, TranscriptWorkspaceRoot, prevDoc);
         ForgeMarkdownCache.Track(row, isCompaction: false);
         if (intermediate)
         {
@@ -1630,7 +1811,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.TextBuffer.Clear();
     }
 
-    private void HandleRootAgentEvent(AgentEvent ev, string? sessionId = null)
+    /// <summary>
+    /// One event path for the root and every child agent: a sub-agent is an ordinary agent whose turn lives on its own
+    /// roster row, so text, reasoning, tools, lifecycle and completion all use the same handlers.
+    /// </summary>
+    private void HandleLiveAgentEvent(AgentEvent ev, string? sessionId)
     {
         if (!string.IsNullOrEmpty(sessionId) && _activeLiveSession is not null &&
             !string.Equals(_activeLiveSession.Id, sessionId, StringComparison.Ordinal))
@@ -1638,40 +1823,123 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        var turn = _liveTurn;
-        if (ev is AgentContextMeasured measured && ev.AgentId == "root")
-        {
-            HandleLiveContextMeasured(measured, turn?.Model);
-            return;
-        }
-
-        var resolvedSessionId = _activeLiveSession?.Id ?? turn?.SessionId ?? sessionId ?? string.Empty;
+        var resolvedSessionId = _activeLiveSession?.Id ?? _liveTurn?.SessionId ?? sessionId ?? string.Empty;
         switch (ev)
         {
-            case AgentTextDelta delta when delta.AgentId == "root":
-                HandleLiveTextDelta(delta.AgentId, delta.Text, false, resolvedSessionId);
+            case AgentSubAgentStarted started:
+                HandleLiveSubAgentStarted(resolvedSessionId, started);
                 return;
-            case AgentThinkingDelta thinking when thinking.AgentId == "root":
-                HandleLiveThinkingDelta(thinking.AgentId, thinking.Text, false, resolvedSessionId);
+            case AgentSubAgentQueued queued:
+                if (_liveSubAgentsById.TryGetValue(queued.AgentId, out var queuedSub))
+                {
+                    queuedSub.Status = SubAgentStatus.Queued;
+                    queuedSub.StatusNote = Loc.Instance["subagent.waitingSlot"];
+                    MarkSubAgentTabTone(queuedSub, ForgeTabIconTone.Running);
+                    RefreshLiveSidebarTree();
+                }
+
                 return;
-            case AgentCompactionDelta compaction when compaction.AgentId == "root":
-                HandleLiveCompactionDelta(compaction.AgentId, compaction.Text, false, resolvedSessionId);
+            case AgentSubAgentRunning running:
+                if (_liveSubAgentsById.TryGetValue(running.AgentId, out var runningSub))
+                {
+                    runningSub.Status = SubAgentStatus.Running;
+                    if (running.At != default)
+                    {
+                        runningSub.StartedAt = running.At;
+                    }
+
+                    runningSub.StatusNote = string.Empty;
+                    MarkSubAgentTabTone(runningSub, ForgeTabIconTone.Running);
+                    RefreshLiveSidebarTree();
+                }
+
+                return;
+            case AgentSubAgentSteered steered:
+                if (_liveSubAgentsById.TryGetValue(steered.AgentId, out var steeredSub))
+                {
+                    steeredSub.StatusNote = SessionStrings.SubagentSteeredNote(steered.DroppedToolCalls);
+                    if (steeredSub.Turn is { Finalized: false } steeredTurn)
+                    {
+                        var instruction = steered.Instruction;
+                        var notice = new ForgeTranscriptItem
+                        {
+                            Id = "live_steer_" + Guid.NewGuid().ToString("N")[..8],
+                            Kind = ForgeTranscriptRowKind.Notice,
+                            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                            Text = SessionStrings.TurnSteeredNotice(ForgeTranscriptMapper.CompactText(instruction, 160)),
+                            NoticeTooltip = string.IsNullOrWhiteSpace(instruction) ? null : instruction,
+                        };
+                        notice.SetRefresh(ForgeTranscriptRefreshKind.SteeredNotice, ForgeTranscriptMapper.CompactText(instruction, 160));
+                        AddNoticeRow(steeredTurn, notice);
+                    }
+                }
+
+                return;
+            case AgentSubAgentFollowUpQueued followUp:
+                if (_liveSubAgentsById.TryGetValue(followUp.AgentId, out var followUpSub))
+                {
+                    followUpSub.StatusNote = SessionStrings.SubagentFollowUpNote(TextFormat.Number(followUp.Pending));
+                    if (followUpSub.Turn is { Finalized: false } followUpTurn)
+                    {
+                        var instruction = followUp.Instruction;
+                        var notice = new ForgeTranscriptItem
+                        {
+                            Id = "live_followup_" + Guid.NewGuid().ToString("N")[..8],
+                            Kind = ForgeTranscriptRowKind.Notice,
+                            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                            Text = SessionStrings.TurnFollowUpNotice(ForgeTranscriptMapper.CompactText(instruction, 160)),
+                            NoticeTooltip = string.IsNullOrWhiteSpace(instruction) ? null : instruction,
+                        };
+                        notice.SetRefresh(ForgeTranscriptRefreshKind.FollowUpNotice, ForgeTranscriptMapper.CompactText(instruction, 160));
+                        AddNoticeRow(followUpTurn, notice);
+                    }
+                }
+
+                return;
+            case AgentSubAgentFinished finished:
+                HandleLiveSubAgentFinished(finished);
+                return;
+            case AgentBackgroundJobStarted or AgentBackgroundJobProgress or AgentBackgroundJobFinished:
+                HandleLiveBackgroundJobEvent(ev);
+                return;
+            case AgentContextMeasured measured:
+                if (measured.AgentId == "root")
+                {
+                    HandleLiveContextMeasured(measured);
+                }
+                else if (_liveSubAgentsById.TryGetValue(measured.AgentId, out var measuredChild))
+                {
+                    ApplyChildContext(measuredChild, measured);
+                }
+
+                return;
+            case AgentRateLimitUpdated rateLimit:
+                if (rateLimit.AgentId != "root" && _liveSubAgentsById.TryGetValue(rateLimit.AgentId, out var limitedChild))
+                {
+                    limitedChild.RateLimit = rateLimit.RateLimit;
+                    limitedChild.RateLimitProviderId = limitedChild.ProviderId ?? string.Empty;
+                    RefreshSubAgentReadout(limitedChild);
+                }
+
+                return;
+            case AgentTextDelta delta:
+                HandleLiveTextDelta(delta.AgentId, delta.Text);
+                return;
+            case AgentThinkingDelta thinking:
+                HandleLiveThinkingDelta(thinking.AgentId, thinking.Text);
+                return;
+            case AgentCompactionDelta compaction:
+                HandleLiveCompactionDelta(compaction.AgentId, compaction.Text);
                 return;
         }
 
+        var turn = ResolveLiveTurn(ev.AgentId);
         if (turn is null || turn.Finalized)
         {
-            if (ev is AgentCompactionStarted or AgentCompactionEnded or AgentCompactionFailed or AgentCompactionInterrupted)
+            if (ev.AgentId == "root" &&
+                ev is AgentCompactionStarted or AgentCompactionEnded or AgentCompactionFailed or AgentCompactionInterrupted)
             {
                 HandleStandaloneCompactionEvent(ev);
-                return;
-            }
-
-            if (ev is AgentSubAgentStarted || ev is AgentSubAgentFinished || ev is AgentSubAgentQueued ||
-                ev is AgentSubAgentRunning || ev is AgentSubAgentSteered || ev is AgentSubAgentFollowUpQueued ||
-                ev is AgentBackgroundJobStarted || ev is AgentBackgroundJobProgress || ev is AgentBackgroundJobFinished)
-            {
-                HandleSessionOwnedAgentEvent(resolvedSessionId, ev);
             }
 
             return;
@@ -1701,6 +1969,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 HandleLiveApprovalDenied(turn, denied);
                 break;
             case AgentUserMessagePersisted persisted:
+                if (persisted.Seq > turn.PersistedLastSeq)
+                {
+                    turn.PersistedLastSeq = persisted.Seq;
+                }
+
                 if (turn.UserRow is not null)
                 {
                     turn.UserRow.Seq = persisted.Seq;
@@ -1709,6 +1982,27 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     {
                         turn.UserRow.CanFork = true;
                         turn.UserRow.CanRevert = true;
+                    }
+                }
+
+                if (persisted.Seq > 0)
+                {
+                    if (turn.MetaRow is { Seq: 0 } meta)
+                    {
+                        meta.Seq = persisted.Seq;
+                    }
+
+                    if (turn.ProcessRow is { Seq: 0 } process)
+                    {
+                        process.Seq = persisted.Seq;
+                    }
+
+                    for (var s = 0; s < turn.StageRows.Count; s++)
+                    {
+                        if (turn.StageRows[s].Seq == 0)
+                        {
+                            turn.StageRows[s].Seq = persisted.Seq;
+                        }
                     }
                 }
 
@@ -1770,8 +2064,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 AddNoticeRow(turn, retryRow);
                 break;
             }
-            case AgentRateLimitUpdated:
-                break;
             case AgentQuotaExhausted quota:
                 AddLiveNotice(turn, Loc.Instance.Format("turn.quotaExhausted", quota.Quota.Message), isError: true);
                 break;
@@ -1787,21 +2079,40 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             case AgentCompactionInterrupted interrupted:
                 HandleLiveCompactionInterrupted(turn, interrupted);
                 break;
-            case AgentBackgroundJobStarted or AgentBackgroundJobProgress or AgentBackgroundJobFinished:
-                HandleLiveBackgroundJob(turn, ev);
-                break;
-            case AgentSubAgentStarted or AgentSubAgentQueued or AgentSubAgentRunning or AgentSubAgentSteered
-                or AgentSubAgentFollowUpQueued or AgentSubAgentFinished:
-                HandleSessionOwnedAgentEvent(sessionId, ev);
-                break;
         }
     }
 
-    private void HandleLiveContextMeasured(AgentContextMeasured measured, ForgeConfiguredModel? model)
+    private void HandleLiveBackgroundJobEvent(AgentEvent ev)
     {
-        var contextWindow = model?.ContextWindowTokens ?? 200_000;
-        ApplyLiveContextMeasured(measured.ContextTokens, measured.UsableTokens, measured.CacheTtl, contextWindow, measured.TriggerTokens);
-        var measuredDelta = NoteLiveUsageDelta(measured.AgentId, measured.Usage, contextWindow);
+        if (ev.AgentId != "root")
+        {
+            if (_liveSubAgentsById.TryGetValue(ev.AgentId, out var child) &&
+                child.Turn is { Finalized: false } childTurn)
+            {
+                HandleLiveBackgroundJob(childTurn, ev);
+            }
+            else
+            {
+                HandleStandaloneBackgroundJobEvent(ev);
+            }
+
+            return;
+        }
+
+        if (_liveTurn is { Finalized: false } rootTurn)
+        {
+            HandleLiveBackgroundJob(rootTurn, ev);
+        }
+        else
+        {
+            HandleStandaloneBackgroundJobEvent(ev);
+        }
+    }
+
+    private void HandleLiveContextMeasured(AgentContextMeasured measured)
+    {
+        NoteComposerContextMeasured(measured.ContextTokens, measured.UsableTokens, measured.TriggerTokens, measured.CacheTtl);
+        var measuredDelta = NoteLiveUsageDelta(measured.AgentId, measured.Usage);
         if (_liveTurn is { } turn && !turn.IsSubAgent)
         {
             AddTurnUsageDelta(turn, measuredDelta);
@@ -1825,13 +2136,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.HasTurnUsage = true;
         if (TotalTokens(delta) > 0)
         {
-            _sessionLastTurnUsage = delta;
             RebuildDetailedUsageRows();
         }
     }
 
     private void HandleLiveToolStarted(ForgeLiveTurnState turn, AgentToolStarted started)
     {
+        turn.StatToolCalls++;
         SealLiveResponse(turn, intermediate: true);
         CloseLiveThinking(turn, DateTimeOffset.UtcNow);
 
@@ -1853,7 +2164,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             };
             questionRow.SetRefresh(ForgeTranscriptRefreshKind.Question);
             AddTurnRow(turn, questionRow);
-            turn.Questions.Add(prompt);
         }
 
         var stepItem = new ForgeStepItem
@@ -1920,7 +2230,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RefreshLiveStage(turn, force: true);
     }
 
-    private static void HandleLiveToolProgress(ForgeLiveTurnState turn, AgentToolProgress progress)
+    private void HandleLiveToolProgress(ForgeLiveTurnState turn, AgentToolProgress progress)
     {
         FindLiveStepTool(turn, progress.Call.Id, out var state);
         if (state is null)
@@ -1928,11 +2238,45 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        state.Item.ProgressTail = progress.Tail;
+        state.Item.ProgressTail = TailLines(progress.Tail, _inspectorLogTailLines);
     }
 
-    private static void HandleLiveInnerToolFinished(ForgeLiveTurnState turn, AgentInnerToolFinished inner)
+    private static string TailLines(string text, int maxLines)
     {
+        if (string.IsNullOrEmpty(text) || maxLines <= 0)
+        {
+            return text ?? string.Empty;
+        }
+
+        var position = text.Length;
+        if (text[position - 1] == '\n')
+        {
+            position--;
+        }
+
+        for (var seen = 0; seen < maxLines; seen++)
+        {
+            position = position > 0 ? text.LastIndexOf('\n', position - 1) : -1;
+            if (position < 0)
+            {
+                return text;
+            }
+        }
+
+        return text[(position + 1)..];
+    }
+
+    private void HandleLiveInnerToolFinished(ForgeLiveTurnState turn, AgentInnerToolFinished inner)
+    {
+        turn.StatInnerCalls++;
+        if (inner.Inner.Outcome is InnerCallOutcome.Ok or InnerCallOutcome.Failed
+            && !string.IsNullOrEmpty(inner.Inner.Name))
+        {
+            _sessionToolCallsByName[inner.Inner.Name] =
+                _sessionToolCallsByName.TryGetValue(inner.Inner.Name, out var count) ? count + 1 : 1;
+            RefreshResourceInspectorIfOpen();
+        }
+
         FindLiveStepTool(turn, inner.Call.Id, out var state);
         if (state is null)
         {
@@ -1984,6 +2328,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             AddLiveStep(turn, state, forceRefresh: true);
         }
 
+        turn.StatResultBytes += ResultBytes(finished.Result);
+        if (string.Equals(finished.Call.Name, "run_code", StringComparison.Ordinal))
+        {
+            turn.StatScriptCalls++;
+        }
+
+        if (string.Equals(finished.Call.Name, Forge.Core.Agents.SessionReadTool.Name, StringComparison.Ordinal))
+        {
+            turn.StatHistoryReads++;
+        }
+        else if (string.Equals(finished.Call.Name, Forge.Core.Agents.SessionSearchTool.Name, StringComparison.Ordinal))
+        {
+            turn.StatSearchReads++;
+        }
+
         var now = DateTimeOffset.UtcNow;
         var item = state.Item;
         var elapsed = finished.Result.RunElapsed ??
@@ -2016,10 +2375,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        if (SpillNote.TryParse(finished.Result.Content, out var savedOutput, out _))
+        var hasSpill = SpillNote.TryParse(finished.Result.Content, out var savedOutput, out var spillBytes);
+        if (hasSpill)
         {
             item.SavedOutputPath = savedOutput;
+            turn.StatSpillCalls++;
+            turn.StatSpilledBytes += spillBytes;
         }
+
+        var countedSpill = hasSpill && finished.Executed;
 
         item.Images = BuildLiveAttachments(finished.Result.Blocks);
         if (item.Images is { Count: 0 })
@@ -2037,34 +2401,33 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             UpdateQuestionRowForPrompt(turn, item.Question);
         }
 
+        var countedByName = finished.Executed && !string.IsNullOrEmpty(finished.Call.Name);
+        if (countedByName)
+        {
+            _sessionToolCallsByName[finished.Call.Name] =
+                _sessionToolCallsByName.TryGetValue(finished.Call.Name, out var prev) ? prev + 1 : 1;
+        }
+
         if (turn.IsSubAgent)
         {
             turn.Owner!.ToolCalls++;
-            if (SpillNote.TryParse(finished.Result.Content, out _, out var childSpill))
+            if (countedSpill)
             {
-                turn.Owner.SpillCount++;
-                turn.Owner.SpillBytes += childSpill;
+                turn.Owner.SpillCount = turn.Owner.SpillCount is { } count ? count + 1 : null;
+                turn.Owner.SpillBytes = turn.Owner.SpillBytes is { } bytes ? bytes + spillBytes : null;
             }
 
             RefreshSubAgentReadout(turn.Owner);
         }
-        else
+        else if (countedSpill)
         {
-            if (finished.Executed)
-            {
-                _sessionToolCalls++;
-                if (!string.IsNullOrEmpty(finished.Call.Name))
-                {
-                    _sessionToolCallsByName[finished.Call.Name] =
-                        _sessionToolCallsByName.TryGetValue(finished.Call.Name, out var prev) ? prev + 1 : 1;
-                }
-            }
+            _sessionSpillCount = _sessionSpillCount is { } count ? count + 1 : null;
+            _sessionSpillBytes = _sessionSpillBytes is { } bytes ? bytes + spillBytes : null;
+        }
 
-            if (SpillNote.TryParse(finished.Result.Content, out _, out var spillBytes))
-            {
-                _sessionSpillCount++;
-                _sessionSpillBytes += spillBytes;
-            }
+        if (countedByName || hasSpill)
+        {
+            RefreshResourceInspectorIfOpen();
         }
 
         if (!turn.IsSubAgent)
@@ -2118,27 +2481,72 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private static string itemSummaryOrName(ForgeStepItem item) =>
         string.IsNullOrEmpty(item.TargetSummary) ? item.Title : item.TargetSummary;
 
+    private static int ResultBytes(ToolResult result)
+    {
+        var bytes = 0;
+        var blocks = result.Blocks;
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            if (blocks[i] is TextBlock text)
+            {
+                bytes += OutputText.ByteCount(text.Text);
+            }
+        }
+
+        return bytes;
+    }
+
     private static void HandleLiveAssistantPersisted(ForgeLiveTurnState turn, AgentAssistantPersisted persisted)
     {
+        if (persisted.Seq > turn.PersistedLastSeq)
+        {
+            turn.PersistedLastSeq = persisted.Seq;
+        }
+
+        if (persisted.Seq > 0)
+        {
+            if (turn.OpenResponse is { } openResponse)
+            {
+                openResponse.Seq = persisted.Seq;
+            }
+            else if (turn.LastResponseRow is { Seq: 0 } sealedResponse)
+            {
+                sealedResponse.Seq = persisted.Seq;
+            }
+
+            if (turn.UserRow?.Seq is not > 0)
+            {
+                if (turn.MetaRow is { Seq: 0 } meta)
+                {
+                    meta.Seq = persisted.Seq;
+                }
+
+                if (turn.ProcessRow is { Seq: 0 } process)
+                {
+                    process.Seq = persisted.Seq;
+                }
+            }
+        }
+
         if (turn.UnboundThinking.Count > 0)
         {
-            var blockIndex = 0;
-            for (var i = 0; i < turn.UnboundThinking.Count; i++)
+            if (turn.UnboundThinking.Count == persisted.ThinkingBlocks)
             {
-                var state = turn.UnboundThinking[i];
-                state.Item.ThinkingSeq = persisted.Seq;
-                state.Item.ThinkingBlockIndex = blockIndex++;
-                state.Item.NeedsStoreLoad = true;
-                if (state != turn.OpenThinking)
+                var blockIndex = 0;
+                for (var i = 0; i < turn.UnboundThinking.Count; i++)
                 {
-                    state.Item.DetailText = null;
+                    var state = turn.UnboundThinking[i];
+                    state.Item.ThinkingSeq = persisted.Seq;
+                    state.Item.ThinkingBlockIndex = blockIndex++;
+                    state.Item.NeedsStoreLoad = true;
+                    if (state != turn.OpenThinking)
+                    {
+                        state.Item.DetailText = null;
+                    }
                 }
             }
 
-            if (turn.OpenThinking is null)
-            {
-                turn.UnboundThinking.Clear();
-            }
+            turn.UnboundThinking.Clear();
         }
 
         // Tool arguments carried by this stored assistant message become lazy when a call id is known.
@@ -2155,6 +2563,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private static void HandleLiveToolPersisted(ForgeLiveTurnState turn, AgentToolPersisted persisted)
     {
+        if (persisted.Seq > turn.PersistedLastSeq)
+        {
+            turn.PersistedLastSeq = persisted.Seq;
+        }
+
         FindLiveStepTool(turn, persisted.CallId, out var state);
         if (state is null)
         {
@@ -2231,37 +2644,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         DateTimeOffset at = default,
         int round = 0)
     {
-        var tone = content.ReviewVerdict switch
+        var row = ForgeTranscriptMapper.BuildSyntheticNoticeRow(
+            content,
+            seq: 0,
+            DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            at,
+            id);
+        return round == 0 ? row : new ForgeTranscriptItem
         {
-            Forge.Core.Tools.ReviewVerdict.Approve => ForgeTone.Success,
-            Forge.Core.Tools.ReviewVerdict.RequestChanges => ForgeTone.Warning,
-            Forge.Core.Tools.ReviewVerdict.Unstructured => ForgeTone.Neutral,
-            _ => content.Tone switch
-            {
-                ForgeSyntheticTone.Completed => ForgeTone.Success,
-                ForgeSyntheticTone.Warning => ForgeTone.Warning,
-                ForgeSyntheticTone.Error => ForgeTone.Error,
-                _ => ForgeTone.Brand,
-            },
-        };
-        return new ForgeTranscriptItem
-        {
-            Id = id,
-            Kind = ForgeTranscriptRowKind.SyntheticNotice,
-            At = at,
+            Id = row.Id,
+            Kind = row.Kind,
+            At = row.At,
             Round = round,
-            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-            Text = content.Body,
-            NoticeTitle = content.Heading,
-            NoticeDetail = content.Detail,
-            NoticeTooltip = content.Tooltip,
-            NoticeTargetId = content.TargetId,
-            NoticeTargetIsSubAgent = content.TargetIsSubAgent,
-            NoticeTone = tone,
-            IsError = content.IsError,
-            IsReviewApproved = content.IsReviewApproved,
-            IsReviewChangesRequested = content.IsReviewChangesRequested,
-            IsReviewUnstructured = content.IsReviewUnstructured,
+            Timestamp = row.Timestamp,
+            Text = row.Text,
+            NoticeTitle = row.NoticeTitle,
+            NoticeDetail = row.NoticeDetail,
+            NoticeTooltip = row.NoticeTooltip,
+            NoticeTargetId = row.NoticeTargetId,
+            NoticeTargetIsSubAgent = row.NoticeTargetIsSubAgent,
+            NoticeTone = row.NoticeTone,
+            IsError = row.IsError,
+            IsReviewApproved = row.IsReviewApproved,
+            IsReviewChangesRequested = row.IsReviewChangesRequested,
+            IsReviewUnstructured = row.IsReviewUnstructured,
         };
     }
 
@@ -2278,20 +2684,28 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
             CompactionKind = ForgeCompactionKind.Running,
             CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Running),
-            CompactionLiveId = id,
             HasRailAbove = true,
         };
         row.SetRefresh(ForgeTranscriptRefreshKind.Compaction);
         AddTurnRow(turn, row);
-        turn.ActiveCompactionId = id;
         turn.ActiveCompactionRowIndex = FindRowIndex(turn, row);
         turn.CompactionBuffer.Clear();
     }
 
-    private void HandleLiveCompactionDelta(string agentId, string text, bool sessionOwned, string? sessionId)
+    private void HandleLiveCompactionDelta(string agentId, string text)
     {
-        var turn = ResolveLiveTurn(agentId, sessionId, sessionOwned);
-        if (turn is null || turn.ActiveCompactionRowIndex < 0)
+        var turn = ResolveLiveTurn(agentId);
+        if (turn is null || turn.Finalized)
+        {
+            if (agentId == "root" && !string.IsNullOrEmpty(text))
+            {
+                HandleStandaloneCompactionDelta(text);
+            }
+
+            return;
+        }
+
+        if (turn.ActiveCompactionRowIndex < 0)
         {
             return;
         }
@@ -2322,31 +2736,41 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void HandleLiveCompactionEnded(ForgeLiveTurnState turn, AgentCompactionEnded ended)
     {
         var row = GetTurnRow(turn, turn.ActiveCompactionRowIndex);
-        if (row is not null)
+        if (row is null)
         {
-            row.CompactionKind = ForgeCompactionKind.Divider;
-            row.CompactionTitle = Loc.Instance["compaction.marker.title"];
-            row.CompactionSummary = ended.Text;
-            row.CompactionSummaryDoc = null;
-            ForgeMarkdownCache.Remove(row);
-            row.CompactionStreamingText = string.Empty;
-            row.CompactionKeepSeq = ended.KeepSeq;
-            row.CompactionUsageText = FormatCompactionUsage(ended.Usage);
-            row.IsCompactionExpanded = false;
-            row.Text = ended.Text;
-            var endedUsage = ended.Usage;
-            row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(endedUsage, null, ended.Text));
+            row = new ForgeTranscriptItem
+            {
+                Id = "live_comp_" + Guid.NewGuid().ToString("N")[..8],
+                Kind = ForgeTranscriptRowKind.CompactionDivider,
+                Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                HasRailAbove = true,
+            };
+            AddTurnRow(turn, row);
         }
 
-        // The previous completed compaction row becomes superseded.
-        MarkOlderCompactionsSuperseded(turn, row);
+        row.CompactionKind = ForgeCompactionKind.Divider;
+        row.CompactionTitle = Loc.Instance["compaction.marker.title"];
+        row.CompactionSummary = ended.Text;
+        row.CompactionSummaryDoc = null;
+        ForgeMarkdownCache.Remove(row);
+        row.CompactionStreamingText = string.Empty;
+        row.CompactionKeepSeq = ended.KeepSeq;
+        row.CompactionUsageText = FormatCompactionUsage(ended.Usage);
+        row.IsCompactionExpanded = false;
+        row.Text = ended.Text;
+        var endedUsage = ended.Usage;
+        row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(endedUsage, null, ended.Text));
+
         turn.ActiveCompactionRowIndex = -1;
-        turn.ActiveCompactionId = null;
         turn.CompactionBuffer.Clear();
 
-        if (ended.KeepSeq is { } keepSeq)
+        if (turn.Owner is { } owner)
         {
-            InsertLiveKeepBoundary(turn, keepSeq);
+            NormalizeSubAgentCompactionBoundary(owner);
+        }
+        else
+        {
+            NormalizeMainCompactionBoundary();
         }
     }
 
@@ -2391,7 +2815,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var rawError = error;
         row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(usage, rawError, row.CompactionSummary));
         turn.ActiveCompactionRowIndex = -1;
-        turn.ActiveCompactionId = null;
         turn.CompactionBuffer.Clear();
     }
 
@@ -2413,88 +2836,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         return index < _transcriptItems.Count ? _transcriptItems[index] : null;
-    }
-
-    private void MarkOlderCompactionsSuperseded(ForgeLiveTurnState? turn, ForgeTranscriptItem? except)
-    {
-        if (turn?.Owner is { } owner)
-        {
-            for (var i = 0; i < owner.Items.Count; i++)
-            {
-                var item = owner.Items[i];
-                if (item.Kind == ForgeTranscriptRowKind.CompactionDivider && item.CompactionKind == ForgeCompactionKind.Divider && !ReferenceEquals(item, except))
-                {
-                    item.CompactionKind = ForgeCompactionKind.Superseded;
-                    item.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Superseded);
-                    item.IsCompactionExpanded = false;
-                    item.ReleaseClosedDrawerDetails();
-                }
-            }
-
-            return;
-        }
-
-        for (var i = 0; i < _transcriptItems.Count; i++)
-        {
-            var item = _transcriptItems[i];
-            if (item.Kind == ForgeTranscriptRowKind.CompactionDivider && item.CompactionKind == ForgeCompactionKind.Divider && !ReferenceEquals(item, except))
-            {
-                item.CompactionKind = ForgeCompactionKind.Superseded;
-                item.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Superseded);
-                item.IsCompactionExpanded = false;
-                item.ReleaseClosedDrawerDetails();
-            }
-        }
-    }
-
-    private void InsertLiveKeepBoundary(ForgeLiveTurnState turn, long keepSeq)
-    {
-        if (turn.Owner is { } owner)
-        {
-            for (var i = 0; i < owner.Items.Count; i++)
-            {
-                if (owner.Items[i].Seq == keepSeq && owner.Items[i].Kind != ForgeTranscriptRowKind.KeepBoundary)
-                {
-                    var keepRow = new ForgeTranscriptItem
-                    {
-                        Id = "keep_" + keepSeq.ToString(CultureInfo.InvariantCulture),
-                        Kind = ForgeTranscriptRowKind.KeepBoundary,
-                        Seq = keepSeq,
-                        Text = ForgeTranscriptLocalization.KeepBoundary,
-                    };
-                    keepRow.SetRefresh(ForgeTranscriptRefreshKind.KeepBoundary);
-                    owner.Items.Insert(i, keepRow);
-                    owner.Rows.Insert(i, 1);
-                    return;
-                }
-            }
-
-            return;
-        }
-
-        for (var i = 0; i < _transcriptItems.Count; i++)
-        {
-            var item = _transcriptItems[i];
-            if (item.Kind == ForgeTranscriptRowKind.KeepBoundary && item.Seq == keepSeq)
-            {
-                return;
-            }
-
-            if (item.Seq == keepSeq && item.Kind != ForgeTranscriptRowKind.KeepBoundary)
-            {
-                var keepRow = new ForgeTranscriptItem
-                {
-                    Id = "keep_" + keepSeq.ToString(CultureInfo.InvariantCulture),
-                    Kind = ForgeTranscriptRowKind.KeepBoundary,
-                    Seq = keepSeq,
-                    Text = ForgeTranscriptLocalization.KeepBoundary,
-                };
-                keepRow.SetRefresh(ForgeTranscriptRefreshKind.KeepBoundary);
-                _transcriptItems.InsertRange(i, [keepRow]);
-                _transcriptRows.Insert(i, 1);
-                return;
-            }
-        }
     }
 
     private void HandleLiveBackgroundJob(ForgeLiveTurnState turn, AgentEvent ev)
@@ -2599,7 +2940,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (row is not null)
         {
             row.BackgroundJobStatus = BackgroundJobStatusText(job);
-            row.BackgroundJobTail = job.Tail ?? job.Body;
             row.BackgroundJobIsError = job.IsError;
         }
     }
@@ -2616,7 +2956,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             BackgroundJobTool = job.Kind,
             BackgroundJobStatus = BackgroundJobStatusText(job),
             BackgroundJobCommand = job.Description,
-            BackgroundJobTail = job.Tail ?? job.Body,
             BackgroundJobIsError = job.IsError,
             HasRailAbove = true,
         };
@@ -2644,10 +2983,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void HandleLiveTurnCompleted(ForgeLiveTurnState turn, AgentTurnCompleted completed)
     {
-        var contextWindow = turn.Model?.ContextWindowTokens ?? 200_000;
+        if (completed.LastSeq > turn.PersistedLastSeq)
+        {
+            turn.PersistedLastSeq = completed.LastSeq;
+        }
+
         if (!turn.IsSubAgent)
         {
-            var delta = NoteLiveUsageDelta(completed.AgentId, completed.Usage, contextWindow);
+            var delta = NoteLiveUsageDelta(completed.AgentId, completed.Usage);
             AddTurnUsageDelta(turn, delta);
             var previousStream = _lastAgentStreamElapsed.TryGetValue("root", out var prev) ? prev : TimeSpan.Zero;
             _lastAgentStreamElapsed["root"] = completed.StreamElapsed;
@@ -2658,7 +3001,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         else
         {
             var child = turn.Owner!;
-            var delta = SinceUsage(completed.Usage, child.LastTurnUsage);
+            var delta = SinceCumulativeUsage(completed.Usage, child.LastTurnUsage);
             child.LastTurnUsage = completed.Usage;
             AddTurnUsageDelta(turn, delta);
             NoteChildLiveUsage(child, completed.Usage);
@@ -2669,7 +3012,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             child.LastStreamElapsed = completed.StreamElapsed;
+            child.RunCompletedTurn = true;
             child.CompletedTurns++;
+            turn.TurnCompletionCounted = true;
             if (completed.EndedAt > completed.StartedAt)
             {
                 child.CompletedDuration += completed.EndedAt - completed.StartedAt;
@@ -2680,7 +3025,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        turn.StopReason = completed.Stop;
         turn.EndedAt = completed.EndedAt != default ? completed.EndedAt : DateTimeOffset.UtcNow;
         if (completed.StartedAt != default)
         {
@@ -2702,6 +3046,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.ErrorText = failed.Error;
         if (turn.IsSubAgent)
         {
+            if (turn.Owner is { } child)
+            {
+                child.Error = failed.Error;
+            }
+
             AddLiveNotice(turn, failed.Error, isError: true);
             return;
         }
@@ -2764,7 +3113,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             UpdateQuestionRowForPrompt(turn, binding.Prompt);
         }
 
-        if (!turn.IsSubAgent)
+        if (turn.Owner is { } approvalOwner)
+        {
+            foreach (var row in approvalOwner.Items)
+            {
+                if (row.Kind == ForgeTranscriptRowKind.ApprovalCard && row.ApprovalState == ForgeApprovalState.Pending)
+                {
+                    row.ApprovalState = ForgeApprovalState.Rejected;
+                }
+            }
+
+            RemoveApprovalRecordsFor(approvalOwner);
+        }
+        else
         {
             foreach (var row in _transcriptItems)
             {
@@ -2774,7 +3135,29 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             }
 
-            _approvalRecords.Clear();
+            RemoveApprovalRecordsFor(null);
+        }
+    }
+
+    private void RemoveApprovalRecordsFor(ForgeLiveSubAgent? owner)
+    {
+        List<string>? keys = null;
+        foreach (var kv in _approvalRecords)
+        {
+            if (ReferenceEquals(kv.Value.Owner, owner))
+            {
+                (keys ??= []).Add(kv.Key);
+            }
+        }
+
+        if (keys is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < keys.Count; i++)
+        {
+            _approvalRecords.Remove(keys[i]);
         }
     }
 
@@ -2828,6 +3211,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         turn.MetaRow!.TurnStatus = status;
         turn.MetaRow.TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(status);
+        turn.MetaRow.IsWorking = false;
         var elapsedSec = Math.Max(0.0, (turn.EndedAt.Value - turn.StartedAt).TotalSeconds);
         turn.MetaRow.TurnHeaderMeta = ForgeTranscriptLocalization.TurnMetaText(
             turn.RoundLabel,
@@ -2849,7 +3233,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 Timestamp = turn.TimeText,
                 TurnStatus = status,
                 TurnFootnoteText = finalFootnote,
-                TurnFootnoteTooltip = errorText,
                 Text = finalFootnote,
                 CanRetry = status == ForgeTurnStatus.Failed && turn.ToolCount == 0 && turn.Owner is null,
                 CanResume = status == ForgeTurnStatus.Failed && turn.ToolCount > 0 && turn.Owner is null,
@@ -2884,8 +3267,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             Kind = ForgeTranscriptRowKind.SystemDivider,
             Timestamp = turn.TimeText,
             DividerHasFailed = status != ForgeTurnStatus.Completed,
-            DividerCanCollapse = turn.IsSubAgent,
-            DividerIsExpanded = true,
             DividerModelLabel = turn.ModelBadge ?? string.Empty,
         };
         divider.SetRefresh(ForgeTranscriptRefreshKind.Divider, dividerRefresh);
@@ -2903,6 +3284,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        LogRootTurnToolUsage(turn);
         _liveTurn = null;
         _isRunning = false;
         if (string.Equals(_runningLiveSessionId, turn.SessionId, StringComparison.Ordinal))
@@ -2910,29 +3292,42 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _runningLiveSessionId = null;
         }
 
-        if (status is ForgeTurnStatus.Completed or ForgeTurnStatus.Limit)
+        if (status == ForgeTurnStatus.Failed)
         {
-            if (!IsFacingSidebarSession(turn.SessionId))
-            {
-                _pendingTurnDoneSessions.Add(turn.SessionId);
-            }
-            else
-            {
-                _pendingTurnDoneSessions.Remove(turn.SessionId);
-            }
+            _turnDone.Drop(turn.SessionId);
+            var failure = string.IsNullOrWhiteSpace(errorText) ? finalFootnote : errorText;
+            NotifyTurnFailed(turn.SessionId, failure);
+        }
+        else if (status is ForgeTurnStatus.Completed or ForgeTurnStatus.Limit)
+        {
+            // Record the title at turn end and let quiescence decide where it is announced; a turn the user watches
+            // finish can still end while a background job is running, and walking away then must still announce it.
+            _turnDone.RecordTurnEnded(turn.SessionId, ApprovalSessionTitleFor(turn.SessionId) ?? turn.SessionId);
+        }
+        else
+        {
+            _turnDone.Drop(turn.SessionId);
         }
 
         TryAnnouncePendingTurnDone(turn.SessionId);
         Interlocked.Exchange(ref _turnGeneration, NextTurnGeneration());
         var tokens = TotalTokens(turn.TurnUsage);
-        if (tokens > 0)
+
+        var durationMs = Math.Max(0L, (long)(turn.EndedAt.Value - turn.StartedAt).TotalMilliseconds);
+        var alreadyInSeed = _loadedMaxMetricLastSeq > 0
+            && turn.PersistedLastSeq > 0
+            && turn.PersistedLastSeq <= _loadedMaxMetricLastSeq;
+        if (!alreadyInSeed)
         {
-            _sessionLastTurnUsage = turn.TurnUsage;
+            _sessionTurnCount++;
+            _sessionTotalDurationMs += durationMs;
+            if (_usageSeedLoadInProgress)
+            {
+                _liveTurnsDuringSeedLoad.Add((turn.PersistedLastSeq, durationMs));
+            }
         }
 
-        _sessionTurnCount++;
-        _sessionTotalDurationMs += Math.Max(0L, (long)(turn.EndedAt.Value - turn.StartedAt).TotalMilliseconds);
-        RebuildSessionUsageLabels(turn.Model?.ContextWindowTokens ?? 200_000, fallbackContextTokens: null);
+        RefreshComposerInstrumentReadout();
         _statusMessage = status switch
         {
             ForgeTurnStatus.Failed => Loc.Instance.Format("turn.failedStatus", finalFootnote ?? string.Empty),
@@ -2941,6 +3336,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _ => Loc.Instance.Format("turn.completedTokensStatus", tokens.ToString("N0", CultureInfo.InvariantCulture)),
         };
     }
+
+    private static void LogRootTurnToolUsage(ForgeLiveTurnState turn) =>
+        ForgeLog.Info(
+            "usage",
+            $"turn tools session={turn.SessionId} turn={turn.TurnNumber} calls={turn.StatToolCalls} "
+            + $"scripts={turn.StatScriptCalls} inner_calls={turn.StatInnerCalls} result_bytes={turn.StatResultBytes} "
+            + $"spills={turn.StatSpillCalls} spilled_bytes={turn.StatSpilledBytes} "
+            + $"history_reads={turn.StatHistoryReads} search_reads={turn.StatSearchReads}");
 
     private void RefreshLiveStreamingDurations()
     {
@@ -2991,18 +3394,29 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        var tenth = (int)Math.Max(0.0, (now - turn.StartedAt).TotalSeconds * 10.0);
+        if (tenth == turn.LastDurationTenth)
+        {
+            return;
+        }
+
+        turn.LastDurationTenth = tenth;
         if (turn.OpenThinking is { } thinking)
         {
-            thinking.Item.DurationText = ForgeTranscriptMapper.FormatElapsed(
+            var nextText = ForgeTranscriptMapper.FormatElapsed(
                 Math.Max(0.0, (now - thinking.StartedAt).TotalSeconds));
+            if (!string.Equals(thinking.Item.DurationText, nextText, StringComparison.Ordinal))
+            {
+                thinking.Item.DurationText = nextText;
+            }
         }
 
         if (turn.ProcessRow is not null)
         {
-            RefreshLiveStage(turn, force: true);
+            RefreshLiveStage(turn, force: false);
         }
 
-        RefreshLiveTurnMeta(turn, force: true, scroll: false);
+        RefreshLiveTurnMeta(turn, force: false, scroll: false);
     }
 
     private static void RefreshLiveTurnMeta(ForgeLiveTurnState turn, bool force, bool scroll = true)
@@ -3014,6 +3428,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var now = DateTimeOffset.UtcNow;
         var elapsedSec = Math.Max(0.0, ((turn.EndedAt ?? now) - turn.StartedAt).TotalSeconds);
+        var metaSecond = (int)elapsedSec;
+        if (!force &&
+            metaSecond == turn.LastMetaSecond &&
+            turn.StepCount == turn.LastMetaStepCount &&
+            turn.StageCount == turn.LastMetaStageCount &&
+            turn.ToolCount == turn.LastMetaToolCount &&
+            turn.IsStopping == turn.LastMetaStopping)
+        {
+            return;
+        }
+
+        turn.LastMetaSecond = metaSecond;
+        turn.LastMetaStepCount = turn.StepCount;
+        turn.LastMetaStageCount = turn.StageCount;
+        turn.LastMetaToolCount = turn.ToolCount;
+        turn.LastMetaStopping = turn.IsStopping;
         meta.TurnHeaderMeta = ForgeTranscriptLocalization.TurnMetaText(
             turn.RoundLabel,
             turn.GapLabel,
@@ -3025,231 +3455,62 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         meta.TurnStatus = ForgeTurnStatus.Running;
         meta.TurnStatusBadge = ForgeTranscriptLocalization.TurnBadge(ForgeTurnStatus.Running);
         meta.IsStopping = turn.IsStopping;
-        meta.IsWorking = turn.StepCount == 0 && turn.OpenResponse is null && turn.OpenThinking is null;
+        meta.IsWorking = turn.IsRunning && !turn.IsStopping && turn.ProcessRow is null;
         meta.HasRailBelow = true;
     }
 
-    private ForgeLiveTurnState? ResolveLiveTurn(string agentId, string? sessionId, bool sessionOwned)
+    private ForgeLiveTurnState? ResolveLiveTurn(string agentId)
     {
-        if (!sessionOwned)
+        if (agentId == "root")
         {
             return _liveTurn;
         }
 
-        if (agentId != "root" && _liveSubAgentsById.TryGetValue(agentId, out var sub))
+        if (!_liveSubAgentsById.TryGetValue(agentId, out var sub))
         {
-            return sub.Turn;
+            return null;
         }
 
-        return _liveTurn;
+        EnsureChildTurn(sub);
+        return sub.Turn;
     }
 
-    private void HandleSessionOwnedAgentEvent(string? sessionId, AgentEvent ev)
+    private sealed class EarlyChildDeltas
     {
-        switch (ev)
+        public StringBuilder Text { get; } = new();
+        public StringBuilder Thinking { get; } = new();
+    }
+
+    private void BufferEarlyChildDelta(string agentId, string text, bool thinking)
+    {
+        if (!_earlyChildDeltas.TryGetValue(agentId, out var early))
         {
-            case AgentSubAgentStarted started:
-                HandleLiveSubAgentStarted(sessionId ?? _activeLiveSession?.Id ?? string.Empty, started);
-                break;
-            case AgentSubAgentQueued queued:
-                if (_liveSubAgentsById.TryGetValue(queued.AgentId, out var qSub))
-                {
-                    qSub.Status = SubAgentStatus.Queued;
-                    qSub.StatusNote = Loc.Instance["subagent.waitingSlot"];
-                    MarkSubAgentTabTone(qSub, ForgeTabIconTone.Running);
-                    RefreshLiveSidebarTree();
-                }
+            early = new EarlyChildDeltas();
+            _earlyChildDeltas[agentId] = early;
+        }
 
-                break;
-            case AgentSubAgentRunning running:
-                if (_liveSubAgentsById.TryGetValue(running.AgentId, out var rSub))
-                {
-                    rSub.Status = SubAgentStatus.Running;
-                    if (running.At != default)
-                    {
-                        rSub.StartedAt = running.At;
-                    }
-
-                    rSub.StatusNote = string.Empty;
-                    MarkSubAgentTabTone(rSub, ForgeTabIconTone.Running);
-                    RefreshLiveSidebarTree();
-                }
-
-                break;
-            case AgentSubAgentSteered steered:
-                if (_liveSubAgentsById.TryGetValue(steered.AgentId, out var sSub))
-                {
-                    sSub.StatusNote = SessionStrings.SubagentSteeredNote(steered.DroppedToolCalls);
-                    if (sSub.Turn is { Finalized: false } sTurn)
-                    {
-                        var instruction = steered.Instruction;
-                        var notice = new ForgeTranscriptItem
-                        {
-                            Id = "live_steer_" + Guid.NewGuid().ToString("N")[..8],
-                            Kind = ForgeTranscriptRowKind.Notice,
-                            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                            Text = SessionStrings.TurnSteeredNotice(ForgeTranscriptMapper.CompactText(instruction, 160)),
-                            NoticeTooltip = string.IsNullOrWhiteSpace(instruction) ? null : instruction,
-                        };
-                        notice.SetRefresh(ForgeTranscriptRefreshKind.SteeredNotice, ForgeTranscriptMapper.CompactText(instruction, 160));
-                        AddNoticeRow(sTurn, notice);
-                    }
-                }
-
-                break;
-            case AgentSubAgentFollowUpQueued followUp:
-                if (_liveSubAgentsById.TryGetValue(followUp.AgentId, out var fSub))
-                {
-                    fSub.StatusNote = SessionStrings.SubagentFollowUpNote(TextFormat.Number(followUp.Pending));
-                    if (fSub.Turn is { Finalized: false } fTurn)
-                    {
-                        var instruction = followUp.Instruction;
-                        var notice = new ForgeTranscriptItem
-                        {
-                            Id = "live_followup_" + Guid.NewGuid().ToString("N")[..8],
-                            Kind = ForgeTranscriptRowKind.Notice,
-                            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                            Text = SessionStrings.TurnFollowUpNotice(ForgeTranscriptMapper.CompactText(instruction, 160)),
-                            NoticeTooltip = string.IsNullOrWhiteSpace(instruction) ? null : instruction,
-                        };
-                        notice.SetRefresh(ForgeTranscriptRefreshKind.FollowUpNotice, ForgeTranscriptMapper.CompactText(instruction, 160));
-                        AddNoticeRow(fTurn, notice);
-                    }
-                }
-
-                break;
-            case AgentSubAgentFinished finished:
-                HandleLiveSubAgentFinished(finished);
-                break;
-            case AgentBackgroundJobStarted or AgentBackgroundJobProgress or AgentBackgroundJobFinished:
-                if (ev.AgentId != "root" && _liveSubAgentsById.TryGetValue(ev.AgentId, out var jobChild) &&
-                    jobChild.Turn is { Finalized: false } childJobTurn)
-                {
-                    HandleLiveBackgroundJob(childJobTurn, ev);
-                }
-                else if (_liveTurn is { } turn && !turn.Finalized)
-                {
-                    HandleLiveBackgroundJob(turn, ev);
-                }
-                else
-                {
-                    HandleStandaloneBackgroundJobEvent(ev);
-                }
-
-                break;
-            default:
-                if (ev.AgentId != "root" && _liveSubAgentsById.TryGetValue(ev.AgentId, out var child))
-                {
-                    DispatchChildEvent(child, ev);
-                }
-                else if (ev.AgentId == "root" && _liveTurn is { } rootTurn && !rootTurn.Finalized)
-                {
-                    HandleRootAgentEvent(ev);
-                }
-
-                break;
+        var buffer = thinking ? early.Thinking : early.Text;
+        if (buffer.Length < EarlyChildDeltaLimit)
+        {
+            buffer.Append(text, 0, Math.Min(text.Length, EarlyChildDeltaLimit - buffer.Length));
         }
     }
 
-    private void DispatchChildEvent(ForgeLiveSubAgent child, AgentEvent ev)
+    private void DrainEarlyChildDeltas(ForgeLiveSubAgent sub)
     {
-        switch (ev)
+        if (!_earlyChildDeltas.Remove(sub.AgentId, out var early))
         {
-            case AgentTextDelta delta:
-                HandleChildTextDelta(child, delta.Text);
-                break;
-            case AgentThinkingDelta thinking:
-                HandleChildThinkingDelta(child, thinking.Text);
-                break;
-            case AgentToolStarted started:
-                EnsureChildTurn(child);
-                HandleLiveToolStarted(child.Turn!, started);
-                break;
-            case AgentToolRunning running:
-                if (child.Turn is { } tRun) HandleLiveToolRunning(tRun, running);
-                break;
-            case AgentToolProgress progress:
-                if (child.Turn is { } tProg) HandleLiveToolProgress(tProg, progress);
-                break;
-            case AgentInnerToolFinished inner:
-                if (child.Turn is { } tInner) HandleLiveInnerToolFinished(tInner, inner);
-                break;
-            case AgentToolFinished finished:
-                EnsureChildTurn(child);
-                HandleLiveToolFinished(child.Turn!, finished);
-                break;
-            case AgentToolResultAmended amended:
-                if (child.Turn is { } tAmend) HandleLiveToolResultAmended(tAmend, amended);
-                break;
-            case AgentApprovalDenied denied:
-                if (child.Turn is { } tDeny) HandleLiveApprovalDenied(tDeny, denied);
-                break;
-            case AgentTurnCompleted completed:
-                if (child.Turn is { } tDone) HandleLiveTurnCompleted(tDone, completed);
-                break;
-            case AgentFailed failed:
-                child.Error = failed.Error;
-                if (child.Turn is { Finalized: false } tFail)
-                {
-                    AddLiveNotice(tFail, failed.Error, isError: true);
-                }
+            return;
+        }
 
-                break;
-            case AgentUserMessagePersisted persistedUser:
-                if (child.Turn?.UserRow is { } childUserRow)
-                {
-                    childUserRow.Seq = persistedUser.Seq;
-                }
+        if (early.Thinking.Length > 0)
+        {
+            HandleLiveThinkingDelta(sub.AgentId, early.Thinking.ToString());
+        }
 
-                break;
-            case AgentAssistantPersisted persistedAssistant:
-                if (child.Turn is { } tPersisted) HandleLiveAssistantPersisted(tPersisted, persistedAssistant);
-                break;
-            case AgentToolPersisted persistedTool:
-                if (child.Turn is { } tToolPersisted) HandleLiveToolPersisted(tToolPersisted, persistedTool);
-                break;
-            case AgentQuotaExhausted quotaExhausted:
-                if (child.Turn is { Finalized: false } tQuota)
-                {
-                    AddLiveNotice(tQuota, Loc.Instance.Format("turn.quotaExhausted", quotaExhausted.Quota.Message), isError: true);
-                }
-
-                break;
-            case AgentInterjected interjected:
-                if (child.Turn is { } tInterject) HandleLiveInterjected(tInterject, interjected);
-                break;
-            case AgentNotice notice:
-                if (child.Turn is { } tNotice) AddLiveNotice(tNotice, notice.Text, false);
-                break;
-            case AgentBudgetWait budget:
-                if (child.Turn is { } tBudget) AddLiveNotice(tBudget, RateLimitStrings.RateLimitWaiting(budget.ProviderId, Math.Ceiling(budget.Wait.TotalSeconds).ToString("0", CultureInfo.InvariantCulture)), false);
-                break;
-            case AgentRetryWait retry:
-                if (child.Turn is { } tRetry) AddLiveNotice(tRetry, RateLimitStrings.RateLimitRetrying(retry.ProviderId, retry.Attempt.ToString(CultureInfo.InvariantCulture), retry.Total.ToString(CultureInfo.InvariantCulture), Math.Ceiling(retry.Delay.TotalSeconds).ToString("0", CultureInfo.InvariantCulture), RetryReasonText(retry.Reason)), false);
-                break;
-            case AgentRateLimitUpdated rateLimit:
-                child.RateLimit = rateLimit.RateLimit;
-                child.RateLimitProviderId = child.ProviderId ?? string.Empty;
-                RefreshSubAgentReadout(child);
-                break;
-            case AgentContextMeasured measured:
-                ApplyChildContext(child, measured);
-                break;
-            case AgentCompactionStarted startedComp:
-                if (child.Turn is { } tcs) HandleLiveCompactionStarted(tcs, startedComp);
-                break;
-            case AgentCompactionDelta deltaComp:
-                if (child.Turn is { } tcd) HandleLiveCompactionDelta(deltaComp.AgentId, deltaComp.Text, true, child.ParentSessionId);
-                break;
-            case AgentCompactionEnded endedComp:
-                if (child.Turn is { } tce) HandleLiveCompactionEnded(tce, endedComp);
-                break;
-            case AgentCompactionFailed failedComp:
-                if (child.Turn is { } tcf) HandleLiveCompactionFailed(tcf, failedComp);
-                break;
-            case AgentCompactionInterrupted intComp:
-                if (child.Turn is { } tci) HandleLiveCompactionInterrupted(tci, intComp);
-                break;
+        if (early.Text.Length > 0)
+        {
+            HandleLiveTextDelta(sub.AgentId, early.Text.ToString());
         }
     }
 
@@ -3262,7 +3523,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         if (child.Turn is null || child.Turn.Finalized)
         {
-            CollapseOlderSubAgentTurns(child);
             var model = FindConfiguredModel(child.ProviderId, child.Model) ?? new ForgeConfiguredModel(
                 ProviderId: child.ProviderId ?? string.Empty,
                 ProviderLabel: child.ProviderId ?? string.Empty,
@@ -3287,13 +3547,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 Model = model,
                 Owner = child,
                 ModelBadge = FormatLiveModelBadge(model),
-                StartCumulativeUsage = child.LastTurnUsage,
                 StartStreamElapsed = child.LastStreamElapsed,
             };
             var meta = CreateLiveMetaRow(child.Turn);
             AddTurnRow(child.Turn, meta);
             child.Turn.MetaRow = meta;
             child.Turn.MetaRowIndex = child.Items.IndexOf(meta);
+            RefreshLiveTurnMeta(child.Turn, force: true, scroll: false);
         }
     }
 
@@ -3372,99 +3632,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return null;
     }
 
-    private void HandleChildTextDelta(ForgeLiveSubAgent child, string text)
-    {
-        EnsureChildTurn(child);
-        var turn = child.Turn!;
-        if (turn.OpenThinking is not null)
-        {
-            CloseLiveThinking(turn, DateTimeOffset.UtcNow);
-        }
-
-        if (turn.OpenResponse is null)
-        {
-            SealLiveStage(turn);
-            var row = new ForgeTranscriptItem
-            {
-                Id = "live_a_" + Guid.NewGuid().ToString("N")[..8],
-                Kind = ForgeTranscriptRowKind.AssistantResponse,
-                AuthorLabel = "Forge",
-                Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                ModelBadge = turn.ModelBadge ?? string.Empty,
-                IsStreaming = true,
-                HasRailAbove = true,
-            };
-            AddTurnRow(turn, row);
-            turn.OpenResponse = row;
-            turn.OpenResponseIndex = child.Items.IndexOf(row);
-            turn.TextBuffer.Clear();
-            turn.ResponseStartedAt = DateTimeOffset.UtcNow;
-            turn.HasAssistantOutput = true;
-        }
-
-        turn.TextBuffer.Append(text);
-        var nowTick = Environment.TickCount64;
-        if (nowTick - turn.LastMarkdownTick < 33 && turn.OpenResponse.MarkdownDoc is not null)
-        {
-            return;
-        }
-
-        turn.LastMarkdownTick = nowTick;
-        var raw = turn.TextBuffer.ToString();
-        turn.OpenResponse.Text = raw;
-        var prepared = ForgeMath.ContainsMathDelimiters(raw) ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
-        turn.OpenResponse.MarkdownDoc = MarkdownDocument.Parse(prepared, turn.OpenResponse.MarkdownDoc, streaming: true);
-    }
-
-    private void HandleChildThinkingDelta(ForgeLiveSubAgent child, string text)
-    {
-        EnsureChildTurn(child);
-        var turn = child.Turn!;
-        SealLiveResponse(turn, intermediate: true);
-        if (turn.OpenThinking is null)
-        {
-            var item = new ForgeStepItem
-            {
-                Id = "live_think_" + Guid.NewGuid().ToString("N")[..8],
-                Family = ForgeStepFamily.Thinking,
-                Title = ForgeTranscriptLocalization.ReasoningTitle,
-                TargetSummary = Loc.Instance.Format("turn.thinkingChars", "0"),
-                DurationText = ForgeTranscriptLocalization.ThinkingName,
-                TextState = ForgeStepTextState.Thinking,
-                IsCompleted = false,
-                DetailText = string.Empty,
-            };
-            var state = new ForgeLiveStepState { Item = item, StartedAt = DateTimeOffset.UtcNow, IsTool = false };
-            turn.ThinkingBuffer.Clear();
-            turn.OpenThinking = state;
-            turn.UnboundThinking.Add(state);
-            AddLiveStep(turn, state, forceRefresh: true);
-        }
-
-        turn.ThinkingBuffer.Append(text);
-        var nowTick = Environment.TickCount64;
-        if (nowTick - turn.LastThinkingTick < 80)
-        {
-            return;
-        }
-
-        turn.LastThinkingTick = nowTick;
-        var step = turn.OpenThinking;
-        step.Item.TargetSummary = Loc.Instance.Format("turn.thinkingChars", turn.ThinkingBuffer.Length.ToString(CultureInfo.InvariantCulture));
-        step.Item.DurationText = ForgeTranscriptMapper.FormatElapsed((DateTimeOffset.UtcNow - step.StartedAt).TotalSeconds);
-        if (turn.ProcessRow is { IsStepsExpanded: true })
-        {
-            step.Item.DetailText = turn.ThinkingBuffer.ToString();
-        }
-
-        RefreshLiveStage(turn, force: false);
-    }
-
     private void ApplyChildContext(ForgeLiveSubAgent child, AgentContextMeasured measured)
     {
         child.ContextTokens = measured.ContextTokens;
-        child.UsableTokens = measured.UsableTokens;
-        child.TriggerTokens = measured.TriggerTokens;
+        if (measured.UsableTokens is > 0)
+        {
+            child.UsableTokens = measured.UsableTokens;
+        }
+
+        if (measured.TriggerTokens is > 0)
+        {
+            child.TriggerTokens = measured.TriggerTokens;
+        }
+
         child.CacheTtl = measured.CacheTtl;
         child.LastContextTokens = measured.ContextTokens;
         child.ApiCalls++;
@@ -3501,6 +3681,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Math.Max(0, current.CacheWriteTokens - previous.CacheWriteTokens),
         Math.Max(0, current.CacheWrite1hTokens - previous.CacheWrite1hTokens));
 
+    private static TokenUsage SinceCumulativeUsage(TokenUsage current, TokenUsage previous) =>
+        TotalTokens(current) < TotalTokens(previous) ? current : SinceUsage(current, previous);
+
     private static TokenUsage AddUsage(TokenUsage left, TokenUsage right) => new(
         left.InputTokens + right.InputTokens,
         left.OutputTokens + right.OutputTokens,
@@ -3525,6 +3708,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void HandleLiveSubAgentStarted(string parentSessionId, AgentSubAgentStarted started)
     {
+        var parentAgentId = string.IsNullOrEmpty(started.AgentId) ? "root" : started.AgentId;
+        var isAutomation = string.Equals(started.Source, SyntheticSources.Automation, StringComparison.Ordinal);
         ForgeLiveSubAgent? existing = null;
         if (_liveSubAgentsById.TryGetValue(started.ChildId, out var mapped))
         {
@@ -3577,7 +3762,34 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (existing is not null)
         {
             SeedSubAgentCacheTtl(existing);
+            existing.ParentAgentId = parentAgentId;
+            if (!string.IsNullOrEmpty(started.ChildSessionId))
+            {
+                existing.ChildSessionId = started.ChildSessionId;
+            }
+
+            if (!string.IsNullOrEmpty(started.Kind))
+            {
+                existing.Kind = started.Kind;
+            }
+
+            if (!string.IsNullOrEmpty(started.Model))
+            {
+                existing.Model = started.Model;
+            }
+
+            if (started.ProviderId is not null)
+            {
+                existing.ProviderId = started.ProviderId;
+            }
+
+            if (started.Thinking is not null)
+            {
+                existing.Thinking = started.Thinking;
+            }
+
             existing.IsReadOnly = false;
+            existing.IsAutomation |= isAutomation;
             existing.IsResumed = true;
             existing.MarkLiveThisRun();
             existing.OutcomeUnknown = false;
@@ -3588,13 +3800,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             existing.Error = null;
             existing.LastTask = started.Task;
             existing.Turn = null;
+            existing.HasRoundHeader = false;
+            existing.RoundHeaderSecond = -1;
             existing.RunStartCardUsage = existing.LastTurnUsage;
             existing.RunStartLiveUsage = _lastAgentCumulativeUsage.TryGetValue(existing.AgentId, out var liveKnown)
                 ? liveKnown
                 : TokenUsage.Empty;
+            existing.RunCompletedTurn = false;
+            if (existing.FromStoredRow)
+            {
+                EnsureSubAgentHistoryLoaded(existing);
+            }
+
             MarkSubAgentTabTone(existing, ForgeTabIconTone.Running);
-            CollapseOlderSubAgentTurns(existing);
             AddChildTaskRow(existing, started);
+            DrainEarlyChildDeltas(existing);
             RefreshSubAgentReadout(existing);
             OpenSubAgentTab(existing, reveal: false);
             RefreshSidebarChildSessions(parentSessionId, started.ChildSessionId);
@@ -3602,7 +3822,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        var parentAgentId = string.IsNullOrEmpty(started.AgentId) ? "root" : started.AgentId;
         if (!string.IsNullOrEmpty(started.ChildSessionId))
         {
             // Distinct child sessions must never share one agent id row: a row folded across a restart can carry the
@@ -3658,17 +3877,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             BottomTabId = bottomTabId,
             StartedAt = started.At == default ? DateTimeOffset.UtcNow : started.At,
             Status = SubAgentStatus.Queued,
+            IsAutomation = isAutomation,
         };
         _liveSubAgentsById[started.ChildId] = sub;
         _liveSubAgentList.Add(sub);
         SeedSubAgentCacheTtl(sub);
 
         AddChildTaskRow(sub, started);
+        DrainEarlyChildDeltas(sub);
         RefreshSubAgentReadout(sub);
         OpenSubAgentTab(sub, reveal: false);
         RefreshSidebarChildSessions(parentSessionId, started.ChildSessionId);
         RefreshLiveSidebarTree();
-        _statusMessage = Loc.Instance.Format("session.subagentStarted", sub.DerivedName);
+        _statusMessage = Loc.Instance.Format("session.subagentStarted", sub.DisplayName);
     }
 
     private static bool IsSameSubAgentSession(ForgeLiveSubAgent candidate, string childSessionId) =>
@@ -3678,10 +3899,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private static void AddChildTaskRow(ForgeLiveSubAgent sub, AgentSubAgentStarted started)
     {
+        var at = started.At == default ? DateTimeOffset.UtcNow : started.At;
         if (started.MessageKind == MessageKind.Synthetic &&
             ForgeSyntheticNotice.TryCreate(started.Task, started.Source, started.Description) is { } synthetic)
         {
-            var row = BuildSyntheticNoticeItem(synthetic, "sub_notice_" + Guid.NewGuid().ToString("N")[..8]);
+            var row = BuildSyntheticNoticeItem(synthetic, "sub_notice_" + Guid.NewGuid().ToString("N")[..8], at);
             sub.Items.Add(row);
             sub.Rows.Add(1);
             return;
@@ -3691,7 +3913,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             Id = "sub_u_" + Guid.NewGuid().ToString("N")[..8],
             Kind = ForgeTranscriptRowKind.UserMessage,
-            Timestamp = (started.At == default ? DateTimeOffset.UtcNow : started.At).ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            At = at,
+            Timestamp = at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
             AuthorLabel = ForgeTranscriptLocalization.UserAuthor,
             Text = started.Task,
             CanCopy = true,
@@ -3709,7 +3932,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _bottomTabs.Add(new WorkbenchTab
             {
                 Id = sub.BottomTabId,
-                Title = sub.DerivedName,
+                Title = sub.DisplayName,
                 Kind = WorkbenchTabKind.Conversation,
                 Icon = ForgeIcons.ChatLock,
                 Tone = sub.IsRunning
@@ -3760,7 +3983,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _bottomTabs[idx] = new WorkbenchTab
             {
                 Id = tab.Id,
-                Title = sub.DerivedName,
+                Title = sub.DisplayName,
                 Kind = tab.Kind,
                 Icon = ForgeIcons.ChatLock,
                 Tone = tone,
@@ -3772,8 +3995,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void HandleLiveSubAgentFinished(AgentSubAgentFinished finished)
     {
+        _earlyChildDeltas.Remove(finished.AgentId);
         if (!_liveSubAgentsById.TryGetValue(finished.AgentId, out var sub))
         {
+            for (var i = 0; i < _liveSubAgentList.Count; i++)
+            {
+                var candidate = _liveSubAgentList[i];
+                if (string.Equals(candidate.AgentId, finished.AgentId, StringComparison.Ordinal) ||
+                    string.Equals(candidate.ChildSessionId, finished.AgentId, StringComparison.Ordinal))
+                {
+                    sub = candidate;
+                    _liveSubAgentsById[finished.AgentId] = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (sub is null)
+        {
+            SignalAllSessionsIdle();
             return;
         }
 
@@ -3811,8 +4051,26 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             sub.Usage = AddUsage(sub.Usage, unreportedLive);
         }
 
+        // A run without a completion event still spent this run's usage: advance the instance-cumulative baseline so the
+        // next turn's difference starts after it. A completed run already set the exact instance counter above; deriving
+        // it from a stale run-start baseline would be wrong when the instance was rebuilt.
+        if (!sub.RunCompletedTurn)
+        {
+            sub.LastTurnUsage = AddUsage(sub.RunStartCardUsage, finished.Usage);
+        }
+
         if (sub.Turn is { Finalized: false } open)
         {
+            if (!open.TurnCompletionCounted)
+            {
+                open.TurnCompletionCounted = true;
+                sub.CompletedTurns++;
+                if (finished.Elapsed > TimeSpan.Zero)
+                {
+                    sub.CompletedDuration += finished.Elapsed;
+                }
+            }
+
             if (finished.Elapsed > TimeSpan.Zero)
             {
                 open.EndedAt = finishedAt;
@@ -3844,8 +4102,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         MarkSubAgentTabTone(sub, tone);
         RefreshSubAgentReadout(sub);
         RefreshLiveSidebarTree();
+        SignalSessionIdle(sub.ParentSessionId);
         TryAnnouncePendingTurnDone(sub.ParentSessionId);
-        _statusMessage = Loc.Instance.Format("session.subagentFinishedStatus", sub.DerivedName, finished.Status switch
+        _statusMessage = Loc.Instance.Format("session.subagentFinishedStatus", sub.DisplayName, finished.Status switch
         {
             SubAgentStatus.Completed => Loc.Instance["session.backgroundJobs.status.completed"],
             SubAgentStatus.Stopped => Loc.Instance["subagent.stopped"],
@@ -3897,6 +4156,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 UpdateLiveBackgroundJobRow(finishedJob);
                 if (_activeLiveSession is { } activeSession)
                 {
+                    SignalSessionIdle(activeSession.Id);
                     TryAnnouncePendingTurnDone(activeSession.Id);
                 }
 
@@ -3947,6 +4207,66 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         RefreshPendingQuestionSessions();
+    }
+
+    /// <summary>
+    /// The user replied in chat while a question card is waiting: the card closes as Deferred, the waiting tool call
+    /// returns the deferred acknowledgement (the loop ends that turn), and the typed message becomes the next task.
+    /// </summary>
+    private bool TrySupersedeActiveQuestion()
+    {
+        var sessionId = _activeLiveSession?.Id;
+        if (string.IsNullOrEmpty(sessionId) || _backend is null)
+        {
+            return false;
+        }
+
+        var superseded = false;
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            var binding = _questionBindings[i];
+            if (binding.Prompt.State != ForgeQuestionState.Pending
+                || binding.RequestId.Length == 0
+                || !string.Equals(binding.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            binding.Prompt.MarkAnswered(UserQuestionResponse.Deferred);
+            _backend.ResolveQuestion(binding.RequestId, UserQuestionResponse.Deferred);
+            superseded = true;
+            var ownerTurn = binding.Owner is not null ? binding.Owner.Turn ?? binding.Owner.LastTurn : _liveTurn;
+            if (ownerTurn is not null)
+            {
+                UpdateQuestionRowForPrompt(ownerTurn, binding.Prompt);
+            }
+        }
+
+        List<ForgeQueuedQuestion>? queuedMatches = null;
+        foreach (var queued in _queuedQuestions.Values)
+        {
+            if (string.Equals(queued.SessionId, sessionId, StringComparison.Ordinal)
+                && queued.Prompt.State == ForgeQuestionState.Pending)
+            {
+                (queuedMatches ??= []).Add(queued);
+            }
+        }
+
+        if (queuedMatches is not null)
+        {
+            for (var i = 0; i < queuedMatches.Count; i++)
+            {
+                var queued = queuedMatches[i];
+                _queuedQuestions.Remove(queued.RequestId);
+                queued.Prompt.MarkAnswered(UserQuestionResponse.Deferred);
+                _backend.ResolveQuestion(queued.RequestId, UserQuestionResponse.Deferred);
+                superseded = true;
+            }
+
+            RefreshPendingQuestionSessions();
+        }
+
+        return superseded;
     }
 
     private void RestoreQueuedQuestionsForActiveSession()
@@ -4040,7 +4360,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 QuestionPrompt = queued.Prompt.Questions.Count > 0 ? queued.Prompt.Questions[0].Question : string.Empty,
                 HasRailAbove = true,
             };
-            var queuedPrompt = queued.Prompt;
             row.SetRefresh(ForgeTranscriptRefreshKind.Question);
             _transcriptItems.Add(row);
             _transcriptRows.Add(1);
@@ -4094,6 +4413,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             return;
         }
+
+        NotifyQuestionRequestOnce(sessionId, request, requestId);
 
         if (_activeLiveSession?.Id != sessionId && _liveTurn?.SessionId != sessionId)
         {
@@ -4180,6 +4501,31 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         FocusDockedQuestionOption(freshPrompt);
     }
 
+    private ForgeLiveSubAgent? ResolveSubAgentOwner(string? agentId)
+    {
+        if (string.IsNullOrEmpty(agentId))
+        {
+            return null;
+        }
+
+        if (_liveSubAgentsById.TryGetValue(agentId, out var sub))
+        {
+            return sub;
+        }
+
+        for (var i = 0; i < _liveSubAgentList.Count; i++)
+        {
+            var candidate = _liveSubAgentList[i];
+            if (string.Equals(candidate.AgentId, agentId, StringComparison.Ordinal) ||
+                string.Equals(candidate.ChildSessionId, agentId, StringComparison.Ordinal))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
     private void AddStandaloneQuestionRow(ForgeTranscriptItem row, string requestId, ForgeQuestionPrompt prompt, string sessionId)
     {
         _transcriptItems.Add(row);
@@ -4207,33 +4553,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private static void ApplyQuestionResponse(ForgeQuestionPrompt prompt, ToolResult result)
     {
-        if (result.TerminateTurn && ForgeQuestionParser.IsTerminalDeferredResult(result.Content))
+        if (ForgeTranscriptMapper.ApplyTerminalQuestionResult(prompt, result.Content, result.IsError, result.TerminateTurn))
         {
-            prompt.State = ForgeQuestionState.Deferred;
-            prompt.SetAnswerSummaryKey("questions.receipt.deferredSummary");
-            for (var i = 0; i < prompt.ReceiptQuestionDiscuss.Length; i++)
-            {
-                prompt.ReceiptQuestionDiscuss[i] = true;
-            }
-        }
-        else if (ForgeQuestionParser.IsTerminalCancelledResult(result.Content))
-        {
-            prompt.State = ForgeQuestionState.Cancelled;
-            prompt.SetAnswerSummaryKey("questions.transcript.cancelled");
-        }
-        else if (ForgeQuestionParser.IsDeclinedResult(result.Content))
-        {
-            prompt.State = ForgeQuestionState.Declined;
-            prompt.SetAnswerSummaryKey("questions.receipt.declinedAnswer");
-            for (var i = 0; i < prompt.ReceiptQuestionDeclined.Length; i++)
-            {
-                prompt.ReceiptQuestionDeclined[i] = true;
-            }
-        }
-        else if (result.IsError)
-        {
-            prompt.State = ForgeQuestionState.Declined;
-            prompt.AnswerSummary = ForgeQuestionPrompt.SingleLine(result.Content, 120);
+            return;
         }
         else
         {
@@ -4447,6 +4769,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             if (_sessionUiStates.ContainsKey(sessionId))
             {
                 _queuedApprovals[approvalId] = new QueuedApproval(sessionId, req);
+                NotifyApprovalRequestOnce(sessionId, req, approvalId);
             }
             else
             {
@@ -4456,11 +4779,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        NotifyApprovalRequestOnce(sessionId, req, approvalId);
         ShowLiveApprovalRequestCore(sessionId, req, approvalId);
     }
 
     private void ShowLiveApprovalRequestCore(string sessionId, ApprovalRequest req, string approvalId)
     {
+        NotifyApprovalRequestOnce(sessionId, req, approvalId);
         var formattedArguments = FormatApprovalArguments(req.ArgumentsJson);
         var offeredDirectories = req.Source != ToolCallSource.ProviderOwned && req.Scope == ToolCallScope.OutsideWorkspace
             ? ForgeOutsideDirectoryGrants.Offer(req)
@@ -4532,11 +4857,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         };
         row.SetRefresh(ForgeTranscriptRefreshKind.Approval, new ForgeApprovalRefresh(titleKey, noteKey, sideEffectKey, req.Scope.ToString()));
 
-        var turn = _liveTurn;
+        var owner = ResolveSubAgentOwner(req.AgentId);
+        var turn = owner is not null ? owner.Turn : _liveTurn;
+        if (owner is not null && (turn is null || turn.Finalized))
+        {
+            EnsureChildTurn(owner);
+            turn = owner.Turn;
+        }
+
         if (turn is not null && !turn.Finalized)
         {
             // The approval card belongs beside the pending tool call, not at the tail after unrelated rows.
             AddTurnRow(turn, row);
+        }
+        else if (owner is not null)
+        {
+            owner.Items.Add(row);
+            owner.Rows.Add(1);
         }
         else
         {
@@ -4544,18 +4881,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _transcriptRows.Add(1);
         }
 
-        var rowIndex = turn is not null && !turn.Finalized ? FindRowIndex(turn, row) : _transcriptItems.Count - 1;
-        _approvalRecords[approvalId] = new ForgeApprovalRecord(approvalId, rowIndex, row, req);
+        _approvalRecords[approvalId] = new ForgeApprovalRecord(approvalId, row, req, owner);
         _statusMessage = Loc.Instance.Format("session.approvalWaiting", req.ToolName);
     }
 
-    private void MarkAwaitingApprovalStepRunning(ApprovalRequest request)
+    private void MarkAwaitingApprovalStepRunning(ApprovalRequest request, ForgeLiveSubAgent? owner)
     {
-        MarkIn(_liveTurn);
-        for (var i = 0; i < _liveSubAgentList.Count; i++)
-        {
-            MarkIn(_liveSubAgentList[i].Turn);
-        }
+        MarkIn(owner is not null ? owner.Turn : _liveTurn);
 
         void MarkIn(ForgeLiveTurnState? turn)
         {
@@ -4580,15 +4912,33 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private void HandleLiveApprovalDecision(int rowIndex, bool allow, bool grantDirectory = false)
+    private void HandleLiveApprovalDecision(int rowIndex, bool allow, bool grantDirectory = false) =>
+        HandleLiveApprovalDecisionCore(null, rowIndex, allow, grantDirectory);
+
+    private void HandleSubAgentApprovalDecision(int rowIndex, bool allow, bool grantDirectory = false)
     {
-        if (rowIndex < 0 || rowIndex >= _transcriptItems.Count)
+        if (GetTargetSubAgent() is { } sub)
         {
-            return;
+            HandleLiveApprovalDecisionCore(sub, rowIndex, allow, grantDirectory);
+        }
+    }
+
+    private void HandleLiveApprovalDecisionCore(ForgeLiveSubAgent? owner, int rowIndex, bool allow, bool grantDirectory)
+    {
+        ForgeTranscriptItem? row = null;
+        if (owner is not null)
+        {
+            if (rowIndex >= 0 && rowIndex < owner.Items.Count)
+            {
+                row = owner.Items[rowIndex];
+            }
+        }
+        else if (rowIndex >= 0 && rowIndex < _transcriptItems.Count && _transcriptItems.IsRealRow(rowIndex))
+        {
+            row = _transcriptItems[rowIndex];
         }
 
-        var row = _transcriptItems[rowIndex];
-        if (row.Kind != ForgeTranscriptRowKind.ApprovalCard)
+        if (row is null || row.Kind != ForgeTranscriptRowKind.ApprovalCard)
         {
             return;
         }
@@ -4596,7 +4946,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         string? approvalId = null;
         foreach (var kv in _approvalRecords)
         {
-            if (kv.Value.RowIndex == rowIndex)
+            if (ReferenceEquals(kv.Value.Owner, owner) && ReferenceEquals(kv.Value.Row, row))
             {
                 approvalId = kv.Key;
                 break;
@@ -4625,7 +4975,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _backend?.ResolveApproval(approvalId, allow, grantDirectory);
         if (allow && row.ApprovalRequest is { } req)
         {
-            MarkAwaitingApprovalStepRunning(req);
+            MarkAwaitingApprovalStepRunning(req, owner);
         }
 
         _statusMessage = allow
@@ -4633,63 +4983,97 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             : Loc.Instance["session.approvalToolDenied"];
     }
 
+    [Command]
+    private void SubAgentApproveRow(int rowIndex) => HandleSubAgentApprovalDecision(rowIndex, allow: true);
+
+    [Command]
+    private void SubAgentRejectRow(int rowIndex) => HandleSubAgentApprovalDecision(rowIndex, allow: false);
+
+    [Command]
+    private void SubAgentApproveGrantDirectoryRow(int rowIndex) =>
+        HandleSubAgentApprovalDecision(rowIndex, allow: true, grantDirectory: true);
+
+    [Command]
+    private void SubAgentToggleApprovalArguments(int rowIndex)
+    {
+        if (GetTargetSubAgent() is { } sub && rowIndex >= 0 && rowIndex < sub.Items.Count)
+        {
+            var item = sub.Items[rowIndex];
+            if (item.Kind == ForgeTranscriptRowKind.ApprovalCard && item.ApprovalArgumentsLong)
+            {
+                item.ApprovalIsCollapsed = !item.ApprovalIsCollapsed;
+            }
+        }
+    }
+
     private ForgeTranscriptItem? _standaloneCompactionRow;
-    private int _standaloneCompactionRowIndex = -1;
     private readonly StringBuilder _standaloneCompactionBuffer = new();
     private long _lastStandaloneCompactionTick;
+
+    private ForgeTranscriptItem CreateStandaloneCompactionRow()
+    {
+        var row = new ForgeTranscriptItem
+        {
+            Id = "live_comp_standalone_" + Guid.NewGuid().ToString("N")[..8],
+            Kind = ForgeTranscriptRowKind.CompactionDivider,
+            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            CompactionKind = ForgeCompactionKind.Running,
+            CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Running),
+        };
+        row.SetRefresh(ForgeTranscriptRefreshKind.Compaction);
+        _standaloneCompactionRow = row;
+        _transcriptItems.Add(row);
+        _transcriptRows.Add(1);
+        var index = _transcriptItems.Count - 1;
+        _standaloneCompactionBuffer.Clear();
+        _lastStandaloneCompactionTick = 0;
+        if (_transcriptRows.AtEnd)
+        {
+            ScrollToRow(TranscriptListId, index);
+        }
+
+        return row;
+    }
+
+    private ForgeTranscriptItem EnsureStandaloneCompactionRow() =>
+        _standaloneCompactionRow ?? CreateStandaloneCompactionRow();
+
+    private void HandleStandaloneCompactionDelta(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var row = EnsureStandaloneCompactionRow();
+        _standaloneCompactionBuffer.Append(text);
+        var nowTick = Environment.TickCount64;
+        if (nowTick - _lastStandaloneCompactionTick < 80 && row.CompactionStreamingText.Length > 0)
+        {
+            return;
+        }
+
+        _lastStandaloneCompactionTick = nowTick;
+        row.CompactionStreamingText = _standaloneCompactionBuffer.ToString();
+    }
 
     private void HandleStandaloneCompactionEvent(AgentEvent ev)
     {
         switch (ev)
         {
-            case AgentCompactionStarted started:
-            {
-                var row = new ForgeTranscriptItem
-                {
-                    Id = "live_comp_standalone_" + Guid.NewGuid().ToString("N")[..8],
-                    Kind = ForgeTranscriptRowKind.CompactionDivider,
-                    Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                    CompactionKind = ForgeCompactionKind.Running,
-                    CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Running),
-                };
-                row.SetRefresh(ForgeTranscriptRefreshKind.Compaction);
-                _standaloneCompactionRow = row;
-                _transcriptItems.Add(row);
-                _transcriptRows.Add(1);
-                _standaloneCompactionRowIndex = _transcriptItems.Count - 1;
-                _standaloneCompactionBuffer.Clear();
-                if (_transcriptRows.AtEnd)
-                {
-                    ScrollToRow(TranscriptListId, _standaloneCompactionRowIndex);
-                }
-
-                break;
-            }
-            case AgentCompactionDelta delta:
-            {
+            case AgentCompactionStarted:
                 if (_standaloneCompactionRow is null)
                 {
-                    break;
+                    CreateStandaloneCompactionRow();
                 }
 
-                _standaloneCompactionBuffer.Append(delta.Text);
-                var nowTick = Environment.TickCount64;
-                if (nowTick - _lastStandaloneCompactionTick < 80)
-                {
-                    break;
-                }
-
-                _lastStandaloneCompactionTick = nowTick;
-                _standaloneCompactionRow.CompactionStreamingText = _standaloneCompactionBuffer.ToString();
                 break;
-            }
+            case AgentCompactionDelta delta:
+                HandleStandaloneCompactionDelta(delta.Text);
+                break;
             case AgentCompactionEnded ended:
             {
-                if (_standaloneCompactionRow is not { } row)
-                {
-                    break;
-                }
-
+                var row = EnsureStandaloneCompactionRow();
                 row.CompactionKind = ForgeCompactionKind.Divider;
                 row.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(ForgeCompactionKind.Divider);
                 row.CompactionSummary = ended.Text;
@@ -4701,15 +5085,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 row.Text = ended.Text;
                 var endedUsage = ended.Usage;
                 row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(endedUsage, null, ended.Text));
-                MarkOlderCompactionsSuperseded(null, row);
-                if (ended.KeepSeq is { } keepSeq)
-                {
-                    InsertLiveKeepBoundaryInMain(keepSeq);
-                }
-
                 _standaloneCompactionRow = null;
-                _standaloneCompactionRowIndex = -1;
                 _standaloneCompactionBuffer.Clear();
+                NormalizeMainCompactionBoundary();
                 _statusMessage = Loc.Instance["turn.compactionCompleted"];
                 break;
             }
@@ -4730,12 +5108,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void CompleteStandaloneCompaction(ForgeCompactionKind kind, string error, TokenUsage? usage)
     {
-        if (_standaloneCompactionRow is null)
-        {
-            return;
-        }
-
-        var row = _standaloneCompactionRow;
+        var row = EnsureStandaloneCompactionRow();
         row.CompactionKind = kind;
         row.CompactionTitle = ForgeTranscriptLocalization.CompactionTitle(kind);
         row.CompactionError = kind == ForgeCompactionKind.Interrupted && string.IsNullOrWhiteSpace(error)
@@ -4747,35 +5120,26 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var rawError = error;
         row.SetRefresh(ForgeTranscriptRefreshKind.Compaction, new ForgeCompactionRefresh(usage, rawError, row.CompactionSummary));
         _standaloneCompactionRow = null;
-        _standaloneCompactionRowIndex = -1;
         _standaloneCompactionBuffer.Clear();
         _statusMessage = error;
     }
 
-    private void InsertLiveKeepBoundaryInMain(long keepSeq)
+    private void AppendMainTranscriptNotice(string text, bool isError)
     {
-        for (var i = 0; i < _transcriptItems.Count; i++)
+        var row = new ForgeTranscriptItem
         {
-            var item = _transcriptItems[i];
-            if (item.Kind == ForgeTranscriptRowKind.KeepBoundary && item.Seq == keepSeq)
-            {
-                return;
-            }
-
-            if (item.Seq == keepSeq && item.Kind != ForgeTranscriptRowKind.KeepBoundary)
-            {
-                var keepRow = new ForgeTranscriptItem
-                {
-                    Id = "keep_" + keepSeq.ToString(CultureInfo.InvariantCulture),
-                    Kind = ForgeTranscriptRowKind.KeepBoundary,
-                    Seq = keepSeq,
-                    Text = ForgeTranscriptLocalization.KeepBoundary,
-                };
-                keepRow.SetRefresh(ForgeTranscriptRefreshKind.KeepBoundary);
-                _transcriptItems.InsertRange(i, [keepRow]);
-                _transcriptRows.Insert(i, 1);
-                return;
-            }
+            Id = "live_notice_" + Guid.NewGuid().ToString("N")[..8],
+            Kind = ForgeTranscriptRowKind.Notice,
+            Timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+            Text = text,
+            IsError = isError,
+        };
+        var wasAtEnd = _transcriptRows.AtEnd;
+        _transcriptItems.Add(row);
+        _transcriptRows.Add(1);
+        if (wasAtEnd || _transcriptItems.Count == 1)
+        {
+            ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
         }
     }
 
@@ -4793,17 +5157,59 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private bool IsFacingSidebarSession(string sessionId) =>
-        _windowActive
-        && _activeLiveSession is not null
-        && string.Equals(_activeLiveSession.Id, sessionId, StringComparison.Ordinal);
+    private bool IsFacingSidebarSession(string sessionId)
+    {
+        if (ForgeNotificationWindowTracker.IsWindowForeground(Window) &&
+            _activeLiveSession is not null &&
+            string.Equals(_activeLiveSession.Id, sessionId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            var tab = _tabs[i];
+            if (tab.Kind != WorkbenchTabKind.Conversation ||
+                !string.Equals(tab.SessionId, sessionId, StringComparison.Ordinal) ||
+                !_floatingMainTabIds.Contains(tab.Id))
+            {
+                continue;
+            }
+
+            var item = new ForgeFloatingItem(ForgeFloatingItemKind.MainTab, -1, tab.Id);
+            if (_floatingItemWindows.TryGetValue(item, out var floatingWindow) &&
+                ForgeNotificationWindowTracker.IsWindowForeground(floatingWindow))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private bool HasLiveWorkForSidebarSession(string sessionId)
     {
+        if (_backend?.HasLiveWork(sessionId) == true ||
+            _backgroundTurnsRunning.ContainsKey(sessionId))
+        {
+            return true;
+        }
+
+        if (_composerSessionStates.TryGetValue(sessionId, out var composerState) &&
+            (composerState.Queue is { Entries.Count: > 0 } || composerState.RedirectPrompt is not null))
+        {
+            return true;
+        }
+
         if (_activeLiveSession is null
             || !string.Equals(_activeLiveSession.Id, sessionId, StringComparison.Ordinal))
         {
             return false;
+        }
+
+        if (_composerQueue.Count > 0)
+        {
+            return true;
         }
 
         for (var i = 0; i < _liveBackgroundJobs.Count; i++)
@@ -4826,23 +5232,66 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
-    private void TryAnnouncePendingTurnDone(string sessionId)
+    private void TryAnnouncePendingTurnDone(string? sessionId) =>
+        _turnDone.TryAnnounce(sessionId ?? string.Empty);
+
+    private void NotifyTurnDone(string sessionId, string sessionTitle) =>
+        ForgeNotificationCenter.Current.Notify(
+            ForgeNotificationLevel.Success,
+            new LocText("notifications.title.turnDone"),
+            new LocText("notifications.body.turnDone", [sessionTitle]),
+            "turn-done:" + sessionId,
+            sound: true);
+
+    private void NotifyApprovalRequestOnce(string sessionId, ApprovalRequest req, string approvalId)
     {
-        if (string.IsNullOrEmpty(sessionId) || !_pendingTurnDoneSessions.Contains(sessionId))
+        if (string.IsNullOrEmpty(approvalId) ||
+            !RememberNotifiedRequest(_notifiedApprovalRequestIds, _notifiedApprovalOrder, approvalId))
         {
             return;
         }
 
-        if (HasLiveWorkForSidebarSession(sessionId))
+        var sessionTitle = ApprovalSessionTitleFor(sessionId) ?? sessionId;
+        ForgeNotificationCenter.Current.Notify(
+            ForgeNotificationLevel.Warning,
+            new LocText("notifications.title.approval"),
+            new LocText("notifications.body.approval", [sessionTitle, req.ToolName]),
+            "approval:" + approvalId,
+            sound: true);
+    }
+
+    private void NotifyQuestionRequestOnce(string sessionId, UserQuestionRequest request, string requestId)
+    {
+        if (string.IsNullOrEmpty(requestId) ||
+            !RememberNotifiedRequest(_notifiedQuestionRequestIds, _notifiedQuestionOrder, requestId))
         {
             return;
         }
 
-        _pendingTurnDoneSessions.Remove(sessionId);
-        if (!IsFacingSidebarSession(sessionId))
+        var sessionTitle = ApprovalSessionTitleFor(sessionId) ?? sessionId;
+        var question = request.Questions.Count > 0 ? request.Questions[0].Question : string.Empty;
+        ForgeNotificationCenter.Current.Notify(
+            ForgeNotificationLevel.Warning,
+            new LocText("questions.notify.title"),
+            new LocText("questions.notify.body", [sessionTitle, question]),
+            "question:" + requestId,
+            sound: true);
+    }
+
+    private static bool RememberNotifiedRequest(HashSet<string> ids, Queue<string> order, string id)
+    {
+        if (!ids.Add(id))
         {
-            MarkSidebarSessionUnread(sessionId);
+            return false;
         }
+
+        order.Enqueue(id);
+        while (ids.Count > MaxNotifiedRequestIds)
+        {
+            ids.Remove(order.Dequeue());
+        }
+
+        return true;
     }
 
     private void MarkSidebarSessionUnread(string sessionId)
@@ -4915,6 +5364,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void ClearLiveSessionTranscriptState()
     {
         _liveTurn = null;
+        _earlyChildDeltas.Clear();
         _liveSubAgentsById.Clear();
         _liveSubAgentList.Clear();
         _subAgentUsagePopup = null;
@@ -4937,12 +5387,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _liveHistoryPagesLoaded = 0;
         _liveOldestSeq = 0;
         _liveTurnsBefore = 0;
-        _liveLoadedSessionId = null;
         _liveSessionMetrics = null;
         _lastLiveUserMessageAt = null;
         _isRunning = false;
         _standaloneCompactionRow = null;
-        _standaloneCompactionRowIndex = -1;
         _standaloneCompactionBuffer.Clear();
     }
 
@@ -5026,19 +5474,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void RevertUserRow(int index) => BeginRevertToUserRow(index);
 
     [Command]
-    private void ToggleDivider(int rowIndex)
-    {
-        if (_transcriptItems.IsRealRow(rowIndex))
-        {
-            var item = _transcriptItems[rowIndex];
-            if (item.Kind == ForgeTranscriptRowKind.SystemDivider)
-            {
-                item.DividerIsExpanded = !item.DividerIsExpanded;
-            }
-        }
-    }
-
-    [Command]
     private void OpenNoticeTarget(int rowIndex)
     {
         if (_transcriptItems.IsRealRow(rowIndex))
@@ -5083,9 +5518,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
-    private void CancelBackgroundJob(string jobId)
+    private void CancelBackgroundJob(string jobId) => CancelBackgroundJob(owner: null, jobId);
+
+    [Command]
+    private void SubAgentCancelBackgroundJob(string jobId) => CancelBackgroundJob(GetTargetSubAgent(), jobId);
+
+    private void CancelBackgroundJob(ForgeLiveSubAgent? owner, string jobId)
     {
-        if (_backend is null || _activeLiveSession is null || string.IsNullOrEmpty(jobId))
+        var sessionId = owner?.ParentSessionId ?? _activeLiveSession?.Id;
+        if (_backend is null || string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(jobId))
         {
             return;
         }
@@ -5098,7 +5539,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         // Old SessionWorkspace.CancelBackgroundJob only asks the runtime; the Cancelled state lands through the
         // AgentBackgroundJobFinished event like any other listener of the job.
-        var outcome = _backend.CancelBackgroundJob(_activeLiveSession.Id, jobId);
+        var outcome = _backend.CancelBackgroundJob(sessionId, jobId);
         _statusMessage = outcome switch
         {
             BackgroundJobCancelOutcome.Cancelled => Loc.Instance["session.backgroundJobs.cancelOutcomeCancelled"],
@@ -5186,9 +5627,30 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void BeginForkFromUserRow(int index)
     {
-        if (_backend is null || _activeLiveSession is not { } session || _isRunning ||
+        if (_backend is null || _activeLiveSession is not { } session || _forkOperationRunning ||
+            _revertOperationRunning || _revertCommitStarting ||
             index < 0 || !_transcriptItems.IsRealRow(index))
         {
+            return;
+        }
+
+        if (_activeLiveSessionReadOnly)
+        {
+            _statusMessage = Loc.Instance["workbench.status.readOnlySession"];
+            return;
+        }
+
+        if (_pendingRevert is not null)
+        {
+            _statusMessage = Loc.Instance["session.message.forkPendingRevert"];
+            return;
+        }
+
+        if (_isRunning || _backgroundTurnsRunning.ContainsKey(session.Id) ||
+            _composerCompacting || _composerLocalCommandRunning || _composerRedirectPrompt is not null ||
+            (_backend.HasActiveTurn(session.Id) || _backend.HasLiveWork(session.Id)))
+        {
+            _statusMessage = Loc.Instance["session.localCommandBusy"];
             return;
         }
 
@@ -5208,6 +5670,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var boundarySeq = item.Seq;
         var title = BuildForkTitle(session.Title);
         _statusMessage = Loc.Instance["session.message.forkCreating"];
+        _forkOperationRunning = true;
         _ = Task.Run(async () =>
         {
             try
@@ -5216,6 +5679,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 var snapshots = await _backend.LoadProjectsAndSessionsAsync().ConfigureAwait(false);
                 EnqueueUiUpdate(() =>
                 {
+                    _forkOperationRunning = false;
+                    TryExitDeferredFloatingSwap();
                     RebuildLiveProjectAndSessionLists(snapshots, created);
                     EnsureSessionTab(created, activate: true);
                     UpdatePrimaryTabTitle(created.Title);
@@ -5225,7 +5690,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
             catch (Exception ex)
             {
-                EnqueueUiUpdate(() => _statusMessage = Loc.Instance.Format("session.message.forkCreateFailed", ex.Message));
+                EnqueueUiUpdate(() =>
+                {
+                    _forkOperationRunning = false;
+                    TryExitDeferredFloatingSwap();
+                    _statusMessage = Loc.Instance.Format("session.message.forkCreateFailed", ex.Message);
+                });
             }
         });
     }
@@ -5249,9 +5719,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void BeginRevertToUserRow(int index)
     {
-        if (_backend is null || _activeLiveSession is not { } session || _isRunning ||
+        if (_backend is null || _activeLiveSession is not { } session || _revertOperationRunning ||
+            _revertCommitStarting || _forkOperationRunning ||
             index < 0 || !_transcriptItems.IsRealRow(index))
         {
+            return;
+        }
+
+        if (_activeLiveSessionReadOnly)
+        {
+            _statusMessage = Loc.Instance["workbench.status.readOnlySession"];
             return;
         }
 
@@ -5268,41 +5745,80 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        if (_pendingRevert is not null)
+        var existing = _pendingRevert;
+        if (existing is not null && !string.Equals(existing.SessionId, session.Id, StringComparison.Ordinal))
         {
-            RestorePendingRevertState(_pendingRevert, () => BeginRevertToUserRow(index));
             return;
         }
 
         var fromSeq = item.Seq;
         var fromTurn = item.Round;
-        var previousDraft = CaptureComposerDraftBackup();
-        var previousQueue = CaptureComposerQueueBackup();
-        var previousQueuePaused = _composerQueuePaused;
+        // A repeated rewind keeps the first rewind's draft, queue and removed tail: the backend restores the first
+        // plan's original files before staging the new boundary, so Undo still returns to the state before the first
+        // rewind.
+        var previousDraft = existing?.PreviousDraft ?? CaptureComposerDraftBackup();
+        var previousQueue = existing?.PreviousQueue ?? CaptureComposerQueueBackup();
+        var previousQueuePaused = existing?.PreviousQueuePaused ?? _composerQueuePaused;
+        var previousSessionTurnCount = existing?.PreviousSessionTurnCount ?? _sessionTurnCount;
+        var previousRedirect = _composerRedirectPrompt;
+        _composerRedirectPrompt = null;
+        _revertOperationRunning = true;
+        _composerQueuePaused = 1;
+        CancelRevertBlockingWork(session);
         _ = Task.Run(async () =>
         {
             try
             {
+                await WaitForRevertIdleAsync(session.Id).ConfigureAwait(false);
                 await _backend.StageRevertAsync(session.Id, fromSeq, fromTurn).ConfigureAwait(false);
                 EnqueueUiUpdate(() =>
                 {
+                    _revertOperationRunning = false;
                     if (_activeLiveSession?.Id != session.Id)
                     {
+                        _composerQueuePaused = previousQueuePaused;
+                        RollbackStaleStage(session.Id);
+                        TryExitDeferredFloatingSwap();
                         return;
                     }
 
+                    var currentIndex = FindRealRowIndexByReference(item);
+                    if (currentIndex < 0)
+                    {
+                        _composerQueuePaused = previousQueuePaused;
+                        _composerRedirectPrompt = previousRedirect;
+                        RollbackStaleStage(session.Id);
+                        _statusMessage = Loc.Instance["session.message.revertTargetInvalid"];
+                        TryExitDeferredFloatingSwap();
+                        return;
+                    }
+
+                    var pendingBase = existing is not null &&
+                        _pendingRevert is { } currentPending &&
+                        string.Equals(currentPending.SessionId, existing.SessionId, StringComparison.Ordinal)
+                            ? currentPending
+                            : existing;
+                    var split = pendingBase is null
+                        ? _transcriptItems.Count
+                        : Math.Clamp(pendingBase.RowIndex, currentIndex, _transcriptItems.Count);
                     var removed = new List<ForgeTranscriptItem>();
-                    for (var i = index; i < _transcriptItems.Count; i++)
+                    for (var i = currentIndex; i < split; i++)
                     {
                         removed.Add(_transcriptItems[i]);
                     }
 
-                    for (var i = _transcriptItems.Count - 1; i >= index; i--)
+                    if (pendingBase is not null)
                     {
-                        _transcriptItems.RemoveAt(i);
-                        _transcriptRows.Remove(i, 1);
+                        removed.AddRange(pendingBase.Removed);
                     }
 
+                    for (var i = split; i < _transcriptItems.Count; i++)
+                    {
+                        removed.Add(_transcriptItems[i]);
+                    }
+
+                    RemoveMainTranscriptSuffix(currentIndex, removed);
+                    var restoreIndex = _transcriptItems.Count;
                     ClearComposerQueueWithWithdrawals();
                     _composerQueuePaused = 0;
                     RebuildComposerQueueChips();
@@ -5310,22 +5826,314 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         session.Id,
                         fromSeq,
                         fromTurn,
-                        index,
+                        restoreIndex,
                         removed,
                         item.Text,
-                        previousDraft,
-                        previousQueue,
-                        previousQueuePaused);
+                        pendingBase?.PreviousDraft ?? previousDraft,
+                        pendingBase?.PreviousQueue ?? previousQueue,
+                        pendingBase?.PreviousQueuePaused ?? previousQueuePaused,
+                        pendingBase?.PreviousSessionTurnCount ?? previousSessionTurnCount);
                     RestorePromptDraftToComposer(item);
+                    RefreshLatestPromptFlag();
                     _statusMessage = Loc.Instance["session.message.revertedStatus"];
                     RefreshTelemetryText();
+                    TryExitDeferredFloatingSwap();
                 });
             }
             catch (Exception ex)
             {
-                EnqueueUiUpdate(() => _statusMessage = Loc.Instance.Format("session.message.revertFailed", ex.Message));
+                EnqueueUiUpdate(() =>
+                {
+                    _revertOperationRunning = false;
+                    if (string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal))
+                    {
+                        _composerQueuePaused = previousQueuePaused;
+                        _composerRedirectPrompt = previousRedirect;
+                        ScheduleComposerNextPromptIfIdle();
+                        _statusMessage = Loc.Instance.Format("session.message.revertFailed", ex.Message);
+                    }
+                    else
+                    {
+                        _composerQueuePaused = 0;
+                    }
+
+                    ForgeNotificationCenter.Current.Notify(
+                        ForgeNotificationLevel.Error,
+                        new LocText("session.message.revertFailedTitle"),
+                        LocText.Literal(ex.Message),
+                        "revert-failed:" + session.Id);
+                    TryExitDeferredFloatingSwap();
+                });
             }
         });
+    }
+
+    private int FindRealRowIndexByReference(ForgeTranscriptItem target)
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (_transcriptItems.IsRealRow(i) && ReferenceEquals(_transcriptItems[i], target))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private bool IsRevertWorkRunningOnUiThread(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return false;
+        }
+
+        var isActive = string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal);
+        if (isActive && (_isRunning || _composerCompacting || _composerLocalCommandRunning))
+        {
+            return true;
+        }
+
+        if (_backgroundTurnsRunning.ContainsKey(sessionId))
+        {
+            return true;
+        }
+
+        if (_backend is { } backend && (backend.HasActiveTurn(sessionId) || backend.HasLiveWork(sessionId)))
+        {
+            return true;
+        }
+
+        if (isActive && HasRunningSubAgents(_liveSubAgentList, sessionId))
+        {
+            return true;
+        }
+
+        // A parked session's SubAgents rows are frozen (its events are buffered, not applied); a live child is already
+        // covered by the backend reading above.
+        return _sessionUiStates.TryGetValue(sessionId, out var state) && state.IsRunning;
+    }
+
+    private void CancelRevertBlockingWork(SessionInfo session)
+    {
+        var sessionId = session.Id;
+        if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+        {
+            CancelComposerAuxiliaryActivities();
+            if (_isRunning)
+            {
+                CancelLiveTurnUi();
+            }
+        }
+
+        if (_backend is not { } backend)
+        {
+            return;
+        }
+
+        backend.CancelActiveTurn(sessionId);
+        backend.StopBackgroundChildren(sessionId, Loc.Instance["settings.mcp.row.stopped"]);
+        var jobs = backend.LoadBackgroundJobSnapshots(sessionId);
+        for (var i = 0; i < jobs.Count; i++)
+        {
+            if (jobs[i].State == BackgroundJobState.Running)
+            {
+                backend.CancelBackgroundJob(sessionId, jobs[i].Id);
+            }
+        }
+    }
+
+    private async Task WaitForRevertIdleAsync(string sessionId)
+    {
+        var deadline = Environment.TickCount64 + 30_000;
+        while (true)
+        {
+            var wait = await RunOnUiThreadAsync<Task?>(
+                () => IsRevertWorkRunningOnUiThread(sessionId) ? SessionIdleWaiter(sessionId).Task : null)
+                .ConfigureAwait(false);
+            if (wait is null)
+            {
+                return;
+            }
+
+            var remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0)
+            {
+                throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
+            }
+
+            try
+            {
+                await wait.WaitAsync(TimeSpan.FromMilliseconds(remaining)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
+            }
+        }
+    }
+
+    private void RollbackStaleStage(string sessionId)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _backend!.UndoRevertAsync(sessionId).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ForgeLog.Warn("revert", $"stale staged rewind of '{sessionId}' could not be rolled back: {ex.Message}", ex);
+            }
+        });
+    }
+
+    private void RemoveMainTranscriptSuffix(int index, List<ForgeTranscriptItem> removed)
+    {
+        if (index < 0 || index > _transcriptItems.Count)
+        {
+            return;
+        }
+
+        var removedSet = new HashSet<ForgeTranscriptItem>(removed, ReferenceEqualityComparer.Instance);
+        for (var i = _questionBindings.Count - 1; i >= 0; i--)
+        {
+            var binding = _questionBindings[i];
+            if (binding.Owner is not null || binding.RowIndex < index)
+            {
+                continue;
+            }
+
+            if (binding.Prompt.State == ForgeQuestionState.Pending)
+            {
+                _backend?.ResolveQuestion(binding.RequestId, UserQuestionResponse.Abandoned);
+            }
+
+            _queuedQuestions.Remove(binding.RequestId);
+            _questionBindings.RemoveAt(i);
+        }
+
+        foreach (var key in _queuedQuestions.Keys.ToArray())
+        {
+            if (string.Equals(_queuedQuestions[key].SessionId, _activeLiveSession?.Id, StringComparison.Ordinal))
+            {
+                _backend?.ResolveQuestion(_queuedQuestions[key].RequestId, UserQuestionResponse.Abandoned);
+                _queuedQuestions.Remove(key);
+            }
+        }
+
+        foreach (var key in _approvalRecords.Keys.ToArray())
+        {
+            if (removedSet.Contains(_approvalRecords[key].Row))
+            {
+                _approvalRecords.Remove(key);
+            }
+        }
+
+        foreach (var key in _backgroundJobRows.Keys.ToArray())
+        {
+            var entry = _backgroundJobRows[key];
+            if (entry.Owner is null && entry.RowIndex >= index)
+            {
+                _backgroundJobRows.Remove(key);
+            }
+        }
+
+        if (_standaloneCompactionRow is not null && removedSet.Contains(_standaloneCompactionRow))
+        {
+            _standaloneCompactionRow = null;
+        }
+
+        var liveTurnRemoved = _liveTurn is { } live && live.UserRowIndex >= index;
+        var count = _transcriptItems.Count - index;
+        for (var i = _transcriptItems.Count - 1; i >= index; i--)
+        {
+            _transcriptItems.RemoveAt(i);
+            _transcriptRows.Remove(i, 1);
+        }
+
+        if (count > 0)
+        {
+            ShiftMainRowIndicesForRemove(index, count);
+        }
+
+        if (liveTurnRemoved)
+        {
+            _liveTurn = null;
+        }
+
+        if (_contextMenuRowIndex >= index)
+        {
+            _contextMenuRowIndex = -1;
+        }
+
+        NormalizeMainCompactionBoundary();
+        RecomputeTurnPosition(clampSessionTurnCount: true);
+        RefreshPendingQuestionSessions();
+    }
+
+    private void RecomputeTurnPosition(bool clampSessionTurnCount)
+    {
+        var maxRound = 0;
+        DateTimeOffset? lastUserAt = null;
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var item = _transcriptItems[i];
+            if (item.Round > maxRound)
+            {
+                maxRound = item.Round;
+            }
+
+            if (item.Kind == ForgeTranscriptRowKind.UserMessage && item.At != default)
+            {
+                lastUserAt = item.At;
+            }
+        }
+
+        _liveTurnNumber = maxRound;
+        _lastLiveUserMessageAt = lastUserAt;
+        if (clampSessionTurnCount && _sessionTurnCount > maxRound)
+        {
+            _sessionTurnCount = maxRound;
+        }
+    }
+
+    private void RefreshLatestPromptFlag()
+    {
+        ForgeTranscriptItem? latest = null;
+        for (var i = _transcriptItems.Count - 1; i >= 0; i--)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var item = _transcriptItems[i];
+            if (item.Kind == ForgeTranscriptRowKind.UserMessage && item.CanRevert)
+            {
+                latest = item;
+                break;
+            }
+        }
+
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var item = _transcriptItems[i];
+            if (item.Kind == ForgeTranscriptRowKind.UserMessage)
+            {
+                item.IsLatestPrompt = ReferenceEquals(item, latest);
+            }
+        }
     }
 
     private ComposerDraftBackup CaptureComposerDraftBackup()
@@ -5344,7 +6152,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             text,
             SnapshotComposerDraftAttachments(),
             views,
-            SnapshotComposerDraftMentions(text));
+            SnapshotComposerDraftMentions(text),
+            _composerRedirectPrompt);
     }
 
     private void RestoreComposerDraftBackup(ComposerDraftBackup backup)
@@ -5389,6 +6198,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _composerRestoringDraft = false;
         }
 
+        _composerRedirectPrompt = backup.RedirectPrompt;
         Focus(ComposerEditorId);
         ScheduleComposerDraftSave();
     }
@@ -5417,7 +6227,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         for (var i = 0; i < entries.Count; i++)
         {
             var backup = entries[i];
-            _composerQueue.Add(CreateComposerQueueEntry(backup.Prompt, backup.Views, isInterjection: false, handle: null));
+            var entry = CreateComposerQueueEntry(backup.Prompt, backup.Views, isInterjection: false, handle: null);
+            PersistComposerQueueInbox(entry, SessionInboxDelivery.Queue);
+            _composerQueue.Add(entry);
         }
 
         RebuildComposerQueueChips();
@@ -5433,13 +6245,36 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentFixMermaidBlock(long blockId)
     {
-        if (GetActiveSubAgent() is { } sub)
+        if (GetTargetSubAgent() is { } sub)
         {
             SubmitMermaidFix(sub.Items, blockId);
         }
         else
         {
             _statusMessage = Loc.Instance["session.mermaidFix.noSession"];
+        }
+    }
+
+    private string TranscriptWorkspaceRoot =>
+        _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
+
+    private ForgeLiveSubAgent? GetTargetSubAgent() => _commandSubAgentTarget ?? GetActiveBottomSubAgent();
+
+    [Command]
+    private void SubAgentTranscriptWheel()
+    {
+        if (GetTargetSubAgent() is { } sub)
+        {
+            sub.ScrollState.HandleWheel(sub.Rows, sub.Items.Count, Now);
+        }
+    }
+
+    [Command]
+    private void SubAgentTranscriptScrollStep()
+    {
+        if (GetTargetSubAgent() is { } sub)
+        {
+            sub.ScrollState.Step(sub.Rows, Now);
         }
     }
 
@@ -5486,7 +6321,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (_pendingRevert is { } pending)
         {
-            RestorePendingRevertState(pending, null);
+            RestorePendingRevertState(pending);
         }
     }
 
@@ -5523,22 +6358,32 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private void RestorePendingRevertState(ForgePendingRevert pending, Action? afterRestored)
+    private void RestorePendingRevertState(ForgePendingRevert pending)
     {
-        if (_backend is null)
+        if (_backend is null || _revertOperationRunning || _revertCommitStarting || _forkOperationRunning)
         {
             return;
         }
 
+        _revertOperationRunning = true;
+        _composerQueuePaused = 1;
         _ = Task.Run(async () =>
         {
             try
             {
-                await _backend.UndoRevertAsync(pending.SessionId).ConfigureAwait(false);
+                var undone = await _backend.UndoRevertAsync(pending.SessionId).ConfigureAwait(false);
+                if (!undone)
+                {
+                    ForgeLog.Warn("revert", $"staged rewind of '{pending.SessionId}' was already cleared before undo");
+                }
+
                 EnqueueUiUpdate(() =>
                 {
+                    _revertOperationRunning = false;
                     if (!ReferenceEquals(_pendingRevert, pending))
                     {
+                        _composerQueuePaused = 0;
+                        TryExitDeferredFloatingSwap();
                         return;
                     }
 
@@ -5548,39 +6393,39 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         var rowIndex = Math.Clamp(pending.RowIndex, 0, _transcriptItems.Count);
                         _transcriptItems.InsertRange(rowIndex, pending.Removed);
                         _transcriptRows.Insert(rowIndex, pending.Removed.Count);
+                        ShiftMainRowIndicesForInsert(rowIndex, pending.Removed.Count);
+                        NormalizeMainCompactionBoundary();
+                        _sessionTurnCount = pending.PreviousSessionTurnCount;
+                        RecomputeTurnPosition(clampSessionTurnCount: false);
+                        RefreshLatestPromptFlag();
                         RestoreComposerDraftBackup(pending.PreviousDraft);
                         RestoreComposerQueueBackup(pending.PreviousQueue, pending.PreviousQueuePaused);
                     }
 
                     _statusMessage = Loc.Instance["session.message.undoRevertDone"];
                     RefreshTelemetryText();
-                    afterRestored?.Invoke();
+                    SignalSessionIdle(pending.SessionId);
+                    TryExitDeferredFloatingSwap();
                 });
             }
             catch (Exception ex)
             {
-                EnqueueUiUpdate(() => _statusMessage = Loc.Instance.Format("session.message.undoRevertFailed", ex.Message));
-            }
-        });
-    }
+                EnqueueUiUpdate(() =>
+                {
+                    _revertOperationRunning = false;
+                    if (string.Equals(_activeLiveSession?.Id, pending.SessionId, StringComparison.Ordinal))
+                    {
+                        _composerQueuePaused = 0;
+                        _statusMessage = Loc.Instance.Format("session.message.undoRevertFailed", ex.Message);
+                    }
 
-    private void CommitPendingRevertIfAny(string sessionId)
-    {
-        if (_pendingRevert is not { } pending || pending.SessionId != sessionId || _backend is null)
-        {
-            return;
-        }
-
-        _pendingRevert = null;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await _backend.CommitRevertAsync(pending.SessionId).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                EnqueueUiUpdate(() => _statusMessage = Loc.Instance.Format("session.message.commitRevertFailed", ex.Message));
+                    ForgeNotificationCenter.Current.Notify(
+                        ForgeNotificationLevel.Error,
+                        new LocText("session.message.revertFailedTitle"),
+                        LocText.Literal(ex.Message),
+                        "revert-undo-failed:" + pending.SessionId);
+                    TryExitDeferredFloatingSwap();
+                });
             }
         });
     }
@@ -5599,7 +6444,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return true;
         }
 
-        RestorePendingRevertState(pending, null);
+        RestorePendingRevertState(pending);
         return true;
     }
 
@@ -5709,7 +6554,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentSelectQuestionOption(int rowIndex, int optionIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is not null && rowIndex >= 0 && rowIndex < sub.Items.Count)
         {
             ApplyQuestionSelectSingle(sub.Items[rowIndex], optionIndex);
@@ -5719,7 +6564,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentToggleQuestionMulti(int rowIndex, int optionIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is not null && rowIndex >= 0 && rowIndex < sub.Items.Count)
         {
             ApplyQuestionToggleMulti(sub.Items[rowIndex], optionIndex);
@@ -5729,7 +6574,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentSelectQuestion(int rowIndex, int questionIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is null || rowIndex < 0 || rowIndex >= sub.Items.Count)
         {
             return;
@@ -5749,7 +6594,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentToggleQuestionReceipt(int rowIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is null || rowIndex < 0 || rowIndex >= sub.Items.Count)
         {
             return;
@@ -5766,7 +6611,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentToggleQuestionOptions(int rowIndex, int questionIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is null || rowIndex < 0 || rowIndex >= sub.Items.Count)
         {
             return;
@@ -5922,7 +6767,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentDeclineQuestion(int rowIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is not null && rowIndex >= 0 && rowIndex < sub.Items.Count)
         {
             DeclineQuestionItem(sub.Items[rowIndex]);
@@ -6016,7 +6861,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentSubmitQuestion(int rowIndex)
     {
-        var sub = GetActiveSubAgent();
+        var sub = GetTargetSubAgent();
         if (sub is not null && rowIndex >= 0 && rowIndex < sub.Items.Count)
         {
             SubmitQuestionItem(sub.Items[rowIndex]);
@@ -6048,12 +6893,55 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private sealed record TranscriptImageCacheKey(string Path, long LastWriteTicks);
 
     private readonly List<(TranscriptImageCacheKey Key, CushtyUI.Imaging.ImageSource Image)> _transcriptImageCache = new(TranscriptImageCacheLimit + 1);
+    private string _dockedQuestionPreviewImageDirectory = string.Empty;
+    private string _dockedOptionPreviewImageDirectory = string.Empty;
+    private Func<string, CushtyUI.Imaging.ImageSource?>? _dockedQuestionPreviewImageLoader;
+    private Func<string, CushtyUI.Imaging.ImageSource?>? _dockedOptionPreviewImageLoader;
 
-    private CushtyUI.Imaging.ImageSource? LoadTranscriptMarkdownImage(string address)
+    private CushtyUI.Imaging.ImageSource? LoadDockedQuestionPreviewImage(string address) =>
+        LoadTranscriptMarkdownImage(address, _dockedQuestionPreviewImageDirectory);
+
+    private CushtyUI.Imaging.ImageSource? LoadDockedOptionPreviewImage(string address) =>
+        LoadTranscriptMarkdownImage(address, _dockedOptionPreviewImageDirectory);
+
+    private CushtyUI.Imaging.ImageSource? LoadTranscriptMarkdownImage(string address) =>
+        LoadTranscriptMarkdownImage(address, string.Empty);
+
+    private CushtyUI.Imaging.ImageSource? LoadTranscriptMarkdownImage(string address, string imageDirectory)
     {
-        if (string.IsNullOrWhiteSpace(address))
+        if (!TryResolveTranscriptImagePath(address, imageDirectory, out var fullPath))
         {
             return null;
+        }
+
+        var key = new TranscriptImageCacheKey(fullPath, File.GetLastWriteTimeUtc(fullPath).Ticks);
+        for (var i = _transcriptImageCache.Count - 1; i >= 0; i--)
+        {
+            if (_transcriptImageCache[i].Key == key)
+            {
+                var hit = _transcriptImageCache[i];
+                if (i != _transcriptImageCache.Count - 1)
+                {
+                    _transcriptImageCache.RemoveAt(i);
+                    _transcriptImageCache.Add(hit);
+                }
+
+                return hit.Image;
+            }
+        }
+
+        var loaded = CushtyUI.Imaging.ImageSource.Load(fullPath);
+        _transcriptImageCache.Add((key, loaded));
+        TrimTranscriptImageCache(TranscriptImageCacheLimit);
+        return loaded;
+    }
+
+    private bool TryResolveTranscriptImagePath(string address, string imageDirectory, out string fullPath)
+    {
+        fullPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            return false;
         }
 
         try
@@ -6067,59 +6955,65 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
                 else if (uri.Scheme is "http" or "https")
                 {
-                    return null;
+                    return false;
                 }
             }
 
-            if (!Path.IsPathRooted(candidate))
+            if (Path.IsPathRooted(candidate))
             {
-                var root = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory;
-                if (!string.IsNullOrEmpty(root))
+                var absolute = Path.GetFullPath(candidate);
+                if (!File.Exists(absolute))
                 {
-                    candidate = Path.Combine(root, candidate);
+                    return false;
                 }
+
+                fullPath = absolute;
+                return true;
             }
 
-            var fullPath = Path.GetFullPath(candidate);
-            if (!File.Exists(fullPath))
+            if (!string.IsNullOrEmpty(imageDirectory))
             {
-                return null;
-            }
-
-            var key = new TranscriptImageCacheKey(fullPath, File.GetLastWriteTimeUtc(fullPath).Ticks);
-            for (var i = _transcriptImageCache.Count - 1; i >= 0; i--)
-            {
-                if (_transcriptImageCache[i].Key == key)
+                var preferred = Path.GetFullPath(Path.Combine(imageDirectory, candidate));
+                if (File.Exists(preferred))
                 {
-                    var hit = _transcriptImageCache[i];
-                    if (i != _transcriptImageCache.Count - 1)
-                    {
-                        _transcriptImageCache.RemoveAt(i);
-                        _transcriptImageCache.Add(hit);
-                    }
-
-                    return hit.Image;
+                    fullPath = preferred;
+                    return true;
                 }
             }
 
-            var loaded = CushtyUI.Imaging.ImageSource.Load(fullPath);
-            _transcriptImageCache.Add((key, loaded));
-            TrimTranscriptImageCache(TranscriptImageCacheLimit);
-            return loaded;
+            var root = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory;
+            if (!string.IsNullOrEmpty(root))
+            {
+                var fallback = Path.GetFullPath(Path.Combine(root, candidate));
+                if (File.Exists(fallback))
+                {
+                    fullPath = fallback;
+                    return true;
+                }
+            }
+
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {
-            return null;
+            return false;
         }
     }
 
     private void TrimTranscriptImageCache(int maxEntries)
     {
+        var evicted = false;
         while (_transcriptImageCache.Count > maxEntries)
         {
             var oldest = _transcriptImageCache[0].Image;
             _transcriptImageCache.RemoveAt(0);
             oldest.Dispose();
+            evicted = true;
+        }
+
+        if (evicted)
+        {
+            ForgeMarkdownCache.Clear();
         }
     }
 
@@ -6266,42 +7160,33 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 return;
             }
 
-            var candidate = address;
-            if (!Path.IsPathRooted(candidate))
+            var root = TranscriptWorkspaceRoot;
+            if (ForgeMarkdownPaths.TryResolveLocalPath(address, root, out var full))
             {
-                var root = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory;
-                if (!string.IsNullOrEmpty(root))
+                if (File.Exists(full))
                 {
-                    candidate = Path.Combine(root, address);
-                }
-            }
-
-            if (File.Exists(candidate))
-            {
-                var full = Path.GetFullPath(candidate);
-                var root = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory;
-                if (!string.IsNullOrEmpty(root))
-                {
-                    var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    var relative = Path.GetRelativePath(fullRoot, full);
-                    if (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative))
+                    if (!string.IsNullOrEmpty(root))
                     {
-                        OpenCodeFileTab(full, relative, fullRoot);
-                        return;
+                        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        var relative = Path.GetRelativePath(fullRoot, full);
+                        if (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative))
+                        {
+                            OpenCodeFileTab(full, relative, fullRoot, startMarkdownPreview: IsMarkdownPreviewPath(full));
+                            return;
+                        }
                     }
+
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(full) { UseShellExecute = true });
+                    _statusMessage = Loc.Instance.Format("session.file.opened", full);
+                    return;
                 }
 
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(full) { UseShellExecute = true });
-                _statusMessage = Loc.Instance.Format("session.file.opened", full);
-                return;
-            }
-
-            if (Directory.Exists(candidate))
-            {
-                var full = Path.GetFullPath(candidate);
-                var result = ForgeBackendService.RevealInExplorer(full);
-                _statusMessage = result.Message;
-                return;
+                if (Directory.Exists(full))
+                {
+                    var result = ForgeBackendService.RevealInExplorer(full);
+                    _statusMessage = result.Message;
+                    return;
+                }
             }
 
             _statusMessage = Loc.Instance.Format("session.link.openFailed", address);
@@ -6404,7 +7289,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 .Radius(ForgeMetrics.RadiusMd)
                 .Fill(p.CardBg)
                 .Border(1f, p.Border)
-                .BorderTop(2f, p.BrandAction)
                 .Clip()
                 .OnKey(Keys.Up, WrapCommand(wrap, DockedQuestionMoveOptionCommand(-1)))
                 .OnKey(Keys.Down, WrapCommand(wrap, DockedQuestionMoveOptionCommand(1)))
@@ -6413,6 +7297,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 .OnKey(Keys.Enter, KeyModifiers.Meta, WrapCommand(wrap, DockedQuestionSubmitCommand))
                 .OnKey(Keys.Escape, WrapCommand(wrap, DockedQuestionEscapeCommand)))
             {
+                ui.Box().FillWidth().Height(2f).Fill(p.BrandAction);
+
                 using (ui.Row()
                     .FillWidth()
                     .MinHeight(34f)
@@ -6486,6 +7372,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             .MaxWidth(160f);
                     }
 
+                    var discussing = prompt.IsDiscussing.Length > qIndex && prompt.IsDiscussing[qIndex];
+                    ui.ForgeButton(
+                        discussing ? Loc.Instance["questions.discussing"] : Loc.Instance["questions.discuss"],
+                        WrapCommand(wrap, DockedQuestionToggleDiscussCommand),
+                        tier: ForgeButtonTier.Tinted,
+                        size: ForgeButtonSize.Compact,
+                        tooltip: Loc.Instance["questions.discuss.lead"]);
+
                     if (qIndex > 0)
                     {
                         ui.ForgeButton(
@@ -6503,15 +7397,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             tier: ForgeButtonTier.Primary,
                             size: ForgeButtonSize.Compact);
                     }
-                    else
-                    {
-                        ui.ForgeButton(
-                            Loc.Instance["questions.card.submit"],
-                            WrapCommand(wrap, DockedQuestionSubmitCommand),
-                            tier: ForgeButtonTier.Primary,
-                            size: ForgeButtonSize.Compact,
-                            disabled: !prompt.HasAnyAnswer());
-                    }
 
                     ui.ForgeIconButton(
                         prompt.IsDockCollapsed ? ForgeIcons.ChevronUp : ForgeIcons.ChevronDown,
@@ -6523,32 +7408,41 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 if (!prompt.IsDockCollapsed)
                 {
-                    using (ui.Column()
+                    var workspace = _activeLiveSession?.WorkspacePath ?? string.Empty;
+                    var richStyle = ForgeTranscript.GetRichTextStyle(p);
+                    var hasOptionPreviews = !question.MultiSelect && question.Options.Any(
+                        static option => !string.IsNullOrEmpty(option.Preview) || !string.IsNullOrEmpty(option.PreviewFile));
+                    var selectedOptionIndex = prompt.SingleSelections[qIndex];
+                    var cursorOptionIndex = !hasOptionPreviews
+                        ? -1
+                        : prompt.IsOtherSelected(qIndex)
+                            ? -1
+                            : prompt.ActiveOptionIndex >= 0 && prompt.ActiveOptionIndex < question.Options.Count
+                                ? prompt.ActiveOptionIndex
+                                : selectedOptionIndex >= 0 && selectedOptionIndex < question.Options.Count
+                                    ? selectedOptionIndex
+                                    : 0;
+                    using (ui.Row()
                         .FillWidth()
                         .MaxHeight(440f)
                         .Pad(new Edges(12f, 8f, 12f, 6f))
-                        .Gap(8f)
-                        .ScrollY()
-                        .Scrollbars(ForgeMetrics.ScrollBarSize, false))
+                        .Gap(10f)
+                        .ItemsStretch())
                     {
-                        using (ui.Row().FillWidth().Gap(8f).ItemsStart())
+                        using (ui.Column()
+                            .Grow()
+                            .MinWidth(0f)
+                            .MaxHeight(440f)
+                            .Gap(8f)
+                            .ScrollY()
+                            .Scrollbars(ForgeMetrics.ScrollBarSize, false))
                         {
-                            ui.Text(question.Question)
-                                .FontSize(ForgeMetrics.FontSizeBase)
-                                .UiBold()
-                                .TextColor(p.TextPrimary)
-                                .Wrap()
-                                .Grow()
-                                .MinWidth(0f);
-
-                            var discussing = prompt.IsDiscussing.Length > qIndex && prompt.IsDiscussing[qIndex];
-                            ui.ForgeButton(
-                                discussing ? Loc.Instance["questions.discussing"] : Loc.Instance["questions.discuss"],
-                                WrapCommand(wrap, DockedQuestionToggleDiscussCommand),
-                                tier: ForgeButtonTier.Tinted,
-                                size: ForgeButtonSize.Compact,
-                                tooltip: Loc.Instance["questions.discuss.lead"]);
-                        }
+                        ui.Text(question.Question)
+                            .FillWidth()
+                            .FontSize(ForgeMetrics.FontSizeBase)
+                            .UiBold()
+                            .TextColor(p.TextPrimary)
+                            .Wrap();
 
                         var isDiscussing = prompt.IsDiscussing.Length > qIndex && prompt.IsDiscussing[qIndex];
                         if (isDiscussing)
@@ -6571,9 +7465,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         .FontSize(ForgeMetrics.FontSizeXs)
                                         .TextColor(p.TextSecondary);
                                     var mask = prompt.DiscussReasonMasks[qIndex];
-                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.unclear"], 0, (mask & 1) != 0);
-                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.irrelevant"], 1, (mask & 2) != 0);
-                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.context"], 2, (mask & 4) != 0);
+                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.unclear"], 0, (mask & 1) != 0, wrap);
+                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.irrelevant"], 1, (mask & 2) != 0, wrap);
+                                    AddDiscussReasonChip(ui, p, Loc.Instance["questions.discussReason.context"], 2, (mask & 4) != 0, wrap);
                                 }
 
                                 var discussEditor = EnsurePromptEditor(prompt.DiscussNoteEditors, qIndex, prompt.DiscussNotes[qIndex]);
@@ -6592,10 +7486,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             }
                         }
 
-                        var workspace = _activeLiveSession?.WorkspacePath ?? string.Empty;
                         RefreshQuestionPreview(prompt.QuestionPreview, question.Preview, question.PreviewFile, question.PreviewBefore, workspace);
                         var questionPreview = prompt.QuestionPreview;
-                        var richStyle = ForgeTranscript.GetRichTextStyle(p);
                         if (questionPreview.HasPreview)
                         {
                             using (ui.Row().FillWidth().Gap(6f).ItemsCenter())
@@ -6617,6 +7509,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                             if (questionPreview.HasMarkdown && questionPreview.MarkdownDoc is { } questionPreviewDoc)
                             {
+                                _dockedQuestionPreviewImageDirectory = questionPreview.ImageDirectory;
+                                _dockedQuestionPreviewImageLoader ??= LoadDockedQuestionPreviewImage;
                                 var expanded = prompt.PreviewExpanded.Length > qIndex && prompt.PreviewExpanded[qIndex];
                                 using (ui.Column()
                                     .FillWidth()
@@ -6635,7 +7529,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         richStyle,
                                         WrapCommand(wrap, DockedQuestionOpenQuestionPreviewLinkCommand),
                                         -1,
-                                        LoadTranscriptMarkdownImage);
+                                        _dockedQuestionPreviewImageLoader,
+                                        onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: false, wrap));
                                 }
 
                                 if (questionPreview.MarkdownText.Length > 700 ||
@@ -6650,12 +7545,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             }
                         }
 
-                        var hasOptionPreviews = !question.MultiSelect && question.Options.Any(
-                            static option => !string.IsNullOrEmpty(option.Preview) || !string.IsNullOrEmpty(option.PreviewFile));
-                        using (ui.Row().FillWidth().Gap(10f).ItemsStart())
-                        {
-                            using (ui.Column().Grow().MinWidth(0f).Gap(8f))
-                            {
                         for (var i = 0; i < question.Options.Count; i++)
                         {
                             var option = question.Options[i];
@@ -6672,9 +7561,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 .Border(1f, isSelected ? p.BrandAction : p.Border)
                                 .Clip())
                             {
-                                var optCmd = question.MultiSelect
-                                    ? DockedQuestionToggleMultiCommand(i)
-                                    : DockedQuestionSelectOptionCommand(i);
+                                var optCmd = WrapCommand(
+                                    wrap,
+                                    question.MultiSelect
+                                        ? DockedQuestionToggleMultiCommand(i)
+                                        : DockedQuestionSelectOptionCommand(i));
                                 using (ui.Row(id: DockedQuestionOptionId(i), role: Role.Button, label: displayLabel)
                                     .FillWidth()
                                     .Pad(new Edges(8f, 6f, 8f, 6f))
@@ -6686,15 +7577,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                     .ItemsStart()
                                     .OnClick(optCmd)
                                     .OnKey(Keys.Enter, optCmd)
-                                    .OnKey(Keys.Space, DockedQuestionOptionNoteCommand(i)))
+                                    .OnKey(Keys.Space, WrapCommand(wrap, DockedQuestionOptionNoteCommand(i))))
                                 {
                                     if (question.MultiSelect)
                                     {
-                                        ui.Box()
+                                        using (ui.Row()
                                             .Size(16f)
                                             .Radius(4f)
                                             .Fill(isSelected ? p.BrandAction : ColorF.Transparent)
-                                            .Border(1.5f, isSelected ? p.BrandAction : p.TextMuted);
+                                            .Border(1.5f, isSelected ? p.BrandAction : p.TextMuted)
+                                            .ItemsCenter()
+                                            .Justify(Justify.Center))
+                                        {
+                                            if (isSelected)
+                                            {
+                                                ui.Icon(ForgeIcons.Check).Size(10f).TextColor(p.TextOnBrand).Decorative();
+                                            }
+                                        }
                                     }
                                     else
                                     {
@@ -6783,8 +7682,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                             Loc.Instance["questions.card.note"],
                                             minHeight: 32f,
                                             maxHeight: 140f,
-                                            onCtrlEnter: DockedQuestionSubmitCommand,
-                                            onChange: DockedQuestionOptionNoteChangedCommand(i),
+                                            onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
+                                            onChange: WrapCommand(wrap, DockedQuestionOptionNoteChangedCommand(i)),
                                             id: DockedQuestionOptionNoteId(i));
                                     }
                                 }
@@ -6810,7 +7709,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         .Fill(ownAnswerSelected ? p.BrandAction : ColorF.Transparent)
                                         .Border(1.5f, ownAnswerSelected ? p.BrandAction : p.TextMuted)
                                         .Cursor(PointerCursor.Pointer)
-                                        .OnClick(DockedQuestionToggleMultiOwnCommand))
+                                        .OnClick(WrapCommand(wrap, DockedQuestionToggleMultiOwnCommand)))
                                     {
                                         if (ownAnswerSelected)
                                         {
@@ -6848,22 +7747,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                 Loc.Instance["questions.own.placeholder"],
                                 minHeight: 32f,
                                 maxHeight: 120f,
-                                onCtrlEnter: DockedQuestionSubmitCommand,
-                                onChange: DockedQuestionOwnAnswerChangedCommand,
+                                onCtrlEnter: WrapCommand(wrap, DockedQuestionSubmitCommand),
+                                onChange: WrapCommand(wrap, DockedQuestionOwnAnswerChangedCommand),
                                 id: "docked_q_own_answer");
                         }
-                            }
+                        }
 
-                            if (hasOptionPreviews)
+                        if (hasOptionPreviews)
+                        {
+                            using (ui.Column()
+                                .Width(360f)
+                                .FillHeight()
+                                .Pad(new Edges(10f, 6f, 10f, 8f))
+                                .Gap(6f)
+                                .Radius(ForgeMetrics.RadiusSm)
+                                .Fill(p.SurfaceSubtle)
+                                .Border(1f, p.Border))
                             {
-                                var selectedOptionIndex = prompt.SingleSelections[qIndex];
-                                var cursorOptionIndex = prompt.ActiveOptionIndex >= 0 && prompt.ActiveOptionIndex < question.Options.Count
-                                    ? prompt.ActiveOptionIndex
-                                    : selectedOptionIndex >= 0 && selectedOptionIndex < question.Options.Count
-                                        ? selectedOptionIndex
-                                        : prompt.IsOtherSelected(qIndex)
-                                            ? -1
-                                            : 0;
                                 if (cursorOptionIndex >= 0)
                                 {
                                     var cursorOption = question.Options[cursorOptionIndex];
@@ -6874,57 +7774,56 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         cursorOption.PreviewBefore,
                                         workspace);
                                     var optionPreview = prompt.OptionPreview;
-                                    using (ui.Column()
-                                        .Width(360f)
-                                        .MinHeight(140f)
-                                        .MaxHeight(360f)
-                                        .Pad(new Edges(10f, 6f, 10f, 8f))
-                                        .Gap(6f)
-                                        .Radius(ForgeMetrics.RadiusSm)
-                                        .Fill(p.SurfaceSubtle)
-                                        .Border(1f, p.Border))
+                                    ui.Text(Loc.Instance.Format("questions.preview.label", ForgeQuestionPrompt.DisplayLabel(cursorOption.Label)))
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .TextColor(p.TextSecondary)
+                                        .Ellipsis();
+                                    if (optionPreview.HasFile)
                                     {
-                                        ui.Text(Loc.Instance.Format("questions.preview.label", ForgeQuestionPrompt.DisplayLabel(cursorOption.Label)))
-                                            .FontSize(ForgeMetrics.FontSizeXs)
-                                            .TextColor(p.TextSecondary)
-                                            .Ellipsis();
-                                        if (optionPreview.HasFile)
-                                        {
-                                            ui.ForgeButton(
-                                                optionPreview.Title,
-                                                DockedQuestionOpenFileCommand(optionPreview.ResolvedFile),
-                                                tier: ForgeButtonTier.Flat,
-                                                size: ForgeButtonSize.Compact,
-                                                tooltip: Loc.Instance["questions.preview.openFile"]);
-                                        }
+                                        ui.ForgeButton(
+                                            optionPreview.Title,
+                                            WrapCommand(wrap, DockedQuestionOpenFileCommand(optionPreview.ResolvedFile)),
+                                            tier: ForgeButtonTier.Flat,
+                                            size: ForgeButtonSize.Compact,
+                                            tooltip: Loc.Instance["questions.preview.openFile"]);
+                                    }
 
-                                        if (optionPreview.HasMarkdown && optionPreview.MarkdownDoc is { } optionPreviewDoc)
+                                    if (optionPreview.HasMarkdown && optionPreview.MarkdownDoc is { } optionPreviewDoc)
+                                    {
+                                        _dockedOptionPreviewImageDirectory = optionPreview.ImageDirectory;
+                                        _dockedOptionPreviewImageLoader ??= LoadDockedOptionPreviewImage;
+                                        using (ui.Column()
+                                            .FillWidth()
+                                            .Grow()
+                                            .MinHeight(0f)
+                                            .ScrollY()
+                                            .Scrollbars(ForgeMetrics.ScrollBarSize, false))
                                         {
-                                            using (ui.Column()
-                                                .FillWidth()
-                                                .Grow()
-                                                .MinHeight(0f)
-                                                .ScrollY()
-                                                .Scrollbars(ForgeMetrics.ScrollBarSize, false))
-                                            {
-                                                ForgeTranscript.RenderMarkdownDocument(
-                                                    ui,
-                                                    p,
-                                                    optionPreviewDoc,
-                                                    richStyle,
-                                                    DockedQuestionOpenOptionPreviewLinkCommand,
-                                                    -2,
-                                                    LoadTranscriptMarkdownImage);
-                                            }
-                                        }
-                                        else if (!optionPreview.HasPreview)
-                                        {
-                                            ui.Text(Loc.Instance["questions.dock.noSelectionPreview"])
-                                                .FontSize(ForgeMetrics.FontSizeXs)
-                                                .TextColor(p.TextMuted)
-                                                .Wrap();
+                                            ForgeTranscript.RenderMarkdownDocument(
+                                                ui,
+                                                p,
+                                                optionPreviewDoc,
+                                                richStyle,
+                                                WrapCommand(wrap, DockedQuestionOpenOptionPreviewLinkCommand),
+                                                -2,
+                                                _dockedOptionPreviewImageLoader,
+                                                onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: true, wrap));
                                         }
                                     }
+                                    else if (!optionPreview.HasPreview)
+                                    {
+                                        ui.Text(Loc.Instance["questions.dock.noSelectionPreview"])
+                                            .FontSize(ForgeMetrics.FontSizeXs)
+                                            .TextColor(p.TextMuted)
+                                            .Wrap();
+                                    }
+                                }
+                                else
+                                {
+                                    ui.Text(Loc.Instance["questions.dock.noSelectionPreview"])
+                                        .FontSize(ForgeMetrics.FontSizeXs)
+                                        .TextColor(p.TextMuted)
+                                        .Wrap();
                                 }
                             }
                         }
@@ -6945,16 +7844,25 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                             .MinWidth(0f);
                         ui.ForgeButton(
                             Loc.Instance["questions.dock.decline"],
-                            DockedQuestionDeclineCommand,
+                            WrapCommand(wrap, DockedQuestionDeclineCommand),
                             tier: ForgeButtonTier.Outlined,
                             size: ForgeButtonSize.Compact);
+                        if (qIndex == prompt.Questions.Count - 1)
+                        {
+                            ui.ForgeButton(
+                                Loc.Instance["questions.card.submit"],
+                                WrapCommand(wrap, DockedQuestionSubmitCommand),
+                                tier: ForgeButtonTier.Primary,
+                                size: ForgeButtonSize.Compact,
+                                disabled: !prompt.HasAnyAnswer());
+                        }
                     }
                 }
             }
         }
     }
 
-    private void AddDiscussReasonChip(Ui<Command> ui, ForgePalette p, string label, int reasonIndex, bool selected)
+    private void AddDiscussReasonChip(Ui<Command> ui, ForgePalette p, string label, int reasonIndex, bool selected, Func<Command, Command>? wrap)
     {
         using (ui.Row(id: reasonIndex, role: Role.Button, label: label)
             .Pad(new Edges(8f, 3f, 8f, 3f))
@@ -6964,7 +7872,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             .HoverFill(selected ? p.BrandTint : p.SurfaceHover)
             .Cursor(PointerCursor.Pointer)
             .ItemsCenter()
-            .OnClick(DockedQuestionToggleReasonCommand(reasonIndex)))
+            .OnClick(WrapCommand(wrap, DockedQuestionToggleReasonCommand(reasonIndex))))
         {
             ui.Text(label)
                 .FontSize(ForgeMetrics.FontSizeSm)
@@ -7247,7 +8155,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void DockedQuestionOpenQuestionPreviewLink()
     {
         var binding = FindDockedQuestionBinding(_questionBindings);
-        if (binding?.Prompt.QuestionPreview.MarkdownDoc?.LinkClicked is { Length: > 0 } url)
+        if (binding?.Prompt.QuestionPreview is not { MarkdownDoc.LinkClicked: { Length: > 0 } url } preview)
+        {
+            return;
+        }
+
+        if (!TryOpenPreviewImageLink(url, preview.ImageDirectory))
         {
             OpenResolvedLink(url);
         }
@@ -7257,9 +8170,70 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private void DockedQuestionOpenOptionPreviewLink()
     {
         var binding = FindDockedQuestionBinding(_questionBindings);
-        if (binding?.Prompt.OptionPreview.MarkdownDoc?.LinkClicked is { Length: > 0 } url)
+        if (binding?.Prompt.OptionPreview is not { MarkdownDoc.LinkClicked: { Length: > 0 } url } preview)
+        {
+            return;
+        }
+
+        if (!TryOpenPreviewImageLink(url, preview.ImageDirectory))
         {
             OpenResolvedLink(url);
+        }
+    }
+
+    [Command]
+    private void DockedQuestionOpenQuestionPreviewMermaid(long blockId) =>
+        OpenDockedQuestionPreviewMermaid(option: false, blockId);
+
+    [Command]
+    private void DockedQuestionOpenOptionPreviewMermaid(long blockId) =>
+        OpenDockedQuestionPreviewMermaid(option: true, blockId);
+
+    private Func<long, Command> CreateDockedQuestionPreviewMermaidOpener(bool option, Func<Command, Command>? wrap) =>
+        blockId => WrapCommand(
+            wrap,
+            option
+                ? DockedQuestionOpenOptionPreviewMermaidCommand(blockId)
+                : DockedQuestionOpenQuestionPreviewMermaidCommand(blockId));
+
+    private void OpenDockedQuestionPreviewMermaid(bool option, long blockId)
+    {
+        if (FindDockedQuestionBinding(_questionBindings) is not { } binding)
+        {
+            return;
+        }
+
+        var prompt = binding.Prompt;
+        var preview = option ? prompt.OptionPreview : prompt.QuestionPreview;
+        if (preview.MarkdownDoc is not { } doc || !TryFindMermaidBlockSource(doc, blockId, out var source))
+        {
+            _statusMessage = "找不到对应的 Mermaid 图表";
+            return;
+        }
+
+        OpenMermaidViewerSource(source);
+    }
+
+    private bool TryOpenPreviewImageLink(string address, string imageDirectory)
+    {
+        if (!TryResolveTranscriptImagePath(address, imageDirectory, out var fullPath) || !IsPreviewImagePath(fullPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var source = CushtyUI.Imaging.ImageSource.Load(fullPath);
+            _composerImagePreview?.Dispose();
+            _composerImagePreview = source;
+            _composerImagePreviewCaption = Path.GetFileName(fullPath);
+            _isComposerImagePreviewOpen = true;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            ForgeLog.Warn("transcript.question_preview", $"无法打开预览图片 '{fullPath}': {ex.Message}", ex);
+            return false;
         }
     }
 
@@ -7286,6 +8260,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         state.Key = key;
         state.Title = string.Empty;
         state.ResolvedFile = string.Empty;
+        state.ImageDirectory = string.Empty;
         state.MarkdownText = string.Empty;
         state.MarkdownDoc = null;
 
@@ -7306,6 +8281,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         if (new FileInfo(resolved).Length <= maxPreviewBytes)
                         {
                             state.MarkdownText = File.ReadAllText(resolved);
+                            state.ImageDirectory = Path.GetDirectoryName(resolved) ?? string.Empty;
                         }
                     }
                 }
@@ -7325,8 +8301,401 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var prepared = ForgeMath.ContainsMathDelimiters(state.MarkdownText)
                 ? ForgeMath.PreprocessMarkdownForMath(state.MarkdownText)
                 : state.MarkdownText;
-            state.MarkdownDoc = MarkdownDocument.Parse(prepared);
+            state.MarkdownDoc = MarkdownDocument.Parse(MakePreviewImagesClickable(prepared));
         }
+    }
+
+    /// <summary>
+    /// Wraps standalone Markdown images in links to their own address so clicking an image in a question preview
+    /// reports it through the preview's link command, where it opens the image preview dialog. Fenced and inline
+    /// code and existing links are left untouched.
+    /// </summary>
+    private static string MakePreviewImagesClickable(string markdown)
+    {
+        if (!markdown.Contains("![", StringComparison.Ordinal))
+        {
+            return markdown;
+        }
+
+        var output = new StringBuilder(markdown.Length + 32);
+        var index = 0;
+        var inFence = false;
+        var fenceChar = '\0';
+        var fenceLength = 0;
+        while (index < markdown.Length)
+        {
+            var lineEnd = markdown.IndexOf('\n', index);
+            var nextIndex = lineEnd < 0 ? markdown.Length : lineEnd + 1;
+            var contentEnd = lineEnd < 0 ? markdown.Length : lineEnd;
+            if (contentEnd > index && markdown[contentEnd - 1] == '\r')
+            {
+                contentEnd--;
+            }
+
+            var line = markdown.AsSpan(index, contentEnd - index);
+            if (TryReadFenceLine(line, out var lineFenceChar, out var lineFenceLength, out var isClosing))
+            {
+                if (!inFence)
+                {
+                    inFence = true;
+                    fenceChar = lineFenceChar;
+                    fenceLength = lineFenceLength;
+                }
+                else if (isClosing && lineFenceChar == fenceChar && lineFenceLength >= fenceLength)
+                {
+                    inFence = false;
+                }
+
+                output.Append(markdown, index, nextIndex - index);
+                index = nextIndex;
+                continue;
+            }
+
+            if (inFence)
+            {
+                output.Append(markdown, index, nextIndex - index);
+                index = nextIndex;
+                continue;
+            }
+
+            AppendPreviewLineWithClickableImages(output, line);
+            if (nextIndex > contentEnd)
+            {
+                output.Append(markdown, contentEnd, nextIndex - contentEnd);
+            }
+
+            index = nextIndex;
+        }
+
+        return output.ToString();
+    }
+
+    private static bool TryReadFenceLine(ReadOnlySpan<char> line, out char fenceChar, out int fenceLength, out bool isClosing)
+    {
+        fenceChar = '\0';
+        fenceLength = 0;
+        isClosing = false;
+        var offset = 0;
+        while (offset < line.Length && offset < 3 && line[offset] == ' ')
+        {
+            offset++;
+        }
+
+        if (offset >= line.Length || line[offset] is not ('`' or '~'))
+        {
+            return false;
+        }
+
+        var c = line[offset];
+        var start = offset;
+        while (offset < line.Length && line[offset] == c)
+        {
+            offset++;
+        }
+
+        var count = offset - start;
+        if (count < 3)
+        {
+            return false;
+        }
+
+        fenceChar = c;
+        fenceLength = count;
+        isClosing = line[offset..].Trim().IsEmpty;
+        return true;
+    }
+
+    private static void AppendPreviewLineWithClickableImages(StringBuilder output, ReadOnlySpan<char> line)
+    {
+        var index = 0;
+        while (index < line.Length)
+        {
+            var c = line[index];
+            if (c == '\\' && index + 1 < line.Length)
+            {
+                output.Append(line.Slice(index, 2));
+                index += 2;
+                continue;
+            }
+
+            if (c == '`')
+            {
+                var run = 1;
+                while (index + run < line.Length && line[index + run] == '`')
+                {
+                    run++;
+                }
+
+                var close = FindBacktickRun(line, index + run, run);
+                if (close < 0)
+                {
+                    output.Append(line.Slice(index, run));
+                    index += run;
+                    continue;
+                }
+
+                var end = close + run;
+                output.Append(line.Slice(index, end - index));
+                index = end;
+                continue;
+            }
+
+            if (c == '[' && TryCopyMarkdownLink(line, index, output, out var afterLink))
+            {
+                index = afterLink;
+                continue;
+            }
+
+            if (c == '!' && index + 1 < line.Length && line[index + 1] == '[' &&
+                TryParseInlineImage(line, index, out var imageEnd, out var destination))
+            {
+                output.Append('[');
+                output.Append(line.Slice(index, imageEnd - index));
+                output.Append("](");
+                if (destination.IndexOfAny([' ', '\t', '(', ')']) >= 0)
+                {
+                    output.Append('<').Append(destination).Append('>');
+                }
+                else
+                {
+                    output.Append(destination);
+                }
+
+                output.Append(')');
+                index = imageEnd;
+                continue;
+            }
+
+            output.Append(c);
+            index++;
+        }
+    }
+
+    private static int FindBacktickRun(ReadOnlySpan<char> line, int start, int runLength)
+    {
+        for (var i = start; i < line.Length;)
+        {
+            if (line[i] != '`')
+            {
+                i++;
+                continue;
+            }
+
+            var run = 1;
+            while (i + run < line.Length && line[i + run] == '`')
+            {
+                run++;
+            }
+
+            if (run == runLength)
+            {
+                return i;
+            }
+
+            i += run;
+        }
+
+        return -1;
+    }
+
+    private static bool TryCopyMarkdownLink(ReadOnlySpan<char> line, int start, StringBuilder output, out int after)
+    {
+        after = start;
+        var depth = 0;
+        var index = start;
+        while (index < line.Length)
+        {
+            var c = line[index];
+            if (c == '\\' && index + 1 < line.Length)
+            {
+                index += 2;
+                continue;
+            }
+
+            if (c == '[')
+            {
+                depth++;
+            }
+            else if (c == ']')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    break;
+                }
+            }
+
+            index++;
+        }
+
+        if (index >= line.Length || index + 1 >= line.Length || line[index + 1] != '(')
+        {
+            return false;
+        }
+
+        var close = FindClosingParen(line, index + 2);
+        if (close < 0)
+        {
+            return false;
+        }
+
+        output.Append(line.Slice(start, close + 1 - start));
+        after = close + 1;
+        return true;
+    }
+
+    private static bool TryParseInlineImage(ReadOnlySpan<char> line, int start, out int end, out string destination)
+    {
+        end = start;
+        destination = string.Empty;
+        var index = start + 2;
+        var depth = 1;
+        while (index < line.Length)
+        {
+            var c = line[index];
+            if (c == '\\' && index + 1 < line.Length)
+            {
+                index += 2;
+                continue;
+            }
+
+            if (c == '[')
+            {
+                depth++;
+            }
+            else if (c == ']')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    break;
+                }
+            }
+
+            index++;
+        }
+
+        if (index >= line.Length || index + 1 >= line.Length || line[index + 1] != '(')
+        {
+            return false;
+        }
+
+        var destinationStart = index + 2;
+        var close = FindClosingParen(line, destinationStart);
+        if (close < 0)
+        {
+            return false;
+        }
+
+        var inner = line[destinationStart..close].Trim();
+        if (inner.IsEmpty)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> destinationSpan;
+        if (inner[0] == '<')
+        {
+            var greater = inner.IndexOf('>');
+            if (greater <= 1)
+            {
+                return false;
+            }
+
+            destinationSpan = inner[1..greater];
+        }
+        else
+        {
+            var destinationEnd = 0;
+            var parenDepth = 0;
+            while (destinationEnd < inner.Length)
+            {
+                var c = inner[destinationEnd];
+                if (c == '\\' && destinationEnd + 1 < inner.Length)
+                {
+                    destinationEnd += 2;
+                    continue;
+                }
+
+                if (c == '(')
+                {
+                    parenDepth++;
+                }
+                else if (c == ')')
+                {
+                    if (parenDepth == 0)
+                    {
+                        break;
+                    }
+
+                    parenDepth--;
+                }
+                else if (char.IsWhiteSpace(c) && parenDepth == 0)
+                {
+                    break;
+                }
+
+                destinationEnd++;
+            }
+
+            destinationSpan = inner[..destinationEnd];
+        }
+
+        if (destinationSpan.IsEmpty)
+        {
+            return false;
+        }
+
+        destination = destinationSpan.ToString();
+        end = close + 1;
+        return true;
+    }
+
+    private static int FindClosingParen(ReadOnlySpan<char> line, int start)
+    {
+        var depth = 1;
+        var inAngle = false;
+        for (var index = start; index < line.Length; index++)
+        {
+            var c = line[index];
+            if (c == '\\' && index + 1 < line.Length)
+            {
+                index++;
+                continue;
+            }
+
+            if (c == '<')
+            {
+                inAngle = true;
+                continue;
+            }
+
+            if (c == '>' && inAngle)
+            {
+                inAngle = false;
+                continue;
+            }
+
+            if (inAngle)
+            {
+                continue;
+            }
+
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return index;
+                }
+            }
+        }
+
+        return -1;
     }
 
     private static string ResolveQuestionPreviewFile(string workspace, string path)
@@ -7408,7 +8777,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     [Command]
     private void SubAgentDrawerGripDrag(int rowIndex)
     {
-        if (GetActiveSubAgent() is { } sub && rowIndex >= 0 && rowIndex < sub.Items.Count)
+        if (GetTargetSubAgent() is { } sub && rowIndex >= 0 && rowIndex < sub.Items.Count)
         {
             var drawerId = ForgeTranscript.DrawerSelectableId(rowIndex);
             var renderedHeight = BoundsOf(drawerId).Height;
@@ -7470,7 +8839,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var step = steps[stepIndex];
-        if (!step.NeedsStoreLoad)
+        if (!step.NeedsStoreLoad || step.IsStoreLoading)
         {
             return;
         }
@@ -7482,7 +8851,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var argsSeq = step.ArgumentsSeq;
         var resultSeq = step.ResultSeq;
         var callId = step.Family == ForgeStepFamily.Thinking || step.Question is not null ? string.Empty : step.Id;
-        step.NeedsStoreLoad = false;
+        step.IsStoreLoading = true;
 
         _ = Task.Run(async () =>
         {
@@ -7510,7 +8879,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 EnqueueUiUpdate(() =>
                 {
-                    step.NeedsStoreLoad = true;
+                    step.IsStoreLoading = false;
                     _statusMessage = Loc.Instance.Format("turn.detailReadFailed", ex.Message);
                 });
                 return;
@@ -7518,6 +8887,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             EnqueueUiUpdate(() =>
             {
+                step.IsStoreLoading = false;
+                step.NeedsStoreLoad = false;
                 if (thinking is not null)
                 {
                     step.DetailText = thinking;
@@ -7556,154 +8927,170 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _composerCompactionCancellation = cancellation;
         _composerCompacting = true;
         _statusMessage = Loc.Instance["turn.compactionRunningStatus"];
+        var settled = 0;
+        var native = 0;
+        var measured = 0;
+        void Observe(AgentEvent ev)
+        {
+            if (ev is AgentContextMeasured context && string.Equals(context.AgentId, "root", StringComparison.Ordinal))
+            {
+                Volatile.Write(ref measured, 1);
+            }
+
+            if (ev is AgentCompactionEnded ended && ended.NativeJson is { Length: > 0 })
+            {
+                Volatile.Write(ref native, 1);
+            }
+
+            if (ev is AgentCompactionEnded or AgentCompactionFailed or AgentCompactionInterrupted)
+            {
+                Volatile.Write(ref settled, 1);
+            }
+        }
+
         _ = Task.Run(async () =>
         {
             try
             {
-                var ok = await _backend.CompactSessionAsync(
+                var result = await _backend.CompactSessionAsync(
                     session,
                     selectedModel,
                     effort,
-                    ev => EnqueueAgentEvent(ev, selectedModel, session.Id, 0),
+                    ev =>
+                    {
+                        Observe(ev);
+                        EnqueueAgentEvent(ev, selectedModel, session.Id, 0);
+                    },
                     rootDefinition,
-                    ev => EnqueueAgentEvent(ev, selectedModel, session.Id, 0, sessionOwned: true),
+                    ev =>
+                    {
+                        Observe(ev);
+                        EnqueueAgentEvent(ev, selectedModel, session.Id, 0, sessionOwned: true);
+                    },
                     cancellation.Token).ConfigureAwait(false);
+                var seenSettled = Volatile.Read(ref settled) != 0;
+                var seenNative = Volatile.Read(ref native) != 0;
+                var seenMeasured = Volatile.Read(ref measured) != 0;
                 EnqueueUiUpdate(() =>
                 {
-                    FinishComposerCompaction(cancellation);
-                    if (!ok)
+                    var isActive = string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal);
+                    if (isActive)
                     {
-                        _statusMessage = Loc.Instance["turn.compactionUnavailable"];
+                        if (result is { } compacted)
+                        {
+                            if (!seenSettled && !seenNative)
+                            {
+                                AppendMainTranscriptNotice(
+                                    Loc.Instance.Format(
+                                        "turn.compacted",
+                                        TextFormat.Number(compacted.TokensBefore),
+                                        TextFormat.Number(compacted.TokensAfter)),
+                                    isError: false);
+                            }
+
+                            if (!seenMeasured && !seenNative)
+                            {
+                                SetComposerContextTokens(compacted.TokensAfter);
+                            }
+
+                            _statusMessage = Loc.Instance["turn.compactionCompleted"];
+                        }
+                        else
+                        {
+                            if (!seenSettled)
+                            {
+                                AppendMainTranscriptNotice(
+                                    Loc.Instance.Format("compaction.manual.failed", "Compaction failed"),
+                                    isError: true);
+                            }
+
+                            _statusMessage = Loc.Instance["turn.compactionUnavailable"];
+                        }
                     }
 
-                    ScheduleComposerNextPromptIfIdle();
+                    FinishComposerCompaction(session.Id, cancellation);
                 });
             }
             catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested)
             {
+                var seenSettled = Volatile.Read(ref settled) != 0;
                 EnqueueUiUpdate(() =>
                 {
-                    FinishComposerCompaction(cancellation);
-                    _statusMessage = Loc.Instance["subagent.stopped"];
-                    ScheduleComposerNextPromptIfIdle();
+                    var isActive = string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal);
+                    if (isActive)
+                    {
+                        if (!seenSettled)
+                        {
+                            AppendMainTranscriptNotice(
+                                Loc.Instance.Format("compaction.manual.failed", Loc.Instance["compaction.manual.interrupted"]),
+                                isError: true);
+                        }
+
+                        _statusMessage = Loc.Instance["subagent.stopped"];
+                    }
+
+                    FinishComposerCompaction(session.Id, cancellation);
                 });
             }
             catch (Exception ex)
             {
+                var seenSettled = Volatile.Read(ref settled) != 0;
+                var noticeMessage = ex is CompactionFailedException { ErrorType: "compaction.interrupted" }
+                    ? Loc.Instance["compaction.manual.interrupted"]
+                    : ex.Message;
                 EnqueueUiUpdate(() =>
                 {
-                    FinishComposerCompaction(cancellation);
-                    _statusMessage = Loc.Instance.Format("compaction.manual.failed", ex.Message);
-                    ScheduleComposerNextPromptIfIdle();
+                    var isActive = string.Equals(_activeLiveSession?.Id, session.Id, StringComparison.Ordinal);
+                    if (isActive)
+                    {
+                        if (!seenSettled)
+                        {
+                            AppendMainTranscriptNotice(
+                                Loc.Instance.Format("compaction.manual.failed", noticeMessage),
+                                isError: true);
+                        }
+
+                        _statusMessage = Loc.Instance.Format("compaction.manual.failed", ex.Message);
+                    }
+
+                    FinishComposerCompaction(session.Id, cancellation);
                 });
             }
         });
     }
 
-    private void FinishComposerCompaction(CancellationTokenSource cancellation)
+    private void FinishComposerCompaction(string sessionId, CancellationTokenSource cancellation)
     {
-        _composerCompacting = false;
-        if (ReferenceEquals(_composerCompactionCancellation, cancellation))
+        if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
         {
-            _composerCompactionCancellation = null;
+            _composerCompacting = false;
+            if (ReferenceEquals(_composerCompactionCancellation, cancellation))
+            {
+                _composerCompactionCancellation = null;
+            }
+        }
+        else if (_composerSessionStates.TryGetValue(sessionId, out var cached) &&
+                 ReferenceEquals(cached.CompactionCancellation, cancellation))
+        {
+            cached.Compacting = false;
+            cached.CompactionCancellation = null;
         }
 
         cancellation.Dispose();
+        SignalSessionIdle(sessionId);
+        if (!_composerDisposed)
+        {
+            if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+            {
+                ScheduleComposerNextPromptIfIdle();
+            }
+            else
+            {
+                TryDispatchBackgroundQueuedPrompt(sessionId);
+            }
+        }
     }
 
-    private IReadOnlyList<ContentBlock> BuildOutgoingUserBlocks()
-    {
-        if (_attachments.Count == 0)
-        {
-            return [];
-        }
-
-        List<ContentBlock>? blocks = null;
-        for (var i = 0; i < _attachments.Count; i++)
-        {
-            var att = _attachments[i];
-            const string filePrefix = "att_file:";
-            if (!att.Id.StartsWith(filePrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var path = att.Id[filePrefix.Length..];
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            {
-                continue;
-            }
-
-            try
-            {
-                var info = new FileInfo(path);
-                const long maxBytes = 20L * 1024 * 1024;
-                if (info.Length > maxBytes)
-                {
-                    continue;
-                }
-
-                var ext = Path.GetExtension(path).ToLowerInvariant();
-                if (ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp")
-                {
-                    var mediaType = ext switch
-                    {
-                        ".png" => "image/png",
-                        ".gif" => "image/gif",
-                        ".webp" => "image/webp",
-                        _ => "image/jpeg",
-                    };
-                    var bytes = File.ReadAllBytes(path);
-                    (blocks ??= []).Add(new ImageBlock(mediaType, Convert.ToBase64String(bytes)) { Name = att.Name });
-                }
-                else if (ext is ".pdf" or ".mp3" or ".wav" or ".ogg" or ".m4a" or ".mp4" or ".mov" or ".webm")
-                {
-                    var mediaType = ext switch
-                    {
-                        ".pdf" => "application/pdf",
-                        ".mp3" => "audio/mpeg",
-                        ".wav" => "audio/wav",
-                        ".ogg" => "audio/ogg",
-                        ".m4a" => "audio/mp4",
-                        ".mp4" => "video/mp4",
-                        ".mov" => "video/quicktime",
-                        _ => "video/webm",
-                    };
-                    var bytes = File.ReadAllBytes(path);
-                    (blocks ??= []).Add(new FileBlock(mediaType, Convert.ToBase64String(bytes), att.Name));
-                }
-                else
-                {
-                    var text = File.ReadAllText(path);
-                    (blocks ??= []).Add(TextAttachment.Create(att.Name, text));
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
-            {
-                _statusMessage = Loc.Instance.Format("session.attachment.readFailedStatus", att.Name + " - " + ex.Message);
-            }
-        }
-
-        return blocks ?? (IReadOnlyList<ContentBlock>)[];
-    }
-
-    private void InterjectLivePrompt(string content)
-    {
-        if (_backend is null || _activeLiveSession is null || string.IsNullOrWhiteSpace(content))
-        {
-            return;
-        }
-
-        var interjection = _backend.TryInterject(_activeLiveSession.Id, content);
-        if (interjection is null)
-        {
-            _queuedPrompts.Enqueue(content);
-            _statusMessage = Loc.Instance["session.composer.queuedNoTurn"];
-            return;
-        }
-
-        _statusMessage = Loc.Instance["session.composer.steeredStatus"];
-    }
 }
 
 file static class ForgeLiveTranscriptExtensions

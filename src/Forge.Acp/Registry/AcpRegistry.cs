@@ -448,7 +448,6 @@ public static class AcpPopularAgents
     [
         "claude-acp",
         "codex-acp",
-        "gemini",
         "antigravity-acp",
         "github-copilot-cli",
         "cursor",

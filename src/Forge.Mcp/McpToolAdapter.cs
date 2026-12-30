@@ -4,7 +4,7 @@ using Forge.Abstractions;
 namespace Forge.Mcp;
 
 /// <summary>Exposes one MCP server tool as a Forge tool named <c>&lt;server&gt;__&lt;tool&gt;</c>.</summary>
-public sealed class McpToolAdapter : ITool
+public sealed class McpToolAdapter : ITool, IToolChangesWorkingTree
 {
     private readonly Func<string, Action<string>?, CancellationToken, Task<McpToolCallResult>> invoke;
     private readonly int maxResultChars;

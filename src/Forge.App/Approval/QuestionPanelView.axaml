@@ -376,7 +376,9 @@
                     <ScrollViewer MaxHeight="{Binding PreviewMaxHeight}"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
-                      <views:MarkdownTextView Margin="10,8" Text="{Binding Preview.MarkdownText}" />
+                      <views:MarkdownTextView Margin="10,8"
+                                              Text="{Binding Preview.MarkdownText}"
+                                              ImageDirectory="{Binding Preview.ImageDirectory}" />
                     </ScrollViewer>
                   </Border>
                   <Button Classes="link"
@@ -578,6 +580,7 @@
                               <TextBlock Text="{Binding PreviewPaneSource.Title}" TextWrapping="Wrap" />
                             </Button>
                             <views:MarkdownTextView Text="{Binding PreviewPaneSource.MarkdownText}"
+                                                    ImageDirectory="{Binding PreviewPaneSource.ImageDirectory}"
                                                     IsVisible="{Binding PreviewPaneSource.HasRenderableMarkdown}" />
                           </StackPanel>
                         </ScrollViewer>

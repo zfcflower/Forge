@@ -72,7 +72,7 @@ public sealed class SessionTitleLifecycleTests : IDisposable
         Assert.Equal("二稿", row.Title);
         Assert.Equal(SessionTitleSource.Agent, row.TitleSource);
         var request = title.Requests[1];
-        Assert.Equal(new ModelSettings(SummaryModelId), request.Model);
+        Assert.Equal(new ModelSettings(SummaryModelId, MaxOutputTokens: SessionTitleGenerator.MaxOutputTokens), request.Model);
         var text = MessageText(Assert.Single(request.Messages));
         Assert.StartsWith("Here is the conversation so far:\n\n<conversation>\nOriginal request:\n", text, StringComparison.Ordinal);
         Assert.Contains(FirstMessage, text, StringComparison.Ordinal);
@@ -163,7 +163,9 @@ public sealed class SessionTitleLifecycleTests : IDisposable
         var result = await named.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal((runtime.SessionId, "模型标题", SessionTitleSource.Agent), result);
         var original = await seen.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        Assert.Equal((runtime.SessionId, false, new ModelSettings(SummaryModelId)), (original.SessionId, original.Regenerate, original.Model));
+        Assert.Equal(
+            (runtime.SessionId, false, new ModelSettings(SummaryModelId, MaxOutputTokens: SessionTitleGenerator.MaxOutputTokens)),
+            (original.SessionId, original.Regenerate, original.Model));
         Assert.Contains("You name conversations", original.SystemPrompt, StringComparison.Ordinal);
         Assert.Contains(FirstMessage, MessageText(Assert.Single(original.Messages)), StringComparison.Ordinal);
         var request = Assert.Single(title.Requests);

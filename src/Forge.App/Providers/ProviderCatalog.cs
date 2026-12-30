@@ -574,17 +574,10 @@ internal sealed class ConnectedProvider
     /// for the rest of the process. The header-based wirings (xAI, Copilot) stay vendor-specific, because they are not the same
     /// knob under another name.
     /// </summary>
-    internal ProviderOptions Options => new()
-    {
-        // The two body fields belong to the protocols that define them. Anthropic takes breakpoints instead and Google caches
-        // on its own terms, so neither is sent a field its server would read as an unknown one.
-        SendPromptCacheKey = Definition.SendPromptCacheKey
-            ?? Definition.Protocol is ProviderProtocol.OpenAiCompatible or ProviderProtocol.OpenAiResponses,
-        SendPromptCacheRetention = Definition.SendPromptCacheKey
-            ?? Definition.Protocol is ProviderProtocol.OpenAiCompatible or ProviderProtocol.OpenAiResponses,
-        SendConversationCacheHeader = Definition.Preset.CacheWiring is ProviderCacheWiring.XAi,
-        SendInteractionId = Definition.Preset.CacheWiring is ProviderCacheWiring.Copilot,
-    };
+    internal ProviderOptions Options => ProviderOptions.ForPromptCache(
+        Definition.Protocol,
+        Definition.Preset.CacheWiring,
+        Definition.SendPromptCacheKey);
 
     /// <summary>
     /// The wire config this definition produces once a credential is known. Shared with the credentialed provider so the

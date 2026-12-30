@@ -227,6 +227,39 @@ public sealed class PluginRuntimeLifecycleTests : IDisposable
         Assert.Contains("does not match", problem, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Registry_changes_raise_Changed_for_successful_install_enable_and_delete_only()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var runtime = CreateRuntime();
+        var changed = 0;
+        runtime.Changed += () => Interlocked.Increment(ref changed);
+        var compileData = Path.Combine(workspace, "compile-" + Guid.NewGuid().ToString("N")[..8]);
+        var compiled = await CompileAsync(compileData, PluginId, "1.0.0", EchoSource, ct);
+        var package = await WritePackageAsync(workspace, "package-events", compiled, ct);
+
+        var installed = await runtime.InstallPackageAsync(package, ct);
+        Assert.True(installed.Success, installed.ErrorText);
+        Assert.Equal(1, Volatile.Read(ref changed));
+
+        var invalid = Path.Combine(workspace, "package-invalid");
+        Directory.CreateDirectory(invalid);
+        var refused = await Assert.ThrowsAsync<PluginRuntimeException>(() => runtime.InstallPackageAsync(invalid, ct));
+        Assert.Equal("invalid_package", refused.Code);
+        Assert.Equal(1, Volatile.Read(ref changed));
+
+        var disabled = await runtime.SetEnabledAsync(PluginId, false, ct);
+        Assert.False(disabled.Enabled);
+        Assert.Equal(2, Volatile.Read(ref changed));
+
+        var enabled = await runtime.SetEnabledAsync(PluginId, true, ct);
+        Assert.True(enabled.Enabled);
+        Assert.Equal(3, Volatile.Read(ref changed));
+
+        await runtime.DeletePluginAsync(PluginId, ct);
+        Assert.Equal(4, Volatile.Read(ref changed));
+    }
+
     private PluginRuntimeService CreateRuntime()
     {
         var data = Path.Combine(workspace, "runtime-" + Guid.NewGuid().ToString("N")[..8]);

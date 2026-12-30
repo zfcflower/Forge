@@ -32,11 +32,11 @@ public sealed class ReadTool : ToolBase
     private const int MinWindowBytes = 4 * 1024;
 
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"File to read (workspace-relative or absolute)."},"offset":{"type":"integer","description":"1-based start line (default 1).","minimum":1},"limit":{"type":"integer","description":"Max lines (default 2000, max 2000).","minimum":1},"column":{"type":"integer","description":"0-based code-point offset to continue a cut line (default 0).","minimum":0}},"required":["path"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"File path (workspace-relative or absolute)."},"offset":{"type":"integer","description":"1-based start line (default 1).","minimum":1},"limit":{"type":"integer","description":"Max lines (default/max 2000).","minimum":1},"column":{"type":"integer","description":"0-based code-point offset for a cut line (default 0).","minimum":0}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
-        "Read a text file verbatim (no line numbers or header, safe to pass back to `write`). `path` may be workspace-relative or absolute, including saved full-output files outside the workspace. "
-        + "Page large files with 1-based `offset` and `limit`; stops at inline budget with `[--- ... ---]` `next: read {\"path\":…,\"offset\":N}` and `line N truncated at col K` (continue with 0-based code-point `column`).";
+        "Read a text file verbatim (no line numbers/header; safe for `write`). Accepts workspace-relative or absolute paths (including saved full-output files). "
+        + "Page via 1-based `offset`/`limit`; cuts at inline budget with `[--- ... ---]` `next: read {\"path\":…,\"offset\":N}` or `line N truncated at col K` (continue with 0-based code-point `column`).";
 
     private readonly Func<ToolOptions> options;
 

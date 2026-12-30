@@ -39,6 +39,7 @@ public sealed class ReviewDispatchSelectionTests : IDisposable
         Assert.Contains("alpha finding", dispatch.Text);
         Assert.Contains("gamma finding", dispatch.Text);
         Assert.DoesNotContain("beta finding", dispatch.Text);
+        Assert.Contains("resolve each one with `review_comment_resolve`", dispatch.Text, StringComparison.Ordinal);
 
         await reviews.MarkSentAsync(dispatch.CommentIds, TestContext.Current.CancellationToken);
         var untouched = (await reviews.GetAsync(beta.Id, TestContext.Current.CancellationToken))!;

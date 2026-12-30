@@ -71,7 +71,6 @@ public sealed record WorkerHostOptions
                         "artifacts",
                         "run",
                         "Forge.ClrWorker",
-                        "bin",
                         configuration,
                         "net11.0",
                         DefaultWorkerFileName);

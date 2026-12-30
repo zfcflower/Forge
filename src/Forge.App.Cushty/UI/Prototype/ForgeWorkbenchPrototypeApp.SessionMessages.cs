@@ -38,6 +38,55 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         !string.IsNullOrEmpty(sessionId)
         && (_backgroundTurnsRunning.ContainsKey(sessionId) || (_backend?.HasActiveTurn(sessionId) ?? false));
 
+    /// <summary>What keeps a session from taking a turn in the window's live view; UI thread only.</summary>
+    private bool IsTurnBusyOnUiThread(string sessionId)
+    {
+        if (IsBusy(sessionId))
+        {
+            return true;
+        }
+
+        var isActive = string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal);
+        if (isActive && (_revertOperationRunning || _forkOperationRunning || _isRunning || _composerCompacting || _composerLocalCommandRunning ||
+                         _pendingRevert is not null || _composerRedirectPrompt is not null ||
+                         _composerQueue.Count > 0 || HasRunningSubAgents(_liveSubAgentList, sessionId)))
+        {
+            return true;
+        }
+
+        // A parked session's SubAgents rows are frozen: its child events are buffered for replay (ReplayBufferedSessionEvents)
+        // instead of being applied, so counting them here would report a closed session busy forever and the sub-agent's
+        // report could never start its turn. Only what the live snapshot really tracks counts.
+        if (_sessionUiStates.TryGetValue(sessionId, out var state) &&
+            (state.IsRunning || state.PendingRevert is not null))
+        {
+            return true;
+        }
+
+        return _composerSessionStates.TryGetValue(sessionId, out var composer) &&
+               (composer.Compacting || composer.LocalCommandRunning || composer.RedirectPrompt is not null ||
+                composer.Queue is { Entries.Count: > 0 });
+    }
+
+    private static bool HasRunningSubAgents(IReadOnlyList<ForgeLiveSubAgent> subAgents, string sessionId)
+    {
+        for (var i = 0; i < subAgents.Count; i++)
+        {
+            var sub = subAgents[i];
+            if (!sub.OutcomeUnknown && sub.IsRunning &&
+                string.Equals(sub.ParentSessionId, sessionId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Automation turns also wait for outstanding backend work (jobs, children, receipts on their way in).</summary>
+    private bool IsAutomationBusyOnUiThread(string sessionId) =>
+        IsTurnBusyOnUiThread(sessionId) || (_backend?.HasLiveWork(sessionId) ?? false);
+
     /// <summary>
     /// Runs one turn of <paramref name="request"/>'s session and answers what the target said, so the initiator reads a
     /// receipt. Null means the window has no view of that session at all (the caller then reports that the target has no
@@ -93,12 +142,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         // becomes its next turn instead of waiting for the user to come back to it.
         var known = await RunOnUiThreadAsync(() => FindLiveSessionInfoById(initiatorSessionId)).ConfigureAwait(false);
         var session = known ?? await backend.LoadSessionAsync(initiatorSessionId, CancellationToken.None).ConfigureAwait(false);
-        var started = await RunOnUiThreadAsync(() => StartReceiptTurn(session, message)).ConfigureAwait(false);
+        var started = await RunOnUiThreadAsync(() => StartReceiptTurn(session, message, fromSessionId)).ConfigureAwait(false);
         if (!started)
         {
             // A session that is busy takes it at its turn's next boundary; an idle one gets it appended to its history so
             // the next turn reads it like a message the person typed. Either way it is kept.
-            await backend.AppendSessionMessageAsync(initiatorSessionId, message, CancellationToken.None).ConfigureAwait(false);
+            if (!backend.TryInterjectReply(initiatorSessionId, message, fromSessionId))
+            {
+                await backend.AppendSessionMessageAsync(initiatorSessionId, message, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            // Background-job receipts are still counted as a pending delivery here; their own completion signal covers the
+            // wait, so only the other receipts wake waiters now.
+            if (message.Source is not (SyntheticSources.Shell or SyntheticSources.CodeMode))
+            {
+                EnqueueUiUpdate(() => SignalSessionIdle(initiatorSessionId));
+            }
         }
 
         return true;
@@ -110,13 +169,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
     /// Starts the turn a receipt becomes; false when no turn can run it (a session that is not Active, a busy one, no
     /// configured model) and the caller keeps the message in the history instead. UI thread only.
     /// </summary>
-    private bool StartReceiptTurn(SessionInfo? session, ChatMessage message)
+    private bool StartReceiptTurn(SessionInfo? session, ChatMessage message, string? fromSessionId)
     {
         if (_backend is null
             || session is null
             || session.Status != SessionStatus.Active
             || session.ParentSessionId is not null
-            || IsBusy(session.Id))
+            || IsTurnBusyOnUiThread(session.Id))
         {
             return false;
         }
@@ -132,6 +191,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
             return false;
         }
 
+        var receiptTurn = fromSessionId is { Length: > 0 };
         var effort = session.Model?.Thinking ?? _selectedThinkingEffort;
         var rootDefinition = BuildLiveRootDefinition(model, effort, null, _discoveredSkills);
         var synthetic = ForgeSyntheticNotice.TryCreate(message);
@@ -146,11 +206,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
             _isRunning = true;
             _runningLiveSessionId = session.Id;
             StartLiveTurn(session.Id, model, displayText, null, null, null, synthetic);
-            LaunchLiveTurnBackend(session, model, effort, message, turnGen, rootDefinition);
+            LaunchLiveTurnBackend(session, model, effort, message, turnGen, rootDefinition, generateTitle: false, receiptTurn: receiptTurn);
             return true;
         }
 
-        _ = RunDeliveredTurnAsync(session, model, effort, message, rootDefinition, new RootReportText());
+        _ = RunDeliveredTurnAsync(session, model, effort, message, rootDefinition, new RootReportText(), receiptTurn);
         return true;
     }
 
@@ -171,7 +231,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
             return new DeliveredTurnStep(false, null, null);
         }
 
-        if (IsBusy(request.SessionId))
+        if (IsTurnBusyOnUiThread(request.SessionId))
         {
             return new DeliveredTurnStep(true, null, SessionIdleWaiter(request.SessionId));
         }
@@ -219,7 +279,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         _runningLiveSessionId = session.Id;
         StartLiveTurn(session.Id, model, displayText, null);
         _statusMessage = "正在调用 " + model.DisplayName + "…";
-        LaunchLiveTurnBackend(session, model, effort, message, turnGen, rootDefinition, report.Observe, completion);
+        LaunchLiveTurnBackend(session, model, effort, message, turnGen, rootDefinition, report.Observe, completion, generateTitle: false);
         return CompleteDeliveredTurnAsync(completion.Task, report);
     }
 
@@ -234,7 +294,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         ThinkingEffort effort,
         ChatMessage message,
         AgentDefinition rootDefinition,
-        RootReportText report)
+        RootReportText report,
+        bool receiptTurn = false)
     {
         if (_backend is not { } backend)
         {
@@ -242,6 +303,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         }
 
         var sessionId = session.Id;
+        _backgroundTurnsRunning.TryAdd(sessionId, 0);
+        var outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, "turn aborted");
         try
         {
             await backend.RunAgentTurnAsync(
@@ -252,31 +315,50 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
                 report.Observe,
                 (req, approvalId) => EnqueueUiUpdate(() => QueueReviewApprovalForSession(sessionId, req, approvalId)),
                 rootDefinition: rootDefinition,
-                onQuestionRequested: (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(sessionId, request, questionId))).ConfigureAwait(false);
-            return new SessionTurnOutcome(report.Report, SessionReplyStatus.Completed, null);
+                onQuestionRequested: (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(sessionId, request, questionId)),
+                generateTitle: false,
+                receiptTurn: receiptTurn).ConfigureAwait(false);
+            outcome = DeliveredOutcomeOf(report, SessionReplyStatus.Completed, null);
         }
         catch (OperationCanceledException)
         {
-            return new SessionTurnOutcome(report.Report, SessionReplyStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"]);
+            outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"]);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, ex.Message);
+            outcome = new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, ex.Message);
         }
         finally
         {
             EnqueueUiUpdate(() =>
             {
+                _backgroundTurnsRunning.TryRemove(sessionId, out _);
                 SignalSessionIdle(sessionId);
-                if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
-                {
-                    MarkSidebarSessionUnread(sessionId);
-                }
-
+                FinishDeliveredTurnOnUi(sessionId, outcome.Status, outcome.Reason);
                 NotifyTodoTurnCompleted(sessionId);
                 RefreshLiveSidebarTree();
             });
         }
+
+        return outcome;
+    }
+
+    private static SessionTurnOutcome DeliveredOutcomeOf(RootReportText report, SessionReplyStatus status, string? reason)
+    {
+        if (status == SessionReplyStatus.Completed)
+        {
+            if (report.Quota is { } quota)
+            {
+                return new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, report.Failure ?? quota.Message);
+            }
+
+            if (report.Failure is { } failure)
+            {
+                return new SessionTurnOutcome(report.Report, SessionReplyStatus.Failed, failure);
+            }
+        }
+
+        return new SessionTurnOutcome(report.Report, status, reason);
     }
 
     private static async Task<SessionTurnOutcome> CompleteDeliveredTurnAsync(
@@ -284,7 +366,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         RootReportText report)
     {
         var ended = await result.ConfigureAwait(false);
-        return new SessionTurnOutcome(report.Report, ended.Status, ended.Reason);
+        return DeliveredOutcomeOf(report, ended.Status, ended.Reason);
     }
 
     // ---------------------------------------------------------------- the idle signal
@@ -302,11 +384,27 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
     }
 
     /// <summary>Wakes every waiter of a session whose turn just ended; UI thread only.</summary>
-    private void SignalSessionIdle(string sessionId)
+    private void SignalSessionIdle(string? sessionId)
     {
-        if (_sessionIdleWaiters.Remove(sessionId, out var waiter))
+        if (!string.IsNullOrEmpty(sessionId) && _sessionIdleWaiters.Remove(sessionId, out var waiter))
         {
             waiter.TrySetResult();
+        }
+    }
+
+    /// <summary>Wakes every waiter after the session list changed (archive, removal, archived status). UI thread only.</summary>
+    private void SignalAllSessionsIdle()
+    {
+        if (_sessionIdleWaiters.Count == 0)
+        {
+            return;
+        }
+
+        var waiters = new List<TaskCompletionSource>(_sessionIdleWaiters.Values);
+        _sessionIdleWaiters.Clear();
+        for (var i = 0; i < waiters.Count; i++)
+        {
+            waiters[i].TrySetResult();
         }
     }
 
@@ -339,6 +437,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         private readonly StringBuilder current = new();
         private string last = string.Empty;
 
+        public ProviderQuotaExhausted? Quota { get; private set; }
+
+        public string? Failure { get; private set; }
+
+        public TokenUsage Usage { get; private set; } = TokenUsage.Empty;
+
         public void Observe(AgentEvent ev)
         {
             switch (ev)
@@ -349,6 +453,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
                 case AgentAssistantPersisted { AgentId: "root" }:
                     last = current.ToString();
                     current.Clear();
+                    break;
+                case AgentQuotaExhausted { AgentId: "root" } quota:
+                    Quota = quota.Quota;
+                    break;
+                case AgentFailed { AgentId: "root" } failed:
+                    Failure = failed.Error;
+                    break;
+                case AgentTurnCompleted { AgentId: "root" } completed:
+                    Usage = completed.Usage;
                     break;
             }
         }

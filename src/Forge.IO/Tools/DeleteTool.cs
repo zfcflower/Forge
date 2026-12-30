@@ -16,7 +16,8 @@ public sealed class DeleteTool : ToolBase, IToolCallRefusal, IToolCallScope
         """{"type":"object","properties":{"path":{"description":"Path, glob (`* ? [a-z] ** {a,b}`), or array of them.","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"recursive":{"type":"boolean","description":"Delete non-empty directories recursively (default false)."},"includeIgnored":{"type":"boolean","description":"Allow globs to match `.gitignore`/build-output entries (default false; `.git` stays excluded, a symlink entry matches and is unlinked without touching its target)."}},"required":["path"],"additionalProperties":false}""";
 
     private const string Description =
-        "Permanently delete files/directories (`rm -r`; unrecoverable). Non-empty dirs require `recursive: true`; symlinks unlink without touching target; workspace root, home dir, and `.git` cannot be deleted. "
+        "Permanently delete files/directories (`rm -r`; unrecoverable; non-empty dirs need `recursive: true`).\n"
+        + "Symlinks unlink without touching target; workspace root, home dir, and `.git` cannot be deleted. "
         + "Globs obey `.gitignore`/build-dir exclusions unless `includeIgnored: true` (plain paths never filtered), skip dot-names unless segment starts with `.`, and fail if unmatched. "
         + "A path inside the OS temp folder is refused.";
 

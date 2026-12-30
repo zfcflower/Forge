@@ -32,7 +32,7 @@ internal sealed partial class RemoteApiRouter
             return RemoteJson.SessionNotFound(sessionId);
         }
 
-        var usage = await store.GetTokenUsageAsync(sessionId, request.CancellationToken).ConfigureAwait(false);
+        var usage = await store.GetTokenUsageAsync(sessionId, long.MaxValue, request.CancellationToken).ConfigureAwait(false);
         var metrics = await viewModel.RemoteComposition.TurnMetrics.ListAsync(sessionId, request.CancellationToken).ConfigureAwait(false);
         var compactions = await store.GetCompactionsAsync(sessionId, request.CancellationToken).ConfigureAwait(false);
         var tail = await store.ReadTailAsync(sessionId, long.MaxValue, 20, request.CancellationToken).ConfigureAwait(false);

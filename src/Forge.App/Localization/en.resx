@@ -8661,6 +8661,9 @@ This folder is not a git repository. Run git init here?</value>
   <data name="session.synthetic.status.running" feature="session" xml:space="preserve">
     <value>running</value>
   </data>
+  <data name="session.message.forkNotice" feature="session" xml:space="preserve">
+    <value>Forked session</value>
+  </data>
   <data name="session.synthetic.sessionReply" feature="session" xml:space="preserve">
     <value>{0} Session reply #{1} · from {2}</value>
   </data>

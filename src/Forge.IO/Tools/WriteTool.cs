@@ -13,12 +13,11 @@ namespace Forge.IO.Tools;
 public sealed class WriteTool() : ToolBase("write", Description, Schema, ToolSideEffect.Write), IToolCallScope, IToolCallRefusal
 {
     private const string Schema =
-        """{"type":"object","properties":{"path":{"type":"string","description":"Target file path."},"content":{"type":"string","description":"Text to write (UTF-8 for a new file; an existing file keeps its own encoding)."},"append":{"type":"boolean","description":"Append instead of replacing (default false)."}},"required":["path","content"],"additionalProperties":false}""";
+        """{"type":"object","properties":{"path":{"type":"string","description":"Target file path."},"content":{"type":"string","description":"Text to write."},"append":{"type":"boolean","description":"Append instead of replacing (default false)."}},"required":["path","content"],"additionalProperties":false}""";
 
     private const string Description =
-        "Write text to a file: UTF-8 for a new file, an existing file is written in its own encoding and unencodable text is refused (atomic replace by default; `append: true` appends, non-atomic). "
-        + "Overwrite guard: replacing an existing file fails unless this agent read the entire file and it has not changed on disk since (use `edit` for partial reads, or finish reading first). "
-        + "A target inside the OS temp folder is refused.";
+        "Write text to a file (UTF-8 for new; existing keeps its encoding and refuses unencodable text; atomic replace unless `append: true`). "
+        + "Overwrite guard: replacing an existing file requires a prior full read with no on-disk changes since (else use `edit` or finish reading). Refuses OS temp paths.";
 
     public ToolCallScope ScopeOf(ToolCall call, string workingDirectory) =>
         CallScope.Of(workingDirectory, call, "path");

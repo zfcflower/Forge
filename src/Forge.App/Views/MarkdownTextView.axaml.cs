@@ -23,7 +23,7 @@ public partial class MarkdownTextView : UserControl, ISelectableRegionHost
     private readonly Stack<MarkdownTextBlock> textPool = new();
     private readonly Stack<MarkdownCodeBlock> codePool = new();
     private readonly SelectableRegion selection;
-    private (string Text, bool WrapCode)? rendered;
+    private (string Text, bool WrapCode, string? ImageDirectory)? rendered;
     private bool wrapCode;
     private bool attached;
 
@@ -43,6 +43,10 @@ public partial class MarkdownTextView : UserControl, ISelectableRegionHost
     /// <summary>The Markdown to show; empty or null leaves the view blank.</summary>
     [GeneratedStyledProperty]
     public partial string? Text { get; set; }
+
+    /// <summary>Directory of the Markdown source file, tried first for relative image paths; the workspace remains the fallback.</summary>
+    [GeneratedStyledProperty]
+    public partial string? ImageDirectory { get; set; }
 
     /// <summary>Lays fenced code out wrapped to the view's width instead of scrolling it sideways.</summary>
     public bool WrapCode
@@ -64,7 +68,7 @@ public partial class MarkdownTextView : UserControl, ISelectableRegionHost
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TextProperty)
+        if (change.Property == TextProperty || change.Property == ImageDirectoryProperty)
         {
             Render();
         }
@@ -95,15 +99,17 @@ public partial class MarkdownTextView : UserControl, ISelectableRegionHost
         }
 
         var text = Text ?? string.Empty;
+        var imageDirectory = ImageDirectory;
         if (rendered is { } done &&
             done.WrapCode == wrapCode &&
-            string.Equals(done.Text, text, StringComparison.Ordinal))
+            string.Equals(done.Text, text, StringComparison.Ordinal) &&
+            string.Equals(done.ImageDirectory, imageDirectory, StringComparison.Ordinal))
         {
             return;
         }
 
         selection.Clear();
-        rendered = (text, wrapCode);
+        rendered = (text, wrapCode, imageDirectory);
         Body.Truncate(0);
         if (text.Length == 0)
         {

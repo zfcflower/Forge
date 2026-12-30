@@ -76,6 +76,9 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
 
     public string DataDirectory { get; }
 
+    /// <summary>Raised after a successful install, enable/disable or delete changes the installed extension registry; any thread.</summary>
+    public event Action? Changed;
+
     /// <summary>Stops every plugin worker process and releases the runtime.</summary>
     public async ValueTask DisposeAsync()
     {
@@ -107,6 +110,24 @@ public sealed partial class PluginRuntimeService : IAsyncDisposable
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+
+    private void RaiseChanged()
+    {
+        var handler = Changed;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Forge.Logging.ForgeLog.Warn("plugin.runtime", "an extensions subscriber failed: " + exception.Message, exception);
+        }
+    }
 
     private PluginExecutionGate GetPluginGate(string pluginId) =>
         pluginGates.GetOrAdd(pluginId, static _ => new PluginExecutionGate());

@@ -61,7 +61,7 @@ public sealed class SessionTitleNamingTests : IDisposable
         Assert.DoesNotContain(mainRequest.Tools, static tool => tool.Name == "set_title");
 
         var titleRequest = Assert.Single(title.Requests);
-        Assert.Equal(new ModelSettings(SummaryModelId), titleRequest.Model);
+        Assert.Equal(new ModelSettings(SummaryModelId, MaxOutputTokens: SessionTitleGenerator.MaxOutputTokens), titleRequest.Model);
         Assert.Empty(titleRequest.Tools);
         Assert.Contains("You name conversations", titleRequest.SystemPrompt, StringComparison.Ordinal);
         var message = Assert.Single(titleRequest.Messages);
@@ -69,6 +69,18 @@ public sealed class SessionTitleNamingTests : IDisposable
         var text = Assert.IsType<TextBlock>(Assert.Single(message.Content)).Text;
         Assert.Contains($"<message>\n{FirstMessage}\n</message>", text, StringComparison.Ordinal);
         Assert.Contains("Reply with only the title.", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Title_request_turns_thinking_off_and_caps_its_output_tokens()
+    {
+        var request = SessionTitleGenerator.BuildRequest(
+            new ModelSettings("m", ThinkingEffort.High, MaxOutputTokens: 4_096),
+            "name this conversation",
+            "s1");
+
+        Assert.Equal(ThinkingEffort.Off, request.Model.Thinking);
+        Assert.Equal(SessionTitleGenerator.MaxOutputTokens, request.Model.MaxOutputTokens);
     }
 
     [Fact]

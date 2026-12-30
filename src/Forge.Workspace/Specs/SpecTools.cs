@@ -212,8 +212,8 @@ public sealed class SpecTools
     private sealed class SpecGetTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_get",
-        "Read a spec by `id`, or by code `path` (owning specs, nearest first). Returns frontmatter, status, links and a section outline; "
-        + "pass `section` for one section's full text (incl. subsections). Call with target path before changing code and read only needed sections.",
+        "Read a spec by `id` or code `path` (returns frontmatter, status, links, outline; `section` for full text).\n"
+        + "Call with target path before changing code and read only needed sections.",
         """{"type":"object","properties":{"id":{"type":"string","description":"Spec id from frontmatter (provide `id` or `path`, not both)."},"path":{"type":"string","description":"File/dir inside the workspace (relative or absolute) to find owning specs (provide `id` or `path`, not both)."},"section":{"type":"string","description":"Heading to read in full (nearest owner for `path`)."}},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {
@@ -374,12 +374,8 @@ public sealed class SpecTools
     private sealed class SpecSearchTool(Func<string, SpecGraph> resolve) : SpecToolBase(
         resolve,
         "spec_search",
-        "Search the active specs: `query` ranks sections by words (spec title ×3, heading trail ×2, body ×1; word forms and "
-        + "camelCase/snake_case identifiers matched; exact phrase first; an array of strings passes several phrasings that are "
-        + "ranked separately and fused), `pattern` greps spec bodies (substring, or .NET regex with `regex: true`). Narrow "
-        + "either with `type`/`tag`/`parent`/`dependsOn`. Draft and deprecated specs are never searched. Hits are `path:line` "
-        + "with the heading trail and a snippet; read one in full with `spec_get` or `read`. It matches words, not meaning: "
-        + "when nothing fits, retry with the words a spec would use.",
+        "Search active specs by ranked `query` (or phrasings array) or body `pattern` (substring/regex); draft/deprecated excluded.\n"
+        + "`query` ranks sections (title ×3, heading ×2, body ×1; stems word forms, splits camelCase/snake_case, exact phrase first); narrow with `type`/`tag`/`parent`/`dependsOn`. Hits return `path:line`, heading trail, and snippet; read full text with `spec_get` or `read`. Matches words, not meaning: retry with spec wording if empty.",
         """
         {"type":"object","properties":{"query":{"description":"Question or topic in the words a spec would use; an array passes several phrasings (synonyms, the names the code uses) that are ranked separately and fused (provide `query` or `pattern`, not both).","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},"pattern":{"type":"string","description":"Text or regex to find in spec bodies (provide `query` or `pattern`, not both)."},"regex":{"type":"boolean","description":"Treat `pattern` as a .NET regex (default false)."},"ignoreCase":{"type":"boolean","description":"Case-insensitive `pattern` match (default true)."},"type":{"type":"string","description":"Only specs with this frontmatter type."},"tag":{"type":"string","description":"Only specs carrying this tag."},"parent":{"type":"string","description":"Only specs whose parent is this id."},"dependsOn":{"type":"string","description":"Only specs that depend on this id."},"limit":{"type":"integer","minimum":1,"description":"Max hits (`query`: default 8, max 25) or matches (`pattern`: default 200, max 200)."},"offset":{"type":"integer","minimum":0,"description":"Zero-based match offset for `pattern` (default 0); continue with `next_offset` and the same filters."}},"additionalProperties":false}
         """,
@@ -531,12 +527,10 @@ public sealed class SpecTools
     private sealed class SpecEditTool(Func<string, SpecGraph> resolve, Func<string, VerificationPolicy?>? policyFor) : SpecToolBase(
         resolve,
         "spec_edit",
-        "Create, update or delete a spec. `create` writes a new spec file from its frontmatter plus a heading-only body stub for "
-        + "its `type` (fails when the file exists or the id is in use, whatever its status); it always writes a status line "
-        + "(default draft). `update` edits frontmatter only — "
-        + "`set` scalars, `remove` fields, `addList`/`removeList` list entries; `set: {\"id\": …}` renames the spec and rewrites "
-        + "every `<old-id>-<n>` citation (spec bodies, tests, sources) and link to the new id. `delete` removes the file and "
-        + "reports its rule ids still cited elsewhere. Write prose with `write`/`edit`.",
+        "Create, update (frontmatter only), or delete a spec (write prose with `write`/`edit`).\n"
+        + "`create` writes frontmatter + heading-only stub for `type` (fails if file exists or id is in use, any status; always writes status, default draft). "
+        + "`update` edits frontmatter via `set`/`remove`/`addList`/`removeList` (`set: {\"id\": …}` renames spec and rewrites `<old-id>-<n>` citations and links). "
+        + "`delete` removes the file and reports still-cited rule ids.",
         """
         {"type":"object","properties":{"action":{"type":"string","enum":["create","update","delete"],"description":"What to do."},"id":{"type":"string","description":"Spec id: the spec to update or delete, or the id of the new spec for `create`."},"path":{"type":"string","description":"`create`: workspace-relative path of the new spec file, ending in .md (e.g. src/Foo/SPEC.md)."},"type":{"type":"string","description":"`create`: spec type (goal-and-requirements, architecture-design, module-design, submodule-design, task-spec)."},"title":{"type":"string","description":"`create`: human-readable title."},"status":{"type":"string","enum":["draft","active","deprecated"],"description":"`create`: lifecycle status (default draft)."},"parent":{"type":"string","description":"`create`: parent spec id."},"dependsOn":{"type":"array","items":{"type":"string"},"description":"`create`: depends-on link ids."},"references":{"type":"array","items":{"type":"string"},"description":"`create`: references link ids."},"implements":{"type":"array","items":{"type":"string"},"description":"`create`: implements link ids."},"tags":{"type":"array","items":{"type":"string"},"description":"`create`: tags."},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"`update`: scalar frontmatter fields to set or overwrite (title, status, parent, id); list fields go through addList/removeList."},"remove":{"type":"array","items":{"type":"string"},"description":"`update`: frontmatter field names to remove."},"addList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to add to list fields (depends-on, references, implements, tags, paths)."},"removeList":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"`update`: entries to drop from list fields."}},"required":["action"],"additionalProperties":false}
         """,
@@ -1003,9 +997,8 @@ public sealed class SpecTools
     private sealed class SpecValidateTool(Func<string, SpecGraph> resolve, Func<string, VerificationPolicy?>? policyFor) : SpecToolBase(
         resolve,
         "spec_validate",
-        "Validate the specs: every spec's status line (`draft`, `active` or `deprecated`); and, for `active` specs only, "
-        + "duplicate ids, missing parents, dangling links, parent cycles and rule ids in spec bodies (`<spec-id>-<n>` prefix, "
-        + "unique numbers, valid tag). A draft's rules and links are not checked until it is active.",
+        "Validate spec status lines, and for active specs check ids, parents, links, and body rule ids.\n"
+        + "Checks every spec's status (`draft`, `active`, or `deprecated`); for `active` specs only, checks duplicate ids, missing parents, dangling links, parent cycles, and `<spec-id>-<n>` rule ids (unique numbers, valid tag). Draft rules/links are not checked until active.",
         """{"type":"object","properties":{},"additionalProperties":false}""",
         ToolSideEffect.ReadOnly)
     {

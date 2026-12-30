@@ -141,6 +141,7 @@ public sealed class AcpUiTests : IDisposable
             """
             {"agents":[
               {"id":"claude-acp","name":"Claude Code","description":"Claude Code agent","version":"9.9.9","distribution":{"npx":{"package":"@agentclientprotocol/claude-agent-acp"}}},
+              {"id":"codex-acp","name":"Codex CLI","description":"Codex agent","version":"1.5.0","distribution":{"npx":{"package":"@zed-industries/codex-acp"}}},
               {"id":"gemini","name":"Gemini CLI","description":"Gemini agent","version":"2.0.0","distribution":{"npx":{"package":"@google/gemini-cli"}}}
             ]}
             """,
@@ -167,7 +168,8 @@ public sealed class AcpUiTests : IDisposable
         {
             var texts = Texts(window);
             Assert.Contains("Claude Code · 9.9.9", texts);
-            Assert.Contains("Gemini CLI · 2.0.0", texts);
+            Assert.Contains("Codex CLI · 1.5.0", texts);
+            Assert.DoesNotContain(texts, text => text.Contains("Gemini CLI", StringComparison.Ordinal));
             Assert.Contains(texts, text => text.Contains(ProviderStrings.ProvidersAcpNotInstalled, StringComparison.Ordinal));
             var updateState = ProviderStrings.ProvidersAcpUpdateAvailable("1.0.0", "9.9.9");
             Assert.Contains(texts, text => text.Contains(updateState, StringComparison.Ordinal));

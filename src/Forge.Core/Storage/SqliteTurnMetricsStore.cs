@@ -26,7 +26,8 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
 
     private const string Columns =
         "session_id, turn, started_at, ended_at, provider, model, status, error, " +
-        "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, tool_calls, stream_ms, effort, last_seq, steps_json";
+        "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, tool_calls, stream_ms, effort, last_seq, steps_json, " +
+        "spill_count, spill_bytes";
 
     private const string StatusCompleted = "completed";
     private const string StatusStopped = "stopped";
@@ -104,7 +105,8 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                 command.CommandText = $"""
                     INSERT INTO turn_metrics ({Columns})
                     VALUES ($session, $turn, $started, $ended, $provider, $model, $status, $error,
-                            $input, $output, $cache_read, $cache_write, $cache_write_1h, $tool_calls, $stream_ms, $effort, $last_seq, $steps)
+                            $input, $output, $cache_read, $cache_write, $cache_write_1h, $tool_calls, $stream_ms, $effort, $last_seq, $steps,
+                            $spill_count, $spill_bytes)
                     ON CONFLICT (session_id, turn) DO UPDATE SET
                         started_at = excluded.started_at,
                         ended_at = excluded.ended_at,
@@ -121,7 +123,9 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                         stream_ms = excluded.stream_ms,
                         effort = excluded.effort,
                         last_seq = excluded.last_seq,
-                        steps_json = excluded.steps_json
+                        steps_json = excluded.steps_json,
+                        spill_count = excluded.spill_count,
+                        spill_bytes = excluded.spill_bytes
                     """;
                 command.Parameters.AddWithValue("$session", metric.SessionId);
                 command.Parameters.AddWithValue("$turn", metric.Turn);
@@ -141,6 +145,8 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                 command.Parameters.AddWithValue("$effort", metric.Effort is { } effort ? EffortName(effort) : DBNull.Value);
                 command.Parameters.AddWithValue("$last_seq", ToDb(metric.LastSeq));
                 command.Parameters.AddWithValue("$steps", string.IsNullOrEmpty(metric.StepsJson) ? DBNull.Value : metric.StepsJson);
+                command.Parameters.AddWithValue("$spill_count", ToDb(metric.SpillCount));
+                command.Parameters.AddWithValue("$spill_bytes", ToDb(metric.SpillBytes));
                 return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             },
             ct);
@@ -280,13 +286,13 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
     private static async Task<bool> TableExistsAsync(SqliteConnection connection, CancellationToken ct)
     {
         await using var command = connection.CreateCommand();
-        // The same shape probe logic as always, grown by one column: a table that carries the older columns but not
-        // steps_json (one an older build created after the v21 step already ran) must read as "no table" too, or every
-        // insert and list would fail on the column it still lacks instead of the feature quietly standing aside.
+        // The same shape probe logic as always, grown by two columns: a table that carries the older columns but not
+        // spill_count/spill_bytes must read as "no table" too, or every insert and list would fail on the columns it
+        // still lacks instead of the feature quietly standing aside.
         command.CommandText =
-            "SELECT COUNT(*) FROM pragma_table_info($name) WHERE name IN ('stream_ms', 'effort', 'last_seq', 'steps_json')";
+            "SELECT COUNT(*) FROM pragma_table_info($name) WHERE name IN ('stream_ms', 'effort', 'last_seq', 'steps_json', 'spill_count', 'spill_bytes')";
         command.Parameters.AddWithValue("$name", TableName);
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is 4L;
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is 6L;
     }
 
     /// <summary>A null token column binds as NULL — a column a turn never measured is never written as zero.</summary>
@@ -348,6 +354,8 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
                 ? null
                 : StorageDb.ReadInt64(reader, 16, "last_seq", _databasePath, row),
             StepsJson = StorageDb.ReadOptionalText(reader, 17, "steps_json", _databasePath, row),
+            SpillCount = ReadOptionalInt32(reader, 18, "spill_count", row),
+            SpillBytes = ReadOptionalInt64(reader, 19, "spill_bytes", row),
         };
     }
 
@@ -355,4 +363,9 @@ public sealed class SqliteTurnMetricsStore : ITurnMetricsStore, IAsyncDisposable
         reader.IsDBNull(ordinal)
             ? null
             : (int)StorageDb.ReadInt64(reader, ordinal, column, _databasePath, row);
+
+    private long? ReadOptionalInt64(SqliteDataReader reader, int ordinal, string column, string row) =>
+        reader.IsDBNull(ordinal)
+            ? null
+            : StorageDb.ReadInt64(reader, ordinal, column, _databasePath, row);
 }

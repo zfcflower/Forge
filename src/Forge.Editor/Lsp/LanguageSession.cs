@@ -1032,6 +1032,9 @@ public sealed class LanguageSession : IAsyncDisposable
     public async Task<IReadOnlyList<LspLocation>?> RequestDefinitionAsync(TextDocument document, int offset, CancellationToken ct = default) =>
         await InvokeAsync(document, client => client.RequestDefinitionAsync(document, offset, ct), ct).ConfigureAwait(false);
 
+    public async Task<IReadOnlyList<LspLocation>?> RequestImplementationAsync(TextDocument document, int offset, CancellationToken ct = default) =>
+        await InvokeAsync(document, client => client.RequestImplementationAsync(document, offset, ct), ct).ConfigureAwait(false);
+
     public async Task<IReadOnlyList<LspLocation>?> RequestReferencesAsync(
         TextDocument document,
         int offset,

@@ -24,7 +24,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         string UserText,
         IReadOnlyList<ContentBlock>? Attachments,
         IReadOnlyList<ContentBlock>? MentionBlocks,
-        string PromptHistoryText);
+        string PromptHistoryText,
+        ForgeSyntheticNoticeContent? Synthetic = null,
+        string? Origin = null);
 
     private long _turnSequence;
 
@@ -48,9 +50,13 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         ThinkingEffort effort,
         ChatMessage message,
         long turnGen,
-        AgentDefinition rootDefinition,
+        AgentDefinition? rootDefinition,
         Action<AgentEvent>? observe = null,
-        TaskCompletionSource<DeliveredTurnResult>? completion = null)
+        TaskCompletionSource<DeliveredTurnResult>? completion = null,
+        bool generateTitle = true,
+        bool receiptTurn = false,
+        bool unattended = false,
+        CancellationToken externalCt = default)
     {
         var backend = _backend;
         if (backend is null)
@@ -61,6 +67,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var ended = new DeliveredTurnResult(SessionReplyStatus.Completed, null);
         _ = Task.Run(async () =>
         {
+            // The turn itself observes externalCt through RunAgentTurnAsync; the background task always runs to its
+            // finally block so the UI is told the session went idle even when the automation was cancelled.
             try
             {
                 await backend.RunAgentTurnAsync(
@@ -73,10 +81,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         observe?.Invoke(ev);
                         EnqueueAgentEvent(ev, selectedModel, session.Id, turnGen);
                     },
-                    (req, approvalId) => EnqueueUiUpdate(() => HandleLiveApprovalRequest(session.Id, req, approvalId)),
+                    unattended
+                        ? (_, approvalId) => backend.ResolveApproval(approvalId, allow: false)
+                        : (req, approvalId) => EnqueueUiUpdate(() => HandleLiveApprovalRequest(session.Id, req, approvalId)),
                     rootDefinition: rootDefinition,
-                    onQuestionRequested: (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(session.Id, request, questionId)),
-                    onSessionEvent: ev => EnqueueAgentEvent(ev, selectedModel, session.Id, turnGen, sessionOwned: true)).ConfigureAwait(false);
+                    onQuestionRequested: unattended
+                        ? (_, questionId) => backend.ResolveQuestionCallback(questionId, UserQuestionResponse.Declined)
+                        : (request, questionId) => EnqueueUiUpdate(() => HandleLiveQuestionRequest(session.Id, request, questionId)),
+                    onSessionEvent: ev => EnqueueAgentEvent(ev, selectedModel, session.Id, turnGen, sessionOwned: true),
+                    generateTitle: generateTitle,
+                    receiptTurn: receiptTurn,
+                    externalCt: externalCt).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -169,6 +184,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                         }
 
                         LoadLiveArtifactsTree(session.WorkspacePath);
+                        RequestReviewReload();
+                        LoadLiveReviewMarks();
                         if (refreshError is not null)
                         {
                             _statusMessage = "刷新工作区状态失败：" + refreshError;
@@ -176,6 +193,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                         RefreshTelemetryText();
                         RebuildSessionHistoryEntries();
+                    }
+                    else if (_sessionUiStates.TryGetValue(session.Id, out var bgState) &&
+                             bgState.TurnGeneration == turnGen)
+                    {
+                        bgState.IsRunning = false;
+                        if (string.Equals(bgState.RunningLiveSessionId, session.Id, StringComparison.Ordinal))
+                        {
+                            bgState.RunningLiveSessionId = null;
+                        }
+                    }
+
+                    if (_activeLiveSession is { } activeForRefresh)
+                    {
+                        ReloadLiveSidebarAsync(activeForRefresh.Id, openPreferred: false, null);
+                    }
+                    else
+                    {
+                        RefreshLiveSidebarTree();
                     }
 
                     NotifyTodoTurnCompleted(session.Id);
@@ -194,7 +229,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     completion?.TrySetResult(ended);
                 });
             }
-        });
+        }, CancellationToken.None);
     }
 
     private bool TryDispatchBackgroundQueuedPrompt(string sessionId) =>
@@ -232,8 +267,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var effort = composerState.SelectedEffort;
         var displayText = GetComposerRowDisplayText(prompt);
         var message = BuildComposerChatMessage(prompt);
+        var synthetic = ForgeSyntheticNotice.TryCreate(message);
         var rootDefinition = BuildLiveRootDefinition(model, effort, composerState.AgentKind, composerState.DiscoveredSkills);
         var turnGen = NextTurnGeneration();
+        _backend.Runtime.EnsureAutomationRuntime().OnUserTurnStarted(sessionId);
         uiState.TurnGeneration = turnGen;
         uiState.IsRunning = true;
         uiState.RunningLiveSessionId = sessionId;
@@ -245,12 +282,21 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 displayText,
                 prompt.Attachments.Count > 0 ? prompt.Attachments : null,
                 prompt.MentionBlocks.Count > 0 ? prompt.MentionBlocks : null,
-                prompt.Text));
+                prompt.Text,
+                synthetic));
         PersistAttachmentsForSessionInBackground(session, prompt.Attachments);
         if (launchBackend)
         {
             _backgroundTurnsRunning.TryAdd(sessionId, 0);
-            LaunchLiveTurnBackend(session, model, effort, message, turnGen, rootDefinition);
+            LaunchLiveTurnBackend(
+                session,
+                model,
+                effort,
+                message,
+                turnGen,
+                rootDefinition,
+                generateTitle: !prompt.Receipt,
+                receiptTurn: prompt.Receipt);
         }
 
         return true;
@@ -261,13 +307,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Interlocked.Exchange(ref _turnGeneration, start.TurnGeneration);
         _isRunning = true;
         _runningLiveSessionId = sessionId;
+        if (!string.IsNullOrEmpty(start.Origin))
+        {
+            AddComposerNoticeRow(Loc.Instance.Format("automations.session.origin", start.Origin), false);
+        }
+
         StartLiveTurn(
             sessionId,
             start.Model,
             start.UserText,
             start.Attachments is { Count: > 0 } ? start.Attachments : null,
             null,
-            start.MentionBlocks is { Count: > 0 } ? start.MentionBlocks : null);
+            start.MentionBlocks is { Count: > 0 } ? start.MentionBlocks : null,
+            start.Synthetic);
         RecordPromptHistory(start.PromptHistoryText);
         _statusMessage = "正在调用 " + start.Model.DisplayName + "…";
     }
@@ -340,7 +392,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return null;
     }
 
-    private static ComposerPromptState? TakeBackgroundQueuedPrompt(CachedComposerState composerState)
+    private ComposerPromptState? TakeBackgroundQueuedPrompt(CachedComposerState composerState)
     {
         if (composerState.RedirectPrompt is { } redirect)
         {
@@ -380,6 +432,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 var entry = leftover[i];
                 entry.IsInterjection = false;
                 entry.InterjectionHandle = null;
+                ChangeComposerQueueInboxDelivery(entry, SessionInboxDelivery.Queue);
                 queue.Entries.Insert(0, entry);
             }
         }
@@ -398,6 +451,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             var entry = queue.Entries[i];
             entry.OnWithdrawn = null;
+            RemoveComposerQueueInbox(entry);
             queue.Entries.RemoveAt(i);
             queue.Paused = 0;
             return PromptFromQueueEntry(entry);

@@ -32,6 +32,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         IReadOnlyList<ForgeDecodedThumbnail?> Thumbnails);
 
     private ComposerPromptState? _composerRedirectPrompt;
+    private bool _revertCommitStarting;
     private bool _composerLocalCommandRunning;
     private CancellationTokenSource? _composerLocalCommandCancellation;
     private int _composerDraftSaveGeneration;
@@ -118,11 +119,35 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RefreshComposerAttachmentGate();
     }
 
+    private bool ComposerOperationInProgress()
+    {
+        if (!IsRevertNavigationBlocked && !_forkOperationRunning)
+        {
+            return false;
+        }
+
+        _statusMessage = Loc.Instance[IsRevertNavigationBlocked
+            ? "session.message.revertInProgress"
+            : "session.localCommandBusy"];
+        return true;
+    }
+
     private bool TryHandleComposerLocalCommand()
     {
         if (_attachments.Count > 0)
         {
             return false;
+        }
+
+        if (ComposerOperationInProgress())
+        {
+            return true;
+        }
+
+        if (_pendingRevert is not null)
+        {
+            _statusMessage = Loc.Instance["session.message.pendingRevert"];
+            return true;
         }
 
         var raw = _composerEditor.Value.Trim();
@@ -181,15 +206,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             cancellation.Dispose();
+            if (session is not null)
+            {
+                SignalSessionIdle(session.Id);
+            }
+
             return;
         }
 
+        var sessionId = session.Id;
         try
         {
             if (isShell)
             {
                 var result = await _backend.RunUserShellCommandAsync(session, argument, ct).ConfigureAwait(true);
-                if (_composerDisposed)
+                if (_composerDisposed ||
+                    !string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
                 {
                     return;
                 }
@@ -208,6 +240,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
                 var stored = WorkspacePath.SamePath(resolved, session.WorkspacePath) ? null : resolved;
                 UpdateLiveSessionRecord(session with { WorkingDirectory = stored });
+                if (!string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
                 _composerTemplates = null;
                 _composerFilesWorkspace = null;
                 _composerWorkspaceFiles = [];
@@ -224,7 +261,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            if (!_composerDisposed)
+            if (!_composerDisposed &&
+                string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
             {
                 _statusMessage = Loc.Instance["settings.mcp.row.stopped"];
                 AddComposerNoticeRow(Loc.Instance["settings.mcp.row.stopped"], false);
@@ -234,21 +272,41 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                        or ArgumentException or NotSupportedException)
         {
             ForgeLog.Warn("composer", "local command failed: " + ex.Message, ex);
-            _statusMessage = ex.Message;
-            AddComposerNoticeRow(ex.Message, true);
+            if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+            {
+                _statusMessage = ex.Message;
+                AddComposerNoticeRow(ex.Message, true);
+            }
         }
         finally
         {
-            _composerLocalCommandRunning = false;
-            if (ReferenceEquals(_composerLocalCommandCancellation, cancellation))
+            if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
             {
-                _composerLocalCommandCancellation = null;
+                _composerLocalCommandRunning = false;
+                if (ReferenceEquals(_composerLocalCommandCancellation, cancellation))
+                {
+                    _composerLocalCommandCancellation = null;
+                }
+            }
+            else if (_composerSessionStates.TryGetValue(sessionId, out var cached) &&
+                     ReferenceEquals(cached.LocalCommandCancellation, cancellation))
+            {
+                cached.LocalCommandRunning = false;
+                cached.LocalCommandCancellation = null;
             }
 
             cancellation.Dispose();
+            SignalSessionIdle(sessionId);
             if (!_composerDisposed)
             {
-                ScheduleComposerNextPromptIfIdle();
+                if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
+                {
+                    ScheduleComposerNextPromptIfIdle();
+                }
+                else
+                {
+                    TryDispatchBackgroundQueuedPrompt(sessionId);
+                }
             }
         }
     }
@@ -538,6 +596,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ComposerSendCore()
     {
+        if (ComposerOperationInProgress())
+        {
+            return;
+        }
+
         if (_composerLocalCommandRunning || (_composerCompacting && !_isRunning))
         {
             return;
@@ -545,6 +608,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         if (_isRunning)
         {
+            if (TrySupersedeActiveQuestion())
+            {
+                ComposerQueueSendCore();
+                return;
+            }
+
             ComposerInterjectCore();
             return;
         }
@@ -641,6 +710,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ComposerQueueSendCore()
     {
+        if (ComposerOperationInProgress())
+        {
+            return;
+        }
+
         if (!_isRunning)
         {
             ComposerSendCore();
@@ -673,13 +747,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var entry = CreateComposerQueueEntry(prompt, views, isInterjection: false, handle: null);
+        PersistComposerQueueInbox(entry, SessionInboxDelivery.Queue);
         _composerQueue.Add(entry);
         RebuildComposerQueueChips();
+        if (_isRunning)
+        {
+            TrySupersedeActiveQuestion();
+        }
+
         ScheduleComposerNextPromptIfIdle();
     }
 
     private void ComposerSteerSendCore()
     {
+        if (ComposerOperationInProgress())
+        {
+            return;
+        }
+
         if (!_isRunning)
         {
             ComposerSendCore();
@@ -724,6 +809,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ComposerInterjectCore()
     {
+        if (ComposerOperationInProgress())
+        {
+            return;
+        }
+
         if (ComposerAttachmentsBlockSend())
         {
             return;
@@ -753,6 +843,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             // A skill activation runs in its own turn; an interjection would lose the skill kind.
             var skillEntry = CreateComposerQueueEntry(prompt, views, isInterjection: false, handle: null);
+            PersistComposerQueueInbox(skillEntry, SessionInboxDelivery.Queue);
             _composerQueue.Add(skillEntry);
             RebuildComposerQueueChips();
             return;
@@ -767,6 +858,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var interjection = CreateComposerQueueEntry(prompt, views, isInterjection: handle is not null, handle: handle);
+        PersistComposerQueueInbox(interjection, handle is not null ? SessionInboxDelivery.Steer : SessionInboxDelivery.Queue);
         if (handle is not null)
         {
             var front = 0;
@@ -805,6 +897,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             SkillBody = prompt.SkillBody,
             SkillArguments = prompt.SkillArguments,
             DisplayText = prompt.DisplayText,
+            SyntheticSource = prompt.SyntheticSource,
+            SyntheticDescription = prompt.SyntheticDescription,
+            Receipt = prompt.Receipt,
             InterjectionHandle = handle,
             IsInterjection = isInterjection,
             Preview = CompactComposerText(prompt.DisplayText ?? prompt.Text, 120),
@@ -887,6 +982,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             entry.Chip = chip;
             _composerQueuedChipModels.Add(chip);
         }
+
+        SignalSessionIdle(_activeLiveSession?.Id);
     }
 
     private static IReadOnlyList<ForgeComposerAttachment> BuildComposerViewsFromBlocks(IReadOnlyList<ContentBlock> blocks, string ownerId)
@@ -1015,6 +1112,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 !_backend.TryWithdrawInterjection(interjectionSession.Id, interjection))
             {
                 _statusMessage = Loc.Instance["session.composer.interjectDelivered"];
+                ForgeNotificationCenter.Current.Notify(
+                    ForgeNotificationLevel.Warning,
+                    new LocText("notifications.title.withdrawRefused"),
+                    new LocText("session.composer.interjectDelivered"),
+                    "interject-delivered:" + (_activeLiveSession?.Id ?? string.Empty));
                 return;
             }
         }
@@ -1037,9 +1139,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             CountComposerFileAttachments() + files > ForgeAttachmentRules.MaxFilesPerMessage)
         {
             _statusMessage = Loc.Instance["session.composer.withdrawAttachmentsFull"];
+            ForgeNotificationCenter.Current.Notify(
+                ForgeNotificationLevel.Warning,
+                new LocText("notifications.title.withdrawRefused"),
+                new LocText("session.composer.withdrawAttachmentsFull"),
+                "withdraw-attachments:" + (_activeLiveSession?.Id ?? string.Empty));
             return;
         }
 
+        RemoveComposerQueueInbox(entry);
         _composerQueue.RemoveAt(index);
         RebuildComposerQueueChips();
         var onWithdrawn = entry.OnWithdrawn;
@@ -1068,6 +1176,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         UpdateComposerSuggestionsCore();
         Focus(ComposerEditorId);
         ScheduleComposerDraftSave();
+        TryAnnouncePendingTurnDone(_activeLiveSession?.Id);
     }
 
     private void RestoreComposerAttachments(
@@ -1187,6 +1296,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             var entry = _composerQueue[i];
             entry.OnWithdrawn = null;
+            RemoveComposerQueueInbox(entry);
             _composerQueue.RemoveAt(i);
             RebuildComposerQueueChips();
             prompt = PromptFromQueueEntry(entry);
@@ -1205,11 +1315,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             entry.SkillName,
             entry.SkillBody,
             entry.SkillArguments,
-            entry.DisplayText);
+            entry.DisplayText,
+            entry.SyntheticSource,
+            entry.SyntheticDescription,
+            entry.Receipt);
 
     private void TryDispatchNextQueuedPromptCore()
     {
-        if (_isRunning || _composerCompacting || _composerLocalCommandRunning)
+        if (_isRunning || _composerCompacting || _composerLocalCommandRunning || _revertOperationRunning || _forkOperationRunning)
         {
             return;
         }
@@ -1238,6 +1351,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     var entry = leftover[i];
                     entry.IsInterjection = false;
                     entry.InterjectionHandle = null;
+                    ChangeComposerQueueInboxDelivery(entry, SessionInboxDelivery.Queue);
                     _composerQueue.Insert(0, entry);
                 }
 
@@ -1273,7 +1387,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void ScheduleComposerNextPromptIfIdle()
     {
-        if (!_isRunning && !_composerCompacting && !_composerLocalCommandRunning)
+        if (!_isRunning && !_composerCompacting && !_composerLocalCommandRunning && !_revertOperationRunning && !_forkOperationRunning)
         {
             TryDispatchNextQueuedPromptCore();
         }
@@ -1293,6 +1407,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var messageText = args.Length == 0 ? body : body + "\n\n" + args;
             var content = PromptMentions.BuildUserContent(messageText, prompt.Attachments, prompt.MentionBlocks);
             return ChatMessage.Skill(skillName, messageText, prompt.DisplayText ?? prompt.Text) with { Content = content };
+        }
+
+        if (prompt.SyntheticSource is not null || prompt.Receipt)
+        {
+            var syntheticContent = PromptMentions.BuildUserContent(prompt.Text, prompt.Attachments, prompt.MentionBlocks);
+            return new ChatMessage(MessageRole.User, syntheticContent)
+            {
+                Kind = MessageKind.Synthetic,
+                Source = prompt.SyntheticSource ?? SyntheticSources.Background,
+                Description = prompt.SyntheticDescription,
+            };
         }
 
         var text = ForgeOrchestrationDirective.Apply(prompt.Orchestration, prompt.Text);
@@ -1332,27 +1457,173 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
+        if (_revertOperationRunning || _forkOperationRunning)
+        {
+            RestoreComposerPromptAfterFailedStart(prompt);
+            return;
+        }
+
+        if (_pendingRevert is { } pending &&
+            string.Equals(pending.SessionId, _activeLiveSession.Id, StringComparison.Ordinal))
+        {
+            if (_revertCommitStarting)
+            {
+                RestoreComposerPromptAfterFailedStart(prompt);
+                return;
+            }
+
+            _revertCommitStarting = true;
+            _ = CommitPendingRevertThenStartPromptAsync(prompt, pending);
+            return;
+        }
+
+        StartComposerLivePromptCore(prompt);
+    }
+
+    private async Task CommitPendingRevertThenStartPromptAsync(ComposerPromptState prompt, ForgePendingRevert pending)
+    {
+        var startAfterCommit = false;
+        try
+        {
+            if (!await CommitPendingRevertForSessionAsync(pending).ConfigureAwait(true))
+            {
+                if (string.Equals(_activeLiveSession?.Id, pending.SessionId, StringComparison.Ordinal))
+                {
+                    RestoreComposerPromptAfterFailedStart(prompt);
+                }
+
+                return;
+            }
+
+            startAfterCommit = true;
+        }
+        finally
+        {
+            _revertCommitStarting = false;
+            if (!startAfterCommit)
+            {
+                TryExitDeferredFloatingSwap();
+            }
+        }
+
+        if (_composerDisposed || !string.Equals(_activeLiveSession?.Id, pending.SessionId, StringComparison.Ordinal))
+        {
+            TryExitDeferredFloatingSwap();
+            return;
+        }
+
+        StartComposerLivePromptCore(prompt);
+        TryExitDeferredFloatingSwap();
+    }
+
+    private async Task<bool> CommitPendingRevertForSessionAsync(ForgePendingRevert pending)
+    {
+        if (_backend is not { } backend || !ReferenceEquals(_pendingRevert, pending))
+        {
+            return false;
+        }
+
+        bool committed;
+        try
+        {
+            committed = await backend.CommitRevertAsync(pending.SessionId).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_composerDisposed &&
+                string.Equals(_activeLiveSession?.Id, pending.SessionId, StringComparison.Ordinal))
+            {
+                _statusMessage = Loc.Instance.Format("session.message.commitRevertFailed", ex.Message);
+            }
+
+            return false;
+        }
+
+        if (!committed)
+        {
+            if (!_composerDisposed &&
+                string.Equals(_activeLiveSession?.Id, pending.SessionId, StringComparison.Ordinal))
+            {
+                _statusMessage = Loc.Instance.Format(
+                    "session.message.commitRevertFailed",
+                    "the staged rewind is no longer available");
+            }
+
+            return false;
+        }
+
+        if (!ReferenceEquals(_pendingRevert, pending))
+        {
+            if (_sessionUiStates.TryGetValue(pending.SessionId, out var cached) &&
+                ReferenceEquals(cached.PendingRevert, pending))
+            {
+                cached.PendingRevert = null;
+            }
+
+            SignalSessionIdle(pending.SessionId);
+            return false;
+        }
+
+        _pendingRevert = null;
+        SignalSessionIdle(pending.SessionId);
+        return true;
+    }
+
+    private void RestoreComposerPromptAfterFailedStart(ComposerPromptState prompt)
+    {
+        if (_composerDisposed)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_composerEditor.Value) && !string.IsNullOrWhiteSpace(prompt.Text))
+        {
+            SetComposerEditorText(prompt.Text, prompt.Text.Length, prompt.Text.Length);
+            UpdateComposerSuggestionsCore();
+        }
+
+        if (_attachments.Count == 0 && prompt.Attachments.Count > 0)
+        {
+            RestoreComposerAttachments(prompt.Attachments, []);
+        }
+
+        ScheduleComposerDraftSave();
+    }
+
+    private void StartComposerLivePromptCore(ComposerPromptState prompt)
+    {
+        if (_backend is not { } backend || _activeLiveSession is not { } session)
+        {
+            return;
+        }
+
         if (SidebarComposerWorkspaceBlock(out var workspaceBlock))
         {
             _statusMessage = workspaceBlock;
             return;
         }
 
-        var session = _activeLiveSession;
         var selectedModel = GetComposerCurrentConfiguredModel();
         if (selectedModel is null || !selectedModel.IsConfigured)
         {
             OpenOrFocusSettingsWindow("provider");
             _statusMessage = Loc.Instance["backend.providerConfig.noModels"];
+            ForgeNotificationCenter.Current.Notify(
+                ForgeNotificationLevel.Error,
+                new LocText("notifications.title.providerMissing"),
+                new LocText("backend.providerConfig.noModels"),
+                "provider-missing:" + session.Id);
             return;
         }
 
         var displayText = GetComposerRowDisplayText(prompt);
         var message = BuildComposerChatMessage(prompt);
+        var synthetic = ForgeSyntheticNotice.TryCreate(message);
         var effort = _selectedThinkingEffort;
         var rootDefinition = BuildLiveRootDefinition(selectedModel, effort);
         var turnGen = NextTurnGeneration();
         Interlocked.Exchange(ref _turnGeneration, turnGen);
+        backend.Runtime.EnsureAutomationRuntime().OnUserTurnStarted(session.Id);
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         PersistComposerAttachmentsInBackground(prompt.Attachments);
@@ -1362,10 +1633,19 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             displayText,
             prompt.Attachments.Count > 0 ? prompt.Attachments : null,
             null,
-            prompt.MentionBlocks.Count > 0 ? prompt.MentionBlocks : null);
+            prompt.MentionBlocks.Count > 0 ? prompt.MentionBlocks : null,
+            synthetic);
         RecordPromptHistory(prompt.Text);
         _statusMessage = "正在调用 " + selectedModel.DisplayName + "…";
-        LaunchLiveTurnBackend(session, selectedModel, effort, message, turnGen, rootDefinition);
+        LaunchLiveTurnBackend(
+            session,
+            selectedModel,
+            effort,
+            message,
+            turnGen,
+            rootDefinition,
+            generateTitle: !prompt.Receipt,
+            receiptTurn: prompt.Receipt);
     }
 
     // ─── Attachment entry points ───────────────────────────────────────────
@@ -1959,6 +2239,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         var entry = CreateComposerQueueEntry(prompt, [], isInterjection: false, handle: null);
         entry.OnWithdrawn = onWithdrawn;
+        PersistComposerQueueInbox(entry, SessionInboxDelivery.Queue);
         _composerQueue.Add(entry);
         RebuildComposerQueueChips();
         if (!_isRunning && !_composerCompacting && !_composerLocalCommandRunning)
@@ -1971,12 +2252,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         for (var i = 0; i < _composerQueue.Count; i++)
         {
-            var onWithdrawn = _composerQueue[i].OnWithdrawn;
-            _composerQueue[i].OnWithdrawn = null;
+            var entry = _composerQueue[i];
+            RemoveComposerQueueInbox(entry);
+            var onWithdrawn = entry.OnWithdrawn;
+            entry.OnWithdrawn = null;
             onWithdrawn?.Invoke();
         }
 
         _composerQueue.Clear();
+        SignalSessionIdle(_activeLiveSession?.Id);
+        TryAnnouncePendingTurnDone(_activeLiveSession?.Id);
     }
 
     private void OnComposerSessionChanged()
@@ -1990,6 +2275,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var sessionId = session.Id;
+        _backend?.MarkSessionOpenInUi(sessionId);
         _composerDraftSessionId = sessionId;
         _composerStateSessionId = sessionId;
         if (string.Equals(_composerHydratedSessionId, sessionId, StringComparison.Ordinal))
@@ -1999,6 +2285,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         _composerRedirectPrompt = null;
         _composerHydratedSessionId = sessionId;
+        _ = HydrateComposerInboxAsync(sessionId);
         if (!_composerEditor.Text.IsEmpty || _attachments.Count > 0 || _composerPickedMentions.Count > 0)
         {
             _sessionHistoryEntries.Clear();

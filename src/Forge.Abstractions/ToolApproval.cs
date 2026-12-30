@@ -35,6 +35,12 @@ public sealed record ApprovalRequest(
     /// grant - the arguments are another agent's own tool input and do not bound what it reaches.
     /// </summary>
     public ToolCallSource Source { get; init; }
+
+    /// <summary>
+    /// The running agent instance that asked, so the interactive host can place the card on that agent's transcript
+    /// (<c>root</c> for the main agent, a child id for a sub-agent). Null from callers that do not know an instance.
+    /// </summary>
+    public string? AgentId { get; init; }
 }
 
 /// <summary>Pure policy evaluation; configurable per tool/directory in settings.</summary>

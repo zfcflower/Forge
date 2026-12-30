@@ -11,7 +11,8 @@ public sealed class TodoPromoteTool : ITool
         """{"type":"object","properties":{"id":{"type":"string","description":"Loose item id to promote."},"title":{"type":"string","description":"Optional group title override (defaults to item title)."}},"required":["id"],"additionalProperties":false}""";
 
     private const string Description =
-        "Atomically promote one loose item into its own group (preserving its id and title unless overridden). Use when starting work on a loose item, then `todo_add` its steps.";
+        "Atomically promote one loose item into its own group (preserving id/title unless overridden).\n"
+        + "Use when starting work on a loose item, then `todo_add` its steps.";
 
     private readonly ITodoStore store;
     private readonly ITodoGroupStore? groupStore;

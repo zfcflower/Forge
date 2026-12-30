@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -131,32 +132,99 @@ public static class DiffBlocks
     {
         ArgumentNullException.ThrowIfNull(diff);
         blocks ??= Split(diff);
-        var builder = new StringBuilder();
-        builder.Append(diff.Path.Replace('\\', '/')).Append('\n').Append(diff.Status).Append('\n');
-        builder.Append(diff.OldPath).Append('\n').Append(diff.IsBinary ? '1' : '0').Append('\n');
-        foreach (var block in blocks)
+        var byteBuffer = ArrayPool<byte>.Shared.Rent(4096);
+        try
         {
-            builder.Append(block.Hash).Append('\n');
-        }
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            AppendUtf8(hasher, diff.Path.Replace('\\', '/'), byteBuffer);
+            AppendByte(hasher, (byte)'\n');
+            AppendUtf8(hasher, diff.Status.ToString(), byteBuffer);
+            AppendByte(hasher, (byte)'\n');
+            if (diff.OldPath is { Length: > 0 } oldPath)
+            {
+                AppendUtf8(hasher, oldPath, byteBuffer);
+            }
 
-        return Hex(builder.ToString());
+            AppendByte(hasher, (byte)'\n');
+            AppendByte(hasher, diff.IsBinary ? (byte)'1' : (byte)'0');
+            AppendByte(hasher, (byte)'\n');
+            for (var i = 0; i < blocks.Count; i++)
+            {
+                AppendUtf8(hasher, blocks[i].Hash, byteBuffer);
+                AppendByte(hasher, (byte)'\n');
+            }
+
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            hasher.GetHashAndReset(digest);
+            return Convert.ToHexStringLower(digest);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(byteBuffer);
+        }
     }
 
     private static string HashOf(string path, IReadOnlyList<string> removed, IReadOnlyList<string> added)
     {
-        var builder = new StringBuilder(path.Length + 64);
-        builder.Append(path).Append('\n');
-        foreach (var line in removed)
+        var byteBuffer = ArrayPool<byte>.Shared.Rent(4096);
+        try
         {
-            builder.Append('-').Append(line).Append('\n');
-        }
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            AppendUtf8(hasher, path, byteBuffer);
+            AppendByte(hasher, (byte)'\n');
+            for (var i = 0; i < removed.Count; i++)
+            {
+                AppendByte(hasher, (byte)'-');
+                AppendUtf8(hasher, removed[i], byteBuffer);
+                AppendByte(hasher, (byte)'\n');
+            }
 
-        foreach (var line in added)
+            for (var i = 0; i < added.Count; i++)
+            {
+                AppendByte(hasher, (byte)'+');
+                AppendUtf8(hasher, added[i], byteBuffer);
+                AppendByte(hasher, (byte)'\n');
+            }
+
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            hasher.GetHashAndReset(digest);
+            return Convert.ToHexStringLower(digest);
+        }
+        finally
         {
-            builder.Append('+').Append(line).Append('\n');
+            ArrayPool<byte>.Shared.Return(byteBuffer);
         }
+    }
 
-        return Hex(builder.ToString());
+    private static void AppendByte(IncrementalHash hasher, byte value)
+    {
+        ReadOnlySpan<byte> single = [value];
+        hasher.AppendData(single);
+    }
+
+    private static void AppendUtf8(IncrementalHash hasher, string text, byte[] buffer)
+    {
+        var remaining = text.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            var status = System.Text.Unicode.Utf8.FromUtf16(
+                remaining,
+                buffer,
+                out var charsRead,
+                out var bytesWritten,
+                replaceInvalidSequences: true);
+            if (bytesWritten > 0)
+            {
+                hasher.AppendData(buffer.AsSpan(0, bytesWritten));
+            }
+
+            if (status == OperationStatus.Done)
+            {
+                break;
+            }
+
+            remaining = remaining[charsRead..];
+        }
     }
 
     private static string Hex(string text) =>

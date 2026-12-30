@@ -45,6 +45,10 @@ progression, framing, what the card can show, and reply handling.
 - **Previews draw rich markdown:** a `preview` draws Mermaid fences (` ```mermaid `), SVG fences,
   images, math, tables and syntax-highlighted code — a diagram or a small table usually beats a
   paragraph of prose. Long previews fold behind a `Show all` toggle.
+- **Preview landing spot:** a question's `preview`/`previewFile` renders in the narrow left question
+  column above the options; the right 360px preview pane only shows option previews of single-select
+  questions. Keep the question preview short and contextual; put long documents or visual comparisons
+  in option previews (single-select only).
 - **`multiSelect: true`** when several answers can hold at once (feature checklists, scope
   inclusions); single-select when choosing one path or confirming an inference.
 - **The result echoes what you showed:** `selected preview: …` names the alternative the user

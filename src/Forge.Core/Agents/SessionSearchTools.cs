@@ -10,17 +10,8 @@ public sealed class SessionSearchTool : ITool
 {
     public const string Name = "session_search";
 
-    private const string SchemaJson = """
-        {"type":"object","properties":{
-          "query":{"type":"string","description":"Distinctive keywords, names, numbers or phrases. Omit to list sessions."},
-          "scope":{"type":"string","enum":["project","all"],"description":"Which sessions to cover: \"project\" (default) for this project, \"all\" for every project."},
-          "sessionID":{"type":"string","description":"Search only inside this session, in any project."},
-          "directory":{"type":"string","description":"Only sessions in this directory or below it."},
-          "subagents":{"type":"boolean","description":"When listing, include subagent sessions (default false). Searches include them by default."},
-          "limit":{"type":"integer","description":"Max sessions. Default 5 when searching (max 20), 20 when listing (max 100)."},
-          "offset":{"type":"integer","minimum":0,"description":"When listing, skip this many sessions."}
-        },"additionalProperties":false}
-        """;
+    private const string SchemaJson =
+        """{"type":"object","properties":{"query":{"type":"string","description":"Keywords, names, or phrases. Omit to list sessions."},"scope":{"type":"string","enum":["project","all"],"description":"\"project\" (default) or \"all\"."},"sessionID":{"type":"string","description":"Search inside this session only (any project)."},"directory":{"type":"string","description":"Filter to this directory or below."},"subagents":{"type":"boolean","description":"Include subagents (default: false when listing, true when searching)."},"limit":{"type":"integer","description":"Max sessions: default 5/max 20 (search), 20/100 (list)."},"offset":{"type":"integer","minimum":0,"description":"Skip N sessions when listing."}},"additionalProperties":false}""";
 
     private readonly ISessionStore sessions;
     private readonly ISessionSearchStore search;
@@ -35,11 +26,7 @@ public sealed class SessionSearchTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Find the user's past sessions, in this project unless scope is \"all\". With query: full-text search over session "
-        + "titles, user and assistant messages, and compaction summaries. Matches any query word, ranked so messages with more "
-        + "and rarer words come first; supports \"exact phrase\", prefix*, AND, OR, NOT. Returns the best-matching sessions "
-        + "with up to 3 snippets and messageIDs each. Without query: lists sessions, most recently updated first. Filter "
-        + "either way by directory. Follow up with session_read({ sessionID, messageID }).",
+        "Find past sessions (this project unless scope=\"all\"; filterable by directory). With query: full-text search over titles, messages, and compaction summaries (matches any word, more/rarer hits first; supports \"exact phrase\", prefix*, AND, OR, NOT; returns top sessions with up to 3 snippets + messageIDs). Without query: lists newest first. Follow up with session_read({ sessionID, messageID }).",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
@@ -255,15 +242,8 @@ public sealed class SessionReadTool : ITool
 {
     public const string Name = "session_read";
 
-    private const string SchemaJson = """
-        {"type":"object","properties":{
-          "sessionID":{"type":"string","description":"Session to read (default: this session)."},
-          "messageID":{"type":"string","description":"Anchor message, from session search or a cursor. Omit to start from the newest or oldest message."},
-          "direction":{"type":"string","enum":["around","before","after"],"description":"Which messages to read relative to the anchor (default \"around\"). Without messageID, \"around\" and \"before\" read the newest messages and \"after\" the oldest."},
-          "limit":{"type":"integer","description":"Number of messages (default 7, max 50)."},
-          "full":{"type":"boolean","description":"Show each tool call's full input, output and error, and include system messages. Default false."}
-        },"additionalProperties":false}
-        """;
+    private const string SchemaJson =
+        """{"type":"object","properties":{"sessionID":{"type":"string","description":"Session to read (default: current)."},"messageID":{"type":"string","description":"Anchor id (from session_search or cursor); omit for newest/oldest."},"direction":{"type":"string","enum":["around","before","after"],"description":"Relative to anchor (default \"around\"; without anchor: \"after\"=oldest, else newest)."},"limit":{"type":"integer","description":"Message count (default 7, max 50)."},"full":{"type":"boolean","description":"Include full tool I/O, errors, and system messages (default false)."}},"additionalProperties":false}""";
 
     private readonly ISessionSearchStore search;
 
@@ -275,11 +255,7 @@ public sealed class SessionReadTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Read messages from one session, including history from before compaction. With messageID (from session search) "
-        + "returns messages around it; direction \"before\" or \"after\" reads only one side. Without messageID, reads the "
-        + "newest messages, or the oldest with direction \"after\". Tool calls are one-line summaries in calls unless full is "
-        + "true. To keep reading, pass older as messageID with direction \"before\", or newer with direction \"after\"; pages "
-        + "never repeat.",
+        "Read messages from a session (including pre-compaction history). With messageID: reads around/before/after it; without: newest (or oldest with direction=\"after\"). Tool calls are 1-line summaries unless full=true. Page via older+before or newer+after (never repeats).",
         SchemaJson);
 
     public ToolSideEffect SideEffect => ToolSideEffect.ReadOnly;
