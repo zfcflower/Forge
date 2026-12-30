@@ -173,8 +173,23 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private readonly BackgroundJobTracker _backgroundJobTracker;
     private readonly FileToolOutputStore _toolOutputs;
     private readonly ConcurrentDictionary<string, AgentHost> _hostByKey = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<AgentHost, Lazy<Task>> _hostRestoreTasks = new();
     private readonly ConcurrentDictionary<string, ForgeConfiguredModel> _hostModels = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AgentHost> _hostBySession = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Sessions whose hosts have to be released as soon as their running turn ends: an archive or a purge that arrived
+    /// while a turn was in flight cannot pull the host out from under that turn, so the release is deferred to
+    /// <see cref="EndSessionTurn"/> instead of being dropped.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _pendingHostReleases = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// How many receipts are being handed to a session right now. A background job ending and the turn its receipt starts
+    /// are two steps: without counting the hand-over the session reads idle in between (the old app's
+    /// <c>pendingDeliveries</c>).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, int> _pendingDeliveries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AgentInstance> _rootBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AgentLayerFiles> _hostLayerFilesBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action<AgentEvent>> _sessionEventCallbacks = new(StringComparer.Ordinal);
@@ -230,8 +245,17 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             DeliverBackgroundJobResultAsync,
             _sessions,
             _toolOutputs,
-            () => OutputBudget.Default);
+            () => InlineOutputBudget);
+        _backgroundJobTracker.MembershipChanged += OnBackgroundJobsMembershipChanged;
     }
+
+    /// <summary>
+    /// The one inline-output budget of this backend: the host's tools and the background job tracker read the same object,
+    /// so "the answer was cut" and "the answer was moved out" cannot mean two different lengths. Read from the same
+    /// <c>preferences.chatArtifactSpillBytes</c> the settings window writes, clamped there to the range it offers.
+    /// </summary>
+    private OutputBudget InlineOutputBudget =>
+        OutputBudget.Create(ForgeSettingsStore.LoadPreferencesSnapshot(_paths.SettingsPath).ChatArtifactSpillBytes);
 
     public ForgeAppPaths Paths => _paths;
 
@@ -245,6 +269,14 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     /// host with nobody to hand a receipt to, which is what a headless run looks like.
     /// </summary>
     public ISessionMessageEndpoint? SessionMessagesEndpoint { get; set; }
+
+    private void OnBackgroundJobsMembershipChanged()
+    {
+        foreach (var sessionId in _pendingHostReleases.Keys)
+        {
+            RetryPendingHostRelease(sessionId);
+        }
+    }
 
     private void RouteBackgroundJobEvent(AgentEvent ev)
     {
@@ -269,14 +301,56 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     private async ValueTask DeliverBackgroundJobResultAsync(string sessionId, ChatMessage message)
     {
-        if (_hostBySession.TryGetValue(sessionId, out var host))
+        // The job has already left the tracker, but its receipt is not in the session yet: counting the hand-over keeps the
+        // session reading busy, so a host release or a host-cache clear cannot slip into that window.
+        _pendingDeliveries.AddOrUpdate(sessionId, 1, static (_, count) => count + 1);
+        try
         {
-            await host.DeliverBackgroundJobResultAsync(sessionId, message).ConfigureAwait(false);
-            return;
+            if (_hostBySession.TryGetValue(sessionId, out var host))
+            {
+                await host.DeliverBackgroundJobResultAsync(sessionId, message).ConfigureAwait(false);
+                return;
+            }
+
+            await _sessions.AppendAsync(sessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingDeliveries.AddOrUpdate(sessionId, 0, static (_, count) => count - 1);
+            RetryPendingHostRelease(sessionId);
+        }
+    }
+
+    /// <summary>
+    /// Whether this session still has work: a turn of its own, a background shell or script job, a spawned child still
+    /// running, or a receipt being handed to it right now. The window reads it for the tree's running dot and for its own
+    /// quiescence reading; the backend reads it to decide when a released session or a host-cache clear is safe.
+    /// </summary>
+    public bool HasLiveWork(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return false;
         }
 
-        await _sessions.AppendAsync(sessionId, message, null, CancellationToken.None).ConfigureAwait(false);
+        if (HasActiveTurn(sessionId) || _pendingDeliveries.GetValueOrDefault(sessionId) > 0)
+        {
+            return true;
+        }
+
+        if (_backgroundJobTracker.HasOutstanding(sessionId))
+        {
+            return true;
+        }
+
+        return HasLiveSubAgents(sessionId);
     }
+
+    /// <summary>Whether a child agent of this session is still running (a spawned one, or a user session opened under it).</summary>
+    public bool HasLiveSubAgents(string sessionId) =>
+        !string.IsNullOrEmpty(sessionId)
+        && _hostBySession.TryGetValue(sessionId, out var host)
+        && host.HasLiveSubAgents;
 
     /// <summary>
     /// Hands one message to a session outside a turn: a running turn takes it at its next tool-batch boundary, an idle one
@@ -286,12 +360,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         _hostBySession.TryGetValue(sessionId, out var host)
             ? host.AppendSessionMessageAsync(sessionId, message, ct)
             : _sessions.AppendAsync(sessionId, message, null, ct);
-
-    /// <summary>
-    /// Stops the background shell and script jobs of <paramref name="ownerSessionId"/>, delivering each one's cancelled
-    /// receipt: what a stop of the session means, and what a session that is going away owes the model that started them.
-    /// </summary>
-    public int StopBackgroundJobs(string ownerSessionId) => _backgroundJobTracker.Stop(ownerSessionId, deliver: true);
 
     public string ReviewsDirectory => Path.Combine(_paths.UserDataDirectory, "reviews");
 
@@ -320,8 +388,50 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     public void ClearAgentHostCache()
     {
-        _hostByKey.Clear();
+        foreach (var key in _hostByKey.Keys)
+        {
+            if (!_hostByKey.TryRemove(key, out var host))
+            {
+                continue;
+            }
+
+            var sessionId = SessionOfHostKey(key);
+            // A session with work in flight still owns this host: it stays reachable through _hostBySession and
+            // ReleaseSidebarSessionHosts takes it when the session goes away.
+            if (HasLiveWork(sessionId))
+            {
+                continue;
+            }
+
+            _hostRestoreTasks.TryRemove(host, out _);
+            host.Dispose();
+            _hostModels.TryRemove(key, out _);
+            if (_hostBySession.TryGetValue(sessionId, out var current) && ReferenceEquals(current, host))
+            {
+                _hostBySession.TryRemove(sessionId, out _);
+                _rootBySession.TryRemove(sessionId, out _);
+            }
+        }
+
+        _hostRestoreTasks.Clear();
         _hostLayerFilesBySession.Clear();
+    }
+
+    /// <summary>The session a host cache key belongs to (the key is <c>session|provider|model|workspace</c>).</summary>
+    private static string SessionOfHostKey(string hostKey)
+    {
+        var bar = hostKey.IndexOf('|', StringComparison.Ordinal);
+        return bar < 0 ? hostKey : hostKey[..bar];
+    }
+
+    private Task RestoreHostSubAgentsOnceAsync(AgentHost host, string sessionId)
+    {
+        var lazy = _hostRestoreTasks.GetOrAdd(
+            host,
+            h => new Lazy<Task>(
+                () => h.RestoreSubAgentsAsync(sessionId, CancellationToken.None),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+        return lazy.Value;
     }
 
     public ModelMetadata GetModelMetadata(ForgeConfiguredModel? model)
@@ -1235,6 +1345,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var rows = await _sessions.QueryAsync(new SessionQuery { ParentSessionId = parentSessionId }, ct).ConfigureAwait(false);
         return rows;
     }
+
+    /// <summary>One session's row, for a delivery that arrives for a session the window has never opened.</summary>
+    public Task<SessionInfo?> LoadSessionAsync(string sessionId, CancellationToken ct = default) =>
+        _sessions.GetSessionAsync(sessionId, ct);
 
     public Task<IReadOnlyList<RestorableSubAgent>> LoadSubAgentStatesAsync(string rootSessionId, CancellationToken ct = default) =>
         _sessions.LoadSubAgentStatesAsync(rootSessionId, ct);
@@ -3631,6 +3745,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var host = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, session.Id, gitEnabled));
             _hostBySession[session.Id] = host;
             ApplyLiveAgentReview(host, gitEnabled);
+            await RestoreHostSubAgentsOnceAsync(host, session.Id).WaitAsync(turnCts.Token).ConfigureAwait(false);
 
             var modelSettings = new ModelSettings(
                 Model: model.ModelId,
@@ -3730,6 +3845,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         var host = _hostByKey.GetOrAdd(hostKey, _ => BuildAgentHost(hostKey, model, workspaceDir, session.Id, gitEnabled));
         _hostBySession[session.Id] = host;
         ApplyLiveAgentReview(host, gitEnabled);
+        await RestoreHostSubAgentsOnceAsync(host, session.Id).WaitAsync(externalCt).ConfigureAwait(false);
         if (!_rootBySession.TryGetValue(session.Id, out var root))
         {
             var modelSettings = new ModelSettings(Model: model.ModelId, Thinking: effort, ProviderId: model.ProviderId);
@@ -3790,9 +3906,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         ArgumentNullException.ThrowIfNull(model);
         var modelTask = _sessions.SetModelAsync(sessionId, model, ct);
         var kindTask = _sessions.SetAgentKindAsync(sessionId, agentKind, ct);
-        var modelSaved = await modelTask.ConfigureAwait(false);
-        var kindSaved = await kindTask.ConfigureAwait(false);
-        return modelSaved || kindSaved;
+        var saved = await Task.WhenAll(modelTask, kindTask).ConfigureAwait(false);
+        return saved[0] || saved[1];
     }
 
     public async Task<(string Output, bool IsError)> RunUserShellCommandAsync(
@@ -3852,6 +3967,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         {
             if (key.StartsWith(hostPrefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var oldHost))
             {
+                _hostRestoreTasks.TryRemove(oldHost, out _);
                 oldHost.Dispose();
             }
         }
@@ -3888,6 +4004,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
 
         _hostBySession[session.Id] = host;
+        await RestoreHostSubAgentsOnceAsync(host, session.Id).WaitAsync(ct).ConfigureAwait(false);
         if (!_rootBySession.TryGetValue(session.Id, out var root))
         {
             var modelSettings = new ModelSettings(Model: model.ModelId, Thinking: effort, ProviderId: model.ProviderId);
@@ -4016,6 +4133,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
 
         turnCts.Dispose();
+
+        // A session archived or purged while this turn ran: its hosts were kept for the turn and go as soon as nothing
+        // else is left of it.
+        RetryPendingHostRelease(sessionId);
     }
 
     private static void CancelTurnSource(CancellationTokenSource cts)
@@ -4327,6 +4448,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             Store = _sessions,
             ToolOutputs = _toolOutputs,
             SessionMessages = () => SessionMessagesEndpoint,
+            Options = new AgentOptions { Budget = InlineOutputBudget },
             Todos = _todos,
             StepCommitter = _stepCommitter,
             SessionWrites = _turnCheckpointService,
@@ -4359,6 +4481,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 {
                     SessionOwnedEvents?.Invoke(sessionId, ev);
                 }
+
+                // A spawned child just ended: a session archived or purged while it ran may now have nothing left to wait
+                // for, so this is one of the moments a deferred release looks again.
+                if (ev is AgentSubAgentFinished)
+                {
+                    RetryPendingHostRelease(sessionId);
+                }
             },
         });
     }
@@ -4373,6 +4502,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         CancelActiveTurn();
         foreach (var host in _hostByKey.Values)
         {
+            // A child that outlived its turn is still running: close it before the stores it writes to go away.
+            host.CloseBackgroundChildren("the app is closing");
             host.Dispose();
         }
 
@@ -4397,6 +4528,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
         await _turnMetrics.DisposeAsync().ConfigureAwait(false);
         await _todos.DisposeAsync().ConfigureAwait(false);
+        _hostRestoreTasks.Clear();
         await _sessions.DisposeAsync().ConfigureAwait(false);
         await _projects.DisposeAsync().ConfigureAwait(false);
         _httpClient.Dispose();
@@ -4412,6 +4544,12 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         }
 
         CancelActiveTurn();
+        foreach (var host in _hostByKey.Values)
+        {
+            host.CloseBackgroundChildren("the app is closing");
+            host.Dispose();
+        }
+
         if (_terminalHost is not null)
         {
             _ = _terminalHost.DisposeAsync().AsTask()

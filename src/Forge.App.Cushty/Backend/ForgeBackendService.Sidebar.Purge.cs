@@ -338,10 +338,21 @@ internal sealed partial class ForgeBackendService
 
     private void ReleaseSidebarSessionHosts(string sessionId)
     {
-        if (string.IsNullOrEmpty(sessionId) || HasActiveTurn(sessionId))
+        if (string.IsNullOrEmpty(sessionId))
         {
             return;
         }
+
+        if (HasLiveWork(sessionId))
+        {
+            // Work still owns this session's host (a turn, a background job, a running child, a receipt on its way in):
+            // releasing it now would pull it out from under that work. The session is remembered and released the moment
+            // the last of it settles, which is how the old app defers a runtime release instead of dropping it.
+            _pendingHostReleases[sessionId] = 0;
+            return;
+        }
+
+        _pendingHostReleases.TryRemove(sessionId, out _);
 
         // The session is going away (archived, purged): a background child or shell job that outlived its turn must not keep
         // running with nobody able to stop it or read its report. Neither is delivered - there is no reader left.
@@ -351,9 +362,19 @@ internal sealed partial class ForgeBackendService
         {
             if (key.StartsWith(prefix, StringComparison.Ordinal) && _hostByKey.TryRemove(key, out var host))
             {
+                _hostRestoreTasks.TryRemove(host, out _);
                 host.CloseBackgroundChildren("the session is closing");
                 host.Dispose();
             }
+        }
+
+        // A host the cache dropped on a prompt or provider reload is still this session's live one until it is released
+        // here: this is the last reference to it, so the release takes it too.
+        if (_hostBySession.TryRemove(sessionId, out var live))
+        {
+            _hostRestoreTasks.TryRemove(live, out _);
+            live.CloseBackgroundChildren("the session is closing");
+            live.Dispose();
         }
 
         foreach (var key in _hostModels.Keys)
@@ -364,9 +385,22 @@ internal sealed partial class ForgeBackendService
             }
         }
 
-        _hostBySession.TryRemove(sessionId, out _);
         _rootBySession.TryRemove(sessionId, out _);
         _hostLayerFilesBySession.TryRemove(sessionId, out _);
+        _sessionEventCallbacks.TryRemove(sessionId, out _);
+        _pendingDeliveries.TryRemove(sessionId, out _);
+    }
+
+    /// <summary>
+    /// Releases a session that was archived or purged while it still had work, once that work has settled. Every place
+    /// work ends calls it - a turn, a background job, a spawned child, a receipt hand-over.
+    /// </summary>
+    private void RetryPendingHostRelease(string sessionId)
+    {
+        if (_pendingHostReleases.ContainsKey(sessionId) && !HasLiveWork(sessionId))
+        {
+            ReleaseSidebarSessionHosts(sessionId);
+        }
     }
 
     private async Task CleanUpSidebarPurgedAsync(
