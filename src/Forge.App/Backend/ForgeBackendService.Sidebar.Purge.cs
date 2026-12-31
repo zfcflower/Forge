@@ -398,6 +398,7 @@ internal sealed partial class ForgeBackendService
         }
 
         _pendingHostReleases.TryRemove(sessionId, out _);
+        WorktreeActivity.Forget(sessionId);
 
         // The session is going away (archived, purged): a background child or shell job that outlived its turn must not keep
         // running with nobody able to stop it or read its report. Neither is delivered - there is no reader left.

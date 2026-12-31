@@ -90,7 +90,11 @@ public sealed class WorktreeActivityTests
             WorktreeActivity.SeedFromHistory(
                 withdrawn,
                 [ChatMessage.SystemUpdate(string.Empty, SystemUpdateSources.DynamicContextWithdrawn)]);
-            Assert.Null(WorktreeActivity.Notice(key, withdrawn));
+            var notice = WorktreeActivity.Notice(key, withdrawn);
+            Assert.NotNull(notice);
+            Assert.Contains("another session ('Other session')", notice, StringComparison.Ordinal);
+            WorktreeActivity.Enter(key, other, "Other session renamed again");
+            Assert.Equal(notice, WorktreeActivity.Notice(key, withdrawn));
         }
         finally
         {

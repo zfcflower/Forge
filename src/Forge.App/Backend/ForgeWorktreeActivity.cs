@@ -23,8 +23,7 @@ internal static class WorktreeActivity
     private static readonly Dictionary<string, Dictionary<string, string>> Active = new(StringComparer.Ordinal);
 
     // One reminder per session: the notice is worked out once and kept, so later changes in who shares the worktree never
-    // append another dynamic-context update (or withdraw the one already sent). A null value marks a session whose stored
-    // history already withdrew the notice, which stays silent too.
+    // append another dynamic-context update (or withdraw the one already sent).
     private static readonly Dictionary<string, string?> Issued = new(StringComparer.Ordinal);
 
     // Sessions whose stored history has already been checked for a persisted notice in this process.
@@ -138,16 +137,31 @@ internal static class WorktreeActivity
 
                 if (string.Equals(message.Source, SystemUpdateSources.DynamicContext, StringComparison.Ordinal))
                 {
-                    Issued[sessionId] = TextOf(message);
+                    Issued[sessionId] = ChatMessage.FlattenText(message);
                     return;
                 }
 
                 if (string.Equals(message.Source, SystemUpdateSources.DynamicContextWithdrawn, StringComparison.Ordinal))
                 {
-                    Issued[sessionId] = null;
+                    // An earlier build's withdrawal mutes nothing: the session may still receive its one notice.
                     return;
                 }
             }
+        }
+    }
+
+    /// <summary>Drops the reminder state of a session that was archived, deleted or otherwise closed.</summary>
+    public static void Forget(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+
+        lock (Gate)
+        {
+            Issued.Remove(sessionId);
+            Seeded.Remove(sessionId);
         }
     }
 
@@ -186,32 +200,6 @@ internal static class WorktreeActivity
             "workspace: " + text.ToString(),
             "is active in this worktree",
             "re-read a file before rewriting it, and do not commit or discard its work");
-    }
-
-    private static string TextOf(ChatMessage message)
-    {
-        if (message.Content is [TextBlock single])
-        {
-            return single.Text;
-        }
-
-        var builder = new StringBuilder();
-        foreach (var block in message.Content)
-        {
-            if (block is not TextBlock text || text.Text.Length == 0)
-            {
-                continue;
-            }
-
-            if (builder.Length > 0)
-            {
-                builder.Append('\n');
-            }
-
-            builder.Append(text.Text);
-        }
-
-        return builder.ToString();
     }
 
     private static string OneLine(string title)

@@ -153,6 +153,43 @@ public sealed record ChatMessage(MessageRole Role, IReadOnlyList<ContentBlock> C
             Description = description,
         };
 
+    /// <summary>
+    /// The flattened text of <paramref name="message"/>'s text blocks in order, one per line; empty text blocks carry
+    /// nothing and are skipped, and a single text block is that text itself. Core (the active dynamic-context state) and
+    /// the app (seeding it from stored history) both read a stored update through this one flattener, so the strings they
+    /// compare stay byte-identical.
+    /// </summary>
+    public static string FlattenText(ChatMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (message.Content is [TextBlock single])
+        {
+            return single.Text;
+        }
+
+        System.Text.StringBuilder? builder = null;
+        foreach (var block in message.Content)
+        {
+            if (block is not TextBlock text || text.Text.Length == 0)
+            {
+                continue;
+            }
+
+            if (builder is null)
+            {
+                builder = new System.Text.StringBuilder(text.Text.Length * message.Content.Count);
+            }
+            else
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(text.Text);
+        }
+
+        return builder?.ToString() ?? string.Empty;
+    }
+
     /// <summary>The message kind; <see cref="MessageKind.Standard"/> for ordinary messages and every stored legacy row.</summary>
     public MessageKind Kind { get; init; } = MessageKind.Standard;
 
