@@ -490,6 +490,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnEdgesChanged: W(source.OnEdgesChanged),
             OnJumpToLatest: W(source.OnJumpToLatest),
             OnOpenLink: W1(source.OnOpenLink),
+            OnOpenImageLink: source.OnOpenImageLink is { } openImageLink ? url => W(openImageLink(url)) : null,
             OnDismissRowContextMenu: W(source.OnDismissRowContextMenu),
             OnCopySelection: W(source.OnCopySelection),
             OnOpenRowContextMenu: W1(source.OnOpenRowContextMenu),
@@ -758,7 +759,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     wrapper);
             }
 
-            ui.ForgeHorizontalSplitterGap();
             var maxHeight = Math.Max(BottomMinHeight, _centerPaneHeight - BottomMinHeight - BottomSplitterHeight);
             var clampedHeight = Math.Clamp(_bottomDockHeight, BottomMinHeight, maxHeight);
             var bottomMinimized = IsBottomGroupMinimizedNow();
@@ -768,20 +768,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
 
             var bottomH = bottomMinimized ? BottomTitleBarHeight : clampedHeight;
-            using (ui.Column().FillWidth().Height(bottomH).MinHeight(0f))
+            using (ui.Column().FillWidth().Height(bottomH + BottomSplitterHeight).MinHeight(0f))
             {
-                RenderBottomGroupPanel(ui, p, wrapper);
-            }
+                ui.ForgeHorizontalSplitterGap();
+                using (ui.Column().Grow().FillWidth().MinHeight(0f))
+                {
+                    RenderBottomGroupPanel(ui, p, wrapper);
+                }
 
-            if (!bottomMinimized)
-            {
-                ui.ForgeHorizontalSplitterOverlay(
-                    _splitterBottomDrag,
-                    WrapCommand(wrapper, DragBottomSplitterCommand),
-                    SplitterBottomId,
-                    Align.End,
-                    clampedHeight,
-                    Loc.Instance["workbench.splitter.bottom"]);
+                if (!bottomMinimized)
+                {
+                    ui.ForgeHorizontalSplitterOverlay(
+                        _splitterBottomDrag,
+                        WrapCommand(wrapper, DragBottomSplitterCommand),
+                        SplitterBottomId,
+                        Align.Start,
+                        0f,
+                        Loc.Instance["workbench.splitter.bottom"]);
+                }
             }
         }
     }

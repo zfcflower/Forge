@@ -75,6 +75,19 @@ internal static partial class Program
             return await RunHeadlessHostVerificationAsync(reportPath).ConfigureAwait(false);
         }
 
+        var verifyRestartIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-restart-resume", StringComparison.OrdinalIgnoreCase));
+        if (verifyRestartIdx >= 0)
+        {
+            var reportPath = verifyRestartIdx + 1 < args.Length ? args[verifyRestartIdx + 1] : null;
+            return await RunRestartResumeVerificationAsync(reportPath).ConfigureAwait(false);
+        }
+
+        var resumeWorkerIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-restart-resume-worker", StringComparison.OrdinalIgnoreCase));
+        if (resumeWorkerIdx >= 0)
+        {
+            return await RunRestartResumeWorkerAsync().ConfigureAwait(false);
+        }
+
         var verifySettingsIdx = Array.FindIndex(args, a => string.Equals(a, "--verify-settings-proto", StringComparison.OrdinalIgnoreCase));
         if (verifySettingsIdx >= 0)
         {
@@ -273,6 +286,35 @@ internal static partial class Program
                 sb.AppendLine("  - Expected 1:1 mouse-following drag across full 6px horizontal splitter hit band");
                 exitCode = 1;
             }
+
+            // A tall docked question panel can squeeze the bottom group below its requested height; the splitter line
+            // must stay on the group's top seam instead of the squeezed height.
+            host.Resize(960, 600);
+            host.Settle();
+            if (!app.SeedDockedQuestionForTest())
+            {
+                sb.AppendLine("[BottomSplitterWithQuestion]  - Expected docked question seeding to succeed");
+                exitCode = 1;
+            }
+
+            host.Settle();
+            var requestedBottomHeight = app.BottomDockHeightForTest;
+            var squeezedGroup = host.Find(Loc.Instance["workbench.bottom.groupName"], Role.Region).Bounds;
+            var squeezedSplitter = host.Find(Loc.Instance["workbench.splitter.bottom"], Role.Separator).Bounds;
+            var squeezedLine = squeezedSplitter.Y + 2f;
+            var squeezed = squeezedGroup.Height < requestedBottomHeight - 1f;
+            var squeezedAligned = Math.Abs(squeezedLine - (squeezedGroup.Y - 1f)) <= 0.5f;
+            sb.AppendLine($"[BottomSplitterWithQuestion] GroupY={squeezedGroup.Y:F1}, GroupH={squeezedGroup.Height:F1}, RequestedH={requestedBottomHeight:F1}, LineY={squeezedLine:F1}, Squeezed={squeezed}, Aligned={squeezedAligned}");
+            if (!squeezed || !squeezedAligned)
+            {
+                sb.AppendLine("  - Expected a tall docked question panel to squeeze the bottom group and the bottom splitter line to stay on its top seam");
+                exitCode = 1;
+            }
+
+            host.Click(Loc.Instance["questions.dock.decline"], Role.Button);
+            host.Settle();
+            host.Resize(1440, 900);
+            host.Settle();
 
             // The background tasks panel renders the session's jobs, moves its selection with a click, flips each row's own
             // status text when the job settles, keeps its selection and gives the tab back once the finished rows are cleared.
@@ -1470,6 +1512,75 @@ internal static partial class Program
             {
                 sb.AppendLine("  - Expected per-session transcript, draft, mention, attachment, queue, background turn state and background queue continuation to work");
                 foreach (var prob in sessionSwitchProblems) sb.AppendLine("    * " + prob);
+                exitCode = 1;
+            }
+
+            // Closing the last tab of a running session: the window goes back to the project's home page, the session keeps
+            // running in the background (its sidebar row still reads running) and opening it again restores the running
+            // transcript. Then the same session with no view at all: the store and the backend's live picture are the only
+            // sources, and they must still draw the running header, the answer streaming now and the tool call in flight.
+            var closeTargetId = app.ActiveLiveSessionIdForTest ?? string.Empty;
+            var otherSessionId = app.LiveSessionIdsForTest.FirstOrDefault(id => !string.Equals(id, closeTargetId, StringComparison.Ordinal)) ?? string.Empty;
+            var runningBeforeClose = app.IsRunningForTest && app.IsLiveTurnActiveForTest;
+            var rowsBeforeClose = app.TranscriptCount;
+            var sidebarRunningBefore = app.IsSidebarSessionRunningForTest(closeTargetId);
+            var closedOtherTab = otherSessionId.Length > 0 && app.CloseSessionTabForTest(otherSessionId);
+            var closedLastTab = closeTargetId.Length > 0 && app.CloseSessionTabForTest(closeTargetId);
+            host.Settle();
+            var homeAfterClose = app.IsHomePageActiveForTest;
+            var sidebarRunningAfterClose = app.IsSidebarSessionRunningForTest(closeTargetId);
+            var reopenedParked = closeTargetId.Length > 0 && app.OpenLiveSidebarSessionByIdForTest(closeTargetId);
+            host.Settle();
+            var parkedRestored = reopenedParked &&
+                string.Equals(app.ActiveLiveSessionIdForTest, closeTargetId, StringComparison.Ordinal) &&
+                app.TranscriptCount >= rowsBeforeClose &&
+                app.IsRunningForTest && app.IsLiveTurnActiveForTest &&
+                !app.IsHomePageActiveForTest;
+            var parkedReset = otherSessionId.Length > 0 && app.OpenLiveSidebarSessionByIdForTest(otherSessionId);
+            host.Settle();
+            app.ForgetParkedSessionViewForTest(closeTargetId);
+            var coldRunning = false;
+            var coldAnswer = false;
+            var coldThinking = false;
+            var coldTool = false;
+            var coldSidebar = false;
+            var coldBar = false;
+            var coldOpened = false;
+            using (app.BeginBackendLiveTurnForTest(
+                       closeTargetId,
+                       userSeq: 7,
+                       turnNumber: 5,
+                       partialText: "续写的半段回复",
+                       partialThinking: "后台推理",
+                       activeTool: new ToolCall("call_backend_live", "run_code", "{}")))
+            {
+                coldOpened = app.OpenLiveSidebarSessionByIdForTest(closeTargetId);
+                var coldDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (coldOpened && app.IsLiveSessionLoadingForTest && DateTime.UtcNow < coldDeadline)
+                {
+                    host.Advance(0.016);
+                    host.Pump();
+                    await Task.Delay(10).ConfigureAwait(false);
+                }
+
+                host.Settle();
+                coldRunning = string.Equals(app.ActiveLiveSessionIdForTest, closeTargetId, StringComparison.Ordinal) &&
+                    app.IsRunningForTest && app.IsLiveTurnActiveForTest;
+                coldAnswer = app.TranscriptContainsTextForTest("续写的半段回复");
+                coldThinking = string.Equals(app.LiveTurnThinkingTextForTest, "后台推理", StringComparison.Ordinal);
+                coldTool = app.LiveTurnStepTitlesForTest.Contains("run_code");
+                coldBar = app.LiveTurnBarSegmentCountForTest > 0;
+                coldSidebar = app.IsSidebarSessionRunningForTest(closeTargetId);
+            }
+
+            var closeTabProblems = host.Check();
+            sb.AppendLine($"[LiveCloseTab] Running={runningBeforeClose}, SidebarBefore={sidebarRunningBefore}, ClosedOther={closedOtherTab}, ClosedLast={closedLastTab}, Home={homeAfterClose}, SidebarAfter={sidebarRunningAfterClose}, ParkedRestored={parkedRestored}, ColdSwitched={parkedReset}, ColdOpened={coldOpened}, ColdRunning={coldRunning}, ColdAnswer={coldAnswer}, ColdThinking={coldThinking}, ColdTool={coldTool}, ColdBar={coldBar}, ColdSidebar={coldSidebar}, Problems={closeTabProblems.Count}");
+            if (!runningBeforeClose || !sidebarRunningBefore || !closedOtherTab || !closedLastTab || !homeAfterClose ||
+                !sidebarRunningAfterClose || !parkedRestored || !parkedReset || !coldOpened || !coldRunning ||
+                !coldAnswer || !coldThinking || !coldTool || !coldBar || !coldSidebar || closeTabProblems.Count > 0)
+            {
+                sb.AppendLine("  - Expected closing the last tab of a running session to show the home page while the session keeps running, and a cold reopen to draw the round from the backend's live picture");
+                foreach (var prob in closeTabProblems) sb.AppendLine("    * " + prob);
                 exitCode = 1;
             }
 

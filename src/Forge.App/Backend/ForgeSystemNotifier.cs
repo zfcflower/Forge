@@ -37,21 +37,18 @@ internal sealed class ForgeSystemNotifier : IForgeDesktopNotifier
 
     internal const string TitleVariable = "FORGE_NOTIFY_TITLE";
     internal const string BodyVariable = "FORGE_NOTIFY_BODY";
-    internal const string LogoVariable = "FORGE_NOTIFY_LOGO";
 
-    // The toast carries its own logo: the shell's per-AUMID identity icon comes from a cache that keeps a
-    // stale or empty icon even after the AppUserModelId registration is corrected.
+    // The logo in the attribution row comes from the per-AUMID identity registry entry written before every toast;
+    // an image inside the toast XML (appLogoOverride) renders beside the content instead of before the app name.
     internal const string WindowsScript =
         "$ErrorActionPreference = 'Stop'; " +
         "[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; " +
         "[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; " +
         "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; " +
-        "$xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text id=\"1\"></text><text id=\"2\"></text><image placement=\"appLogoOverride\"/></binding></visual><audio silent=\"true\"/></toast>'); " +
+        "$xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text id=\"1\"></text><text id=\"2\"></text></binding></visual><audio silent=\"true\"/></toast>'); " +
         "$nodes = $xml.GetElementsByTagName('text'); " +
         "[void]$nodes.Item(0).AppendChild($xml.CreateTextNode($env:" + TitleVariable + ")); " +
         "[void]$nodes.Item(1).AppendChild($xml.CreateTextNode($env:" + BodyVariable + ")); " +
-        "$image = $xml.GetElementsByTagName('image').Item(0); " +
-        "$image.SetAttribute('src', ([System.Uri]::new($env:" + LogoVariable + ")).AbsoluteUri); " +
         "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); " +
         "$appId = '" + ForgeNotificationIdentity.AppUserModelId + "'; " +
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)";
@@ -136,7 +133,6 @@ internal sealed class ForgeSystemNotifier : IForgeDesktopNotifier
                 info.ArgumentList.Add(WindowsScript);
                 info.Environment[TitleVariable] = title;
                 info.Environment[BodyVariable] = body;
-                info.Environment[LogoVariable] = ForgeNotificationIdentity.IconPath;
                 break;
             case ForgeNotifyPlatform.MacOS:
                 info = new ProcessStartInfo("osascript");

@@ -67,9 +67,10 @@ public sealed class BackgroundJobTracker : IDisposable
         string? agentId,
         string kind,
         string description,
-        string? callId,
+        BackgroundJobLaunch launch,
         Func<Action<string>, CancellationToken, Task<BackgroundJobResult>> run)
     {
+        ArgumentNullException.ThrowIfNull(launch);
         ArgumentNullException.ThrowIfNull(run);
         var id = string.Concat(kind, "-", Interlocked.Increment(ref sequence).ToString(CultureInfo.InvariantCulture));
         var startedAt = DateTimeOffset.UtcNow;
@@ -100,8 +101,12 @@ public sealed class BackgroundJobTracker : IDisposable
                     agentId,
                     kind,
                     description,
-                    startedAt),
-                callId,
+                    startedAt)
+                {
+                    CallId = launch.CallId,
+                    WorkingDirectory = launch.WorkingDirectory,
+                    ArgumentsJson = launch.ArgumentsJson,
+                },
                 new CancellationTokenSource());
             jobs[id] = job;
         }
@@ -165,7 +170,7 @@ public sealed class BackgroundJobTracker : IDisposable
             description,
             sessionId,
             ownerSessionId,
-            callId,
+            launch.CallId,
             startedAt));
         _ = Task.Run(() => RunAsync(job, run), CancellationToken.None);
         return new BackgroundJobHandle(id, kind, description);
@@ -268,11 +273,20 @@ public sealed class BackgroundJobTracker : IDisposable
 
             var snapshot = Snapshot(job, state, result);
             bool suppressDelivery;
+            bool keepRecord;
             lock (gate)
             {
                 job.Result = result;
                 job.Snapshot = snapshot;
                 suppressDelivery = job.SuppressDelivery;
+                keepRecord = job.KeepRecord;
+            }
+
+            if (keepRecord)
+            {
+                // The runtime is going away: the job's process is cancelled but its row stays, as the record of work the
+                // next startup runs again. No finished event and no receipt - nobody is reading.
+                return;
             }
 
             Emit(new AgentBackgroundJobFinished(
@@ -775,7 +789,8 @@ public sealed class BackgroundJobTracker : IDisposable
 
                 if (!deliver)
                 {
-                    job.SuppressDelivery = true;
+                    // A stop with no receipt is the runtime going away: the row stays so the next startup runs the work again.
+                    job.KeepRecord = true;
                 }
 
                 job.CancellationRequested = true;
@@ -809,7 +824,7 @@ public sealed class BackgroundJobTracker : IDisposable
                 if (job.State == BackgroundJobState.Running)
                 {
                     job.CancellationRequested = true;
-                    job.SuppressDelivery = true;
+                    job.KeepRecord = true;
                     remaining.Add(job);
                 }
             }
@@ -829,21 +844,18 @@ public sealed class BackgroundJobTracker : IDisposable
         string ownerSessionId,
         string? agentId) : IBackgroundJobSink
     {
-        public Task<BackgroundJobHandle> StartAsync(string kind, string description, Func<CancellationToken, Task<BackgroundJobResult>> run) =>
-            tracker.StartAsync(sessionId, ownerSessionId, agentId, kind, description, null, (_, ct) => run(ct));
-
         public Task<BackgroundJobHandle> StartAsync(
             string kind,
             string description,
-            string? callId,
+            BackgroundJobLaunch launch,
             Func<Action<string>, CancellationToken, Task<BackgroundJobResult>> run) =>
-            tracker.StartAsync(sessionId, ownerSessionId, agentId, kind, description, callId, run);
+            tracker.StartAsync(sessionId, ownerSessionId, agentId, kind, description, launch, run);
 
         public BackgroundJobCancelOutcome Cancel(string jobId) =>
             tracker.Cancel(sessionId, ownerSessionId, jobId);
     }
 
-    internal sealed class Job(BackgroundJobRecord record, string? callId, CancellationTokenSource cancellation)
+    internal sealed class Job(BackgroundJobRecord record, CancellationTokenSource cancellation)
     {
         public BackgroundJobRecord Record { get; } = record;
 
@@ -859,7 +871,7 @@ public sealed class BackgroundJobTracker : IDisposable
 
         public string? AgentId => Record.AgentId;
 
-        public string? CallId { get; } = callId;
+        public string? CallId => Record.CallId;
 
         public bool Exposed { get; set; }
 
@@ -877,6 +889,10 @@ public sealed class BackgroundJobTracker : IDisposable
 
         public string? Tail { get; set; }
 
+        /// <summary>Cancelled because the caller stopped it: no receipt, and the stored row is removed.</summary>
         public bool SuppressDelivery { get; set; }
+
+        /// <summary>Cancelled because the runtime is going away: no receipt, and the stored row stays for the next startup.</summary>
+        public bool KeepRecord { get; set; }
     }
 }

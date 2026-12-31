@@ -542,11 +542,6 @@ public sealed class AgentInstance
         lock (historyGate)
         {
             history.Add(new AgentMessage(message, seq, modelKey));
-            if (SystemUpdates.DynamicContextState(message) is { } state)
-            {
-                activeDynamicContext = state;
-            }
-
             CompactionState?.Add(seq, message, usage, DateTimeOffset.UtcNow, modelKey, prefixTokens, toolTokens);
         }
     }
@@ -601,7 +596,6 @@ public sealed class AgentInstance
         lock (historyGate)
         {
             CompactionState = state;
-            ScanDynamicContext(state.Snapshot());
         }
     }
 
@@ -621,53 +615,6 @@ public sealed class AgentInstance
 
     /// <summary>Whether this instance already settled any compaction row a previous process left running.</summary>
     internal bool CompactionsSettled { get; set; }
-
-    /// <summary>
-    /// The dynamic-context state represented by the active history: the text of the newest dynamic-context system update
-    /// still present after the latest compaction checkpoint, or empty when none is. Kept under the history lock with the
-    /// history it describes, so the next request appends only a real change and a checkpoint that dropped the update is
-    /// noticed.
-    /// </summary>
-    internal string ActiveDynamicContext
-    {
-        get
-        {
-            lock (historyGate)
-            {
-                return activeDynamicContext;
-            }
-        }
-    }
-
-    private string activeDynamicContext = string.Empty;
-
-    /// <summary>Recomputes <see cref="activeDynamicContext"/> from <paramref name="messages"/>, called under the history lock.</summary>
-    private void ScanDynamicContext(IReadOnlyList<AgentMessage> messages)
-    {
-        activeDynamicContext = string.Empty;
-        for (var index = messages.Count - 1; index >= 0; index--)
-        {
-            if (SystemUpdates.DynamicContextState(messages[index].Message) is { } state)
-            {
-                activeDynamicContext = state;
-                return;
-            }
-        }
-    }
-
-    /// <summary>Recomputes <see cref="activeDynamicContext"/> from the active compaction entries, called under the history lock.</summary>
-    private void ScanDynamicContext(IReadOnlyList<CompactionEntry> entries)
-    {
-        activeDynamicContext = string.Empty;
-        for (var index = entries.Count - 1; index >= 0; index--)
-        {
-            if (entries[index].Message is { } message && SystemUpdates.DynamicContextState(message) is { } state)
-            {
-                activeDynamicContext = state;
-                return;
-            }
-        }
-    }
 
     private const int TrimBufferThreshold = 16 * 1024;
 
@@ -765,7 +712,6 @@ public sealed class AgentInstance
         {
             history.Clear();
             history.AddRange(messages);
-            ScanDynamicContext(history);
             CompactionState = compaction;
             HistoryVersion++;
         }
@@ -795,7 +741,6 @@ public sealed class AgentInstance
             CompactionState = state;
             history.Clear();
             history.AddRange(SessionProjection.ToHistory(next, model, credentialId));
-            ScanDynamicContext(history);
             HistoryVersion++;
             return [.. next];
         }

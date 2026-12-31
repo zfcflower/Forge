@@ -16,8 +16,7 @@ public struct ForgeTurnBarSlot
 
 /// <summary>
 /// Allocation-free turn bar layout:
-/// square-root duration weighting, narrow-neighbour clustering (<see cref="MergeBelow"/>),
-/// fixed-width background job segments (<see cref="FixedWidth"/>), and exact floor water-filling.
+/// square-root duration weighting, narrow-neighbour clustering (<see cref="MergeBelow"/>) and exact floor water-filling.
 /// </summary>
 public static class ForgeTurnBarLayout
 {
@@ -26,11 +25,9 @@ public static class ForgeTurnBarLayout
     public const double ClusterMin = 16.0;
     public const double ErrorMin = 9.0;
     public const double ActiveMin = 18.0;
-    public const double FixedWidth = 104.0;
 
     public const byte FlagError = 1;
     public const byte FlagActive = 2;
-    public const byte FlagFixed = 4;
 
     private const int StackLimit = 64;
 
@@ -47,29 +44,20 @@ public static class ForgeTurnBarLayout
         }
 
         var total = 0d;
-        var fixedCount = 0;
         for (var i = 0; i < count; i++)
         {
-            if ((flags[i] & FlagFixed) != 0)
-            {
-                fixedCount++;
-                continue;
-            }
-
             total += Weight(durationsMs[i]);
         }
 
-        var usable = Math.Max(0d, width - (Gap * (count - 1)) - (fixedCount * FixedWidth));
+        var usable = Math.Max(0d, width - (Gap * (count - 1)));
         var natural = total > 0 ? usable / total : 0d;
 
         var slotCount = 0;
         var open = -1;
         for (var i = 0; i < count; i++)
         {
-            var isFixed = (flags[i] & FlagFixed) != 0;
-            var isExempt = isFixed || (flags[i] & (FlagError | FlagActive)) != 0;
-            var tooNarrow = !isFixed && Weight(durationsMs[i]) * natural < MergeBelow;
-            if (!isExempt && tooNarrow)
+            var tooNarrow = Weight(durationsMs[i]) * natural < MergeBelow;
+            if ((flags[i] & (FlagError | FlagActive)) == 0 && tooNarrow)
             {
                 if (open < 0)
                 {
@@ -95,84 +83,32 @@ public static class ForgeTurnBarLayout
             slots[slotCount++] = new ForgeTurnBarSlot { First = i, Count = 1, IsCluster = false };
         }
 
-        var totalAvailable = Math.Max(0d, width - (Gap * (slotCount - 1)));
-        var fixedSlotCount = 0;
-        var weightedSlotCount = 0;
-        var weightedFloorTotal = 0d;
-        for (var s = 0; s < slotCount; s++)
-        {
-            ref var geometry = ref slots[s];
-            if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
-            {
-                fixedSlotCount++;
-                continue;
-            }
-
-            weightedSlotCount++;
-            weightedFloorTotal += Floor(geometry, flags);
-        }
-
-        var fixedWidth = FixedWidth;
-        if (fixedSlotCount > 0)
-        {
-            if (weightedSlotCount == 0)
-            {
-                fixedWidth = totalAvailable / fixedSlotCount;
-            }
-            else
-            {
-                var room = Math.Max(0d, totalAvailable - weightedFloorTotal);
-                if (fixedSlotCount * FixedWidth > room)
-                {
-                    fixedWidth = room / fixedSlotCount;
-                }
-            }
-        }
-
-        if (weightedSlotCount == 0)
-        {
-            for (var s = 0; s < slotCount; s++)
-            {
-                slots[s].Width = (float)fixedWidth;
-                slots[s].IsCluster = false;
-            }
-
-            return slotCount;
-        }
-
-        var weightedAvailable = fixedSlotCount > 0 && fixedWidth <= 0
-            ? Math.Max(0d, width - (Gap * (weightedSlotCount - 1)))
-            : Math.Max(0d, totalAvailable - (fixedSlotCount * fixedWidth));
-
+        var available = Math.Max(0d, width - (Gap * (slotCount - 1)));
         var activeSlots = slots[..slotCount];
-        if (weightedSlotCount <= StackLimit)
+        if (slotCount <= StackLimit)
         {
-            Span<double> scratch = stackalloc double[weightedSlotCount * 2];
+            Span<double> scratch = stackalloc double[slotCount * 2];
             AssignWeightedWidths(
                 durationsMs,
                 flags,
                 activeSlots,
-                weightedSlotCount,
-                weightedAvailable,
-                fixedWidth,
-                scratch[..weightedSlotCount],
-                scratch[weightedSlotCount..]);
+                available,
+                scratch[..slotCount],
+                scratch[slotCount..]);
         }
         else
         {
-            var pooled = ArrayPool<double>.Shared.Rent(weightedSlotCount * 2);
+            var pooled = ArrayPool<double>.Shared.Rent(slotCount * 2);
             try
             {
-                var scratch = pooled.AsSpan(0, weightedSlotCount * 2);
+                var scratch = pooled.AsSpan(0, slotCount * 2);
                 AssignWeightedWidths(
                     durationsMs,
                     flags,
                     activeSlots,
-                    weightedSlotCount,
-                    weightedAvailable,
-                    fixedWidth,
-                    scratch[..weightedSlotCount],
-                    scratch[weightedSlotCount..]);
+                    available,
+                    scratch[..slotCount],
+                    scratch[slotCount..]);
             }
             finally
             {
@@ -187,25 +123,15 @@ public static class ForgeTurnBarLayout
         ReadOnlySpan<double> durationsMs,
         ReadOnlySpan<byte> flags,
         Span<ForgeTurnBarSlot> slots,
-        int weightedSlotCount,
-        double weightedAvailable,
-        double fixedWidth,
+        double available,
         Span<double> weights,
         Span<double> floors)
     {
         var sumWeights = 0d;
         var sumFloors = 0d;
-        var wi = 0;
         for (var s = 0; s < slots.Length; s++)
         {
             ref var geometry = ref slots[s];
-            if (geometry.Count == 1 && (flags[geometry.First] & FlagFixed) != 0)
-            {
-                geometry.Width = (float)fixedWidth;
-                geometry.IsCluster = false;
-                continue;
-            }
-
             geometry.IsCluster = geometry.Count > 1;
             var w = 0d;
             for (var k = 0; k < geometry.Count; k++)
@@ -214,37 +140,30 @@ public static class ForgeTurnBarLayout
             }
 
             var fl = Floor(geometry, flags);
-            weights[wi] = w;
-            floors[wi] = fl;
+            weights[s] = w;
+            floors[s] = fl;
             sumWeights += w;
             sumFloors += fl;
-            wi++;
         }
 
         // Exact floor water-filling: if floors exceed available space, scale floors proportionally;
         // otherwise lock any slot whose proportional share falls below its floor and redistribute remainder.
-        if (sumFloors >= weightedAvailable && sumFloors > 0)
+        if (sumFloors >= available && sumFloors > 0)
         {
-            var scale = weightedAvailable / sumFloors;
-            wi = 0;
+            var scale = available / sumFloors;
             for (var s = 0; s < slots.Length; s++)
             {
-                if (slots[s].Count == 1 && (flags[slots[s].First] & FlagFixed) != 0)
-                {
-                    continue;
-                }
-
-                slots[s].Width = (float)(floors[wi++] * scale);
+                slots[s].Width = (float)(floors[s] * scale);
             }
 
             return;
         }
 
-        // Iterative water-filling (converges in <= weightedSlotCount passes, typically 1-2)
+        // Iterative water-filling (converges in <= slot count passes, typically 1-2)
         bool[]? rentedLocked = null;
-        Span<bool> locked = weightedSlotCount <= StackLimit
-            ? stackalloc bool[weightedSlotCount]
-            : (rentedLocked = ArrayPool<bool>.Shared.Rent(weightedSlotCount)).AsSpan(0, weightedSlotCount);
+        Span<bool> locked = slots.Length <= StackLimit
+            ? stackalloc bool[slots.Length]
+            : (rentedLocked = ArrayPool<bool>.Shared.Rent(slots.Length)).AsSpan(0, slots.Length);
         if (rentedLocked is not null)
         {
             locked.Clear();
@@ -252,14 +171,14 @@ public static class ForgeTurnBarLayout
 
         try
         {
-            var remainingWidth = weightedAvailable;
+            var remainingWidth = available;
             var remainingWeight = sumWeights;
 
-            for (var pass = 0; pass < weightedSlotCount; pass++)
+            for (var pass = 0; pass < slots.Length; pass++)
             {
                 var anyNewlyLocked = false;
                 var unit = remainingWeight > 0 ? remainingWidth / remainingWeight : 0d;
-                for (var i = 0; i < weightedSlotCount; i++)
+                for (var i = 0; i < slots.Length; i++)
                 {
                     if (locked[i])
                     {
@@ -282,17 +201,9 @@ public static class ForgeTurnBarLayout
             }
 
             var finalUnit = remainingWeight > 0 ? remainingWidth / remainingWeight : 0d;
-            wi = 0;
             for (var s = 0; s < slots.Length; s++)
             {
-                if (slots[s].Count == 1 && (flags[slots[s].First] & FlagFixed) != 0)
-                {
-                    continue;
-                }
-
-                var wVal = locked[wi] ? floors[wi] : Math.Max(floors[wi], weights[wi] * finalUnit);
-                slots[s].Width = (float)wVal;
-                wi++;
+                slots[s].Width = (float)(locked[s] ? floors[s] : Math.Max(floors[s], weights[s] * finalUnit));
             }
         }
         finally

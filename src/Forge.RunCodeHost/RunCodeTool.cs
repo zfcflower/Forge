@@ -90,7 +90,7 @@ public sealed class RunCodeTool : ITool, IToolChangesWorkingTree
             var handle = await context.BackgroundJobs.StartAsync(
                 BackgroundJobKinds.CodeMode,
                 "Code Mode script",
-                call.Id,
+                new BackgroundJobLaunch(context.WorkingDirectory, call.ArgumentsJson, call.Id),
                 async (reportOutput, token) =>
                 {
                     var jobContext = context with { BackgroundJobs = null, Progress = reportOutput, YieldSlot = null };

@@ -19,6 +19,7 @@ internal sealed class ForgeTurnStepTracker
     private readonly HashSet<string> _backgroundCalls = new(StringComparer.Ordinal);
     private TrackedStep? _openThinking;
     private bool _stageOpen;
+    private bool _textSinceStep;
     private int _stage;
     private int _toolCalls;
     private int _spillCount;
@@ -102,7 +103,10 @@ internal sealed class ForgeTurnStepTracker
                     }
 
                     CloseThinking(TurnStepStatus.Ok, now);
-                    SealStage();
+                    // Text alone is no stage cut: a thought chunk the answer stream interleaves stays in the card above the
+                    // answer (the answer stays one row), while a tool call after the text opens the next card - the live
+                    // transcript cuts the same way.
+                    _textSinceStep = true;
                     break;
                 case AgentThinkingDelta:
                     if (_openThinking is null)
@@ -222,7 +226,7 @@ internal sealed class ForgeTurnStepTracker
         }
 
         CloseThinking(TurnStepStatus.Ok, now);
-        if (string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
+        if (_textSinceStep || string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal))
         {
             SealStage();
         }
@@ -281,7 +285,7 @@ internal sealed class ForgeTurnStepTracker
         }
 
         var askUser = string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal);
-        if (askUser)
+        if (_textSinceStep || askUser)
         {
             SealStage();
         }
@@ -388,7 +392,11 @@ internal sealed class ForgeTurnStepTracker
         SealStage();
     }
 
-    private void SealStage() => _stageOpen = false;
+    private void SealStage()
+    {
+        _stageOpen = false;
+        _textSinceStep = false;
+    }
 
     private static int ToMilliseconds(DateTimeOffset at, DateTimeOffset origin)
     {

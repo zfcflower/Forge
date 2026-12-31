@@ -110,64 +110,6 @@ public sealed class ForgeCoreRuleTests : IDisposable
     }
 
     /// <summary>
-    /// Dynamic context is a chronological system update persisted with the rest of the history: both requests of the turn see
-    /// the same update row, and the history and the store keep it. The old carrier and markers are gone.
-    /// </summary>
-    [Fact]
-    public async Task The_dynamic_text_is_persisted_once_as_a_system_update()
-    {
-        const string Dynamic = "workspace: 3 files changed; time 12:00";
-        await using var store = new SqliteSessionStore(directory);
-        var row = await store.CreateSessionAsync(directory, "Root", Ct);
-
-        var provider = new ScriptedProvider("no_such_tool", "{}");
-        using var host = new AgentHost(new AgentHostOptions
-        {
-            Providers = _ => provider,
-            Tools = [],
-            Layers = new PromptLayers("sys", null, null),
-            Store = store,
-            DynamicContext = _ => Dynamic,
-        });
-        var root = host.CreateRoot(row.Id, row.WorkspacePath);
-
-        await foreach (var _ in host.RunAsync(root, "go", Ct))
-        {
-        }
-
-        // Two requests in one turn (the unregistered call, then the answer): the update is appended once after the input and
-        // stays in history, so both requests project the same system-role row.
-        Assert.Equal(2, provider.Requests.Count);
-        foreach (var request in provider.Requests)
-        {
-            var update = Assert.Single(request.Messages, static message => message.Role == MessageRole.System);
-            Assert.Equal(Dynamic, Assert.IsType<TextBlock>(Assert.Single(update.Content)).Text);
-            Assert.DoesNotContain(
-                request.Messages.SelectMany(static message => message.Content).OfType<TextBlock>(),
-                static block => block.Text.Contains("<forge-context>", StringComparison.Ordinal));
-        }
-
-        // The persisted history and the store keep the same order: input, system update, assistant call, tool result, answer.
-        Assert.Equal(
-            [MessageRole.User, MessageRole.System, MessageRole.Assistant, MessageRole.Tool, MessageRole.Assistant],
-            root.History.Select(static message => message.Role));
-        Assert.Contains(
-            root.History.SelectMany(static message => message.Content).OfType<TextBlock>(),
-            static block => block.Text == Dynamic);
-
-        var stored = await StoredAsync(store, row.Id);
-        Assert.Equal(
-            [MessageRole.User, MessageRole.System, MessageRole.Assistant, MessageRole.Tool, MessageRole.Assistant],
-            stored.Select(static message => message.Message.Role));
-        Assert.Contains(
-            stored.SelectMany(static message => message.Message.Content).OfType<TextBlock>(),
-            static block => block.Text == Dynamic);
-        Assert.DoesNotContain(
-            stored.SelectMany(static message => message.Message.Content).OfType<TextBlock>(),
-            static block => block.Text.Contains("forge-context", StringComparison.Ordinal));
-    }
-
-    /// <summary>
     /// when the turn is cancelled mid-batch, every call of that assistant message still gets a result - the
     /// pending ones as a cancelled error - so the tool message pairs with the calls one for one and the history stays legal.
     /// </summary>

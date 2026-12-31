@@ -80,8 +80,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             IsStepsExpanded = false,
             Segments =
             [
-                new ForgeDurationSegment(ForgeStepFamily.Thinking, Loc.Instance["timeline.name.thinking"], 15.7f, "15.7s", DurationMs: 15700, HoverPreview: "thinking · 15.7s"),
-                new ForgeDurationSegment(ForgeStepFamily.Edit, "edit", 0.12f, "120ms", DurationMs: 120, HoverPreview: "edit · 120ms"),
+                new ForgeDurationSegment(ForgeStepFamily.Thinking, Loc.Instance["timeline.name.thinking"], 15.7f, "15.7s", DurationMs: 15700, StepIndex: 0, HoverPreview: "thinking · 15.7s"),
+                new ForgeDurationSegment(ForgeStepFamily.Edit, "edit", 0.12f, "120ms", DurationMs: 120, StepIndex: 1, HoverPreview: "edit · 120ms"),
             ],
             Steps =
             [
@@ -378,6 +378,88 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     internal bool IsLiveTurnActiveForTest => _liveTurn is { Finalized: false };
 
+    /// <summary>Whether the sidebar draws <paramref name="sessionId"/> as running right now.</summary>
+    internal bool IsSidebarSessionRunningForTest(string sessionId) => IsSidebarLiveSessionRunning(sessionId);
+
+    /// <summary>Closes the conversation tab of <paramref name="sessionId"/> the way the tab's close box does.</summary>
+    internal bool CloseSessionTabForTest(string sessionId)
+    {
+        var index = FindSessionTabIndex(sessionId);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        CloseTab(index);
+        return true;
+    }
+
+    /// <summary>Drops the parked view of <paramref name="sessionId"/> the way memory pressure does, so the next open rebuilds it.</summary>
+    internal void ForgetParkedSessionViewForTest(string sessionId)
+    {
+        _sessionUiStateOrder.Remove(sessionId);
+        if (_sessionUiStates.Remove(sessionId, out var dropped))
+        {
+            TrimTranscriptItemsForCache(dropped.Items);
+            TrimSubAgentsForCache(dropped.SubAgents);
+            ReleaseSessionSnapshotReferences(dropped);
+        }
+    }
+
+    internal IReadOnlyList<string> LiveTurnStepTitlesForTest =>
+        _liveTurn is { } turn ? [.. turn.AllSteps.Select(static step => step.Item.Title)] : [];
+
+    /// <summary>The duration-bar segments of the live turn's current stage card.</summary>
+    internal int LiveTurnBarSegmentCountForTest => _liveTurn?.ProcessRow?.Segments?.Count ?? 0;
+
+    /// <summary>The reasoning the reopened view received from the backend's live picture, as its thinking step holds it.</summary>
+    internal string LiveTurnThinkingTextForTest =>
+        _liveTurn is { } turn
+            ? turn.AllSteps.FirstOrDefault(static step => step.Item.Family == ForgeStepFamily.Thinking)?.Item.DetailText
+              ?? turn.ThinkingBuffer.ToString()
+            : string.Empty;
+
+    /// <summary>
+    /// Verification entry point: puts a turn in flight on the backend whose live output only the backend holds - the
+    /// running round, the answer streaming now, the reasoning and a tool call still running.
+    /// </summary>
+    internal IDisposable BeginBackendLiveTurnForTest(
+        string sessionId,
+        long userSeq,
+        int turnNumber,
+        string partialText,
+        string? partialThinking = null,
+        ToolCall? activeTool = null)
+    {
+        if (_backend is not { } backend)
+        {
+            throw new InvalidOperationException("the window has no backend to run a turn on");
+        }
+
+        var turn = backend.BeginActiveTurnForTest(sessionId, userSeq);
+        var startedAt = DateTimeOffset.UtcNow.AddSeconds(-5);
+        var tracker = new ForgeTurnStepTracker(startedAt);
+        backend.AttachLiveTurnForTest(sessionId, turnNumber, startedAt, tracker);
+        if (!string.IsNullOrEmpty(partialThinking))
+        {
+            backend.NoteLiveTurnEventForTest(sessionId, new AgentThinkingDelta("root", partialThinking));
+            tracker.Observe(new AgentThinkingDelta("root", partialThinking));
+        }
+
+        if (!string.IsNullOrEmpty(partialText))
+        {
+            backend.NoteLiveTurnEventForTest(sessionId, new AgentTextDelta("root", partialText));
+        }
+
+        if (activeTool is not null)
+        {
+            backend.NoteLiveTurnEventForTest(sessionId, new AgentToolStarted("root", activeTool));
+            tracker.Observe(new AgentToolStarted("root", activeTool));
+        }
+
+        return turn;
+    }
+
     internal bool BeginSyntheticLiveTurnForTest(string prompt)
     {
         if (_activeLiveSession is not { } session)
@@ -402,7 +484,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var turnGen = NextTurnGeneration();
-        Interlocked.Exchange(ref _turnGeneration, turnGen);
+        SetLiveTurnGeneration(session.Id, turnGen);
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         StartLiveTurn(session.Id, model, prompt, null);
@@ -725,8 +807,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 replay: false);
             var startedJobs = BackgroundJobStatesForTest(parkedSession.Id);
 
-            // The window switches to another session: the parked session's live UI is captured (so its later events are
-            // buffered for replay) and the other session's job list becomes the one on screen.
+            // The window switches to another session: the parked session keeps its own view (its later events land there)
+            // and the other session's job list becomes the one on screen.
             CaptureActiveSessionUiState(parkedSession.Id);
             _activeLiveSession = otherSession;
             AdoptLiveBackgroundJobsForSession(otherSession.Id);
@@ -754,14 +836,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 replay: false);
             var settledWhileParked = BackgroundJobStatesForTest(parkedSession.Id);
 
-            // The parked session's event buffer can be dropped before it is ever replayed (overflow, eviction); the settled
-            // state must not depend on that replay.
-            _sessionEventBuffers.Remove(parkedSession.Id);
-
-            // Switching back adopts the parked session's job list and then replays whatever its buffer still holds.
+            // Switching back adopts the parked session's job list.
             _activeLiveSession = parkedSession;
             AdoptLiveBackgroundJobsForSession(parkedSession.Id);
-            ReplayBufferedSessionEvents(parkedSession.Id);
             var settledAfterReturn = BackgroundJobStatesForTest(parkedSession.Id);
             var badgeRunningCount = RunningBackgroundJobCountForTest();
             var composerRunningCount = CountRunningSubAgents();
@@ -779,7 +856,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             _sessionUiStates.Remove(parkedSession.Id);
             _sessionUiStateOrder.Remove(parkedSession.Id);
-            _sessionEventBuffers.Remove(parkedSession.Id);
             _liveBackgroundJobsBySession.Remove(parkedSession.Id);
             _liveBackgroundJobsBySession.Remove(otherSession.Id);
             _selectedBackgroundJobBySession.Remove(parkedSession.Id);
@@ -1051,9 +1127,41 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         Invalidate();
     }
 
+    internal bool SeedMarkdownImageForTest(string imagePath)
+    {
+        if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath))
+        {
+            return false;
+        }
+
+        var markdown = $"![thumbnail]({imagePath})";
+        var row = new ForgeTranscriptItem
+        {
+            Id = "verify_markdown_image",
+            Kind = ForgeTranscriptRowKind.AssistantResponse,
+            Timestamp = "00:00:00",
+            AuthorLabel = "助手",
+            Text = markdown,
+            MarkdownDoc = ForgeMarkdownImages.Parse(markdown),
+            HasRailAbove = true,
+        };
+        _transcriptItems.Add(row);
+        _transcriptRows.Add(1);
+        ScrollToRow(TranscriptListId, _transcriptItems.Count - 1);
+        Invalidate();
+        return true;
+    }
+
+    internal float BottomDockHeightForTest => _bottomDockHeight;
+
     internal bool SeedDockedQuestionForTest()
     {
-        var sessionId = _activeLiveSession?.Id ?? string.Empty;
+        if (_activeLiveSession is not { } session)
+        {
+            return false;
+        }
+
+        var sessionId = session.Id;
         var question = new UserQuestion(
             "选择",
             "请选择一个选项",
@@ -1063,7 +1171,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             ]);
         var request = new UserQuestionRequest(sessionId, "root", null, [question])
         {
-            WorkingDirectory = _activeLiveSession?.WorkspacePath ?? string.Empty,
+            WorkingDirectory = session.WorkspacePath,
         };
         var prompt = ForgeQuestionPrompt.Create(request, "req_verify");
         var row = new ForgeTranscriptItem

@@ -152,7 +152,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
                 int.MaxValue),
             ToolOptions.MaxShellTimeoutSeconds);
         var requestedWorkdir = ToolJson.OptionalString(arguments, "workdir");
-        return InvokeAsync(command, background, requestedWorkdir, timeout, context, false, ct);
+        return InvokeAsync(command, background, requestedWorkdir, timeout, context, false, arguments.GetRawText(), ct);
     }
 
     /// <summary>
@@ -170,7 +170,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             "timeoutSeconds",
             Math.Clamp(bounds.ShellTimeoutSeconds, ToolOptions.MinShellTimeoutSeconds, ToolOptions.MaxShellTimeoutSeconds),
             ToolOptions.MaxShellTimeoutSeconds);
-        return InvokeAsync(command, false, null, timeout, context, true, ct);
+        return InvokeAsync(command, false, null, timeout, context, true, string.Empty, ct);
     }
 
     private async ValueTask<ToolResult> InvokeAsync(
@@ -180,6 +180,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
         ToolNumber timeout,
         ToolContext context,
         bool userInitiated,
+        string argumentsJson,
         CancellationToken ct)
     {
         var bounds = options();
@@ -254,7 +255,7 @@ public sealed class ShellTool : ToolBase, IToolCallScope, IToolSideEffectResolve
             var handle = await context.BackgroundJobs.StartAsync(
                 BackgroundJobKinds.Shell,
                 command,
-                context.CallId,
+                new BackgroundJobLaunch(workingDirectory, argumentsJson, context.CallId),
                 async (reportOutput, jobToken) =>
                 {
                     var jobContext = context with { Progress = reportOutput, YieldSlot = null, BackgroundJobs = null };

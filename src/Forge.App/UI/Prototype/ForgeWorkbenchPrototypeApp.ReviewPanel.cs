@@ -1691,7 +1691,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         _sessionUiStates.Remove(sessionId);
         _sessionUiStateOrder.Remove(sessionId);
-        _sessionEventBuffers.Remove(sessionId);
         _composerSessionStates.Remove(sessionId);
         _composerSessionStateOrder.Remove(sessionId);
     }

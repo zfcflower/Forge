@@ -988,6 +988,7 @@ public sealed partial class SqliteSessionStore : ISessionStore, ISessionCatalog,
             await StorageSchema.EnsureSubAgentStateAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureBackgroundJobsAsync(connection, CancellationToken.None).ConfigureAwait(false);
             await StorageSchema.EnsureToolCallCountsAsync(connection, CancellationToken.None).ConfigureAwait(false);
+            await StorageSchema.EnsureRunClaimsAsync(connection, CancellationToken.None).ConfigureAwait(false);
         }
 
         _writerLoop = Task.Run(RunWriterAsync, CancellationToken.None);

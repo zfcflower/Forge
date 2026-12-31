@@ -68,6 +68,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             OnEdgesChanged: TranscriptEdgesChangedCommand,
             OnJumpToLatest: SubAgentJumpToLatestCommand,
             OnOpenLink: SubAgentOpenMarkdownLinkCommand,
+            OnOpenImageLink: SubAgentOpenMarkdownImageLinkCommand,
             OnDismissRowContextMenu: SubAgentDismissRowContextMenuCommand,
             OnCopySelection: CopySelectedTextCommand,
             OnOpenRowContextMenu: SubAgentOpenRowContextMenuCommand,
@@ -697,6 +698,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             // A run still in flight owns this row: its deltas and its finish event arrive by agent id.
             _liveSubAgentsById[s.AgentId] = s;
+            DrainEarlyChildDeltas(s);
             if (_orphanChildFinishes.Remove(s.AgentId, out var finished))
             {
                 HandleLiveSubAgentFinished(finished);
@@ -1490,6 +1492,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
+    [Command]
+    private void SubAgentOpenMarkdownImageLink(string url)
+    {
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            OpenResolvedLink(url);
+        }
+    }
+
     private int GetSubAgentContextMenuRow() =>
         _activeFloatingBottomTabUiApp is { } floating ? floating.SubAgentContextMenuRow : _subAgentContextMenuRow;
 
@@ -1585,17 +1596,17 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         SetSubAgentContextMenuRow(-1);
     }
 
-    private Command SubAgentPackToggleStepsCommand(int row, int segment)
+    private Command SubAgentPackToggleStepsCommand(int row, int stepIndex)
     {
-        if (row is < 0 or >= 0x7FFFFF || segment is < 0 or >= 256)
+        if (row is < 0 or >= 0x7FFFFF || stepIndex is < 0 or >= 256)
         {
             return SubAgentToggleStepsCommand(-1);
         }
 
-        return SubAgentToggleStepsCommand((row << 8) | (segment & 0xFF));
+        return SubAgentToggleStepsCommand((row << 8) | (stepIndex & 0xFF));
     }
 
-    private void ApplySubAgentToggleSteps(ForgeLiveSubAgent sub, int rowIndex, int segIndex)
+    private void ApplySubAgentToggleSteps(ForgeLiveSubAgent sub, int rowIndex, int stepIndex)
     {
         if (rowIndex < 0 || rowIndex >= sub.Items.Count)
         {
@@ -1603,7 +1614,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var item = sub.Items[rowIndex];
-        var wasSingleSame = item.IsStepsExpanded && item.ActiveClusterFirst < 0 && item.ActiveSegmentIndex == segIndex;
+        var wasSingleSame = item.IsStepsExpanded && item.ActiveClusterFirst < 0 && item.ActiveSegmentIndex == stepIndex;
         item.ActiveClusterFirst = -1;
         item.ActiveClusterCount = 0;
         item.DrilledFromCluster = false;
@@ -1616,8 +1627,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             CloseOtherTurnDrawers(rowIndex, sub);
             item.IsStepsExpanded = true;
-            item.ActiveSegmentIndex = segIndex;
-            LoadStepFromStoreIfNeeded(item, segIndex, sub.ChildSessionId);
+            item.ActiveSegmentIndex = stepIndex;
+            LoadStepFromStoreIfNeeded(item, stepIndex, sub.ChildSessionId);
         }
     }
 
@@ -1670,7 +1681,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         var item = sub.Items[rowIndex];
-        if (item.IsStepsExpanded && !item.DrilledFromCluster && item.ActiveClusterFirst == first && item.ActiveClusterCount == count)
+        var (firstStep, stepCount) = ForgeTranscript.StepsOfCluster(item, first, count);
+        if (item.IsStepsExpanded && !item.DrilledFromCluster && item.ActiveClusterFirst == firstStep && item.ActiveClusterCount == stepCount)
         {
             item.IsStepsExpanded = false;
             item.ActiveClusterFirst = -1;
@@ -1681,11 +1693,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             CloseOtherTurnDrawers(rowIndex, sub);
             item.IsStepsExpanded = true;
-            item.ActiveClusterFirst = first;
-            item.ActiveClusterCount = count;
-            item.ActiveSegmentIndex = first;
+            item.ActiveClusterFirst = firstStep;
+            item.ActiveClusterCount = stepCount;
+            item.ActiveSegmentIndex = firstStep;
             item.DrilledFromCluster = false;
-            LoadStepFromStoreIfNeeded(item, first, sub.ChildSessionId);
+            LoadStepFromStoreIfNeeded(item, firstStep, sub.ChildSessionId);
         }
     }
 

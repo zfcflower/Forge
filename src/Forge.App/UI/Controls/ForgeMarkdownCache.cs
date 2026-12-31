@@ -38,7 +38,7 @@ internal static class ForgeMarkdownCache
         }
 
         var prepared = ForgeMath.ContainsMathDelimiters(text) ? ForgeMath.PreprocessMarkdownForMath(text) : text;
-        var parsed = MarkdownDocument.Parse(prepared);
+        var parsed = ForgeMarkdownImages.Parse(prepared);
         ForgeMarkdownPaths.Linkify(parsed, workspaceRoot);
         if (isCompaction)
         {

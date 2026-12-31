@@ -50,9 +50,18 @@ internal sealed class ForgeLiveTurnState
     public int StageCount { get; set; }
     public int ProcessRowIndex { get; set; } = -1;
     public ForgeTranscriptItem? ProcessRow { get; set; }
+    /// <summary>
+    /// <see cref="ProcessRow"/> is the card above the streaming answer, reopened for a thought chunk the agent interleaved
+    /// into the answer: the answer keeps its own row. A real step after that text opens its own card below the answer, so
+    /// the reopened card takes no further step.
+    /// </summary>
+    public bool ProcessRowReopened { get; set; }
     public List<ForgeLiveStepState> StageSteps { get; set; } = [];
     public List<ForgeStepItem> StageStepItems { get; set; } = [];
+    /// <summary>One slot per stage step, index for index: a step the bar does not draw keeps a placeholder here.</summary>
     public List<ForgeDurationSegment> StageSegments { get; set; } = [];
+    /// <summary>The segments the bar draws: the stage's steps that own one, each naming the step it draws.</summary>
+    public List<ForgeDurationSegment> BarSegments { get; set; } = [];
     public readonly List<ForgeTranscriptItem> StageRows = [];
     public List<ForgeLiveStepState> UnboundThinking { get; } = [];
     public readonly List<ForgeLiveStepState> AllSteps = [];
@@ -289,6 +298,29 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     private ForgeLiveSubAgent? _commandSubAgentTarget;
     private int _liveTurnNumber;
     private long _turnGeneration;
+
+    /// <summary>
+    /// The round generation this window last gave each session. A transcript read back from the store knows no round of
+    /// its own, and the generation it continues has to be the one the running turn was launched with - guessing it from
+    /// the first event that arrives would let a stale tail event of the previous round capture it.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, long> _lastTurnGenerationBySession = new(StringComparer.Ordinal);
+
+    /// <summary>Makes <paramref name="generation"/> the round the bound session's view follows, and remembers it for a reload.</summary>
+    private void SetLiveTurnGeneration(string sessionId, long generation)
+    {
+        Interlocked.Exchange(ref _turnGeneration, generation);
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            _lastTurnGenerationBySession[sessionId] = generation;
+        }
+    }
+
+    /// <summary>The round generation this window last gave <paramref name="sessionId"/>; zero when it never launched one.</summary>
+    private long KnownTurnGeneration(string sessionId) =>
+        !string.IsNullOrEmpty(sessionId) && _lastTurnGenerationBySession.TryGetValue(sessionId, out var generation)
+            ? generation
+            : 0;
     private DateTimeOffset? _lastLiveUserMessageAt;
     private long _liveOldestSeq;
     private bool _liveHasOlderMessages;
@@ -445,7 +477,31 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        return sessionOwned || turnGeneration == 0 || turnGeneration == Interlocked.Read(ref _turnGeneration);
+        if (sessionOwned || turnGeneration == 0)
+        {
+            return true;
+        }
+
+        var current = Interlocked.Read(ref _turnGeneration);
+        if (current == turnGeneration)
+        {
+            return true;
+        }
+
+        if (current != 0)
+        {
+            return false;
+        }
+
+        // A view read back from the store names the round it continues only while a round is really in flight: a stale
+        // tail of a finished round must not take the slot and lock the running round out of its own events.
+        if (_liveTurn is not { Finalized: false } && !IsBusy(sessionId ?? string.Empty))
+        {
+            return false;
+        }
+
+        Interlocked.Exchange(ref _turnGeneration, turnGeneration);
+        return true;
     }
 
     private void PostBackendDrainIfNeeded()
@@ -549,28 +605,79 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 .OnQuotaExhausted(quotaEntry.SessionId, quotaSession?.Title ?? string.Empty, quotaExhausted.Quota);
         }
         if (!string.IsNullOrEmpty(targetSessionId) &&
-            !string.Equals(_activeLiveSession?.Id, targetSessionId, StringComparison.Ordinal) &&
-            IsFloatingConversationTab(targetSessionId) &&
-            EnterFloatingTranscriptSession(targetSessionId))
+            !string.Equals(_activeLiveSession?.Id, targetSessionId, StringComparison.Ordinal))
         {
-            try
+            if (IsFloatingConversationTab(targetSessionId) && EnterFloatingTranscriptSession(targetSessionId))
             {
-                ProcessBackendSessionEntry(entry, replay: true);
+                try
+                {
+                    ProcessBackendSessionEntry(entry, replay: true);
+                }
+                finally
+                {
+                    ExitFloatingTranscriptSession();
+                    InvalidateFloatingConversationWindow(targetSessionId);
+                }
+
+                return;
             }
-            finally
+
+            // A parked session keeps its own view: the event lands in it, so coming back to that session finds the turn
+            // continued where it went instead of frozen at the moment the window looked away.
+            if (EnterParkedSessionView(targetSessionId))
             {
-                ExitFloatingTranscriptSession();
-                InvalidateFloatingConversationWindow(targetSessionId);
+                try
+                {
+                    ApplyBoundSessionEntry(entry);
+                }
+                finally
+                {
+                    ExitParkedSessionView();
+                }
+
+                return;
+            }
+
+            // A session the window holds no view of: only what outlives the view is recorded here. Its transcript, running
+            // turn and waiting prompts are rebuilt from the store and the backend's live picture when it is opened. A
+            // finished round goes through the same gate as one on screen: held while the session still has work, and
+            // marked unread only when the active tab does not already show it.
+            if (entry is StampedAgentEvent { Event: AgentTurnCompleted { AgentId: "root" } })
+            {
+                _turnDone.RecordTurnEnded(targetSessionId, ApprovalSessionTitleFor(targetSessionId) ?? targetSessionId);
+                _turnDone.TryAnnounce(targetSessionId);
+            }
+
+            if (entry is StampedAgentEvent jobEvent)
+            {
+                switch (jobEvent.Event)
+                {
+                    case AgentBackgroundJobStarted started:
+                        TrackBackgroundJobStarted(started);
+                        break;
+                    case AgentBackgroundJobProgress progress:
+                        TrackBackgroundJobProgress(progress);
+                        break;
+                    case AgentBackgroundJobFinished finished:
+                        TrackBackgroundJobFinished(finished);
+                        SignalSessionIdle(jobEvent.SessionId);
+                        break;
+                }
             }
 
             return;
         }
 
+        ApplyBoundSessionEntry(entry);
+    }
+
+    /// <summary>Draws one event into the view whose fields are currently bound (the session on screen, or a parked one).</summary>
+    private void ApplyBoundSessionEntry(object entry)
+    {
         if (entry is PendingBackendDelta delta)
         {
             if (!IsCurrentLiveScope(delta.SessionId, delta.TurnGeneration, delta.SessionOwned))
             {
-                TryBufferInactiveSessionEntry(delta.SessionId, delta);
                 return;
             }
 
@@ -592,32 +699,27 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 HandleLiveTextDelta(delta.AgentId, text);
             }
+
+            return;
         }
-        else if (entry is StampedAgentEvent stamped)
+
+        if (entry is StampedAgentEvent stamped)
         {
             if (!IsCurrentLiveScope(stamped.SessionId, stamped.TurnGeneration, stamped.SessionOwned))
             {
-                // A background job event settles the job state of the session it names, so that state lands on that
-                // session's job list even while another session is on screen; buffering below only replays its live rows.
-                switch (stamped.Event)
-                {
-                    case AgentBackgroundJobStarted started:
-                        TrackBackgroundJobStarted(started);
-                        break;
-                    case AgentBackgroundJobProgress progress:
-                        TrackBackgroundJobProgress(progress);
-                        break;
-                    case AgentBackgroundJobFinished finished:
-                        TrackBackgroundJobFinished(finished);
-                        SignalSessionIdle(stamped.SessionId);
-                        break;
-                }
-
-                TryBufferInactiveSessionEntry(stamped.SessionId, stamped);
                 return;
             }
 
-            HandleComposerAgentEvent(stamped.Event);
+            if (_parkedSwapTarget.Length > 0 && stamped.Event is AgentInterjected interjected)
+            {
+                // A parked session's queue lives in its cached composer state, not in the composer on screen.
+                RemoveParkedComposerInterjectionChip(_parkedSwapTarget, interjected);
+            }
+            else
+            {
+                HandleComposerAgentEvent(stamped.Event);
+            }
+
             HandleLiveAgentEvent(stamped.Event, stamped.SessionId);
         }
     }
@@ -1267,8 +1369,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        SealLiveResponse(turn, intermediate: true);
-        turn.PendingTextPrefix.Clear();
+        if (turn.OpenResponse is null)
+        {
+            turn.PendingTextPrefix.Clear();
+        }
+
+        // A thought chunk arriving while the answer streams (ACP agents interleave agent_thought_chunk with
+        // agent_message_chunk) neither seals the answer as narration nor opens a card after it: the answer keeps its row
+        // and the reasoning joins the card the answer sits under - the card and the one answer the stored message
+        // replays into.
         if (turn.OpenThinking is null)
         {
             var stepItem = new ForgeStepItem
@@ -1291,7 +1400,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             turn.ThinkingBuffer.Clear();
             turn.OpenThinking = state;
             turn.UnboundThinking.Add(state);
-            AddLiveStep(turn, state, forceRefresh: true);
+            if (turn.OpenResponse is null)
+            {
+                AddLiveStep(turn, state, forceRefresh: true);
+            }
+            else
+            {
+                AddInterleavedThinkingStep(turn, state);
+            }
         }
 
         turn.ThinkingBuffer.Append(text);
@@ -1319,7 +1435,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         if (turn.ProcessRow is not null)
         {
-            return;
+            if (!turn.ProcessRowReopened)
+            {
+                return;
+            }
+
+            // The reopened card above a streaming answer took a thought chunk the answer interleaved; a real step after
+            // that text belongs to a new card below the answer, so the reopened card is settled first.
+            RefreshLiveStage(turn, force: true);
+            SealLiveStage(turn);
         }
 
         turn.StageCount++;
@@ -1327,6 +1451,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.StageSteps = [];
         turn.StageStepItems = [];
         turn.StageSegments = [];
+        turn.BarSegments = [];
+        var proc = CreateLiveStageRow(turn);
+        AddTurnRow(turn, proc);
+        turn.StageRows.Add(proc);
+        turn.ProcessRow = proc;
+        turn.ProcessRowIndex = FindRowIndex(turn, proc);
+        if (turn.MetaRow is not null)
+        {
+            turn.MetaRow.HasRailBelow = true;
+        }
+    }
+
+    private static ForgeTranscriptItem CreateLiveStageRow(ForgeLiveTurnState turn)
+    {
         var turnSeq = turn.UserRow is { Seq: > 0 } userRow ? userRow.Seq : turn.MetaRow?.Seq ?? 0;
         var proc = new ForgeTranscriptItem
         {
@@ -1347,17 +1485,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             HasRailAbove = true,
             HasRailBelow = false,
             Steps = turn.StageStepItems,
-            Segments = turn.StageSegments,
+            Segments = turn.BarSegments,
         };
         proc.SetRefresh(ForgeTranscriptRefreshKind.Stage);
-        AddTurnRow(turn, proc);
-        turn.StageRows.Add(proc);
-        turn.ProcessRow = proc;
-        turn.ProcessRowIndex = FindRowIndex(turn, proc);
-        if (turn.MetaRow is not null)
-        {
-            turn.MetaRow.HasRailBelow = true;
-        }
+        return proc;
     }
 
     private void AddLiveStep(ForgeLiveTurnState turn, ForgeLiveStepState state, bool forceRefresh)
@@ -1376,6 +1507,80 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         RefreshLiveStage(turn, force: forceRefresh);
         RefreshLiveTurnMeta(turn, force: forceRefresh);
+    }
+
+    /// <summary>
+    /// A thought chunk the agent interleaved into a streaming answer: the answer row stays open and the step joins the
+    /// stage card above the answer, which is reopened as the open stage so its header and bar count the step. A turn whose
+    /// answer began before any step has no card there yet: the card goes above the answer, where the replay draws it.
+    /// </summary>
+    private void AddInterleavedThinkingStep(ForgeLiveTurnState turn, ForgeLiveStepState state)
+    {
+        var answerIndex = FindRowIndex(turn, turn.OpenResponse!);
+        var above = answerIndex > 0 ? RowAt(turn, answerIndex - 1) : null;
+        if (above is not null && turn.StageRows.Count > 0 && ReferenceEquals(above, turn.StageRows[^1]))
+        {
+            turn.ProcessRow = above;
+            turn.ProcessRowIndex = answerIndex - 1;
+        }
+        else
+        {
+            InsertLiveStageAboveAnswer(turn, answerIndex);
+        }
+
+        turn.ProcessRowReopened = true;
+        turn.StageSteps.Add(state);
+        turn.StageStepItems.Add(state.Item);
+        turn.StepCount++;
+        turn.AllSteps.Add(state);
+        RefreshLiveStage(turn, force: true);
+        RefreshLiveTurnMeta(turn, force: true);
+    }
+
+    private ForgeTranscriptItem? RowAt(ForgeLiveTurnState turn, int index)
+    {
+        if (turn.Owner is { } owner)
+        {
+            return index >= 0 && index < owner.Items.Count ? owner.Items[index] : null;
+        }
+
+        return index >= 0 && index < _transcriptItems.Count ? _transcriptItems[index] : null;
+    }
+
+    private void InsertLiveStageAboveAnswer(ForgeLiveTurnState turn, int answerIndex)
+    {
+        if (turn.ProcessRow is not null)
+        {
+            SealLiveStage(turn);
+        }
+
+        turn.StageCount++;
+        // The inserted card owns its lists, like every other stage card.
+        turn.StageSteps = [];
+        turn.StageStepItems = [];
+        turn.StageSegments = [];
+        turn.BarSegments = [];
+        var proc = CreateLiveStageRow(turn);
+        if (turn.Owner is { } owner)
+        {
+            var index = Math.Clamp(answerIndex, 0, owner.Items.Count);
+            owner.Items.InsertRange(index, [proc]);
+            owner.Rows.Insert(index, 1);
+            ShiftSubAgentRowIndicesForInsert(owner, index, 1);
+        }
+        else
+        {
+            var index = Math.Clamp(answerIndex, 0, _transcriptItems.Count);
+            _transcriptItems.InsertRange(index, [proc]);
+            _transcriptRows.Insert(index, 1);
+            ShiftMainRowIndicesForInsert(index, 1);
+        }
+
+        // The answer already carries the rail above it; the card inserted between takes the rail on to the answer.
+        proc.HasRailBelow = true;
+        turn.StageRows.Add(proc);
+        turn.ProcessRow = proc;
+        turn.ProcessRowIndex = FindRowIndex(turn, proc);
     }
 
     private static void RefreshLiveStage(ForgeLiveTurnState turn, bool force)
@@ -1430,30 +1635,44 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 toolCount++;
             }
 
+            // A call that started a background job keeps its step row and its live elapsed, but the bar has no segment for
+            // it: the job outlives the call, so a segment would stand for something that already returned.
+            var bgJob = item.BackgroundJob;
+            if (bgJob is not null)
+            {
+                item.DurationText = bgJob.ElapsedText;
+                if (i < turn.StageSegments.Count)
+                {
+                    turn.StageSegments[i] = default;
+                }
+                else
+                {
+                    turn.StageSegments.Add(default);
+                }
+
+                continue;
+            }
+
             if (!force && isCompleted && i < turn.StageSegments.Count && !turn.StageSegments[i].IsActive)
             {
                 continue;
             }
 
-            var bgJob = item.BackgroundJob;
-            var segmentMs = bgJob is not null ? Math.Max(0.0, bgJob.Elapsed.TotalMilliseconds) : durMs;
-            var durText = bgJob is not null
-                ? bgJob.ElapsedText
-                : ForgeTranscriptMapper.FormatElapsed(segmentMs / 1000.0);
+            var durText = ForgeTranscriptMapper.FormatElapsed(durMs / 1000.0);
             item.DurationText = durText;
             var label = item.Family == ForgeStepFamily.Thinking
                 ? ForgeTranscriptLocalization.ThinkingName
                 : ForgeTranscriptMapper.CompactSegmentLabel(item.Title);
-            var preview = ForgeTranscriptMapper.BuildStepTooltip(item, i + 1, segmentMs);
+            var preview = ForgeTranscriptMapper.BuildStepTooltip(item, i + 1, durMs);
             var seg = new ForgeDurationSegment(
                 Family: item.Family,
                 Label: label,
-                Weight: (float)Math.Max(0.04, Math.Sqrt(Math.Max(0.04, segmentMs / 1000.0))),
+                Weight: (float)Math.Max(0.04, Math.Sqrt(Math.Max(0.04, durMs / 1000.0))),
                 DurationText: durText,
-                HasError: bgJob?.IsError ?? item.HasError,
-                DurationMs: segmentMs,
-                IsActive: bgJob?.IsRunning ?? activeIndex == i,
-                IsFixed: bgJob is not null,
+                HasError: item.HasError,
+                DurationMs: durMs,
+                IsActive: activeIndex == i,
+                StepIndex: i,
                 HoverPreview: preview);
             if (i < turn.StageSegments.Count)
             {
@@ -1463,6 +1682,18 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             {
                 turn.StageSegments.Add(seg);
             }
+        }
+
+        var bar = turn.BarSegments;
+        bar.Clear();
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (steps[i].Item.BackgroundJob is not null)
+            {
+                continue;
+            }
+
+            bar.Add(turn.StageSegments[i]);
         }
 
         var stageElapsedSec = Math.Max(0.0, stageMs / 1000.0);
@@ -1479,7 +1710,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         ApplyLiveStageStatus(turn, proc, activeStep);
         proc.TurnStatus = ForgeTurnStatus.Running;
         proc.Steps = turn.StageStepItems;
-        proc.Segments = turn.StageSegments;
+        proc.Segments = bar;
         proc.BarLayoutVersion++;
         proc.IsStageCurrent = turn.IsRunning && !turn.IsStopping;
     }
@@ -1545,6 +1776,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         proc.BarLayoutVersion++;
         turn.ProcessRow = null;
         turn.ProcessRowIndex = -1;
+        turn.ProcessRowReopened = false;
         if (turn.MetaRow is { } meta)
         {
             meta.IsWorking = turn.IsRunning && !turn.IsStopping;
@@ -1603,6 +1835,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (turn.OpenThinking is not null)
         {
             CloseLiveThinking(turn, DateTimeOffset.UtcNow);
+            if (turn.ProcessRowReopened)
+            {
+                // The thought chunk is over and the answer streams on: the card reopened for it goes back to finished.
+                RefreshLiveStage(turn, force: true);
+                SealLiveStage(turn);
+            }
         }
 
         if (turn.OpenResponse is null)
@@ -1653,7 +1891,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         turn.OpenResponse.Text = raw;
         var prevDoc = turn.OpenResponse.MarkdownDoc;
         var prepared = turn.HasMathDelimiters ? ForgeMath.PreprocessMarkdownForMath(raw) : raw;
-        var newDoc = MarkdownDocument.Parse(prepared, prevDoc, streaming: true);
+        var newDoc = ForgeMarkdownImages.Parse(prepared, prevDoc, streaming: true);
         turn.OpenResponse.MarkdownDoc = newDoc;
         ForgeMarkdownPaths.Linkify(newDoc, TranscriptWorkspaceRoot, prevDoc);
         if (turn.Owner is null && _transcriptRows.AtEnd)
@@ -1674,7 +1912,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         row.IsStreaming = false;
         row.Text = raw;
         var prevDoc = row.MarkdownDoc;
-        var newDoc = MarkdownDocument.Parse(prepared, prevDoc, streaming: false);
+        var newDoc = ForgeMarkdownImages.Parse(prepared, prevDoc, streaming: false);
         row.MarkdownDoc = newDoc;
         ForgeMarkdownPaths.Linkify(newDoc, TranscriptWorkspaceRoot, prevDoc);
         ForgeMarkdownCache.Track(row, isCompaction: false);
@@ -3234,7 +3472,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         TryAnnouncePendingTurnDone(turn.SessionId);
-        Interlocked.Exchange(ref _turnGeneration, NextTurnGeneration());
+        SetLiveTurnGeneration(turn.SessionId, NextTurnGeneration());
         var tokens = TotalTokens(turn.TurnUsage);
 
         var durationMs = Math.Max(0L, (long)(turn.EndedAt.Value - turn.StartedAt).TotalMilliseconds);
@@ -3423,7 +3661,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     /// a metric as completed): the attached turn takes that header over and drops the finished divider it came with, so one
     /// round keeps one running header instead of two.
     /// </summary>
-    private void AttachRunningRootTurn()
+    private void AttachRunningRootTurn(ForgeSessionLiveState? live = null)
     {
         if (_liveSessionLoading || _activeLiveSession is not { } session || !IsBusy(session.Id))
         {
@@ -3433,16 +3671,24 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var model = GetComposerCurrentConfiguredModel();
         // The backend names the round in flight by the seq of the message that opened it. Reading the round from that row
         // keeps a page read before the prompt row landed from adopting the previous, finished round's header instead.
-        var runningSeq = _backend?.ActiveTurnUserSeq(session.Id) ?? 0;
+        var runningSeq = live is { ActiveTurnUserSeq: > 0 } namedSeq ? namedSeq.ActiveTurnUserSeq : _backend?.ActiveTurnUserSeq(session.Id) ?? 0;
         var runningRound = runningSeq > 0 ? RoundOfReplayedRow(runningSeq) : 0;
-        var roundNumber = runningRound > 0 ? runningRound : _liveTurnNumber + 1;
+        // The round a replayed row carries is the transcript's own numbering; the backend's turn number only stands in
+        // when the page holds no row for the prompt that opened the round.
+        var roundNumber = runningRound > 0
+            ? runningRound
+            : live is { TurnNumber: > 0 } namedRound ? namedRound.TurnNumber : _liveTurnNumber + 1;
+        // Only a round the page itself names can own a replayed header row; the backend's turn number is a label for a new
+        // header, never a reason to take over a finished round's.
         var metaRow = runningRound > 0 ? FindReplayedRoundMetaRow(runningRound) : null;
         var replayed = metaRow?.RefreshState as ForgeTurnMetaRefresh;
         var now = DateTimeOffset.UtcNow;
         // The reloaded header already carries the round's gap, start time and elapsed: the attached turn counts on from
         // those instead of restarting the round at zero (the elapsed it reports at the end is then the whole round, not the
-        // tail after the reload).
-        var elapsedTotal = replayed is { ElapsedTotal: > 0 } known ? TimeSpan.FromSeconds(known.ElapsedTotal) : TimeSpan.Zero;
+        // tail after the reload). The backend's own start time of the round is the exact one when it still runs it.
+        var elapsedTotal = live?.TurnStartedAt is { } turnStarted
+            ? now - turnStarted is { Ticks: > 0 } sinceStart ? sinceStart : TimeSpan.Zero
+            : replayed is { ElapsedTotal: > 0 } known ? TimeSpan.FromSeconds(known.ElapsedTotal) : TimeSpan.Zero;
         var gap = replayed?.Gap;
         var turn = new ForgeLiveTurnState
         {
@@ -3484,6 +3730,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             metaRow.HasRailBelow = true;
         }
 
+        if (live is { } liveCounts)
+        {
+            // The backend counts the round's steps as they happen, including the one the store has no row for yet.
+            turn.StepCount = Math.Max(turn.StepCount, liveCounts.StepCount);
+            turn.StageCount = Math.Max(turn.StageCount, liveCounts.StageCount);
+            turn.ToolCount = Math.Max(turn.ToolCount, liveCounts.ToolCount);
+        }
+
         turn.MetaRow = metaRow;
         turn.MetaRowIndex = FindRowIndex(turn, metaRow);
         DropReplayedTurnDivider(turn.MetaRowIndex, roundNumber);
@@ -3492,6 +3746,134 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         RefreshLiveTurnMeta(turn, force: true, scroll: false);
+    }
+
+    /// <summary>
+    /// Draws the round the backend still runs into a transcript read back from the store, so a session opened while it
+    /// works does not read idle until the next event: the running header, the answer and reasoning streamed since the
+    /// last stored step, and the tool calls still running - none of which the store has a row for.
+    /// </summary>
+    private void AttachBackendLiveState(SessionInfo session)
+    {
+        if (_backend?.GetSessionLiveState(session.Id) is not { HasActiveTurn: true } live)
+        {
+            return;
+        }
+
+        AttachRunningRootTurn(live);
+        if (_liveTurn is not { } turn)
+        {
+            return;
+        }
+
+        if (live.PartialThinking.Length > 0)
+        {
+            HandleLiveThinkingDelta("root", live.PartialThinking);
+        }
+
+        if (live.PartialText.Length > 0)
+        {
+            HandleLiveTextDelta("root", live.PartialText);
+        }
+
+        for (var i = 0; i < live.ActiveTools.Count; i++)
+        {
+            var call = live.ActiveTools[i];
+            if (!AdoptReplayedToolStep(turn, call))
+            {
+                HandleLiveToolStarted(turn, new AgentToolStarted("root", call));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hands a running tool call whose call block the reloaded round already carries over to the live turn, so its finish
+    /// updates that step instead of adding a second row for the same call.
+    /// </summary>
+    private bool AdoptReplayedToolStep(ForgeLiveTurnState turn, ToolCall call)
+    {
+        for (var i = _transcriptItems.Count - 1; i >= 0; i--)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var row = _transcriptItems[i];
+            if (row.Kind != ForgeTranscriptRowKind.TurnProcess || row.Steps is not { } steps)
+            {
+                continue;
+            }
+
+            for (var s = 0; s < steps.Count; s++)
+            {
+                var step = steps[s];
+                if (!string.Equals(step.Id, call.Id, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                step.IsCompleted = false;
+                step.IsAwaitingApproval = false;
+                step.TextState = ForgeStepTextState.Running;
+                step.DurationText = SessionStrings.SubagentRunning;
+                turn.ToolStepsById[call.Id] = new ForgeLiveStepState
+                {
+                    Item = step,
+                    StartedAt = DateTimeOffset.UtcNow,
+                    IsTool = true,
+                    CallId = call.Id,
+                };
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Draws the prompts still waiting for the user in a session the window just loaded: the store keeps no row for a
+    /// question or an approval, so without this a reloaded session waits on a prompt it cannot show.
+    /// </summary>
+    private void RestoreBackendPendingPrompts(SessionInfo session)
+    {
+        if (_backend is null)
+        {
+            return;
+        }
+
+        foreach (var pending in _backend.PendingApprovals(session.Id))
+        {
+            // The queued copy has done its job as soon as the card is drawn from the backend; the record check keeps a
+            // card the warm path already showed from being drawn twice.
+            _queuedApprovals.Remove(pending.Id);
+            if (!_approvalRecords.ContainsKey(pending.Id))
+            {
+                HandleLiveApprovalRequest(session.Id, pending.Request, pending.Id);
+            }
+        }
+
+        foreach (var pending in _backend.PendingQuestions(session.Id))
+        {
+            _queuedQuestions.Remove(pending.Id);
+            if (!HasQuestionBinding(pending.Id))
+            {
+                HandleLiveQuestionRequest(session.Id, pending.Request, pending.Id);
+            }
+        }
+    }
+
+    private bool HasQuestionBinding(string requestId)
+    {
+        for (var i = 0; i < _questionBindings.Count; i++)
+        {
+            if (string.Equals(_questionBindings[i].RequestId, requestId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The round of the reloaded row a stored message seq belongs to; zero when that row is not in the replayed page.</summary>
@@ -4538,6 +4920,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             }
         }
+        else if (AdoptReplayedQuestionRow(requestId, sessionId, request, freshPrompt, turn))
+        {
+        }
         else
         {
             var row = new ForgeTranscriptItem
@@ -4576,6 +4961,57 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RefreshPendingQuestionSessions();
         _statusMessage = Loc.Instance["session.agentWaiting"];
         FocusDockedQuestionOption(freshPrompt);
+    }
+
+    /// <summary>
+    /// Adopts the question card the reloaded round already carries for a prompt still waiting for the user, instead of
+    /// drawing a second card next to it: the replayed card has no request id yet, so the prompt is rebound to the live one.
+    /// </summary>
+    private bool AdoptReplayedQuestionRow(
+        string requestId,
+        string sessionId,
+        UserQuestionRequest request,
+        ForgeQuestionPrompt prompt,
+        ForgeLiveTurnState? turn)
+    {
+        for (var i = 0; i < _transcriptItems.Count; i++)
+        {
+            if (!_transcriptItems.IsRealRow(i))
+            {
+                continue;
+            }
+
+            var row = _transcriptItems[i];
+            if (row.Kind != ForgeTranscriptRowKind.QuestionCard || row.Question is not { State: ForgeQuestionState.Pending })
+            {
+                continue;
+            }
+
+            for (var b = 0; b < _questionBindings.Count; b++)
+            {
+                if (_questionBindings[b].RowIndex == i)
+                {
+                    return true;
+                }
+            }
+
+            row.Question = prompt;
+            row.QuestionPrompt = request.Questions.Count > 0 ? request.Questions[0].Question : string.Empty;
+            row.QuestionIsAnswered = false;
+            row.SetRefresh(ForgeTranscriptRefreshKind.Question);
+            _questionBindings.Add(new ForgeLiveQuestionBinding
+            {
+                CallId = string.Empty,
+                RequestId = requestId,
+                SessionId = sessionId,
+                Prompt = prompt,
+                RowIndex = i,
+                Owner = turn?.Owner,
+            });
+            return true;
+        }
+
+        return false;
     }
 
     private ForgeLiveSubAgent? ResolveSubAgentOwner(string? agentId)
@@ -5237,13 +5673,33 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private bool IsFacingSidebarSession(string sessionId)
+    /// <summary>
+    /// Whether the user has this session on screen: the tab group's active conversation tab is it, or a conversation tab
+    /// floated out of the group shows it in a window that is in front. It reads the tabs rather than
+    /// <c>_activeLiveSession</c>, and does not ask whether the main window is in front - a session on its tab is the one
+    /// the user finds when they come back to the window.
+    /// </summary>
+    private bool IsSessionShownByActiveTab(string sessionId) =>
+        IsActiveDockedTabShowing(sessionId) || IsFloatingSessionWindowForeground(sessionId);
+
+    private bool IsActiveDockedTabShowing(string sessionId)
     {
-        if (ForgeNotificationWindowTracker.IsWindowForeground(Window) &&
-            _activeLiveSession is not null &&
-            string.Equals(_activeLiveSession.Id, sessionId, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(sessionId))
         {
-            return true;
+            return false;
+        }
+
+        var active = GetActiveMainTab();
+        return active is { Kind: WorkbenchTabKind.Conversation } &&
+            string.Equals(active.SessionId, sessionId, StringComparison.Ordinal);
+    }
+
+    /// <summary>Whether a conversation tab floated out of the group shows this session in a window that is in front.</summary>
+    private bool IsFloatingSessionWindowForeground(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return false;
         }
 
         for (var i = 0; i < _tabs.Count; i++)
@@ -5267,6 +5723,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
+    /// <summary>
+    /// Whether the user is looking at this session right now: the window is in front and its active tab shows it, or a
+    /// floated tab window showing it is in front. A session on the active tab does not count while the window sits behind
+    /// another application - the user then still needs to be told the turn ended.
+    /// </summary>
+    private bool IsFacingSidebarSession(string sessionId) =>
+        (Window is { } window && ForgeNotificationWindowTracker.IsWindowForeground(window) && IsActiveDockedTabShowing(sessionId))
+        || IsFloatingSessionWindowForeground(sessionId);
+
     private bool HasLiveWorkForSidebarSession(string sessionId)
     {
         if (_backend?.HasLiveWork(sessionId) == true ||
@@ -5276,7 +5741,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         if (_composerSessionStates.TryGetValue(sessionId, out var composerState) &&
-            (composerState.Queue is { Entries.Count: > 0 } || composerState.RedirectPrompt is not null))
+            (HasDispatchableQueuedPrompt(composerState.Queue) || composerState.RedirectPrompt is not null))
         {
             return true;
         }
@@ -5287,7 +5752,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return false;
         }
 
-        if (_composerQueue.Count > 0)
+        if (_composerQueuePaused == 0 && _composerHasQueuedNonInterjection)
         {
             return true;
         }
@@ -5304,6 +5769,29 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         {
             var sub = _liveSubAgentList[i];
             if (!sub.OutcomeUnknown && sub.Status is SubAgentStatus.Queued or SubAgentStatus.Running)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a parked session's composer queue holds a prompt that will really be dispatched: a paused queue, or one
+    /// holding only interjections, waits for the user without running anything, so it is not live work - and holding the
+    /// announcement for it would keep a finished round from ever being announced.
+    /// </summary>
+    private static bool HasDispatchableQueuedPrompt(CachedComposerQueue? queue)
+    {
+        if (queue is not { Paused: 0, Entries.Count: > 0 })
+        {
+            return false;
+        }
+
+        for (var i = 0; i < queue.Entries.Count; i++)
+        {
+            if (!queue.Entries[i].IsInterjection)
             {
                 return true;
             }
@@ -6856,7 +7344,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
     private void FocusDockedQuestionOption(ForgeQuestionPrompt prompt)
     {
-        if (prompt.IsDockCollapsed || prompt.Questions.Count == 0)
+        if (_parkedSwapTarget.Length > 0 || prompt.IsDockCollapsed || prompt.Questions.Count == 0)
         {
             return;
         }
@@ -7085,6 +7573,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (sub is not null && rowIndex >= 0 && rowIndex < sub.Items.Count)
         {
             SubmitQuestionItem(sub.Items[rowIndex]);
+        }
+    }
+
+    [Command]
+    private void OpenMarkdownImageLink(string url)
+    {
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            OpenResolvedLink(url);
         }
     }
 
@@ -7979,7 +8476,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                         WrapCommand(wrap, DockedQuestionOpenQuestionPreviewLinkCommand),
                                         -1,
                                         _dockedQuestionPreviewImageLoader,
-                                        onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: false, wrap));
+                                        onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: false, wrap),
+                                        onOpenImageLink: CreateDockedQuestionPreviewImageLinkOpener(option: false, wrap));
                                 }
 
                                 if (questionPreview.MarkdownText.Length > 700 ||
@@ -8256,7 +8754,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                                                 WrapCommand(wrap, DockedQuestionOpenOptionPreviewLinkCommand),
                                                 -2,
                                                 _dockedOptionPreviewImageLoader,
-                                                onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: true, wrap));
+                                                onOpenMermaidViewer: CreateDockedQuestionPreviewMermaidOpener(option: true, wrap),
+                                                onOpenImageLink: CreateDockedQuestionPreviewImageLinkOpener(option: true, wrap));
                                         }
                                     }
                                     else if (!optionPreview.HasPreview)
@@ -8631,12 +9130,49 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     [Command]
+    private void DockedQuestionOpenQuestionPreviewImageLink(string url)
+    {
+        var binding = FindDockedQuestionBinding(_questionBindings);
+        if (binding is null || string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        if (!TryOpenPreviewImageLink(url, binding.Prompt.QuestionPreview.ImageDirectory))
+        {
+            OpenResolvedLink(url);
+        }
+    }
+
+    [Command]
+    private void DockedQuestionOpenOptionPreviewImageLink(string url)
+    {
+        var binding = FindDockedQuestionBinding(_questionBindings);
+        if (binding is null || string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        if (!TryOpenPreviewImageLink(url, binding.Prompt.OptionPreview.ImageDirectory))
+        {
+            OpenResolvedLink(url);
+        }
+    }
+
+    [Command]
     private void DockedQuestionOpenQuestionPreviewMermaid(long blockId) =>
         OpenDockedQuestionPreviewMermaid(option: false, blockId);
 
     [Command]
     private void DockedQuestionOpenOptionPreviewMermaid(long blockId) =>
         OpenDockedQuestionPreviewMermaid(option: true, blockId);
+
+    private Func<string, Command> CreateDockedQuestionPreviewImageLinkOpener(bool option, Func<Command, Command>? wrap) =>
+        url => WrapCommand(
+            wrap,
+            option
+                ? DockedQuestionOpenOptionPreviewImageLinkCommand(url)
+                : DockedQuestionOpenQuestionPreviewImageLinkCommand(url));
 
     private Func<long, Command> CreateDockedQuestionPreviewMermaidOpener(bool option, Func<Command, Command>? wrap) =>
         blockId => WrapCommand(
@@ -8751,401 +9287,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var prepared = ForgeMath.ContainsMathDelimiters(state.MarkdownText)
                 ? ForgeMath.PreprocessMarkdownForMath(state.MarkdownText)
                 : state.MarkdownText;
-            state.MarkdownDoc = MarkdownDocument.Parse(MakePreviewImagesClickable(prepared));
+            state.MarkdownDoc = ForgeMarkdownImages.Parse(prepared, linkInlineImages: true);
         }
-    }
-
-    /// <summary>
-    /// Wraps standalone Markdown images in links to their own address so clicking an image in a question preview
-    /// reports it through the preview's link command, where it opens the image preview dialog. Fenced and inline
-    /// code and existing links are left untouched.
-    /// </summary>
-    private static string MakePreviewImagesClickable(string markdown)
-    {
-        if (!markdown.Contains("![", StringComparison.Ordinal))
-        {
-            return markdown;
-        }
-
-        var output = new StringBuilder(markdown.Length + 32);
-        var index = 0;
-        var inFence = false;
-        var fenceChar = '\0';
-        var fenceLength = 0;
-        while (index < markdown.Length)
-        {
-            var lineEnd = markdown.IndexOf('\n', index);
-            var nextIndex = lineEnd < 0 ? markdown.Length : lineEnd + 1;
-            var contentEnd = lineEnd < 0 ? markdown.Length : lineEnd;
-            if (contentEnd > index && markdown[contentEnd - 1] == '\r')
-            {
-                contentEnd--;
-            }
-
-            var line = markdown.AsSpan(index, contentEnd - index);
-            if (TryReadFenceLine(line, out var lineFenceChar, out var lineFenceLength, out var isClosing))
-            {
-                if (!inFence)
-                {
-                    inFence = true;
-                    fenceChar = lineFenceChar;
-                    fenceLength = lineFenceLength;
-                }
-                else if (isClosing && lineFenceChar == fenceChar && lineFenceLength >= fenceLength)
-                {
-                    inFence = false;
-                }
-
-                output.Append(markdown, index, nextIndex - index);
-                index = nextIndex;
-                continue;
-            }
-
-            if (inFence)
-            {
-                output.Append(markdown, index, nextIndex - index);
-                index = nextIndex;
-                continue;
-            }
-
-            AppendPreviewLineWithClickableImages(output, line);
-            if (nextIndex > contentEnd)
-            {
-                output.Append(markdown, contentEnd, nextIndex - contentEnd);
-            }
-
-            index = nextIndex;
-        }
-
-        return output.ToString();
-    }
-
-    private static bool TryReadFenceLine(ReadOnlySpan<char> line, out char fenceChar, out int fenceLength, out bool isClosing)
-    {
-        fenceChar = '\0';
-        fenceLength = 0;
-        isClosing = false;
-        var offset = 0;
-        while (offset < line.Length && offset < 3 && line[offset] == ' ')
-        {
-            offset++;
-        }
-
-        if (offset >= line.Length || line[offset] is not ('`' or '~'))
-        {
-            return false;
-        }
-
-        var c = line[offset];
-        var start = offset;
-        while (offset < line.Length && line[offset] == c)
-        {
-            offset++;
-        }
-
-        var count = offset - start;
-        if (count < 3)
-        {
-            return false;
-        }
-
-        fenceChar = c;
-        fenceLength = count;
-        isClosing = line[offset..].Trim().IsEmpty;
-        return true;
-    }
-
-    private static void AppendPreviewLineWithClickableImages(StringBuilder output, ReadOnlySpan<char> line)
-    {
-        var index = 0;
-        while (index < line.Length)
-        {
-            var c = line[index];
-            if (c == '\\' && index + 1 < line.Length)
-            {
-                output.Append(line.Slice(index, 2));
-                index += 2;
-                continue;
-            }
-
-            if (c == '`')
-            {
-                var run = 1;
-                while (index + run < line.Length && line[index + run] == '`')
-                {
-                    run++;
-                }
-
-                var close = FindBacktickRun(line, index + run, run);
-                if (close < 0)
-                {
-                    output.Append(line.Slice(index, run));
-                    index += run;
-                    continue;
-                }
-
-                var end = close + run;
-                output.Append(line.Slice(index, end - index));
-                index = end;
-                continue;
-            }
-
-            if (c == '[' && TryCopyMarkdownLink(line, index, output, out var afterLink))
-            {
-                index = afterLink;
-                continue;
-            }
-
-            if (c == '!' && index + 1 < line.Length && line[index + 1] == '[' &&
-                TryParseInlineImage(line, index, out var imageEnd, out var destination))
-            {
-                output.Append('[');
-                output.Append(line.Slice(index, imageEnd - index));
-                output.Append("](");
-                if (destination.IndexOfAny([' ', '\t', '(', ')']) >= 0)
-                {
-                    output.Append('<').Append(destination).Append('>');
-                }
-                else
-                {
-                    output.Append(destination);
-                }
-
-                output.Append(')');
-                index = imageEnd;
-                continue;
-            }
-
-            output.Append(c);
-            index++;
-        }
-    }
-
-    private static int FindBacktickRun(ReadOnlySpan<char> line, int start, int runLength)
-    {
-        for (var i = start; i < line.Length;)
-        {
-            if (line[i] != '`')
-            {
-                i++;
-                continue;
-            }
-
-            var run = 1;
-            while (i + run < line.Length && line[i + run] == '`')
-            {
-                run++;
-            }
-
-            if (run == runLength)
-            {
-                return i;
-            }
-
-            i += run;
-        }
-
-        return -1;
-    }
-
-    private static bool TryCopyMarkdownLink(ReadOnlySpan<char> line, int start, StringBuilder output, out int after)
-    {
-        after = start;
-        var depth = 0;
-        var index = start;
-        while (index < line.Length)
-        {
-            var c = line[index];
-            if (c == '\\' && index + 1 < line.Length)
-            {
-                index += 2;
-                continue;
-            }
-
-            if (c == '[')
-            {
-                depth++;
-            }
-            else if (c == ']')
-            {
-                depth--;
-                if (depth == 0)
-                {
-                    break;
-                }
-            }
-
-            index++;
-        }
-
-        if (index >= line.Length || index + 1 >= line.Length || line[index + 1] != '(')
-        {
-            return false;
-        }
-
-        var close = FindClosingParen(line, index + 2);
-        if (close < 0)
-        {
-            return false;
-        }
-
-        output.Append(line.Slice(start, close + 1 - start));
-        after = close + 1;
-        return true;
-    }
-
-    private static bool TryParseInlineImage(ReadOnlySpan<char> line, int start, out int end, out string destination)
-    {
-        end = start;
-        destination = string.Empty;
-        var index = start + 2;
-        var depth = 1;
-        while (index < line.Length)
-        {
-            var c = line[index];
-            if (c == '\\' && index + 1 < line.Length)
-            {
-                index += 2;
-                continue;
-            }
-
-            if (c == '[')
-            {
-                depth++;
-            }
-            else if (c == ']')
-            {
-                depth--;
-                if (depth == 0)
-                {
-                    break;
-                }
-            }
-
-            index++;
-        }
-
-        if (index >= line.Length || index + 1 >= line.Length || line[index + 1] != '(')
-        {
-            return false;
-        }
-
-        var destinationStart = index + 2;
-        var close = FindClosingParen(line, destinationStart);
-        if (close < 0)
-        {
-            return false;
-        }
-
-        var inner = line[destinationStart..close].Trim();
-        if (inner.IsEmpty)
-        {
-            return false;
-        }
-
-        ReadOnlySpan<char> destinationSpan;
-        if (inner[0] == '<')
-        {
-            var greater = inner.IndexOf('>');
-            if (greater <= 1)
-            {
-                return false;
-            }
-
-            destinationSpan = inner[1..greater];
-        }
-        else
-        {
-            var destinationEnd = 0;
-            var parenDepth = 0;
-            while (destinationEnd < inner.Length)
-            {
-                var c = inner[destinationEnd];
-                if (c == '\\' && destinationEnd + 1 < inner.Length)
-                {
-                    destinationEnd += 2;
-                    continue;
-                }
-
-                if (c == '(')
-                {
-                    parenDepth++;
-                }
-                else if (c == ')')
-                {
-                    if (parenDepth == 0)
-                    {
-                        break;
-                    }
-
-                    parenDepth--;
-                }
-                else if (char.IsWhiteSpace(c) && parenDepth == 0)
-                {
-                    break;
-                }
-
-                destinationEnd++;
-            }
-
-            destinationSpan = inner[..destinationEnd];
-        }
-
-        if (destinationSpan.IsEmpty)
-        {
-            return false;
-        }
-
-        destination = destinationSpan.ToString();
-        end = close + 1;
-        return true;
-    }
-
-    private static int FindClosingParen(ReadOnlySpan<char> line, int start)
-    {
-        var depth = 1;
-        var inAngle = false;
-        for (var index = start; index < line.Length; index++)
-        {
-            var c = line[index];
-            if (c == '\\' && index + 1 < line.Length)
-            {
-                index++;
-                continue;
-            }
-
-            if (c == '<')
-            {
-                inAngle = true;
-                continue;
-            }
-
-            if (c == '>' && inAngle)
-            {
-                inAngle = false;
-                continue;
-            }
-
-            if (inAngle)
-            {
-                continue;
-            }
-
-            if (c == '(')
-            {
-                depth++;
-            }
-            else if (c == ')')
-            {
-                depth--;
-                if (depth == 0)
-                {
-                    return index;
-                }
-            }
-        }
-
-        return -1;
     }
 
     private static string ResolveQuestionPreviewFile(string workspace, string path)

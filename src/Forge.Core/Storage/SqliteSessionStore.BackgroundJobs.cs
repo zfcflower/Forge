@@ -48,7 +48,8 @@ public sealed partial class SqliteSessionStore
         await using var connection = await StorageDb.OpenAsync(_connectionString, ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, session_id, owner_session_id, agent_id, kind, description, started_at
+            SELECT id, session_id, owner_session_id, agent_id, kind, description, started_at,
+                   call_id, working_directory, arguments_json
             FROM background_jobs
             WHERE owner_session_id = $owner
             ORDER BY started_at, id
@@ -71,7 +72,12 @@ public sealed partial class SqliteSessionStore
                     StorageDb.ReadText(reader, 6, "started_at", _databasePath, row),
                     "started_at",
                     _databasePath,
-                    row)));
+                    row))
+            {
+                CallId = reader.IsDBNull(7) ? null : StorageDb.ReadText(reader, 7, "call_id", _databasePath, row),
+                WorkingDirectory = reader.IsDBNull(8) ? string.Empty : StorageDb.ReadText(reader, 8, "working_directory", _databasePath, row),
+                ArgumentsJson = reader.IsDBNull(9) ? null : StorageDb.ReadText(reader, 9, "arguments_json", _databasePath, row),
+            });
         }
 
         return rows;
@@ -88,8 +94,10 @@ public sealed partial class SqliteSessionStore
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO background_jobs
-                    (id, session_id, owner_session_id, agent_id, kind, description, started_at)
-                VALUES ($id, $session, $owner, $agent, $kind, $description, $started)
+                    (id, session_id, owner_session_id, agent_id, kind, description, started_at,
+                     call_id, working_directory, arguments_json)
+                VALUES ($id, $session, $owner, $agent, $kind, $description, $started,
+                        $callId, $workingDirectory, $argumentsJson)
                 """;
             command.Parameters.AddWithValue("$id", record.Id);
             command.Parameters.AddWithValue("$session", record.SessionId);
@@ -98,15 +106,24 @@ public sealed partial class SqliteSessionStore
             command.Parameters.AddWithValue("$kind", record.Kind);
             command.Parameters.AddWithValue("$description", record.Description);
             command.Parameters.AddWithValue("$started", StorageDb.FormatTimestamp(record.StartedAt));
+            command.Parameters.AddWithValue("$callId", (object?)record.CallId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$workingDirectory", record.WorkingDirectory);
+            command.Parameters.AddWithValue("$argumentsJson", (object?)record.ArgumentsJson ?? DBNull.Value);
             var applied = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
-            // The claim rides the same transaction as the row: the job is running until its row leaves the store.
-            await WriteClaimAsync(
-                connection,
-                transaction,
-                RunClaimKind.Job,
-                record.OwnerSessionId,
-                record.Id,
-                DateTimeOffset.UtcNow).ConfigureAwait(false);
+            // The claim rides the same transaction as the row: the job is running until its row leaves the store. A job
+            // started with no relaunch inputs (nothing a restart could run again) holds no claim, so the startup sweep
+            // never picks up work it cannot resume.
+            if (!string.IsNullOrWhiteSpace(record.ArgumentsJson))
+            {
+                await WriteClaimAsync(
+                    connection,
+                    transaction,
+                    RunClaimKind.Job,
+                    record.OwnerSessionId,
+                    record.Id,
+                    DateTimeOffset.UtcNow).ConfigureAwait(false);
+            }
+
             return applied;
         }
     }

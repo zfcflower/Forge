@@ -9315,6 +9315,18 @@
   <data name="session.message.forkNotice" feature="session" xml:space="preserve">
     <value>分支会话</value>
   </data>
+  <data name="session.message.resumeNotice" feature="session" xml:space="preserve">
+    <value>重启后自动接续</value>
+  </data>
+  <data name="session.resume.gaveUp" feature="session" xml:space="preserve">
+    <value>自动接续连续失败 {0} 次，已停止。</value>
+  </data>
+  <data name="session.resume.subAgentGaveUp" feature="session" xml:space="preserve">
+    <value>子 Agent {1} 的自动接续连续失败 {0} 次，已停止。</value>
+  </data>
+  <data name="session.resume.jobGaveUp" feature="session" xml:space="preserve">
+    <value>后台任务在重启后无法重新拉起（第 {0} 次尝试）。</value>
+  </data>
   <data name="questions.status.declined" feature="questions" xml:space="preserve">
     <value>已拒绝回答问题</value>
   </data>

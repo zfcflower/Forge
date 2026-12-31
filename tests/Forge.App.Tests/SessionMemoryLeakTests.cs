@@ -232,31 +232,6 @@ public sealed class SessionMemoryLeakTests
     }
 
     [Fact]
-    public void Overflowed_session_event_buffer_drops_non_critical_entries_immediately()
-    {
-        var tempRoot = TempDirectories.Create("forge-mem-buffer-overflow-");
-        try
-        {
-            var paths = CreatePaths(tempRoot);
-            using var app = new ForgeWorkbenchPrototypeApp(paths.UserDataDirectory, paths.WorkspaceDirectory);
-            using var host = new HeadlessHost(app, new HeadlessOptions { Render = false });
-
-            var (overflowed, entryCount, totalEventBytes, parkedStateKept) =
-                app.ExerciseParkedBufferOverflowForTest(TestModel(), paths.WorkspaceDirectory);
-
-            Assert.True(overflowed);
-            Assert.Equal(0, entryCount);
-            Assert.Equal(0, totalEventBytes);
-            Assert.True(parkedStateKept);
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            TempDirectories.Delete(tempRoot);
-        }
-    }
-
-    [Fact]
     public async Task Sqlite_get_last_seq_and_compaction_summaries_omit_native_json()
     {
         var tempRoot = TempDirectories.Create("forge-mem-sqlite-helpers-");

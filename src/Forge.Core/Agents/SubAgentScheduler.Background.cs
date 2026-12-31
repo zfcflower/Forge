@@ -33,13 +33,16 @@ public sealed partial class SubAgentScheduler
             {
                 (outcome, continuation) = await DriveToEndAsync(instance, task, sink, parentId, context.SessionId, watch, reused, reports: true, CancellationToken.None)
                     .ConfigureAwait(false);
-                await ReportAsync(instance, outcome, parentId, context).ConfigureAwait(false);
-                reported = true;
+                if (!IsClosing)
+                {
+                    await ReportAsync(instance, outcome, parentId, context).ConfigureAwait(false);
+                    reported = true;
+                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 ForgeLog.Warn("sub-agent", $"background sub-agent '{instance.Id}' failed while reporting: {exception.Message}");
-                if (!reported)
+                if (!reported && !IsClosing)
                 {
                     var failed = new SubAgentOutcome(instance.Id, FailedText(instance, exception), IsError: true)
                     {

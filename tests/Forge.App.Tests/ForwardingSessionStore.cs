@@ -76,6 +76,29 @@ internal class ForwardingSessionStore(ISessionStore inner) : ISessionStore
 
     public virtual Task RecordToolCallsAsync(string sessionId, string toolName, int calls, CancellationToken ct) =>
         Inner.RecordToolCallsAsync(sessionId, toolName, calls, ct);
+
+    public virtual Task ClaimTurnRunAsync(string sessionId, CancellationToken ct = default) =>
+        Inner.ClaimTurnRunAsync(sessionId, ct);
+
+    public virtual Task ReleaseTurnRunAsync(string sessionId, CancellationToken ct = default) =>
+        Inner.ReleaseTurnRunAsync(sessionId, ct);
+
+    public virtual Task ReleaseRunClaimAsync(RunClaimKind kind, string scope, string target, CancellationToken ct = default) =>
+        Inner.ReleaseRunClaimAsync(kind, scope, target, ct);
+
+    public virtual Task<bool> SetRunClaimAttemptsAsync(
+        RunClaimKind kind,
+        string scope,
+        string target,
+        int attempts,
+        CancellationToken ct = default) =>
+        Inner.SetRunClaimAttemptsAsync(kind, scope, target, attempts, ct);
+
+    public virtual Task<IReadOnlyList<RunClaim>> ListRunClaimsAsync(CancellationToken ct = default) =>
+        Inner.ListRunClaimsAsync(ct);
+
+    public virtual Task<bool> TakeRunClaimAsync(RunClaim claim, CancellationToken ct = default) =>
+        Inner.TakeRunClaimAsync(claim, ct);
 }
 
 /// <summary>Counts the reads a caller makes and can fail full-history reads, to prove a path is bounded.</summary>

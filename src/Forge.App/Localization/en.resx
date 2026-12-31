@@ -9346,6 +9346,18 @@ Workspace: {1}</value>
   <data name="session.message.forkNotice" feature="session" xml:space="preserve">
     <value>Forked session</value>
   </data>
+  <data name="session.message.resumeNotice" feature="session" xml:space="preserve">
+    <value>Resumed after restart</value>
+  </data>
+  <data name="session.resume.gaveUp" feature="session" xml:space="preserve">
+    <value>Automatic continuation stopped after {0} failed attempts.</value>
+  </data>
+  <data name="session.resume.subAgentGaveUp" feature="session" xml:space="preserve">
+    <value>Automatic continuation of sub-agent {1} stopped after {0} failed attempts.</value>
+  </data>
+  <data name="session.resume.jobGaveUp" feature="session" xml:space="preserve">
+    <value>A background task could not be launched again after a restart (attempt {0}).</value>
+  </data>
   <data name="questions.status.declined" feature="questions" xml:space="preserve">
     <value>Declined to answer the question</value>
   </data>

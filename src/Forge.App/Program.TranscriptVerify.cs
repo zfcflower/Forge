@@ -7,6 +7,7 @@ using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.UI.Controls;
 using Forge.App.UI.Prototype;
+using Forge.App.UI.Theme;
 using Forge.Core.Storage;
 
 namespace Forge.App;
@@ -121,6 +122,15 @@ internal static partial class Program
             Expect(app.ComposerTextForTest.Contains("This Mermaid diagram failed to render locally", StringComparison.Ordinal),
                 "Expected Mermaid Fix to place the repair prompt in the composer");
             CheckState(host, "Mermaid Failure Fix");
+
+            // Standalone Markdown images render through the thumbnail path with a clickable link role.
+            var markdownImage = Path.Combine(AppContext.BaseDirectory, "Assets", "forge.png");
+            Expect(app.SeedMarkdownImageForTest(markdownImage), "Expected the Markdown image fixture to exist");
+            host.Settle();
+            var thumbnail = host.Find("thumbnail", Role.Link);
+            Expect(thumbnail.Bounds.Width > 0f && thumbnail.Bounds.Height > 0f,
+                $"Expected the Markdown image to render as a clickable thumbnail [bounds={thumbnail.Bounds}]");
+            CheckState(host, "Markdown Image Thumbnail");
 
             // Docked question keyboard: arrows move the option cursor, Enter picks, D toggles discuss,
             // Space picks and opens the option note editor, Ctrl+Enter submits.
@@ -341,6 +351,95 @@ internal static partial class Program
             Expect(olderRows.All(static row => row.Kind != ForgeTranscriptRowKind.KeepBoundary) &&
                    olderRows.First(static row => row.Kind == ForgeTranscriptRowKind.CompactionDivider).CompactionKind == ForgeCompactionKind.Superseded,
                 "Expected an older page without the latest compaction to draw no divider or guessed retain boundary");
+
+            // Regression: a thought chunk the answer stream interleaved (ACP agents send agent_thought_chunk between
+            // agent_message_chunks; the stored message merges them into one thinking block ahead of one text block) was
+            // recorded as a stage of its own, which the replay drew as a stray card after the answer. It belongs to the
+            // card above the answer.
+            var interleavedAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+            const string interleavedAnswer = "评审已派出，正在后台审核本会话的全部改动；";
+            var interleavedMessages = new List<StoredMessage>
+            {
+                new(1, ChatMessage.User("审一遍"), null, interleavedAt),
+                new(
+                    2,
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ThinkingBlock("先想"), new ToolCallBlock("call_interleaved_1", "spawn_agent", "{}")]),
+                    null,
+                    interleavedAt.AddSeconds(1)),
+                new(
+                    3,
+                    new ChatMessage(
+                        MessageRole.Tool,
+                        [new ToolResultBlock("call_interleaved_1", [new TextBlock("started")], IsError: false)]),
+                    null,
+                    interleavedAt.AddSeconds(2)),
+                new(
+                    4,
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new ThinkingBlock("再想"), new TextBlock(interleavedAnswer)]),
+                    null,
+                    interleavedAt.AddSeconds(3)),
+            };
+            var interleavedSteps = new List<TurnStepRecord>
+            {
+                new(TurnStepKind.Thinking, string.Empty, string.Empty, 0, 120, TurnStepStatus.Ok, 1),
+                new(TurnStepKind.Tool, "spawn_agent", "call_interleaved_1", 120, 520, TurnStepStatus.Ok, 1),
+                new(TurnStepKind.Thinking, string.Empty, string.Empty, 620, 720, TurnStepStatus.Ok, 1),
+                new(TurnStepKind.Thinking, string.Empty, string.Empty, 720, 726, TurnStepStatus.Ok, 2),
+            };
+            var interleavedMetrics = new List<TurnMetric>
+            {
+                new(
+                    "interleaved-session",
+                    1,
+                    interleavedAt,
+                    interleavedAt.AddSeconds(3),
+                    TurnMetricStatus.Completed,
+                    Provider: "opencode",
+                    Model: "deepseek-v4.1-flash",
+                    InputTokens: 100,
+                    OutputTokens: 20,
+                    ToolCalls: 1,
+                    StreamElapsed: TimeSpan.FromSeconds(1),
+                    LastSeq: 4,
+                    StepsJson: TurnStepsJson.Encode(interleavedSteps)),
+            };
+            var interleavedRows = ForgeTranscriptMapper.MapMessages(interleavedMessages, turnMetrics: interleavedMetrics);
+            var interleavedStages = interleavedRows.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+            var interleavedAnswerRow = interleavedRows.Single(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse);
+            Expect(interleavedStages.Count == 1 && interleavedStages[0].Steps?.Count == 4 &&
+                   interleavedStages[0].Steps!.Count(static step => step.Family == ForgeStepFamily.Thinking) == 3 &&
+                   interleavedRows.IndexOf(interleavedStages[0]) < interleavedRows.IndexOf(interleavedAnswerRow),
+                $"Expected an interleaved thought chunk to stay in the card above the answer with no card after it [stages={interleavedStages.Count}; steps={interleavedStages.FirstOrDefault()?.Steps?.Count}; answerIdx={interleavedRows.IndexOf(interleavedAnswerRow)}]");
+            Expect(string.Equals(interleavedAnswerRow.Text, interleavedAnswer, StringComparison.Ordinal) &&
+                   string.IsNullOrEmpty(interleavedAnswerRow.NarrationBadge),
+                $"Expected the one answer to replay as one final row [text={interleavedAnswerRow.Text}; badge={interleavedAnswerRow.NarrationBadge}]");
+
+            // The same interleaving stored as separate blocks (providers that keep block order, e.g. Anthropic extended
+            // thinking) replays as one answer under the reasoning card above it too.
+            var blockInterleavedMessages = new List<StoredMessage>
+            {
+                new(1, ChatMessage.User("审一遍"), null, interleavedAt),
+                new(
+                    2,
+                    new ChatMessage(
+                        MessageRole.Assistant,
+                        [new TextBlock("评审已派出"), new ThinkingBlock("夹在中间"), new TextBlock("，正在后台审核")]),
+                    null,
+                    interleavedAt.AddSeconds(1)),
+            };
+            var blockInterleavedRows = ForgeTranscriptMapper.MapMessages(blockInterleavedMessages);
+            var blockInterleavedStages = blockInterleavedRows.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+            var blockInterleavedAnswers = blockInterleavedRows.Where(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse).ToList();
+            Expect(blockInterleavedAnswers.Count == 1 &&
+                   string.Equals(blockInterleavedAnswers[0].Text, "评审已派出，正在后台审核", StringComparison.Ordinal) &&
+                   string.IsNullOrEmpty(blockInterleavedAnswers[0].NarrationBadge) &&
+                   blockInterleavedStages.Count == 1 && blockInterleavedStages[0].Steps?.Count == 1 &&
+                   blockInterleavedRows.IndexOf(blockInterleavedStages[0]) < blockInterleavedRows.IndexOf(blockInterleavedAnswers[0]),
+                $"Expected interleaved blocks to replay as one answer under one card [answers={blockInterleavedAnswers.Count}; text={blockInterleavedAnswers.FirstOrDefault()?.Text}; stages={blockInterleavedStages.Count}]");
 
             sb.AppendLine($"[ReplayStats] Round={replayMeta?.Round}, Steps={replayStage?.Steps?.Count}, KeepSeq={replayKeepRows.FirstOrDefault()?.Seq}");
 

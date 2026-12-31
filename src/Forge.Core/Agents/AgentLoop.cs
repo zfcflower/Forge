@@ -22,7 +22,6 @@ public sealed record AgentLoopServices(
     ISessionCatalog? Sessions,
     IToolOutputStore? ToolOutputs,
     AgentOptions Options,
-    Func<string, string?>? DynamicContext,
     Action<FirstRequestCacheReport>? CacheDiagnostics = null,
     IWorkingTreeChanges? WorkingTree = null,
     ISessionWriteJournal? SessionWrites = null,
@@ -332,17 +331,11 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         for (var turn = 0; ; turn++)
         {
             ct.ThrowIfCancellationRequested();
-            var dynamicContext = string.Empty;
             if (!providerOwned)
             {
                 RefreshStableContext(instance);
-                // Resolved once per model request; the same value is checked again after compaction in case the checkpoint
-                // dropped the update that carried it.
-                dynamicContext = services.DynamicContext?.Invoke(instance.Id) ?? string.Empty;
-                await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                 await ProcessManualCompactionsAsync(instance, tools, "steer", ct).ConfigureAwait(false);
                 await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
-                await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                 ReportContextEstimateIfChanged(instance, tools, sink);
             }
 
@@ -450,9 +443,7 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
 
                     if (!providerOwned)
                     {
-                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                         await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
-                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                     }
 
                     continue;
@@ -525,11 +516,9 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
                     provider = replacement;
                     if (!providerOwned)
                     {
-                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                         // The replacement model has its own window and ceiling: run the check every other request gets before
                         // resending on it, so a smaller window compacts first instead of relying on an overflow rejection.
                         await PrepareCompactionBeforeRequestAsync(instance, tools, sink, ct).ConfigureAwait(false);
-                        await PersistDynamicContextAsync(instance, dynamicContext, ct).ConfigureAwait(false);
                     }
 
                     continue;
@@ -1172,23 +1161,6 @@ public sealed partial class AgentLoop(AgentLoopServices services) : IDisposable
         {
             // A diagnostics callback (the host's or a test's) that throws must not fail the turn it is reporting on.
         }
-    }
-
-    /// <summary>
-    /// Appends the dynamic context as a chronological system update when the active history does not already carry the same
-    /// value. Empty text withdraws a previously persisted update so a stale notice cannot stay in context; returning to a
-    /// non-empty value after the withdrawal appends the new text again.
-    /// </summary>
-    private async Task PersistDynamicContextAsync(AgentInstance instance, string text, CancellationToken ct)
-    {
-        var active = instance.ActiveDynamicContext;
-        if (string.Equals(text, active, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        var update = text.Length > 0 ? SystemUpdates.DynamicContext(text) : SystemUpdates.DynamicContextWithdrawn();
-        await PersistAsync(instance, update, null, ct).ConfigureAwait(false);
     }
 
     /// <summary>The slot-yield a tool may use while it waits on another command in the same workspace (see <see cref="ToolContext.YieldSlot"/>).</summary>

@@ -54,9 +54,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
             return true;
         }
 
-        // A parked session's SubAgents rows are frozen: its child events are buffered for replay (ReplayBufferedSessionEvents)
-        // instead of being applied, so counting them here would report a closed session busy forever and the sub-agent's
-        // report could never start its turn. Only what the live snapshot really tracks counts.
+        // A parked session's own view keeps its SubAgents rows current; what is counted here is what the window knows for
+        // certain: a turn marked running, or a revert waiting to be applied.
         if (_sessionUiStates.TryGetValue(sessionId, out var state) &&
             (state.IsRunning || state.PendingRevert is not null))
         {
@@ -202,7 +201,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         if (isActive)
         {
             var turnGen = NextTurnGeneration();
-            Interlocked.Exchange(ref _turnGeneration, turnGen);
+            SetLiveTurnGeneration(session.Id, turnGen);
             _isRunning = true;
             _runningLiveSessionId = session.Id;
             StartLiveTurn(session.Id, model, displayText, null, null, null, synthetic);
@@ -274,7 +273,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : ISessionMessageEndpoint
         var report = new RootReportText();
         var completion = new TaskCompletionSource<DeliveredTurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var turnGen = NextTurnGeneration();
-        Interlocked.Exchange(ref _turnGeneration, turnGen);
+        SetLiveTurnGeneration(session.Id, turnGen);
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         StartLiveTurn(session.Id, model, displayText, null);

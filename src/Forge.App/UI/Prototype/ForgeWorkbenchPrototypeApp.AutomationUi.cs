@@ -465,7 +465,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var report = new RootReportText();
         var completion = new TaskCompletionSource<DeliveredTurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var turnGen = NextTurnGeneration();
-        Interlocked.Exchange(ref _turnGeneration, turnGen);
+        SetLiveTurnGeneration(session.Id, turnGen);
         _isRunning = true;
         _runningLiveSessionId = session.Id;
         _pendingAutomationOrigins.Remove(session.Id);
@@ -500,15 +500,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var report = new RootReportText();
         var completion = new TaskCompletionSource<DeliveredTurnResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var turnGen = NextTurnGeneration();
-        if (_sessionUiStates.TryGetValue(session.Id, out var uiState))
+        if (TryStartParkedBackgroundTurn(session.Id, turnGen, model, displayText, null, null, string.Empty, origin: origin))
         {
             _pendingAutomationOrigins.Remove(session.Id);
-            uiState.TurnGeneration = turnGen;
-            uiState.IsRunning = true;
-            uiState.RunningLiveSessionId = session.Id;
-            EnqueueBufferedSessionEntry(
-                session.Id,
-                new BufferedTurnStart(turnGen, model, displayText, null, null, string.Empty, Origin: origin));
         }
         else
         {

@@ -11,8 +11,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 {
     private const int SessionUiStateLimit = 2;
     private const int MaxSessionScrollPositions = 32;
-    private const int MaxBufferedSessionEvents = 512;
-    private const int MaxBufferedEventBytes = 2 * 1024 * 1024;
 
     private readonly record struct SavedScrollPosition(int TopRow, float TopWithin, bool WasAtEnd);
 
@@ -102,32 +100,90 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public required List<string> PromptHistoryLabels { get; set; }
     }
 
-    private const int MaxBufferedDeltaChars = 512 * 1024;
-    private sealed class SessionEventBuffer
-    {
-        public readonly List<object> Entries = [];
-        public PendingBackendDelta? LastDelta;
-        public int TotalDeltaChars;
-        public long TotalEventBytes;
-        public bool Overflowed;
-    }
-
-    private sealed record BufferedTurnTerminal(
-        long TurnGeneration,
-        ForgeTurnStatus Status,
-        string Badge,
-        string? Footnote,
-        string? ErrorText);
-
     private sealed record QueuedApproval(string SessionId, ApprovalRequest Request);
 
     private readonly Dictionary<string, ForgeSessionUiState> _sessionUiStates = new(StringComparer.Ordinal);
     private readonly List<string> _sessionUiStateOrder = [];
     private readonly Dictionary<string, SavedScrollPosition> _evictedScrollPositions = new(StringComparer.Ordinal);
     private readonly List<string> _evictedScrollOrder = [];
-    private readonly Dictionary<string, SessionEventBuffer> _sessionEventBuffers = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _overflowReloadPending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, QueuedApproval> _queuedApprovals = new(StringComparer.Ordinal);
+
+    /// <summary>The scratch state a parked session's view is bound through: the resident session's fields parked while the other view is drawn, and what to restore them to.</summary>
+    private ForgeSessionUiState? _parkedSwapBuffer;
+    private SessionInfo? _parkedSwapResidentSession;
+    private bool _parkedSwapResidentReadOnly;
+    private string _parkedSwapTarget = string.Empty;
+
+    /// <summary>
+    /// The resident session's usage-seed accounting, kept across a parked-view swap: the swap re-applies the same session's
+    /// snapshot, and the seed state is not part of a snapshot - resetting it there would count an already-seeded turn twice.
+    /// </summary>
+    private bool _parkedSwapSeedLoadInProgress;
+    private long _parkedSwapMaxMetricLastSeq;
+    private (long LastSeq, long DurationMs)[] _parkedSwapSeedTurns = [];
+
+    /// <summary>The status line of the session on screen, kept across a parked-view swap: a parked session's handlers report their own status and must not leave it on the window.</summary>
+    private string _parkedSwapResidentStatusMessage = string.Empty;
+
+    /// <summary>
+    /// Binds a parked session's view to the window's fields so an event of that session is drawn into its own rows: the
+    /// view is where a session that is not on screen keeps its live turn, its sub-agent rows and its bottom tabs, so the
+    /// window comes back to a session whose turn kept going instead of one frozen at the moment it looked away.
+    /// </summary>
+    private bool EnterParkedSessionView(string sessionId)
+    {
+        if (_parkedSwapTarget.Length > 0 || !_sessionUiStates.TryGetValue(sessionId, out var view))
+        {
+            return false;
+        }
+
+        var resident = _parkedSwapBuffer ??= CreateEmptySessionSnapshot(_activeLiveSession?.Id ?? string.Empty);
+        resident.SessionId = _activeLiveSession?.Id ?? string.Empty;
+        CaptureSessionSnapshotInto(resident);
+        _parkedSwapResidentSession = _activeLiveSession;
+        _parkedSwapResidentReadOnly = _activeLiveSessionReadOnly;
+        _parkedSwapTarget = sessionId;
+        _parkedSwapResidentStatusMessage = _statusMessage;
+        _parkedSwapSeedLoadInProgress = _usageSeedLoadInProgress;
+        _parkedSwapMaxMetricLastSeq = _loadedMaxMetricLastSeq;
+        _parkedSwapSeedTurns = [.. _liveTurnsDuringSeedLoad];
+        _activeLiveSession = view.Session ?? FindLiveSessionInfoById(sessionId);
+        _activeLiveSessionReadOnly = _activeLiveSession is not { } targetSession || targetSession.Status != SessionStatus.Active;
+        ApplySessionSnapshot(view);
+        AdoptLiveBackgroundJobsForSession(sessionId, notifyUi: false);
+        return true;
+    }
+
+    private void ExitParkedSessionView()
+    {
+        var targetId = _parkedSwapTarget;
+        if (targetId.Length == 0)
+        {
+            return;
+        }
+
+        _parkedSwapTarget = string.Empty;
+        if (_sessionUiStates.TryGetValue(targetId, out var view))
+        {
+            CaptureSessionSnapshotInto(view);
+        }
+
+        _activeLiveSession = _parkedSwapResidentSession;
+        _activeLiveSessionReadOnly = _parkedSwapResidentReadOnly;
+        _parkedSwapResidentSession = null;
+        _statusMessage = _parkedSwapResidentStatusMessage;
+        if (_parkedSwapBuffer is { } resident)
+        {
+            ApplySessionSnapshot(resident);
+            _usageSeedLoadInProgress = _parkedSwapSeedLoadInProgress;
+            _loadedMaxMetricLastSeq = _parkedSwapMaxMetricLastSeq;
+            _liveTurnsDuringSeedLoad.Clear();
+            _liveTurnsDuringSeedLoad.AddRange(_parkedSwapSeedTurns);
+            _parkedSwapSeedTurns = [];
+        }
+
+        AdoptLiveBackgroundJobsForSession(_activeLiveSession?.Id ?? string.Empty, notifyUi: false);
+    }
 
     private static bool IsSubAgentBottomTab(WorkbenchTab tab) =>
         tab.Kind == WorkbenchTabKind.Conversation &&
@@ -477,16 +533,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _transcriptItems = new ForgeVirtualTranscriptList();
         _transcriptRows = new ListRows(estimate: 76f, capacity: 256);
         _contextMenuRowIndex = -1;
-        // A session whose parked buffer overflowed keeps no cached transcript: what is on screen is missing everything past
-        // the limit, so the next load has to come from the store instead of restoring that short copy.
-        if (_overflowReloadPending.Remove(sessionId))
-        {
-            ReleaseSessionSnapshotReferences(state);
-            EvictSessionAuxiliaryCaches(sessionId);
-            ScheduleIdleTrim();
-            return;
-        }
-
         StoreSessionUiState(state);
         ScheduleIdleTrim();
     }
@@ -634,7 +680,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 ReleaseSessionSnapshotReferences(evicted);
             }
 
-            _sessionEventBuffers.Remove(evictId);
             EvictSessionAuxiliaryCaches(evictId);
             _backend?.MarkSessionClosedInUi(evictId);
             RemoveCachedComposerSessionState(evictId);
@@ -755,6 +800,38 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
+    /// <summary>
+    /// Ends the running turn of a session that is not on screen inside its own view, so coming back to it finds the round
+    /// finished with the reason it ended instead of a turn still marked running.
+    /// </summary>
+    private void ApplyParkedSessionTurnTerminal(
+        string sessionId,
+        long turnGeneration,
+        ForgeTurnStatus status,
+        string badge,
+        string? footnote,
+        string? errorText)
+    {
+        if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal) || !EnterParkedSessionView(sessionId))
+        {
+            return;
+        }
+
+        try
+        {
+            if (turnGeneration == Interlocked.Read(ref _turnGeneration) &&
+                _liveTurn is { Finalized: false } turn &&
+                string.Equals(turn.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                FinalizeLiveTurn(turn, status, badge, footnote, errorText);
+            }
+        }
+        finally
+        {
+            ExitParkedSessionView();
+        }
+    }
+
     private void ResolveQueuedInteractionsForDroppedSession(string sessionId)
     {
         List<string>? questionIds = null;
@@ -857,9 +934,16 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             }
         }
 
-        ReplayBufferedSessionEvents(session.Id);
         RestoreQueuedQuestionsForActiveSession();
         RestoreQueuedApprovalsForActiveSession();
+        if (_liveTurn is null && (_backend?.GetSessionLiveState(session.Id).HasActiveTurn ?? false))
+        {
+            // A turn this parked view never saw - a delivered receipt turn, or one an automation started while the window
+            // held no view of the session: its running header and the output still in flight come from the backend.
+            AttachBackendLiveState(session);
+            RestoreBackendPendingPrompts(session);
+        }
+
         RefreshPendingQuestionSessions();
         BeginLoadStoredSubAgents(session);
         TryOpenPendingSidebarSubAgent(session);
@@ -871,293 +955,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
 
         return true;
-    }
-
-    private void EnqueueBufferedSessionEntry(string? sessionId, object entry)
-    {
-        if (string.IsNullOrEmpty(sessionId) || !_sessionUiStates.ContainsKey(sessionId))
-        {
-            return;
-        }
-
-        if (!_sessionEventBuffers.TryGetValue(sessionId, out var buffer))
-        {
-            buffer = new SessionEventBuffer();
-            _sessionEventBuffers[sessionId] = buffer;
-        }
-
-        if (entry is PendingBackendDelta delta)
-        {
-            var addedChars = delta.Text.Length;
-            if (buffer.Overflowed ||
-                buffer.TotalDeltaChars + addedChars > MaxBufferedDeltaChars ||
-                buffer.Entries.Count >= MaxBufferedSessionEvents)
-            {
-                MarkSessionBufferOverflowed(buffer);
-                return;
-            }
-
-            if (buffer.LastDelta is { } last &&
-                last.SessionOwned == delta.SessionOwned &&
-                last.AgentId == delta.AgentId &&
-                last.SessionId == delta.SessionId &&
-                last.TurnGeneration == delta.TurnGeneration &&
-                last.IsText == delta.IsText &&
-                last.IsThinking == delta.IsThinking &&
-                last.IsCompaction == delta.IsCompaction)
-            {
-                last.Text.Append(delta.Text);
-                buffer.TotalDeltaChars += addedChars;
-                return;
-            }
-
-            buffer.Entries.Add(delta);
-            buffer.LastDelta = delta;
-            buffer.TotalDeltaChars += addedChars;
-            return;
-        }
-
-        buffer.LastDelta = null;
-        var entryBytes = EstimateBufferedEntryBytes(entry);
-        var isCritical = IsCriticalSessionEvent(entry);
-        if ((buffer.Overflowed || buffer.Entries.Count >= MaxBufferedSessionEvents || buffer.TotalEventBytes + entryBytes > MaxBufferedEventBytes) &&
-            !isCritical)
-        {
-            MarkSessionBufferOverflowed(buffer);
-            return;
-        }
-
-        if (buffer.Entries.Count >= MaxBufferedSessionEvents || buffer.TotalEventBytes + entryBytes > MaxBufferedEventBytes)
-        {
-            MarkSessionBufferOverflowed(buffer);
-            while (buffer.Entries.Count >= MaxBufferedSessionEvents)
-            {
-                var dropped = false;
-                for (var i = 0; i < buffer.Entries.Count; i++)
-                {
-                    if (!IsCriticalSessionEvent(buffer.Entries[i]))
-                    {
-                        RemoveBufferedEntryAt(buffer, i);
-                        dropped = true;
-                        break;
-                    }
-                }
-
-                if (!dropped)
-                {
-                    break;
-                }
-            }
-        }
-
-        buffer.Entries.Add(entry);
-        buffer.TotalEventBytes += entryBytes;
-    }
-
-    private static void MarkSessionBufferOverflowed(SessionEventBuffer buffer)
-    {
-        buffer.Overflowed = true;
-        buffer.LastDelta = null;
-        // Once overflowed, the transcript must be reloaded from SQLite anyway; drop buffered non-critical payloads
-        // immediately so a parked session cannot retain megabytes of deltas and tool results while out of view.
-        for (var i = buffer.Entries.Count - 1; i >= 0; i--)
-        {
-            if (!IsCriticalSessionEvent(buffer.Entries[i]))
-            {
-                RemoveBufferedEntryAt(buffer, i);
-            }
-        }
-    }
-
-    private static void RemoveBufferedEntryAt(SessionEventBuffer buffer, int index)
-    {
-        var existing = buffer.Entries[index];
-        if (existing is PendingBackendDelta droppedDelta)
-        {
-            buffer.TotalDeltaChars = Math.Max(0, buffer.TotalDeltaChars - droppedDelta.Text.Length);
-        }
-        else
-        {
-            buffer.TotalEventBytes = Math.Max(0, buffer.TotalEventBytes - EstimateBufferedEntryBytes(existing));
-        }
-
-        buffer.Entries.RemoveAt(index);
-    }
-
-    private static long EstimateBufferedEntryBytes(object entry)
-    {
-        if (entry is not StampedAgentEvent stamped)
-        {
-            return 0;
-        }
-
-        return stamped.Event switch
-        {
-            AgentToolStarted started => (long)(started.Call.ArgumentsJson?.Length ?? 0) * 2,
-            AgentToolFinished finished => ResultPayloadBytes(finished.Result),
-            AgentToolResultAmended amended => ResultPayloadBytes(amended.Result),
-            AgentCompactionEnded ended => (long)((ended.Text?.Length ?? 0) + (ended.NativeJson?.Length ?? 0)) * 2,
-            AgentNotice notice => (long)(notice.Text?.Length ?? 0) * 2,
-            AgentTextDelta text => (long)text.Text.Length * 2,
-            AgentThinkingDelta thinking => (long)thinking.Text.Length * 2,
-            _ => 64L,
-        };
-    }
-
-    private static long ResultPayloadBytes(ToolResult result)
-    {
-        long bytes = (long)(result.Content?.Length ?? 0) * 2;
-        var blocks = result.Blocks;
-        for (var i = 0; i < blocks.Count; i++)
-        {
-            bytes += blocks[i] switch
-            {
-                ImageBlock img => (long)img.Data.Length * 2,
-                FileBlock file => (long)file.Data.Length * 2,
-                _ => 0L,
-            };
-        }
-
-        return bytes;
-    }
-
-    private static bool IsCriticalSessionEvent(object entry) =>
-        entry is BufferedTurnTerminal
-        || entry is StampedAgentEvent { Event: AgentTurnCompleted or AgentApprovalDenied or AgentQuotaExhausted };
-
-    private bool TryBufferInactiveSessionEntry(string? sessionId, object entry)
-    {
-        if (string.IsNullOrEmpty(sessionId) || string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        // A background job's tail progress is not a row: it would take one buffer slot per output burst (up to four a
-        // second) and break the text/thinking delta coalescing, so a chatty job parked behind another tab filled the whole
-        // buffer in about two minutes and every later step of the running turn was dropped. The parked session's job list
-        // is updated directly instead, and the snapshot the session reloads with carries the tail, elapsed time and state.
-        if (entry is StampedAgentEvent { Event: AgentBackgroundJobProgress })
-        {
-            return false;
-        }
-
-        if (entry is PendingBackendDelta or StampedAgentEvent && !_sessionUiStates.ContainsKey(sessionId))
-        {
-            return false;
-        }
-
-        if (entry is PendingBackendDelta or StampedAgentEvent or BufferedTurnTerminal or BufferedTurnStart)
-        {
-            EnqueueBufferedSessionEntry(sessionId, entry);
-            if (entry is StampedAgentEvent { Event: AgentTurnCompleted { AgentId: "root" } })
-            {
-                MarkSidebarSessionUnread(sessionId);
-            }
-
-            return true;
-        }
-
-        return false;
-    }
-
-    private void BufferInactiveSessionTurnTerminal(
-        string sessionId,
-        long turnGeneration,
-        ForgeTurnStatus status,
-        string badge,
-        string? footnote,
-        string? errorText)
-    {
-        if (string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal) ||
-            !_sessionUiStates.ContainsKey(sessionId))
-        {
-            return;
-        }
-
-        EnqueueBufferedSessionEntry(
-            sessionId,
-            new BufferedTurnTerminal(turnGeneration, status, badge, footnote, errorText));
-    }
-
-    private void ReplayBufferedSessionEvents(string sessionId)
-    {
-        if (!_sessionEventBuffers.Remove(sessionId, out var buffer))
-        {
-            return;
-        }
-
-        if (buffer.Overflowed && _activeLiveSession is { } overflowActive &&
-            string.Equals(overflowActive.Id, sessionId, StringComparison.Ordinal))
-        {
-            // Only apply critical turn-start/terminal events when overflowed; skip replaying truncated deltas and tool
-            // payloads because the full reload from SQLite immediately discards them.
-            for (var i = 0; i < buffer.Entries.Count; i++)
-            {
-                var entry = buffer.Entries[i];
-                if (entry is BufferedTurnTerminal terminal)
-                {
-                    ApplyBufferedTurnTerminal(sessionId, terminal);
-                }
-                else if (entry is StampedAgentEvent { Event: AgentTurnCompleted or AgentApprovalDenied or AgentQuotaExhausted })
-                {
-                    ProcessBackendSessionEntry(entry, replay: true);
-                }
-            }
-
-            buffer.Entries.Clear();
-            buffer.TotalDeltaChars = 0;
-            buffer.TotalEventBytes = 0;
-            buffer.Overflowed = false;
-            var reloadSession = overflowActive;
-            _overflowReloadPending.Add(reloadSession.Id);
-            EnqueueUiUpdate(() =>
-            {
-                if (string.Equals(_activeLiveSession?.Id, reloadSession.Id, StringComparison.Ordinal))
-                {
-                    LoadLiveSessionCore(reloadSession);
-                }
-            });
-            return;
-        }
-
-        for (var i = 0; i < buffer.Entries.Count; i++)
-        {
-            var entry = buffer.Entries[i];
-            if (entry is BufferedTurnStart start)
-            {
-                ReplayBufferedTurnStart(sessionId, start);
-                continue;
-            }
-
-            if (entry is BufferedTurnTerminal terminal)
-            {
-                ApplyBufferedTurnTerminal(sessionId, terminal);
-                continue;
-            }
-
-            ProcessBackendSessionEntry(entry, replay: true);
-        }
-
-        buffer.Entries.Clear();
-        buffer.TotalDeltaChars = 0;
-        buffer.TotalEventBytes = 0;
-    }
-
-    private void ApplyBufferedTurnTerminal(string sessionId, BufferedTurnTerminal terminal)
-    {
-        if (terminal.TurnGeneration != Interlocked.Read(ref _turnGeneration) ||
-            _liveTurn is not { Finalized: false } turn ||
-            !string.Equals(turn.SessionId, sessionId, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        FinalizeLiveTurn(turn, terminal.Status, terminal.Badge, terminal.Footnote, terminal.ErrorText);
-        _statusMessage = terminal.Status switch
-        {
-            ForgeTurnStatus.Stopped => "已停止当前生成",
-            _ => "运行失败：" + (terminal.ErrorText ?? string.Empty),
-        };
     }
 
     private void RefreshTranscriptLocalization()
@@ -1203,7 +1000,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         _sessionUiStateOrder.Clear();
         _evictedScrollPositions.Clear();
         _evictedScrollOrder.Clear();
-        _sessionEventBuffers.Clear();
         _sidebarAgentStates.Clear();
         _liveBackgroundJobsBySession.Clear();
         _selectedBackgroundJobBySession.Clear();
@@ -1243,7 +1039,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         for (var i = 0; i < ids.Count; i++)
         {
-            if (_queuedApprovals.Remove(ids[i], out var approval))
+            if (_queuedApprovals.Remove(ids[i], out var approval) && !_approvalRecords.ContainsKey(ids[i]))
             {
                 ShowLiveApprovalRequestCore(sessionId, approval.Request, ids[i]);
             }

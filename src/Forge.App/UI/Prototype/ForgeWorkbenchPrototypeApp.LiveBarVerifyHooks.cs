@@ -67,9 +67,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             200_000,
             true);
 
-        // Regression: a background job's tail progress is not a row. While a session was parked behind another tab, a
-        // chatty job took one buffer slot per output burst and filled the 512-slot buffer, after which every later step of
-        // the still-running turn was dropped and never replayed on return.
+        // Regression: a session parked behind another tab keeps its own view, so a chatty background job behind another tab
+        // neither buries the step produced during it nor loses the rest of the turn: the job's tail lands on its own job
+        // list and the turn keeps drawing into the parked session's rows.
         {
             var savedActiveSession = _activeLiveSession;
             var savedTurn = _liveTurn;
@@ -85,7 +85,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var parked = new SessionInfo(parkedId, TranscriptWorkspaceRoot, "Parked", DateTimeOffset.UtcNow);
             var other = new SessionInfo("verify-bar-other", TranscriptWorkspaceRoot, "Other", DateTimeOffset.UtcNow);
 
-            _sessionEventBuffers.Remove(parkedId);
             _liveBackgroundJobsBySession.Remove(parkedId);
             _liveBackgroundJobsBySession.Remove(other.Id);
             _transcriptItems.Clear();
@@ -136,7 +135,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var parkedJobs = _liveBackgroundJobsBySession.TryGetValue(parkedId, out var jobs) ? jobs : [];
             var tailAfterFlood = parkedJobs.Count > 0 ? parkedJobs[0].Tail : null;
 
-            // Returning restores the parked session's live state and replays what its buffer still holds.
+            // Returning restores the parked session's live state, including everything that arrived while it was parked.
             _activeLiveSession = parked;
             AdoptLiveBackgroundJobsForSession(parkedId);
             TryRestoreSessionUiState(parked);
@@ -144,13 +143,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var stage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
             var readStep = stage?.Steps?.LastOrDefault(static step => string.Equals(step.Title, "read", StringComparison.Ordinal));
             Check(readStep is { IsCompleted: true },
-                $"Expected the step produced behind the parked tab to be replayed after 600 job progress events [steps={stage?.Steps?.Count}]");
+                $"Expected the step produced behind the parked tab to be in that session's view after 600 job progress events [steps={stage?.Steps?.Count}]");
             Check(string.Equals(tailAfterFlood, "line 599", StringComparison.Ordinal),
-                $"Expected the parked session's job list to keep the latest tail without buffering it [tail={tailAfterFlood}]");
+                $"Expected the parked session's job list to keep the latest tail [tail={tailAfterFlood}]");
+
+            // The call that started the job keeps its step row but has no segment: the bar draws the read step alone and
+            // names the step it draws, so the bar's positions are not step indices.
+            var barSegments = stage?.Segments;
+            var shellStep = stage?.Steps?.FirstOrDefault(static step => step.Title == "shell");
+            Check(shellStep is { BackgroundJob: not null } &&
+                  barSegments is { Count: 1 } &&
+                  barSegments[0].StepIndex == 1 &&
+                  barSegments[0].Family == ForgeStepFamily.Files,
+                $"Expected the bar to draw only the step after the background job's call, naming it [jobStep={shellStep?.BackgroundJob is not null}; segments={barSegments?.Count}; stepIndex={(barSegments is { Count: > 0 } firstBarSegment ? firstBarSegment[0].StepIndex : -1)}; family={(barSegments is { Count: > 0 } namedBarSegment ? namedBarSegment[0].Family : ForgeStepFamily.Execute)}]");
 
             _sessionUiStates.Remove(parkedId);
             _sessionUiStateOrder.Remove(parkedId);
-            _sessionEventBuffers.Remove(parkedId);
             _liveBackgroundJobsBySession.Remove(parkedId);
             _liveBackgroundJobsBySession.Remove(other.Id);
             _selectedBackgroundJobBySession.Remove(parkedId);
@@ -269,6 +277,69 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveTurnNumber = savedTurnNumber;
         }
 
+        // Regression: a view read back from the store knows no round of its own, so the first event of the round still
+        // running names it. Reading such a view as knowing the previous round's number dropped every later event of the
+        // running turn: its remaining steps and its answer never appeared, and the round finished without ever being drawn.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var savedGeneration = Interlocked.Read(ref _turnGeneration);
+            const string reloadedId = "verify-bar-reloaded";
+            var session = new SessionInfo(reloadedId, TranscriptWorkspaceRoot, "Reloaded", DateTimeOffset.UtcNow);
+
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveTurn = null;
+            _liveTurnNumber = 0;
+            _activeLiveSession = session;
+            _isRunning = true;
+            _runningLiveSessionId = reloadedId;
+            Interlocked.Exchange(ref _turnGeneration, 0);
+            var reloadedTurn = _backend?.BeginActiveTurnForTest(session.Id, userSeq: 42);
+
+            ProcessBackendSessionEntry(
+                new StampedAgentEvent
+                {
+                    SessionId = reloadedId,
+                    Event = new AgentThinkingDelta("root", "first event after the reload"),
+                    SessionOwned = false,
+                    Model = null,
+                    TurnGeneration = 7,
+                },
+                replay: false);
+            var adoptedGeneration = Interlocked.Read(ref _turnGeneration);
+            var reloadedStage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var reloadedSteps = reloadedStage?.Steps?.Count ?? 0;
+            Check(adoptedGeneration == 7 && _liveTurn is not null && reloadedSteps == 1,
+                $"Expected the first event of the running round to name it after a store reload [generation={adoptedGeneration}; turn={_liveTurn is not null}; steps={reloadedSteps}]");
+
+            ProcessBackendSessionEntry(
+                new StampedAgentEvent
+                {
+                    SessionId = reloadedId,
+                    Event = new AgentToolStarted("root", new ToolCall("call_stale_round", "shell", "{}")),
+                    SessionOwned = false,
+                    Model = null,
+                    TurnGeneration = 6,
+                },
+                replay: false);
+            var stepsAfterStale = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess)?.Steps?.Count ?? 0;
+            var generationAfterStale = Interlocked.Read(ref _turnGeneration);
+            Check(adoptedGeneration == 7 && generationAfterStale == 7 && stepsAfterStale == 1,
+                $"Expected the round that is genuinely older to stay dropped [generation={generationAfterStale}; steps={stepsAfterStale}]");
+
+            reloadedTurn?.Dispose();
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
+            Interlocked.Exchange(ref _turnGeneration, savedGeneration);
+        }
+
         // Regression: a page read before the running round's prompt row landed carries only the previous, finished round. The
         // attach must take the round from the backend (its seq is not in the page), never take over that finished round.
         {
@@ -341,7 +412,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveTurnNumber = savedTurnNumber;
         }
 
-        // The background marker survives the store: a replayed turn draws that call as a fixed job segment.
+        // The background marker survives the store: a replayed turn keeps that call's step row and draws no bar segment.
         {
             var at = new DateTimeOffset(2026, 2, 3, 4, 5, 6, TimeSpan.Zero);
             var messages = new List<StoredMessage>
@@ -386,9 +457,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var rows = ForgeTranscriptMapper.MapMessages(messages, turnMetrics: metrics);
             var replayStage = rows.FirstOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
             var replayStep = replayStage?.Steps?.FirstOrDefault(static step => step.Id == "call_bg_1");
-            ForgeDurationSegment? replaySegment = replayStage?.Segments is { Count: > 0 } segments ? segments[0] : null;
-            Check(replayStep is { IsBackgroundJob: true } && replaySegment is { IsFixed: true },
-                $"Expected the stored background marker to replay as a fixed job segment [step={replayStep?.IsBackgroundJob}; fixed={replaySegment?.IsFixed}]");
+            Check(replayStep is { IsBackgroundJob: true } && replayStage?.Segments is { Count: 0 },
+                $"Expected the stored background marker to keep its step row and give the bar no segment [step={replayStep?.IsBackgroundJob}; segments={replayStage?.Segments?.Count}]");
             var decoded = TurnStepsJson.Decode(TurnStepsJson.Encode(steps));
             Check(decoded.Count == 1 && decoded[0].Background,
                 $"Expected the stored step text to keep the background marker [count={decoded.Count}; background={(decoded.Count == 1 ? decoded[0].Background : (bool?)null)}]");
@@ -402,91 +472,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var tracked = TurnStepsJson.Decode(tracker.Finish(DateTimeOffset.UtcNow).StepsJson);
             Check(tracked.Count == 1 && tracked[0].Background,
                 $"Expected a tracked background call to record its background marker [steps={tracked.Count}; background={(tracked.Count == 1 ? tracked[0].Background : (bool?)null)}]");
-        }
-
-        // The job segment's colour is its own: no step family uses it, in either theme.
-        {
-            var collisions = new List<string>();
-            foreach (var dark in new[] { false, true })
-            {
-                var job = ForgePalette.GetBackgroundJobColors(dark);
-                foreach (var family in Enum.GetValues<ForgeStepFamily>())
-                {
-                    var familyColors = ForgePalette.GetSegmentColors(family, dark);
-                    if (familyColors.Fill == job.Fill || familyColors.Edge == job.Edge)
-                    {
-                        collisions.Add($"{family}/dark={dark}");
-                    }
-                }
-            }
-
-            Check(collisions.Count == 0,
-                $"Expected the background job colour to differ from every step family [{string.Join(",", collisions)}]");
-
-            // The bar actually picks those colours for a job segment and the family's for a plain one.
-            var palette = ForgePalette.Dark;
-            var jobSegment = new ForgeDurationSegment(ForgeStepFamily.Execute, "shell", 1f, "1s", IsFixed: true);
-            var plainSegment = new ForgeDurationSegment(ForgeStepFamily.Execute, "shell", 1f, "1s");
-            Check(ForgeTranscript.SegmentColors(palette, jobSegment) == palette.GetBackgroundJobColorsForTheme() &&
-                  ForgeTranscript.SegmentColors(palette, plainSegment) == palette.GetSegmentColorsForTheme(ForgeStepFamily.Execute),
-                "Expected the bar to colour a fixed background job segment with the job colours and a plain segment with its family's");
-        }
-        // Regression: an overflowed parked buffer leaves the session with no cached transcript, so opening it again loads
-        // the turn from the store - also while that turn still runs, where the reload used to be skipped.
-        {
-            var savedActiveSession = _activeLiveSession;
-            var savedTurn = _liveTurn;
-            var savedRunning = _isRunning;
-            var savedRunningId = _runningLiveSessionId;
-
-            const string overflowId = "verify-bar-overflow";
-            const string overflowOtherId = "verify-bar-overflow-other";
-            var overflow = new SessionInfo(overflowId, TranscriptWorkspaceRoot, "Overflow", DateTimeOffset.UtcNow);
-            var overflowOther = new SessionInfo(overflowOtherId, TranscriptWorkspaceRoot, "Other", DateTimeOffset.UtcNow);
-            _sessionUiStates.Remove(overflowId);
-            _sessionUiStateOrder.Remove(overflowId);
-            _sessionEventBuffers.Remove(overflowId);
-            _overflowReloadPending.Remove(overflowId);
-            _transcriptItems.Clear();
-            _transcriptRows.Reset(0);
-            _liveTurn = null;
-            _activeLiveSession = overflow;
-            // The snapshot has to carry the running turn, otherwise the replay below would run with the turn idle and could
-            // never catch a reload that is skipped for running turns.
-            _isRunning = true;
-            _runningLiveSessionId = overflowId;
-            CaptureActiveSessionUiState(overflowId);
-
-            // Parked behind another tab while its turn keeps running: more events arrive than the buffer holds.
-            _activeLiveSession = overflowOther;
-            _isRunning = false;
-            _runningLiveSessionId = null;
-            ClearLiveSessionTranscriptState();
-            _transcriptItems.Clear();
-            _transcriptRows.Reset(0);
-            for (var i = 0; i < 520; i++)
-            {
-                ProcessBackendSessionEntry(BarEvent(overflowId, new AgentUserMessagePersisted("root", i + 1)), replay: false);
-            }
-
-            _activeLiveSession = overflow;
-            TryRestoreSessionUiState(overflow);
-            Check(_isRunning, "Expected the restored snapshot to report the parked turn as still running");
-            // Leaving again before the queued reload ran: the truncated copy must not be cached, so the next visit loads
-            // the turn from the store.
-            CaptureActiveSessionUiState(overflowId);
-
-            Check(!TryRestoreSessionUiState(overflow),
-                "Expected an overflowed parked buffer to leave the session without a cached transcript so the next visit loads from the store");
-
-            _sessionUiStates.Remove(overflowId);
-            _sessionUiStateOrder.Remove(overflowId);
-            _sessionEventBuffers.Remove(overflowId);
-            _overflowReloadPending.Remove(overflowId);
-            _activeLiveSession = savedActiveSession;
-            _liveTurn = savedTurn;
-            _isRunning = savedRunning;
-            _runningLiveSessionId = savedRunningId;
         }
 
         // Regression: one reasoning stretch is one timing block. A notice arriving while reasoning streams, and a blank text
@@ -538,6 +523,121 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             var recorded = TurnStepsJson.Decode(tracker.Finish(DateTimeOffset.UtcNow).StepsJson);
             Check(recorded.Count == 1 && recorded[0].Kind == TurnStepKind.Thinking,
                 $"Expected the recorded steps to keep one reasoning step across a notice and a blank chunk [steps={recorded.Count}]");
+
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
+        }
+
+        // Regression: a thought chunk the agent interleaved into a streaming answer (ACP agents send agent_thought_chunk
+        // between agent_message_chunks) cut the answer into a narration row and a second row with a stage card between
+        // them. The answer stays one row and the reasoning joins the card above it; only a real step after the text cuts
+        // the answer into narration plus a new card.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var session = new SessionInfo("verify-bar-interleaved", TranscriptWorkspaceRoot, "Interleaved", DateTimeOffset.UtcNow);
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveTurn = null;
+            _liveTurnNumber = 0;
+            _activeLiveSession = session;
+            _isRunning = true;
+            _runningLiveSessionId = session.Id;
+
+            int RowIndex(ForgeTranscriptItem? item)
+            {
+                if (item is null)
+                {
+                    return -1;
+                }
+
+                for (var i = 0; i < _transcriptItems.Count; i++)
+                {
+                    if (ReferenceEquals(_transcriptItems[i], item))
+                    {
+                        return i;
+                    }
+                }
+
+                return -1;
+            }
+
+            StartLiveTurn(session.Id, model, "dispatch the review", null);
+            var spawn = new ToolCall("call_interleaved_spawn", "spawn_agent", "{}");
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "first thought"), null);
+            HandleLiveAgentEvent(new AgentToolStarted("root", spawn), null);
+            HandleLiveAgentEvent(new AgentToolFinished("root", spawn, new ToolResult("review started")) { Executed = true }, null);
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "second thought"), null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "评审已派出"), null);
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "interleaved thought"), null);
+            var midAnswerStages = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+            var midAnswerAnswer = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse);
+            Check(midAnswerStages.Count == 1 && midAnswerAnswer is { IsStreaming: true } &&
+                  RowIndex(midAnswerStages[0]) < RowIndex(midAnswerAnswer) &&
+                  midAnswerStages[0].Steps?.Count == 4 &&
+                  midAnswerStages[0].Steps!.Count(static step => step.Family == ForgeStepFamily.Thinking) == 3,
+                $"Expected an interleaved thought chunk to join the card above the streaming answer [stages={midAnswerStages.Count}; steps={midAnswerStages.FirstOrDefault()?.Steps?.Count}; answerIdx={RowIndex(midAnswerAnswer)}]");
+            HandleLiveAgentEvent(new AgentTextDelta("root", "，正在后台审核本会话的全部改动；"), null);
+            HandleLiveAgentEvent(new AgentTurnCompleted("root", new TokenUsage(100, 20, 0, 0, 0), StopReason.EndTurn,
+                TimeSpan.FromSeconds(1), DateTimeOffset.UtcNow.AddSeconds(-2), DateTimeOffset.UtcNow, 0), null);
+            var interleavedAnswers = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse).ToList();
+            var interleavedStages = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+            Check(interleavedAnswers.Count == 1 &&
+                  string.Equals(interleavedAnswers[0].Text, "评审已派出，正在后台审核本会话的全部改动；", StringComparison.Ordinal) &&
+                  string.IsNullOrEmpty(interleavedAnswers[0].NarrationBadge) &&
+                  interleavedStages.Count == 1 && RowIndex(interleavedStages[0]) < RowIndex(interleavedAnswers[0]),
+                $"Expected the interrupted answer to stay one final row under its one card [answers={interleavedAnswers.Count}; text={interleavedAnswers.FirstOrDefault()?.Text}; badge={interleavedAnswers.FirstOrDefault()?.NarrationBadge}; stages={interleavedStages.Count}]");
+            Check(_liveTurn is null, "Expected the interleaved turn to close its live state");
+
+            // A tool call after the narration text still seals the text as narration and draws the next card below it.
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            StartLiveTurn(session.Id, model, "narration prompt", null);
+            var followUp = new ToolCall("call_interleaved_read", "read", "{\"path\":\"a.txt\"}");
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "plan"), null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "先查一下"), null);
+            HandleLiveAgentEvent(new AgentToolStarted("root", followUp), null);
+            HandleLiveAgentEvent(new AgentToolFinished("root", followUp, new ToolResult("file body")) { Executed = true }, null);
+            HandleLiveAgentEvent(new AgentTextDelta("root", "最终答案"), null);
+            HandleLiveAgentEvent(new AgentTurnCompleted("root", new TokenUsage(100, 20, 0, 0, 0), StopReason.EndTurn,
+                TimeSpan.FromSeconds(1), DateTimeOffset.UtcNow.AddSeconds(-2), DateTimeOffset.UtcNow, 0), null);
+            var narrationStages = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess).ToList();
+            var narrationAnswers = _transcriptItems.Where(static row => row.Kind == ForgeTranscriptRowKind.AssistantResponse).ToList();
+            Check(narrationStages.Count == 2 && narrationAnswers.Count == 2 &&
+                  RowIndex(narrationStages[0]) < RowIndex(narrationAnswers[0]) &&
+                  RowIndex(narrationAnswers[0]) < RowIndex(narrationStages[1]) &&
+                  RowIndex(narrationStages[1]) < RowIndex(narrationAnswers[1]) &&
+                  !string.IsNullOrEmpty(narrationAnswers[0].NarrationBadge) &&
+                  string.IsNullOrEmpty(narrationAnswers[1].NarrationBadge) &&
+                  string.Equals(narrationAnswers[0].Text, "先查一下", StringComparison.Ordinal) &&
+                  string.Equals(narrationAnswers[1].Text, "最终答案", StringComparison.Ordinal),
+                $"Expected a tool call after the narration text to cut narration and the next card [stages={narrationStages.Count}; answers={narrationAnswers.Count}; badges={string.Join(",", narrationAnswers.Select(static row => row.NarrationBadge))}]");
+
+            // The recorded steps of a reopened turn cut the stages the same way.
+            var tracker = new ForgeTurnStepTracker(DateTimeOffset.UtcNow.AddSeconds(-1));
+            tracker.Observe(new AgentThinkingDelta("root", "first thought"));
+            tracker.Observe(new AgentToolStarted("root", spawn));
+            tracker.Observe(new AgentThinkingDelta("root", "second thought"));
+            tracker.Observe(new AgentTextDelta("root", "评审已派出"));
+            tracker.Observe(new AgentThinkingDelta("root", "interleaved thought"));
+            tracker.Observe(new AgentTextDelta("root", "，正在后台审核"));
+            var recorded = TurnStepsJson.Decode(tracker.Finish(DateTimeOffset.UtcNow).StepsJson);
+            Check(recorded.Count == 4 && recorded.All(static step => step.Stage == 1),
+                $"Expected an interleaved thought chunk to stay in the stage the answer began in [stages={string.Join(",", recorded.Select(static step => step.Stage))}]");
+
+            var narrationTracker = new ForgeTurnStepTracker(DateTimeOffset.UtcNow.AddSeconds(-1));
+            narrationTracker.Observe(new AgentThinkingDelta("root", "plan"));
+            narrationTracker.Observe(new AgentTextDelta("root", "先查一下"));
+            narrationTracker.Observe(new AgentToolStarted("root", followUp));
+            var narrated = TurnStepsJson.Decode(narrationTracker.Finish(DateTimeOffset.UtcNow).StepsJson);
+            Check(narrated.Count == 2 && narrated[0].Stage == 1 && narrated[1].Stage == 2,
+                $"Expected a tool call after the narration text to open the next stage [stages={string.Join(",", narrated.Select(static step => step.Stage))}]");
 
             _activeLiveSession = savedActiveSession;
             _liveTurn = savedTurn;
@@ -681,6 +781,99 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _activeLiveSession = savedActiveSession;
         }
 
+        // The unread mark and the finished-round announcement follow the tab group: the session the active conversation
+        // tab shows takes no unread mark, a session the tab does not show takes one, and switching the tab moves both.
+        // Whether the headless window counts as in front decides the announcement, so the check reads the gate it
+        // observes instead of assuming a window state.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var savedTabs = _tabs.ToList();
+            var savedActiveTabIndex = _activeTabIndex;
+            var savedHomePage = _homePageActive;
+            var shown = new SessionInfo("verify-unread-shown", TranscriptWorkspaceRoot, "Shown", DateTimeOffset.UtcNow);
+            var offScreen = new SessionInfo("verify-unread-offscreen", TranscriptWorkspaceRoot, "Off screen", DateTimeOffset.UtcNow);
+            var center = ForgeNotificationCenter.Current;
+            var notificationsWereEnabled = center.IsEnabled;
+            var notificationBuffer = new ForgeNotificationView[ForgeNotificationCenter.MaxItems];
+
+            _tabs.Clear();
+            _tabs.Add(new WorkbenchTab { Id = "tab_verify_shown", Title = "Shown", Kind = WorkbenchTabKind.Conversation, SessionId = shown.Id, Icon = ForgeIcons.Chat, Tone = ForgeTabIconTone.Default, CanClose = true, DragKey = _nextDragKey++ });
+            _tabs.Add(new WorkbenchTab { Id = "tab_verify_other", Title = "Other", Kind = WorkbenchTabKind.Conversation, SessionId = "verify-unread-other", Icon = ForgeIcons.Chat, Tone = ForgeTabIconTone.Default, CanClose = true, DragKey = _nextDragKey++ });
+            _tabs.Add(new WorkbenchTab { Id = "tab_verify_offscreen", Title = "Off screen", Kind = WorkbenchTabKind.Conversation, SessionId = offScreen.Id, Icon = ForgeIcons.Chat, Tone = ForgeTabIconTone.Default, CanClose = true, DragKey = _nextDragKey++ });
+            _activeTabIndex = 0;
+            _homePageActive = false;
+            _activeLiveSession = shown;
+            _liveTurn = null;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            _locallyUnreadIds.Remove(shown.Id);
+            _locallyUnreadIds.Remove(offScreen.Id);
+            if (!notificationsWereEnabled)
+            {
+                center.SetNotificationsEnabled(true);
+            }
+
+            center.SetForegroundOverride(true);
+
+            var shownOnTab = IsSessionShownByActiveTab(shown.Id);
+            var offScreenOnTab = IsSessionShownByActiveTab(offScreen.Id);
+            var facingShown = IsFacingSidebarSession(shown.Id);
+            var facingOffScreen = IsFacingSidebarSession(offScreen.Id);
+            _turnDone.RecordTurnEnded(shown.Id, "Shown");
+            _turnDone.TryAnnounce(shown.Id);
+            var shownMarkedUnread = _locallyUnreadIds.Contains(shown.Id);
+            _turnDone.RecordTurnEnded(offScreen.Id, "Off screen");
+            _turnDone.TryAnnounce(offScreen.Id);
+            var offScreenMarkedUnread = _locallyUnreadIds.Contains(offScreen.Id);
+
+            var copyCount = center.CopyUiItems(notificationBuffer);
+            var announcedShown = false;
+            var announcedOffScreen = false;
+            for (var i = 0; i < copyCount; i++)
+            {
+                if (string.Equals(notificationBuffer[i].Key, "turn-done:" + shown.Id, StringComparison.Ordinal))
+                {
+                    announcedShown = true;
+                }
+                else if (string.Equals(notificationBuffer[i].Key, "turn-done:" + offScreen.Id, StringComparison.Ordinal))
+                {
+                    announcedOffScreen = true;
+                }
+            }
+
+            _activeTabIndex = 2;
+            var shownAfterSwitch = IsSessionShownByActiveTab(shown.Id);
+            var offScreenAfterSwitch = IsSessionShownByActiveTab(offScreen.Id);
+            Check(shownOnTab && !offScreenOnTab && !facingOffScreen &&
+                  !shownMarkedUnread && offScreenMarkedUnread &&
+                  announcedShown == !facingShown && announcedOffScreen &&
+                  !shownAfterSwitch && offScreenAfterSwitch,
+                $"Expected the active tab's session to take no unread mark, the session off screen to take one, the announcement to follow whether the user is facing it, and the switch to move both [shownOnTab={shownOnTab}; offScreenOnTab={offScreenOnTab}; facingShown={facingShown}; facingOffScreen={facingOffScreen}; shownUnread={shownMarkedUnread}; offScreenUnread={offScreenMarkedUnread}; announcedShown={announcedShown}; announcedOffScreen={announcedOffScreen}; shownAfterSwitch={shownAfterSwitch}; offScreenAfterSwitch={offScreenAfterSwitch}]");
+
+            center.Dismiss("turn-done:" + shown.Id);
+            center.Dismiss("turn-done:" + offScreen.Id);
+            center.SetForegroundOverride(null);
+            if (!notificationsWereEnabled)
+            {
+                center.SetNotificationsEnabled(false);
+            }
+            _locallyUnreadIds.Remove(shown.Id);
+            _locallyUnreadIds.Remove(offScreen.Id);
+            _tabs.Clear();
+            _tabs.AddRange(savedTabs);
+            _activeTabIndex = savedActiveTabIndex;
+            _homePageActive = savedHomePage;
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
+        }
+
         return string.Join(" | ", errors);
     }
 
@@ -745,35 +938,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             false);
         ApplyTranscriptRowsClean([], null, false, false);
         return (composerThumb, rowImage);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal (bool Overflowed, int EntryCount, long TotalEventBytes, bool ParkedStateKept)
-        ExerciseParkedBufferOverflowForTest(ForgeConfiguredModel model, string workspaceDir)
-    {
-        var parked = new SessionInfo("parked-overflow", workspaceDir, "Parked", FixedMemoryTestTimestamp);
-        var other = new SessionInfo("other-active", workspaceDir, "Other", FixedMemoryTestTimestamp);
-        _activeLiveSession = parked;
-        CaptureActiveSessionUiState(parked.Id);
-        _activeLiveSession = other;
-
-        var largePayload = new string('X', 600 * 1024);
-        for (var i = 0; i < 6; i++)
-        {
-            var ev = new AgentToolFinished("root", new ToolCall($"c{i}", "shell", "{}"), new ToolResult(largePayload, false));
-            var stamped = new StampedAgentEvent
-            {
-                SessionId = parked.Id,
-                Event = ev,
-                SessionOwned = true,
-                Model = model,
-                TurnGeneration = 0,
-            };
-            ProcessBackendSessionEntry(stamped, replay: false);
-        }
-
-        var buffer = _sessionEventBuffers[parked.Id];
-        return (buffer.Overflowed, buffer.Entries.Count, buffer.TotalEventBytes, _sessionUiStates.ContainsKey(parked.Id));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

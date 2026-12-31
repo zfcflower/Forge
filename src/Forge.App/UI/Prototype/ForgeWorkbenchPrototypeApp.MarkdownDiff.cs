@@ -484,7 +484,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 EndLine = firstLineNumber + end,
                 IsHeading = isHeading,
                 HeadingText = headingText,
-                Document = MarkdownDocument.Parse(ForgeMath.PreprocessMarkdownForMath(raw)),
+                Document = ForgeMarkdownImages.Parse(ForgeMath.PreprocessMarkdownForMath(raw)),
             });
             i = end + 1;
         }

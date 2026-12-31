@@ -88,8 +88,6 @@ internal sealed partial class ForgeBackendService
 
         public string FocusText { get; set; } = string.Empty;
 
-        public string WorktreeKey { get; set; } = string.Empty;
-
         public string? McpInstructions { get; set; }
 
         public string? AppliedMcpInstructions { get; set; }
@@ -313,6 +311,15 @@ internal sealed partial class ForgeBackendService
         {
             ForgeLog.Warn("revert", $"staged rewinds could not be recovered on startup: {exception.Message}", exception);
         }
+
+        try
+        {
+            await ResumeInterruptedRunsAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("resume", $"interrupted runs could not be resumed on startup: {exception.Message}", exception);
+        }
     }
 
     private static ForgeCodeModeSettings CurrentCodeMode(ForgePreferencesSnapshot preferences) =>
@@ -381,7 +388,6 @@ internal sealed partial class ForgeBackendService
             ReviewPendingChanged = id => PlanReviewPendingChanged?.Invoke(id),
             ReviewCompleted = notice => ReviewCompleted?.Invoke(notice),
             BackgroundJobs = _backgroundJobTracker,
-            DynamicContext = agentId => DynamicContextFor(surface, agentId),
             StableContext = instance => StableContextFor(surface, instance, agentReview),
             Options = BuildAgentOptions(preferences, model),
             LiveRunsChanged = () => NotifySessionLiveWorkSettled(sessionId),
@@ -912,16 +918,6 @@ internal sealed partial class ForgeBackendService
                 ToolOptions.MinReadMaxBytes,
                 ToolOptions.MaxReadMaxBytes),
         };
-    }
-
-    private static string? DynamicContextFor(ForgeHostSurface surface, string agentId)
-    {
-        if (!string.Equals(agentId, "root", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        return WorktreeActivity.Notice(surface.WorktreeKey, surface.SessionId);
     }
 
     private static string? StableContextFor(ForgeHostSurface surface, AgentInstance instance, bool agentReview)

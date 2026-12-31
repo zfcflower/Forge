@@ -280,6 +280,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             OnEdgesChanged: TranscriptEdgesChangedCommand,
             OnJumpToLatest: JumpToLatestCommand,
             OnOpenLink: OpenMarkdownLinkCommand,
+            OnOpenImageLink: OpenMarkdownImageLinkCommand,
             OnDismissRowContextMenu: DismissRowContextMenuCommand,
             OnCopySelection: CopySelectedTextCommand,
             OnOpenRowContextMenu: OpenRowContextMenuCommand,
@@ -387,6 +388,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         InitializeParityA();
         _turnDone = new Forge.App.Backend.ForgeTurnDoneTracker(
             HasLiveWorkForSidebarSession,
+            IsSessionShownByActiveTab,
             IsFacingSidebarSession,
             MarkSidebarSessionUnread,
             NotifyTurnDone);
@@ -931,12 +933,39 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             !string.IsNullOrEmpty(tab.SessionId) &&
             FindSessionTabIndex(tab.SessionId) < 0)
         {
-            _backend?.MarkSessionClosedInUi(tab.SessionId);
-            SignalSessionIdle(tab.SessionId);
+            CloseSessionTab(tab.SessionId);
         }
 
         RefreshTelemetryText();
         Invalidate();
+    }
+
+    /// <summary>
+    /// Closes the last tab of <paramref name="sessionId"/>: the session itself keeps running in the background - only the
+    /// window stops showing it - and its view stays parked, so opening it again finds it as it is. Closing the last tab of
+    /// the session on screen leaves the window at the project's home page.
+    /// </summary>
+    private void CloseSessionTab(string sessionId)
+    {
+        _backend?.MarkSessionClosedInUi(sessionId);
+        var isActive = _activeLiveSession is { } active && string.Equals(active.Id, sessionId, StringComparison.Ordinal);
+        if (!isActive || _activeTabIndex >= 0)
+        {
+            return;
+        }
+
+        CaptureActiveSessionUiState(sessionId);
+        ClearLiveSessionTranscriptState();
+        _transcriptItems.Clear();
+        _transcriptRows.Reset(0);
+        _pendingRevert = null;
+        _contextMenuRowIndex = -1;
+        var projectId = _activeLiveSession?.ProjectId;
+        _activeLiveSession = null;
+        _activeLiveSessionReadOnly = false;
+        SyncTerminalTabsForActiveSession();
+        ShowHomePage(projectId);
+        RefreshLiveSidebarTree();
     }
 
     [Command]
@@ -1296,14 +1325,14 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         _contextMenuRowIndex = -1;
     }
 
-    private Command PackToggleTurnStepsCommand(int row, int segment)
+    private Command PackToggleTurnStepsCommand(int row, int stepIndex)
     {
-        if (row is < 0 or >= 0x7FFFFF || segment is < 0 or >= 256)
+        if (row is < 0 or >= 0x7FFFFF || stepIndex is < 0 or >= 256)
         {
             return ToggleTurnStepsCommand(-1);
         }
 
-        return ToggleTurnStepsCommand((row << 8) | (segment & 0xFF));
+        return ToggleTurnStepsCommand((row << 8) | (stepIndex & 0xFF));
     }
 
     [Command]
@@ -1315,11 +1344,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         }
 
         var rowIndex = packed >> 8;
-        var segIndex = packed & 0xFF;
+        var stepIndex = packed & 0xFF;
         if (_transcriptItems.IsRealRow(rowIndex))
         {
             var item = _transcriptItems[rowIndex];
-            var wasSingleSame = item.IsStepsExpanded && item.ActiveClusterFirst < 0 && item.ActiveSegmentIndex == segIndex;
+            var wasSingleSame = item.IsStepsExpanded && item.ActiveClusterFirst < 0 && item.ActiveSegmentIndex == stepIndex;
             item.ActiveClusterFirst = -1;
             item.ActiveClusterCount = 0;
             item.DrilledFromCluster = false;
@@ -1331,8 +1360,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             {
                 CloseOtherTurnDrawers(rowIndex, null);
                 item.IsStepsExpanded = true;
-                item.ActiveSegmentIndex = segIndex;
-                LoadStepFromStoreIfNeeded(item, segIndex, _activeLiveSession?.Id);
+                item.ActiveSegmentIndex = stepIndex;
+                LoadStepFromStoreIfNeeded(item, stepIndex, _activeLiveSession?.Id);
             }
         }
     }
@@ -1361,7 +1390,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
         if (_transcriptItems.IsRealRow(rowIndex))
         {
             var item = _transcriptItems[rowIndex];
-            if (item.IsStepsExpanded && !item.DrilledFromCluster && item.ActiveClusterFirst == first && item.ActiveClusterCount == count)
+            var (firstStep, stepCount) = ForgeTranscript.StepsOfCluster(item, first, count);
+            if (item.IsStepsExpanded && !item.DrilledFromCluster && item.ActiveClusterFirst == firstStep && item.ActiveClusterCount == stepCount)
             {
                 item.IsStepsExpanded = false;
                 item.ActiveClusterFirst = -1;
@@ -1371,11 +1401,11 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             {
                 CloseOtherTurnDrawers(rowIndex, null);
                 item.IsStepsExpanded = true;
-                item.ActiveClusterFirst = first;
-                item.ActiveClusterCount = count;
-                item.ActiveSegmentIndex = first;
+                item.ActiveClusterFirst = firstStep;
+                item.ActiveClusterCount = stepCount;
+                item.ActiveSegmentIndex = firstStep;
                 item.DrilledFromCluster = false;
-                LoadStepFromStoreIfNeeded(item, first, _activeLiveSession?.Id);
+                LoadStepFromStoreIfNeeded(item, firstStep, _activeLiveSession?.Id);
             }
         }
     }
@@ -2459,10 +2489,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
                 return;
             }
 
-            ui.ForgeHorizontalSplitterGap();
-
             if (mainMinimized)
             {
+                ui.ForgeHorizontalSplitterGap();
                 using (ui.Column().Grow().FillWidth().MinHeight(0f))
                 {
                     RenderBottomGroupPanel(ui, p);
@@ -2479,15 +2508,20 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
             }
 
             var bottomH = bottomMinimized ? BottomTitleBarHeight : clampedHeight;
-            using (ui.Column().FillWidth().Height(bottomH).MinHeight(0f))
+            using (ui.Column().FillWidth().Height(bottomH + BottomSplitterHeight).MinHeight(0f))
             {
-                RenderBottomGroupPanel(ui, p);
-            }
+                ui.ForgeHorizontalSplitterGap();
+                using (ui.Column().Grow().FillWidth().MinHeight(0f))
+                {
+                    RenderBottomGroupPanel(ui, p);
+                }
 
-            if (!bottomMinimized)
-            {
-                // Emit true 6px horizontal splitter overlay LAST so neither pane steals pointer hits.
-                ui.ForgeHorizontalSplitterOverlay(_splitterBottomDrag, DragBottomSplitterCommand, SplitterBottomId, Align.End, clampedHeight, Loc.Instance["workbench.splitter.bottom"]);
+                if (!bottomMinimized)
+                {
+                    // The overlay sits in the bottom group's wrapper so its seam follows the height the layout gives
+                    // the group, even when a tall docked panel squeezes it below the requested height.
+                    ui.ForgeHorizontalSplitterOverlay(_splitterBottomDrag, DragBottomSplitterCommand, SplitterBottomId, Align.Start, 0f, Loc.Instance["workbench.splitter.bottom"]);
+                }
             }
         }
     }
@@ -3118,8 +3152,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp : CushtyUI.App, IAsyncDis
                     IsStepsExpanded = false,
                     Segments =
                     [
-                        new ForgeDurationSegment(famA, famA.ToString(), 1.2f, "0.2s"),
-                        new ForgeDurationSegment(famB, famB.ToString(), 1.0f, "0.2s"),
+                        new ForgeDurationSegment(famA, famA.ToString(), 1.2f, "0.2s", StepIndex: 0),
+                        new ForgeDurationSegment(famB, famB.ToString(), 1.0f, "0.2s", StepIndex: 1),
                     ],
                 };
                 pool[idx + 2] = new ForgeTranscriptItem

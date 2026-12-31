@@ -138,6 +138,44 @@ internal sealed record ForgeAutomationSessionActivity(
     bool IsToolRunning,
     DateTimeOffset? WaitingSince);
 
+/// <summary>
+/// The live picture of one session's work as the backend knows it: the round in flight and the output that is not in the
+/// store yet. A window opening a running session draws its running turn and its live rows from this, instead of showing the
+/// session idle until the next event happens to arrive.
+/// </summary>
+internal sealed record ForgeSessionLiveState(
+    bool IsRunning,
+    bool HasActiveTurn,
+    long ActiveTurnUserSeq,
+    int TurnNumber,
+    DateTimeOffset? TurnStartedAt,
+    int StepCount,
+    int StageCount,
+    int ToolCount,
+    string PartialText,
+    string PartialThinking,
+    IReadOnlyList<ToolCall> ActiveTools)
+{
+    public static readonly ForgeSessionLiveState Idle = new(
+        IsRunning: false,
+        HasActiveTurn: false,
+        ActiveTurnUserSeq: 0,
+        TurnNumber: 0,
+        TurnStartedAt: null,
+        StepCount: 0,
+        StageCount: 0,
+        ToolCount: 0,
+        PartialText: string.Empty,
+        PartialThinking: string.Empty,
+        ActiveTools: []);
+}
+
+/// <summary>One approval prompt waiting for the user, as a reopened window draws it again.</summary>
+internal sealed record ForgePendingApproval(string Id, ApprovalRequest Request, DateTimeOffset CreatedAt);
+
+/// <summary>One question prompt waiting for the user, as a reopened window draws it again.</summary>
+internal sealed record ForgePendingQuestion(string Id, UserQuestionRequest Request, DateTimeOffset CreatedAt);
+
 internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposable
 {
     private static readonly HashSet<string> IgnoredDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
@@ -212,6 +250,13 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private int _lastTermRows = 24;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeTurnCtsBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _activeTurnUserSeqBySession = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Turn sources whose durable run claim is not theirs to release when they end: a turn the closing app cancels keeps
+    /// its claim so the next startup resumes it. Only a turn that really ended - its own outcome or the user stopping it -
+    /// deletes its claim.
+    /// </summary>
+    private readonly ConcurrentDictionary<CancellationTokenSource, byte> _turnSourcesKeepingClaim = new();
     private readonly ConcurrentDictionary<string, byte> _uiOpenSessions = new(StringComparer.Ordinal);
     private readonly SessionActivityTracker _sessionActivity = new();
     private int _disposed;
@@ -223,8 +268,55 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             public string Title = string.Empty;
             public int ActiveTurns;
             public DateTimeOffset LastActivityAt;
-            public readonly HashSet<string> ActiveTools = new(StringComparer.Ordinal);
+            public int TurnNumber;
+            public DateTimeOffset TurnStartedAt;
+            public ForgeTurnStepTracker? Steps;
+
+            /// <summary>Tool calls started and not finished yet, in start order, with the agent that started them.</summary>
+            public readonly List<(string AgentId, ToolCall Call)> ActiveTools = [];
+
+            /// <summary>The root's text streamed since its last persisted assistant message: the part a reloaded transcript has no stored row for.</summary>
+            public readonly StringBuilder PartialText = new();
+
+            /// <summary>The root's reasoning streamed since its last persisted assistant message.</summary>
+            public readonly StringBuilder PartialThinking = new();
+
+            public void NoteTool(string agentId, ToolCall call)
+            {
+                for (var i = 0; i < ActiveTools.Count; i++)
+                {
+                    if (string.Equals(ActiveTools[i].Call.Id, call.Id, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                }
+
+                ActiveTools.Add((agentId, call));
+            }
+
+            public void RemoveTool(string callId)
+            {
+                for (var i = 0; i < ActiveTools.Count; i++)
+                {
+                    if (string.Equals(ActiveTools[i].Call.Id, callId, StringComparison.Ordinal))
+                    {
+                        ActiveTools.RemoveAt(i);
+                        return;
+                    }
+                }
+            }
         }
+
+        /// <summary>The round in flight of one session: what a window reopening it needs to attach its running turn.</summary>
+        public readonly record struct LiveTurnSnapshot(
+            int TurnNumber,
+            DateTimeOffset? StartedAt,
+            int StepCount,
+            int StageCount,
+            int ToolCount,
+            string PartialText,
+            string PartialThinking,
+            IReadOnlyList<ToolCall> ActiveTools);
 
         private readonly Lock _gate = new();
         private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -245,6 +337,22 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             }
         }
 
+        /// <summary>Names the round in flight and the step tracker counting it, so a snapshot reports the round a window attaches to.</summary>
+        public void AttachTurn(string sessionId, int turnNumber, DateTimeOffset startedAt, ForgeTurnStepTracker steps)
+        {
+            lock (_gate)
+            {
+                if (!_entries.TryGetValue(sessionId, out var entry))
+                {
+                    return;
+                }
+
+                entry.TurnNumber = turnNumber;
+                entry.TurnStartedAt = startedAt;
+                entry.Steps = steps;
+            }
+        }
+
         public void Note(string sessionId, AgentEvent ev)
         {
             lock (_gate)
@@ -255,21 +363,65 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 }
 
                 entry.LastActivityAt = DateTimeOffset.UtcNow;
+                var isRoot = string.Equals(ev.AgentId, "root", StringComparison.Ordinal);
                 switch (ev)
                 {
                     case AgentToolStarted started:
-                        entry.ActiveTools.Add(started.Call.Id);
+                        entry.NoteTool(started.AgentId, started.Call);
                         break;
                     case AgentToolRunning running:
-                        entry.ActiveTools.Add(running.Call.Id);
+                        entry.NoteTool(running.AgentId, running.Call);
                         break;
                     case AgentToolFinished finished:
-                        entry.ActiveTools.Remove(finished.Call.Id);
+                        entry.RemoveTool(finished.Call.Id);
                         break;
                     case AgentApprovalDenied denied:
-                        entry.ActiveTools.Remove(denied.Call.Id);
+                        entry.RemoveTool(denied.Call.Id);
+                        break;
+                    case AgentTextDelta text when isRoot:
+                        entry.PartialText.Append(text.Text);
+                        break;
+                    case AgentThinkingDelta thinking when isRoot:
+                        entry.PartialThinking.Append(thinking.Text);
+                        break;
+                    case AgentAssistantPersisted when isRoot:
+                        // The answer is in the store now: a reopened transcript reads it there and must not draw it twice.
+                        entry.PartialText.Clear();
+                        entry.PartialThinking.Clear();
                         break;
                 }
+            }
+        }
+
+        /// <summary>The round in flight of <paramref name="sessionId"/>: zeroes and empty text when it runs no turn.</summary>
+        public LiveTurnSnapshot LiveTurn(string sessionId)
+        {
+            lock (_gate)
+            {
+                if (!_entries.TryGetValue(sessionId, out var entry) || entry.ActiveTurns <= 0)
+                {
+                    return new LiveTurnSnapshot(0, null, 0, 0, 0, string.Empty, string.Empty, []);
+                }
+
+                List<ToolCall>? rootTools = null;
+                for (var i = 0; i < entry.ActiveTools.Count; i++)
+                {
+                    if (string.Equals(entry.ActiveTools[i].AgentId, "root", StringComparison.Ordinal))
+                    {
+                        (rootTools ??= []).Add(entry.ActiveTools[i].Call);
+                    }
+                }
+
+                var steps = entry.Steps;
+                return new LiveTurnSnapshot(
+                    entry.TurnNumber,
+                    entry.TurnStartedAt == default ? null : entry.TurnStartedAt,
+                    steps?.StepCount ?? 0,
+                    steps?.StageCount ?? 0,
+                    steps?.ToolCount ?? 0,
+                    entry.PartialText.ToString(),
+                    entry.PartialThinking.ToString(),
+                    rootTools ?? []);
             }
         }
 
@@ -458,11 +610,31 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     /// </summary>
     public ISessionMessageEndpoint? SessionMessagesEndpoint { get; set; }
 
-    private void OnBackgroundJobsMembershipChanged()
+    private void OnBackgroundJobsMembershipChanged(string sessionId)
     {
-        foreach (var sessionId in _pendingHostReleases.Keys)
+        // The job that left names its owner session, but a job a child agent started is recorded against the child
+        // session too: every deferred release re-reads its own session's live work, so none of them is left waiting.
+        foreach (var pendingRelease in _pendingHostReleases.Keys)
         {
-            RetryPendingHostRelease(sessionId);
+            RetryPendingHostRelease(pendingRelease);
+        }
+
+        NotifySessionLiveWorkChanged(sessionId);
+    }
+
+    /// <summary>Tells the window a session's live work ended, so its waiters re-read it.</summary>
+    private void NotifySessionLiveWorkSettled(string sessionId)
+    {
+        SessionLiveWorkSettled?.Invoke(sessionId);
+        NotifySessionLiveWorkChanged(sessionId);
+    }
+
+    /// <summary>Tells the window a session's running mark may have changed.</summary>
+    private void NotifySessionLiveWorkChanged(string sessionId)
+    {
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            SessionLiveWorkChanged?.Invoke(sessionId);
         }
     }
 
@@ -492,6 +664,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         // The job has already left the tracker, but its receipt is not in the session yet: counting the hand-over keeps the
         // session reading busy, so a host release or a host-cache clear cannot slip into that window.
         _pendingDeliveries.AddOrUpdate(sessionId, 1, static (_, count) => count + 1);
+        NotifySessionLiveWorkChanged(sessionId);
         try
         {
             if (_hostBySession.TryGetValue(sessionId, out var host))
@@ -519,7 +692,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 }
             }
 
-            SessionLiveWorkSettled?.Invoke(sessionId);
+            NotifySessionLiveWorkSettled(sessionId);
             RetryPendingHostRelease(sessionId);
         }
     }
@@ -530,8 +703,9 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     /// <summary>
     /// Whether this session still has work: a turn of its own, a background shell or script job, a spawned child still
-    /// running, or a receipt being handed to it right now. The window reads it for the tree's running dot and for its own
-    /// quiescence reading; the backend reads it to decide when a released session or a host-cache clear is safe.
+    /// running, or a receipt being handed to it right now. It is the session's running mark: the window draws the tree's
+    /// running dot from <see cref="GetSessionLiveState"/> (which carries it) and reads it for its own quiescence; the
+    /// backend reads it to decide when a released session or a host-cache clear is safe.
     /// </summary>
     public bool HasLiveWork(string sessionId)
     {
@@ -585,6 +759,15 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
     /// <summary>Raised after a pending receipt hand-over settled, so a window waiter can re-read live work.</summary>
     public event Action<string>? SessionLiveWorkSettled;
+
+    /// <summary>
+    /// Raised (on any thread) whenever a session's live work may have started or ended: a turn, a spawn, a receipt
+    /// hand-over, a sub-agent run or a background job leaving the live set (a job can only start while its session
+    /// already has work, so its start is already covered by a turn or a run). It is also raised whenever
+    /// <see cref="SessionLiveWorkSettled"/> is, so a window that asks "is this session still running" subscribes to this
+    /// one event only.
+    /// </summary>
+    public event Action<string>? SessionLiveWorkChanged;
 
     /// <summary>Raised after housekeeping archived sessions outside the window, so the sidebar can drop them.</summary>
     public event Action<IReadOnlyList<string>>? SessionsArchived;
@@ -2075,6 +2258,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
         }
 
+        NotifySessionLiveWorkChanged(current.Id);
+
         try
         {
             var create = new SessionCreate(current.WorkspacePath, title)
@@ -2131,7 +2316,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         finally
         {
             _forkingSessions.TryRemove(current.Id, out _);
-            SessionLiveWorkSettled?.Invoke(current.Id);
+            NotifySessionLiveWorkSettled(current.Id);
         }
     }
 
@@ -4391,16 +4576,22 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
         }
 
+        if (HasActiveTurn(session.Id))
+        {
+            throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
+        }
+
         model = await ResolveTurnModelAsync(model, externalCt).ConfigureAwait(false);
         // Opened after the first await so the caller's flow does not inherit it; everything this turn logs, across awaits
         // and from the Core loop and its tools, then carries the session it belongs to as a column of its own.
         using var turnScope = ForgeLog.Scope(session.Id);
         var workspaceDir = ResolveSessionWorkingDirectory(session);
-        var replacedHost = ApplyPendingPromptReload(session.Id);
         var turnCts = BeginSessionTurn(session.Id, onApprovalRequested, onQuestionRequested, onSessionEvent, externalCt);
         var checkpointTurn = 0;
+        AgentHost? replacedHost = null;
         try
         {
+            replacedHost = ApplyPendingPromptReload(session.Id);
             _sessionActivity.BeginTurn(session.Id, session.Title);
             if (onSessionEvent is not null)
             {
@@ -4415,32 +4606,15 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var hostKey = session.Id + "|" + model.ProviderId + "|" + model.ModelId + "|" + workspaceDir;
             var gitEnabled = !await IsGeneralWorkspaceAsync(workspaceDir, turnCts.Token).ConfigureAwait(false);
             await WaitForPluginCatalogAsync(turnCts.Token).ConfigureAwait(false);
-            SessionHostLease hostLease;
-            try
-            {
-                hostLease = AcquireSessionHostLease(session.Id, hostKey, model, workspaceDir, gitEnabled);
-            }
-            catch
-            {
-                if (replacedHost is not null)
-                {
-                    ReleaseHostSurface(session.Id, replacedHost);
-                    replacedHost.Dispose();
-                }
-
-                throw;
-            }
-
-            using var activeHostLease = hostLease;
+            using var activeHostLease = AcquireSessionHostLease(session.Id, hostKey, model, workspaceDir, gitEnabled);
             var host = activeHostLease.Host;
 
             CompletePromptReload(session.Id, replacedHost, host);
+            replacedHost = null;
             _hostBySession[session.Id] = host;
             var surface = SurfaceOf(host);
-            var worktreeKey = OccupancyKey.Compute(session.WorktreePath, session.WorkspacePath);
             if (surface is not null)
             {
-                surface.WorktreeKey = worktreeKey;
                 RefreshHostForTurn(host, surface, MessageFocusText(userMessage));
             }
 
@@ -4472,94 +4646,65 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 _rootBySession[session.Id] = root;
             }
 
-            if (!WorktreeActivity.IsSeeded(session.Id))
-            {
-                WorktreeActivity.SeedFromHistory(session.Id, root.History);
-            }
-
             root.ReceiptTurn = receiptTurn;
 
             var turnStartedAt = DateTimeOffset.UtcNow;
             var (turnStartUsage, turnStartStreamElapsed) = root.ReadCounters();
             var turnStartSeq = root.LastPersistedSeq;
             var rootTracker = new ForgeTurnStepTracker(turnStartedAt);
+            _sessionActivity.AttachTurn(session.Id, checkpointTurn, turnStartedAt, rootTracker);
             var metricRecorded = false;
             var titleStarted = false;
-            WorktreeActivity.Enter(worktreeKey, session.Id, session.Title ?? string.Empty);
             try
             {
-                try
+                await foreach (var ev in host.RunAsync(root, userMessage, turnCts.Token).ConfigureAwait(false))
                 {
-                    await foreach (var ev in host.RunAsync(root, userMessage, turnCts.Token).ConfigureAwait(false))
+                    _sessionActivity.Note(session.Id, ev);
+                    ObserveSubAgentEvent(session.Id, ev);
+                    if (string.Equals(ev.AgentId, "root", StringComparison.Ordinal))
                     {
-                        _sessionActivity.Note(session.Id, ev);
-                        ObserveSubAgentEvent(session.Id, ev);
-                        if (string.Equals(ev.AgentId, "root", StringComparison.Ordinal))
-                        {
-                            rootTracker.Observe(ev);
-                        }
-
-                        if (ev is AgentUserMessagePersisted { AgentId: "root" } persistedUser)
-                        {
-                            // The round in flight is the one this message opened, so a reloaded transcript reads it from
-                            // here instead of guessing the running round from the last round the page happens to carry.
-                            _activeTurnUserSeqBySession[session.Id] = persistedUser.Seq;
-                        }
-
-                        if (generateTitle
-                            && !titleStarted
-                            && ev is AgentUserMessagePersisted { AgentId: "root" })
-                        {
-                            titleStarted = true;
-                            StartTitleGeneration(session, model, effort);
-                        }
-
-                        if (!metricRecorded && ev is AgentTurnCompleted completed && completed.AgentId == "root")
-                        {
-                            var endedAt = completed.EndedAt != default ? completed.EndedAt : DateTimeOffset.UtcNow;
-                            var origin = completed.StartedAt != default ? completed.StartedAt : turnStartedAt;
-                            var summary = rootTracker.Finish(endedAt, origin);
-                            await RecordCompletedRootTurnMetricAsync(
-                                session,
-                                checkpointTurn,
-                                model,
-                                effort,
-                                turnStartUsage,
-                                turnStartStreamElapsed,
-                                turnStartSeq,
-                                root,
-                                completed,
-                                endedAt,
-                                summary).ConfigureAwait(false);
-                            metricRecorded = true;
-                        }
-                        else if (!metricRecorded && ev is AgentFailed failed && failed.AgentId == "root")
-                        {
-                            var endedAt = DateTimeOffset.UtcNow;
-                            var summary = rootTracker.Finish(endedAt, turnStartedAt);
-                            await RecordIncompleteRootTurnMetricAsync(
-                                session,
-                                checkpointTurn,
-                                model,
-                                effort,
-                                turnStartUsage,
-                                turnStartStreamElapsed,
-                                turnStartSeq,
-                                root,
-                                turnStartedAt,
-                                TurnMetricStatus.Failed,
-                                failed.Error,
-                                endedAt,
-                                summary).ConfigureAwait(false);
-                            metricRecorded = true;
-                        }
-
-                        onEvent(ev);
+                        rootTracker.Observe(ev);
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    if (!metricRecorded)
+
+                    if (ev is AgentUserMessagePersisted { AgentId: "root" } persistedUser)
+                    {
+                        // The round in flight is the one this message opened, so a reloaded transcript reads it from
+                        // here instead of guessing the running round from the last round the page happens to carry.
+                        _activeTurnUserSeqBySession[session.Id] = persistedUser.Seq;
+                        // The turn is running from the moment its input message is stored: the claim written here is
+                        // what a later startup finds when this process dies before the turn really ends. Written
+                        // after the message, never before, so a claim is never left without the prompt it continues.
+                        await _sessions.ClaimTurnRunAsync(session.Id, CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    if (generateTitle
+                        && !titleStarted
+                        && ev is AgentUserMessagePersisted { AgentId: "root" })
+                    {
+                        titleStarted = true;
+                        StartTitleGeneration(session, model, effort);
+                    }
+
+                    if (!metricRecorded && ev is AgentTurnCompleted completed && completed.AgentId == "root")
+                    {
+                        var endedAt = completed.EndedAt != default ? completed.EndedAt : DateTimeOffset.UtcNow;
+                        var origin = completed.StartedAt != default ? completed.StartedAt : turnStartedAt;
+                        var summary = rootTracker.Finish(endedAt, origin);
+                        await RecordCompletedRootTurnMetricAsync(
+                            session,
+                            checkpointTurn,
+                            model,
+                            effort,
+                            turnStartUsage,
+                            turnStartStreamElapsed,
+                            turnStartSeq,
+                            root,
+                            completed,
+                            endedAt,
+                            summary).ConfigureAwait(false);
+                        metricRecorded = true;
+                    }
+                    else if (!metricRecorded && ev is AgentFailed failed && failed.AgentId == "root")
                     {
                         var endedAt = DateTimeOffset.UtcNow;
                         var summary = rootTracker.Finish(endedAt, turnStartedAt);
@@ -4573,51 +4718,50 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                             turnStartSeq,
                             root,
                             turnStartedAt,
-                            TurnMetricStatus.Stopped,
-                            error: null,
+                            TurnMetricStatus.Failed,
+                            failed.Error,
                             endedAt,
                             summary).ConfigureAwait(false);
                         metricRecorded = true;
                     }
 
-                    throw;
+                    onEvent(ev);
                 }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
+            }
+            catch (OperationCanceledException)
+            {
+                if (!metricRecorded)
                 {
-                    if (!metricRecorded)
-                    {
-                        var endedAt = DateTimeOffset.UtcNow;
-                        var summary = rootTracker.Finish(endedAt, turnStartedAt);
-                        var status = turnCts.IsCancellationRequested
-                            ? TurnMetricStatus.Stopped
-                            : TurnMetricStatus.Failed;
-                        await RecordIncompleteRootTurnMetricAsync(
-                            session,
-                            checkpointTurn,
-                            model,
-                            effort,
-                            turnStartUsage,
-                            turnStartStreamElapsed,
-                            turnStartSeq,
-                            root,
-                            turnStartedAt,
-                            status,
-                            status == TurnMetricStatus.Stopped ? null : exception.Message,
-                            endedAt,
-                            summary).ConfigureAwait(false);
-                        metricRecorded = true;
-                    }
-
-                    throw;
+                    var endedAt = DateTimeOffset.UtcNow;
+                    var summary = rootTracker.Finish(endedAt, turnStartedAt);
+                    await RecordIncompleteRootTurnMetricAsync(
+                        session,
+                        checkpointTurn,
+                        model,
+                        effort,
+                        turnStartUsage,
+                        turnStartStreamElapsed,
+                        turnStartSeq,
+                        root,
+                        turnStartedAt,
+                        TurnMetricStatus.Stopped,
+                        error: null,
+                        endedAt,
+                        summary).ConfigureAwait(false);
+                    metricRecorded = true;
                 }
 
+                throw;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
                 if (!metricRecorded)
                 {
                     var endedAt = DateTimeOffset.UtcNow;
                     var summary = rootTracker.Finish(endedAt, turnStartedAt);
                     var status = turnCts.IsCancellationRequested
                         ? TurnMetricStatus.Stopped
-                        : TurnMetricStatus.Completed;
+                        : TurnMetricStatus.Failed;
                     await RecordIncompleteRootTurnMetricAsync(
                         session,
                         checkpointTurn,
@@ -4629,22 +4773,76 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                         root,
                         turnStartedAt,
                         status,
-                        error: null,
+                        status == TurnMetricStatus.Stopped ? null : exception.Message,
                         endedAt,
                         summary).ConfigureAwait(false);
+                    metricRecorded = true;
                 }
+
+                throw;
             }
-            finally
+
+            if (!metricRecorded)
             {
-                WorktreeActivity.Leave(worktreeKey, session.Id);
+                var endedAt = DateTimeOffset.UtcNow;
+                var summary = rootTracker.Finish(endedAt, turnStartedAt);
+                var status = turnCts.IsCancellationRequested
+                    ? TurnMetricStatus.Stopped
+                    : TurnMetricStatus.Completed;
+                await RecordIncompleteRootTurnMetricAsync(
+                    session,
+                    checkpointTurn,
+                    model,
+                    effort,
+                    turnStartUsage,
+                    turnStartStreamElapsed,
+                    turnStartSeq,
+                    root,
+                    turnStartedAt,
+                    status,
+                    error: null,
+                    endedAt,
+                    summary).ConfigureAwait(false);
             }
         }
         finally
         {
+            if (replacedHost is not null)
+            {
+                ReleaseHostSurface(session.Id, replacedHost);
+                replacedHost.Dispose();
+            }
+
             _sessionActivity.EndTurn(session.Id);
             await TryCompleteTurnCheckpointAsync(session.Id, checkpointTurn, workspaceDir).ConfigureAwait(false);
+            // The claim is released only for a turn that really ended: one the closing app cancelled keeps its claim for
+            // the next startup, and one the user stopped had its claim released when the stop removed it from the table,
+            // so a newer turn that already owns the session's claim can never lose it.
+            var keepingClaim = _turnSourcesKeepingClaim.TryRemove(turnCts, out _);
+            if (!keepingClaim && OwnsActiveTurn(session.Id, turnCts))
+            {
+                await TryReleaseTurnRunClaimAsync(session.Id).ConfigureAwait(false);
+            }
+
             EndSessionTurn(session.Id, turnCts);
+
             ResourceStateChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Deletes the session's durable turn claim when its turn really ended. A failed write is logged and leaves the claim:
+    /// a startup then resumes a turn that already finished rather than losing one that did not.
+    /// </summary>
+    private async Task TryReleaseTurnRunClaimAsync(string sessionId)
+    {
+        try
+        {
+            await _sessions.ReleaseTurnRunAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ForgeLog.Warn("session", $"the run claim of session '{sessionId}' was not released: {exception.Message}", exception);
         }
     }
 
@@ -4700,7 +4898,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var surface = SurfaceOf(host);
             if (surface is not null)
             {
-                surface.WorktreeKey = OccupancyKey.Compute(session.WorktreePath, session.WorkspacePath);
                 RefreshHostForTurn(host, surface, task);
             }
 
@@ -4716,10 +4913,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, null, surface?.Skills);
                 root = await host.ResumeRootAsync(session.Id, workspaceDir, externalCt, definition).ConfigureAwait(false);
                 _rootBySession[session.Id] = root;
-                if (!WorktreeActivity.IsSeeded(session.Id))
-                {
-                    WorktreeActivity.SeedFromHistory(session.Id, root.History);
-                }
             }
 
             return await host.SpawnChildAsync(
@@ -4915,7 +5108,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var surface = SurfaceOf(host);
             if (surface is not null)
             {
-                surface.WorktreeKey = OccupancyKey.Compute(session.WorktreePath, session.WorkspacePath);
                 RefreshHostForTurn(host, surface, string.Empty);
             }
 
@@ -4926,10 +5118,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 var definition = ResolveTurnRootDefinition(session, workspaceDir, modelSettings, model, rootDefinition, surface?.Skills);
                 root = await host.ResumeRootAsync(session.Id, workspaceDir, ct, definition).ConfigureAwait(false);
                 _rootBySession[session.Id] = root;
-                if (!WorktreeActivity.IsSeeded(session.Id))
-                {
-                    WorktreeActivity.SeedFromHistory(session.Id, root.History);
-                }
             }
 
             return await host.CompactAsync(root, new ActionEventSink(onEvent), ct).ConfigureAwait(false);
@@ -5049,31 +5237,25 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     {
         _ = onSessionEvent;
         var turnCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
-        _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
-        CancellationTokenSource? replaced = null;
-        _activeTurnCtsBySession.AddOrUpdate(
-            sessionId,
-            turnCts,
-            (_, existing) =>
-            {
-                replaced = existing;
-                return turnCts;
-            });
-        if (replaced is not null)
+        if (!_activeTurnCtsBySession.TryAdd(sessionId, turnCts))
         {
-            CancelTurnSource(replaced);
-            _approvalHandler.CancelPending(sessionId);
-            _questionHandler.CancelPending(sessionId);
+            turnCts.Dispose();
+            throw new InvalidOperationException(Loc.Instance["session.localCommandBusy"]);
         }
 
+        _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
         _approvalHandler.SetCallback(onApprovalRequested, sessionId);
         _questionHandler.SetCallback(onQuestionRequested, sessionId);
+        NotifySessionLiveWorkChanged(sessionId);
         return turnCts;
     }
 
+    private bool OwnsActiveTurn(string sessionId, CancellationTokenSource turnCts) =>
+        _activeTurnCtsBySession.TryGetValue(sessionId, out var current) && ReferenceEquals(current, turnCts);
+
     private void EndSessionTurn(string sessionId, CancellationTokenSource turnCts)
     {
-        if (_activeTurnCtsBySession.TryGetValue(sessionId, out var current) && ReferenceEquals(current, turnCts))
+        if (OwnsActiveTurn(sessionId, turnCts))
         {
             _activeTurnCtsBySession.TryRemove(sessionId, out _);
             _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
@@ -5088,7 +5270,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         // A session archived or purged while this turn ran: its hosts were kept for the turn and go as soon as nothing
         // else is left of it.
         RetryPendingHostRelease(sessionId);
-        SessionLiveWorkSettled?.Invoke(sessionId);
+        NotifySessionLiveWorkSettled(sessionId);
     }
 
     private static void CancelTurnSource(CancellationTokenSource cts)
@@ -5108,11 +5290,14 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     {
         if (string.IsNullOrWhiteSpace(sessionId))
         {
+            // The app is closing: every cancelled turn keeps its claim, so the next startup resumes the work instead of
+            // reading it as stopped.
             foreach (var kv in _activeTurnCtsBySession)
             {
                 if (_activeTurnCtsBySession.TryRemove(kv.Key, out var removed))
                 {
                     _activeTurnUserSeqBySession.TryRemove(kv.Key, out _);
+                    _turnSourcesKeepingClaim.TryAdd(removed, 0);
                     CancelTurnSource(removed);
                 }
             }
@@ -5125,6 +5310,8 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         if (_activeTurnCtsBySession.TryRemove(sessionId, out var cts))
         {
             _activeTurnUserSeqBySession.TryRemove(sessionId, out _);
+            // The user stopped the turn: its durable claim goes now, before a newer turn can write one of its own.
+            _ = TryReleaseTurnRunClaimAsync(sessionId);
             CancelTurnSource(cts);
         }
 
@@ -5146,18 +5333,78 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             : 0;
 
     /// <summary>
+    /// The live picture of <paramref name="sessionId"/>: whether it still has work, the round in flight, and the output
+    /// that is not in the store yet. A window opening a running session draws its running turn and its live rows from
+    /// this instead of reading the session as idle until the next event happens to arrive.
+    /// </summary>
+    public ForgeSessionLiveState GetSessionLiveState(string sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+        {
+            return ForgeSessionLiveState.Idle;
+        }
+
+        var hasActiveTurn = HasActiveTurn(sessionId);
+        var turn = hasActiveTurn
+            ? _sessionActivity.LiveTurn(sessionId)
+            : new SessionActivityTracker.LiveTurnSnapshot(0, null, 0, 0, 0, string.Empty, string.Empty, []);
+        return new ForgeSessionLiveState(
+            IsRunning: HasLiveWork(sessionId),
+            HasActiveTurn: hasActiveTurn,
+            ActiveTurnUserSeq: ActiveTurnUserSeq(sessionId),
+            TurnNumber: turn.TurnNumber,
+            TurnStartedAt: turn.StartedAt,
+            StepCount: turn.StepCount,
+            StageCount: turn.StageCount,
+            ToolCount: turn.ToolCount,
+            PartialText: turn.PartialText,
+            PartialThinking: turn.PartialThinking,
+            ActiveTools: turn.ActiveTools);
+    }
+
+    /// <summary>The approval prompts waiting for the user in <paramref name="sessionId"/>, so a reopened window draws them again.</summary>
+    public IReadOnlyList<ForgePendingApproval> PendingApprovals(string sessionId) =>
+        _approvalHandler.PendingForSession(sessionId);
+
+    /// <summary>The question prompts waiting for the user in <paramref name="sessionId"/>, so a reopened window draws them again.</summary>
+    public IReadOnlyList<ForgePendingQuestion> PendingQuestions(string sessionId) =>
+        _questionHandler.PendingForSession(sessionId);
+
+    /// <summary>
     /// Verification entry point: registers a turn in flight for <paramref name="sessionId"/> the way launching one does, so a
     /// headless check can meet the backend signal of a running turn. Disposing it ends the turn the way the turn itself does.
     /// </summary>
     internal IDisposable BeginActiveTurnForTest(string sessionId, long userSeq = 0)
     {
         var turnCts = BeginSessionTurn(sessionId, static (_, _) => { }, null, null, CancellationToken.None);
+        _sessionActivity.BeginTurn(sessionId, sessionId);
         if (userSeq > 0)
         {
             _activeTurnUserSeqBySession[sessionId] = userSeq;
         }
 
         return new ActiveTurnForTest(this, sessionId, turnCts);
+    }
+
+    /// <summary>Verification entry point: feeds one event of a turn in flight into the live picture, as the turn loop does.</summary>
+    internal void NoteLiveTurnEventForTest(string sessionId, AgentEvent ev) => _sessionActivity.Note(sessionId, ev);
+
+    /// <summary>Verification entry point: names the round in flight and the step tracker counting it, as the turn loop does.</summary>
+    internal void AttachLiveTurnForTest(string sessionId, int turnNumber, DateTimeOffset startedAt, ForgeTurnStepTracker steps) =>
+        _sessionActivity.AttachTurn(sessionId, turnNumber, startedAt, steps);
+
+    /// <summary>Verification entry point: asks for approval in <paramref name="sessionId"/> the way a tool call does, leaving the prompt waiting for the user.</summary>
+    internal Task<ApprovalDecision> BeginPendingApprovalForTest(string sessionId, ApprovalRequest request)
+    {
+        _approvalHandler.SetCallback(static (_, _) => { }, sessionId);
+        return _approvalHandler.RequestAsync(sessionId, request, CancellationToken.None).AsTask();
+    }
+
+    /// <summary>Verification entry point: asks the user a question in <paramref name="sessionId"/> the way a tool call does, leaving the prompt waiting for the user.</summary>
+    internal Task<UserQuestionResponse> BeginPendingQuestionForTest(string sessionId, UserQuestionRequest request)
+    {
+        _questionHandler.SetCallback(static (_, _) => { }, sessionId);
+        return _questionHandler.AskAsync(sessionId, request, CancellationToken.None).AsTask();
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -5184,7 +5431,11 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
     private sealed class ActiveTurnForTest(ForgeBackendService owner, string sessionId, CancellationTokenSource turnCts) : IDisposable
     {
         // EndSessionTurn owns the source: it disposes it.
-        public void Dispose() => owner.EndSessionTurn(sessionId, turnCts);
+        public void Dispose()
+        {
+            owner._sessionActivity.EndTurn(sessionId);
+            owner.EndSessionTurn(sessionId, turnCts);
+        }
     }
 
     public bool TryStartTerminalTab(
@@ -5606,6 +5857,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             string SessionId,
             string SessionKey,
             IReadOnlyList<string>? OfferedDirectories,
+            ApprovalRequest Request,
             DateTimeOffset CreatedAt);
 
         private readonly ConcurrentDictionary<string, PendingApproval> _pending = new(StringComparer.Ordinal);
@@ -5655,7 +5907,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             var offered = request.Scope == ToolCallScope.OutsideWorkspace
                 ? ForgeOutsideDirectoryGrants.Offer(request)
                 : null;
-            _pending[id] = new PendingApproval(tcs, key, sessionKey, offered, DateTimeOffset.UtcNow);
+            _pending[id] = new PendingApproval(tcs, key, sessionKey, offered, request, DateTimeOffset.UtcNow);
 
             using var reg = ct.Register(() =>
             {
@@ -5716,6 +5968,31 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
             return list;
         }
 
+        /// <summary>The approval prompts waiting for the user in <paramref name="sessionId"/>, with the request as it was shown.</summary>
+        public IReadOnlyList<ForgePendingApproval> PendingForSession(string sessionId)
+        {
+            var list = new List<ForgePendingApproval>();
+            if (string.IsNullOrEmpty(sessionId))
+            {
+                return list;
+            }
+
+            foreach (var pair in _pending)
+            {
+                if (string.Equals(pair.Value.SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    list.Add(new ForgePendingApproval(pair.Key, pair.Value.Request, pair.Value.CreatedAt));
+                }
+            }
+
+            list.Sort(static (left, right) =>
+            {
+                var byTime = left.CreatedAt.CompareTo(right.CreatedAt);
+                return byTime != 0 ? byTime : string.CompareOrdinal(left.Id, right.Id);
+            });
+            return list;
+        }
+
         private void CancelPendingCore(string? sessionId)
         {
             foreach (var kv in _pending)
@@ -5744,6 +6021,7 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
         private sealed record PendingQuestion(
             TaskCompletionSource<UserQuestionResponse> Completion,
             string SessionId,
+            UserQuestionRequest Request,
             DateTimeOffset CreatedAt);
 
         private readonly ConcurrentDictionary<string, PendingQuestion> _pending = new(StringComparer.Ordinal);
@@ -5780,7 +6058,10 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
             var id = "q_" + Interlocked.Increment(ref _nextId).ToString(CultureInfo.InvariantCulture);
             var tcs = new TaskCompletionSource<UserQuestionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _pending[id] = new PendingQuestion(tcs, key, DateTimeOffset.UtcNow);
+            var routed = rootSessionId is { Length: > 0 }
+                ? request with { SessionId = rootSessionId }
+                : request;
+            _pending[id] = new PendingQuestion(tcs, key, routed, DateTimeOffset.UtcNow);
             using var reg = ct.Register(() =>
             {
                 if (_pending.TryRemove(id, out var removed))
@@ -5800,9 +6081,6 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
 
             try
             {
-                var routed = rootSessionId is { Length: > 0 }
-                    ? request with { SessionId = rootSessionId }
-                    : request;
                 cb(routed, id);
             }
             catch (Exception)
@@ -5838,6 +6116,31 @@ internal sealed partial class ForgeBackendService : IAsyncDisposable, IDisposabl
                 list.Add((pair.Value.SessionId, pair.Value.CreatedAt));
             }
 
+            return list;
+        }
+
+        /// <summary>The question prompts waiting for the user in <paramref name="sessionId"/>, with the request as it was shown.</summary>
+        public IReadOnlyList<ForgePendingQuestion> PendingForSession(string sessionId)
+        {
+            var list = new List<ForgePendingQuestion>();
+            if (string.IsNullOrEmpty(sessionId))
+            {
+                return list;
+            }
+
+            foreach (var pair in _pending)
+            {
+                if (string.Equals(pair.Value.SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    list.Add(new ForgePendingQuestion(pair.Key, pair.Value.Request, pair.Value.CreatedAt));
+                }
+            }
+
+            list.Sort(static (left, right) =>
+            {
+                var byTime = left.CreatedAt.CompareTo(right.CreatedAt);
+                return byTime != 0 ? byTime : string.CompareOrdinal(left.Id, right.Id);
+            });
             return list;
         }
 

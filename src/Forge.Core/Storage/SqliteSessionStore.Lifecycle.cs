@@ -657,7 +657,7 @@ public sealed partial class SqliteSessionStore
                     transaction,
                     """
                     DELETE FROM run_claims
-                    WHERE kind = 'job'
+                    WHERE kind = $jobKind
                       AND EXISTS (
                           SELECT 1 FROM background_jobs b
                           WHERE b.owner_session_id = run_claims.scope
@@ -665,6 +665,7 @@ public sealed partial class SqliteSessionStore
                             AND b.session_id IN (SELECT value FROM json_each($ids)))
                     """);
                 jobClaims.Parameters.AddWithValue("$ids", json);
+                jobClaims.Parameters.AddWithValue("$jobKind", ClaimKindText(RunClaimKind.Job));
                 await jobClaims.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
 

@@ -18,16 +18,6 @@ namespace Forge.App.UI.Prototype;
 
 public sealed partial class ForgeWorkbenchPrototypeApp
 {
-    private sealed record BufferedTurnStart(
-        long TurnGeneration,
-        ForgeConfiguredModel Model,
-        string UserText,
-        IReadOnlyList<ContentBlock>? Attachments,
-        IReadOnlyList<ContentBlock>? MentionBlocks,
-        string PromptHistoryText,
-        ForgeSyntheticNoticeContent? Synthetic = null,
-        string? Origin = null);
-
     private long _turnSequence;
 
     /// <summary>
@@ -111,7 +101,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     }
                     else
                     {
-                        BufferInactiveSessionTurnTerminal(session.Id, turnGen, ForgeTurnStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"], Loc.Instance["settings.mcp.row.stopped"], null);
+                        ApplyParkedSessionTurnTerminal(session.Id, turnGen, ForgeTurnStatus.Stopped, Loc.Instance["settings.mcp.row.stopped"], Loc.Instance["settings.mcp.row.stopped"], null);
                     }
                 });
             }
@@ -134,7 +124,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                     }
                     else
                     {
-                        BufferInactiveSessionTurnTerminal(
+                        ApplyParkedSessionTurnTerminal(
                             session.Id,
                             turnGen,
                             ForgeTurnStatus.Failed,
@@ -242,7 +232,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         if (_backend is null || string.IsNullOrEmpty(sessionId) ||
             string.Equals(_activeLiveSession?.Id, sessionId, StringComparison.Ordinal) ||
             _backgroundTurnsRunning.ContainsKey(sessionId) ||
-            !_sessionUiStates.TryGetValue(sessionId, out var uiState) ||
+            !_sessionUiStates.ContainsKey(sessionId) ||
             !_composerSessionStates.TryGetValue(sessionId, out var composerState))
         {
             return false;
@@ -273,19 +263,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var rootDefinition = BuildLiveRootDefinition(model, effort, composerState.AgentKind, composerState.DiscoveredSkills);
         var turnGen = NextTurnGeneration();
         _backend.Runtime.EnsureAutomationRuntime().OnUserTurnStarted(sessionId);
-        uiState.TurnGeneration = turnGen;
-        uiState.IsRunning = true;
-        uiState.RunningLiveSessionId = sessionId;
-        EnqueueBufferedSessionEntry(
+        TryStartParkedBackgroundTurn(
             sessionId,
-            new BufferedTurnStart(
-                turnGen,
-                model,
-                displayText,
-                prompt.Attachments.Count > 0 ? prompt.Attachments : null,
-                prompt.MentionBlocks.Count > 0 ? prompt.MentionBlocks : null,
-                prompt.Text,
-                synthetic));
+            turnGen,
+            model,
+            displayText,
+            prompt.Attachments,
+            prompt.MentionBlocks,
+            prompt.Text,
+            synthetic);
         PersistAttachmentsForSessionInBackground(session, prompt.Attachments);
         if (launchBackend)
         {
@@ -304,26 +290,56 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return true;
     }
 
-    private void ReplayBufferedTurnStart(string sessionId, BufferedTurnStart start)
+    /// <summary>
+    /// Draws the prompt row of a turn that starts in a session the window is not showing into that session's own view, so
+    /// coming back to it finds the turn from its first row instead of an empty transcript.
+    /// </summary>
+    private bool TryStartParkedBackgroundTurn(
+        string sessionId,
+        long turnGen,
+        ForgeConfiguredModel model,
+        string displayText,
+        IReadOnlyList<ContentBlock>? attachments,
+        IReadOnlyList<ContentBlock>? mentionBlocks,
+        string promptHistoryText,
+        ForgeSyntheticNoticeContent? synthetic = null,
+        string? origin = null)
     {
-        Interlocked.Exchange(ref _turnGeneration, start.TurnGeneration);
-        _isRunning = true;
-        _runningLiveSessionId = sessionId;
-        if (!string.IsNullOrEmpty(start.Origin))
+        if (!EnterParkedSessionView(sessionId))
         {
-            AddComposerNoticeRow(Loc.Instance.Format("automations.session.origin", start.Origin), false);
+            return false;
         }
 
-        StartLiveTurn(
-            sessionId,
-            start.Model,
-            start.UserText,
-            start.Attachments is { Count: > 0 } ? start.Attachments : null,
-            null,
-            start.MentionBlocks is { Count: > 0 } ? start.MentionBlocks : null,
-            start.Synthetic);
-        RecordPromptHistory(start.PromptHistoryText);
-        _statusMessage = "正在调用 " + start.Model.DisplayName + "…";
+        try
+        {
+            SetLiveTurnGeneration(sessionId, turnGen);
+            _isRunning = true;
+            _runningLiveSessionId = sessionId;
+            if (!string.IsNullOrEmpty(origin))
+            {
+                AddComposerNoticeRow(Loc.Instance.Format("automations.session.origin", origin), false);
+            }
+
+            StartLiveTurn(
+                sessionId,
+                model,
+                displayText,
+                attachments is { Count: > 0 } ? attachments : null,
+                null,
+                mentionBlocks is { Count: > 0 } ? mentionBlocks : null,
+                synthetic);
+            if (promptHistoryText.Length > 0)
+            {
+                RecordPromptHistory(promptHistoryText);
+            }
+
+            _statusMessage = "正在调用 " + model.DisplayName + "…";
+            return true;
+        }
+        finally
+        {
+            ExitParkedSessionView();
+        }
     }
 
     private SessionInfo? FindLiveSessionInfoById(string sessionId)

@@ -130,11 +130,10 @@ internal static partial class Program
                          windowsInfo.FileName == "powershell.exe" &&
                          windowsInfo.Environment[ForgeSystemNotifier.TitleVariable] == "Title" &&
                          windowsInfo.Environment[ForgeSystemNotifier.BodyVariable] == "Body" &&
-                         windowsInfo.Environment[ForgeSystemNotifier.LogoVariable] == ForgeNotificationIdentity.IconPath &&
                          windowsInfo.ArgumentList.Count > 3 &&
                          windowsInfo.ArgumentList[3].Contains(ForgeNotificationIdentity.AppUserModelId, StringComparison.Ordinal) &&
-                         windowsInfo.ArgumentList[3].Contains("appLogoOverride", StringComparison.Ordinal) &&
-                         windowsInfo.ArgumentList[3].Contains("$env:" + ForgeSystemNotifier.LogoVariable, StringComparison.Ordinal) &&
+                         !windowsInfo.ArgumentList[3].Contains("appLogoOverride", StringComparison.Ordinal) &&
+                         !windowsInfo.ArgumentList[3].Contains("<image", StringComparison.Ordinal) &&
                          linuxInfo is not null &&
                          linuxInfo.FileName == "notify-send" &&
                          linuxInfo.ArgumentList.Contains("--app-name=Forge") &&
@@ -163,11 +162,13 @@ internal static partial class Program
         }
 
         var trackerLiveWork = true;
+        var trackerOnActiveTab = false;
         var trackerFacing = true;
         var trackerUnread = new List<string>();
         var trackerAnnouncements = new List<(string SessionId, string Title)>();
         var tracker = new ForgeTurnDoneTracker(
             _ => trackerLiveWork,
+            _ => trackerOnActiveTab,
             _ => trackerFacing,
             trackerUnread.Add,
             (sessionId, title) => trackerAnnouncements.Add((sessionId, title)));
@@ -181,15 +182,25 @@ internal static partial class Program
                                     trackerAnnouncements[0] == ("s1", "Recorded at turn end") &&
                                     trackerUnread.Count == 1 &&
                                     !tracker.HasPending("s1");
+
+        // The active tab showing a session spares it the unread dot, and still announces while the window is behind
+        // another application: the user is not looking at the turn.
+        trackerOnActiveTab = true;
+        tracker.RecordTurnEnded("s4", "On the active tab");
+        tracker.TryAnnounce("s4");
+        var announcedOnActiveTab = trackerAnnouncements.Count == 2 &&
+                                   trackerAnnouncements[1] == ("s4", "On the active tab") &&
+                                   trackerUnread.Count == 1;
+
         trackerFacing = true;
         tracker.RecordTurnEnded("s2", "Watched");
         tracker.TryAnnounce("s2");
-        var consumedWhenFacing = !tracker.HasPending("s2") && trackerAnnouncements.Count == 1 && trackerUnread.Count == 1;
+        var consumedWhenFacing = !tracker.HasPending("s2") && trackerAnnouncements.Count == 2 && trackerUnread.Count == 1;
         tracker.RecordTurnEnded("s3", "Dropped");
         tracker.Drop("s3");
         tracker.TryAnnounce("s3");
-        var droppedAfterFailure = trackerAnnouncements.Count == 1;
-        var trackerOk = heldWhileWorking && announcedAfterLeaving && consumedWhenFacing && droppedAfterFailure;
+        var droppedAfterFailure = trackerAnnouncements.Count == 2;
+        var trackerOk = heldWhileWorking && announcedAfterLeaving && announcedOnActiveTab && consumedWhenFacing && droppedAfterFailure;
 
         center.SetForegroundOverride(true);
         center.SetNotificationsEnabled(true);

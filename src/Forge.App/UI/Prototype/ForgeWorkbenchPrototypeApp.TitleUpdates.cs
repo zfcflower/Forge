@@ -12,6 +12,22 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             TryAnnouncePendingTurnDone(sessionId);
         });
 
+    /// <summary>
+    /// The backend says a session's live work may have started or ended: redraw the tree's running mark from that, so it
+    /// does not depend on which window event happens to repaint next.
+    /// </summary>
+    private void OnBackendSessionLiveWorkChanged(string sessionId) =>
+        EnqueueUiUpdate(() =>
+        {
+            if (_backend is null || string.IsNullOrEmpty(sessionId))
+            {
+                return;
+            }
+
+            RefreshLiveSidebarTree();
+            Invalidate();
+        });
+
     private int _resourceRefreshQueued;
 
     private void OnBackendResourceStateChanged()
@@ -81,8 +97,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     {
         _pendingAutomationOrigins.Remove(sessionId);
         _turnDone.Drop(sessionId);
-        _sessionEventBuffers.Remove(sessionId);
-        _overflowReloadPending.Remove(sessionId);
         _sidebarAgentStates.Remove(sessionId);
         _sessionUiStateOrder.Remove(sessionId);
         if (_sessionUiStates.Remove(sessionId, out var state))

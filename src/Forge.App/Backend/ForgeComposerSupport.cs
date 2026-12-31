@@ -1076,14 +1076,10 @@ internal static class ForgeResourceSnapshotBuilder
                 Tokens: frameworkTokens));
             totalPromptChars += indexChars;
             totalPromptTokens += indexTokens;
-            var skillCountKey = breakdown.Lines.Count == 1
-                && string.Equals(Loc.Instance.Language.Tag, "en", StringComparison.OrdinalIgnoreCase)
-                    ? "resources.prompts.skillCount.one"
-                    : "resources.prompts.skillCount.other";
             promptLayers.Add(new ForgePromptLayerRow(
                 Key: "skills_index",
                 SourceName: Loc.Instance["resources.prompts.skills"],
-                FileText: Loc.Instance.Format(skillCountKey, breakdown.Lines.Count.ToString(CultureInfo.InvariantCulture)),
+                FileText: ResourceInspectorStrings.ResourcesPromptsSkillCount(breakdown.Lines.Count),
                 FullPath: null,
                 FileTooltip: Loc.Instance["resources.prompts.skillsCountTooltip"],
                 IsLink: false,

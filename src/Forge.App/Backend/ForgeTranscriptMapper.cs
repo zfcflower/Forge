@@ -72,6 +72,7 @@ internal static class ForgeTranscriptMapper
         private DateTimeOffset _openResponseAt;
         private int _openResponseIndex = -1;
         private int _openStageIndex = -1;
+        private bool _stageReopened;
         private int _stageCount;
         private int _stepCount;
         private int _toolCount;
@@ -186,7 +187,6 @@ internal static class ForgeTranscriptMapper
 
         public ForgeTranscriptItem AddThinking(ThinkingBlock block, DateTimeOffset at, long seq, int blockIndex)
         {
-            SealResponse(intermediate: true);
             var durationMs = at > _lastEventAt ? (at - _lastEventAt).TotalMilliseconds : 0.0;
             var step = new ForgeStepItem
             {
@@ -203,6 +203,17 @@ internal static class ForgeTranscriptMapper
                 ThinkingBlockIndex = blockIndex,
                 NeedsStoreLoad = true,
             };
+            if (_openResponseIndex >= 0)
+            {
+                // Thinking after text with no tool call between is one answer a provider interleaved thought into: the
+                // answer keeps its row and the step joins the card above it, the same way the live transcript groups it.
+                ReopenStageAboveResponse(at);
+            }
+            else
+            {
+                SealResponse(intermediate: true);
+            }
+
             AddStep(step, at, isTool: false);
             return Rows[Stages[_openStageIndex].RowIndex];
         }
@@ -217,6 +228,11 @@ internal static class ForgeTranscriptMapper
             List<(ForgeQuestionPrompt Prompt, int RowIndex)> questions)
         {
             SealResponse(intermediate: true);
+            if (_stageReopened)
+            {
+                // The answer a thought chunk joined is narration after all: the call opens the next card below it.
+                SealStage();
+            }
 
             ForgeQuestionPrompt? question = null;
             var isAskUser = string.Equals(call.Name, AskUserTool.Name, StringComparison.Ordinal);
@@ -317,6 +333,11 @@ internal static class ForgeTranscriptMapper
         public void CompleteLateTool(MappedToolResult result, string callName, DateTimeOffset at)
         {
             SealResponse(intermediate: true);
+            if (_stageReopened)
+            {
+                SealStage();
+            }
+
             var step = new ForgeStepItem
             {
                 Id = result.CallId.Length > 0 ? result.CallId : "late_" + result.Seq.ToString(CultureInfo.InvariantCulture),
@@ -486,26 +507,63 @@ internal static class ForgeTranscriptMapper
 
             _stageCount++;
             var steps = new List<ForgeStepItem>();
-            Rows.Add(new ForgeTranscriptItem
+            Rows.Add(CreateStageRow(_stageCount, at, steps));
+            var rowIndex = Rows.Count - 1;
+            Stages.Add(new StageInfo { RowIndex = rowIndex, StageIndex = _stageCount, Steps = steps });
+            _openStageIndex = Stages.Count - 1;
+            _stageReopened = false;
+        }
+
+        private ForgeTranscriptItem CreateStageRow(int stageIndex, DateTimeOffset at, List<ForgeStepItem> steps) =>
+            new()
             {
-                Id = RowId(_turnId ?? _userSeq, "stage", _stageCount),
+                Id = RowId(_turnId ?? _userSeq, "stage", stageIndex),
                 Kind = ForgeTranscriptRowKind.TurnProcess,
                 Seq = _turnId ?? _userSeq,
                 Timestamp = at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                StageIndex = _stageCount,
+                StageIndex = stageIndex,
                 TurnStatus = ForgeTurnStatus.Running,
                 StepSummaryText = string.Empty,
                 Steps = steps,
                 Segments = new List<ForgeDurationSegment>(),
-            });
-            var rowIndex = Rows.Count - 1;
+            };
+
+        /// <summary>
+        /// A thought block that follows text with no tool call between belongs to the card the answer sits under. The
+        /// card is reopened for it; a turn whose answer began before any card has none there yet, so one is inserted
+        /// above the answer row - where the live transcript draws it too.
+        /// </summary>
+        private void ReopenStageAboveResponse(DateTimeOffset at)
+        {
+            if (Stages.Count > 0 && _openResponseIndex > 0 && Stages[^1].RowIndex == _openResponseIndex - 1)
+            {
+                _openStageIndex = Stages.Count - 1;
+                _stageReopened = true;
+                return;
+            }
+
+            _stageCount++;
+            var steps = new List<ForgeStepItem>();
+            var rowIndex = Math.Clamp(_openResponseIndex, 0, Rows.Count);
+            Rows.Insert(rowIndex, CreateStageRow(_stageCount, at, steps));
+            for (var i = 0; i < Stages.Count; i++)
+            {
+                if (Stages[i].RowIndex >= rowIndex)
+                {
+                    Stages[i].RowIndex++;
+                }
+            }
+
+            _openResponseIndex++;
             Stages.Add(new StageInfo { RowIndex = rowIndex, StageIndex = _stageCount, Steps = steps });
             _openStageIndex = Stages.Count - 1;
+            _stageReopened = true;
         }
 
         private void SealStage()
         {
             _openStageIndex = -1;
+            _stageReopened = false;
         }
 
         private static string RowId(long seq, string suffix, int ordinal) =>
@@ -605,14 +663,21 @@ internal static class ForgeTranscriptMapper
 
                 groups.Sort(static (left, right) => left.Stage.CompareTo(right.Stage));
                 var next = 0;
+                StageInfo? previous = null;
                 for (var g = 0; g < groups.Count; g++)
                 {
                     var group = groups[g].Records;
                     StageInfo? target = null;
+                    var hasTool = false;
                     for (var r = 0; r < group.Count; r++)
                     {
-                        if (group[r].Kind == TurnStepKind.Tool &&
-                            !string.IsNullOrEmpty(group[r].CallId) &&
+                        if (group[r].Kind != TurnStepKind.Tool)
+                        {
+                            continue;
+                        }
+
+                        hasTool = true;
+                        if (!string.IsNullOrEmpty(group[r].CallId) &&
                             callStage.TryGetValue(group[r].CallId, out var known))
                         {
                             target = known;
@@ -633,6 +698,15 @@ internal static class ForgeTranscriptMapper
                             usedStages.Add(target);
                             next++;
                         }
+                        else if (!hasTool && previous is not null)
+                        {
+                            // A recorded segment holding nothing but reasoning is a thought chunk the answer stream
+                            // interleaved (ACP agents send agent_thought_chunk between agent_message_chunks, while the
+                            // stored message merges the chunks into one thinking block ahead of one text block): it
+                            // belongs to the card above the answer, never to a card of its own after the answer.
+                            plans[previous].AddRange(group);
+                            continue;
+                        }
                         else
                         {
                             target = CreateStage();
@@ -641,6 +715,7 @@ internal static class ForgeTranscriptMapper
                     }
 
                     plans[target] = group;
+                    previous = target;
                 }
             }
             else
@@ -2438,6 +2513,10 @@ internal static class ForgeTranscriptMapper
         return CompactText(line, maxChars);
     }
 
+    /// <summary>
+    /// The timing blocks a replayed stage draws: one per step, each naming its step. A step that started a background job
+    /// outlived its own call, so it keeps its row in the drawer and produces no block.
+    /// </summary>
     private static List<ForgeDurationSegment> BuildSegmentsFromSteps(List<ForgeStepItem> steps, double stageElapsedSec)
     {
         var count = steps.Count;
@@ -2457,6 +2536,13 @@ internal static class ForgeTranscriptMapper
         for (var i = 0; i < count; i++)
         {
             var step = steps[i];
+            // A step that started a background job is no part of the bar: the job outlives the call, so the call's own
+            // segment would stand for something that already returned. The step keeps its row in the transcript drawer.
+            if (step.IsBackgroundJob)
+            {
+                continue;
+            }
+
             var durMs = step.DurationMs > 0 ? step.DurationMs : fallbackMs;
             var durSec = durMs / 1000.0;
             var preview = BuildStepTooltip(step, i + 1, durMs);
@@ -2470,7 +2556,7 @@ internal static class ForgeTranscriptMapper
                 HasError: step.HasError,
                 DurationMs: durMs,
                 IsActive: false,
-                IsFixed: step.IsBackgroundJob,
+                StepIndex: i,
                 HoverPreview: preview));
         }
 

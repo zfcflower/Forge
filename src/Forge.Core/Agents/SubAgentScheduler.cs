@@ -172,6 +172,12 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
     private bool backgroundClosed;
 
     /// <summary>
+    /// Whether this runtime is being torn down (see <see cref="CloseBackgroundRuns"/>): no background child may start, and a
+    /// run that ends now writes no end, no stop and no report - its record stays as the unfinished work the next startup resumes.
+    /// </summary>
+    private bool IsClosing => Volatile.Read(ref backgroundClosed);
+
+    /// <summary>
     /// When each child's last run ended, for the reuse window only: a child is a candidate while its last run ended less
     /// than <see cref="AgentOptions.SubAgentReuseWindow"/> ago. Kept beside <see cref="finished"/> rather than on the
     /// instance because it is scheduling state - the instance itself does not care when it last ran.
@@ -1660,6 +1666,20 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
                     .ConfigureAwait(false);
             }
 
+            // Every run of a child - a fresh spawn, a reused history or a wake - keeps its state without an end while it
+            // runs: the durable claim rides that row, and a reused child still carries the previous run's finished_at
+            // otherwise, so a crash mid-run would leave nothing a startup could resume.
+            bool runningReusable;
+            lock (gate)
+            {
+                runningReusable = instances.TryGetValue(instance.Id, out var registeredRun)
+                    && ReferenceEquals(registeredRun, instance)
+                    && !notReusable.Contains(instance.Id);
+            }
+
+            await SaveStateAsync(instance, runningReusable, finishedAt: null, task, CancellationToken.None)
+                .ConfigureAwait(false);
+
             var result = persistedInputSeq is { } inputSeq && PersistedRunner is { } persistedRunner
                 ? await persistedRunner(instance, message, inputSeq, sink, run.Token).ConfigureAwait(false)
                 : await Runner(instance, message, sink, run.Token).ConfigureAwait(false);
@@ -1698,48 +1718,59 @@ public sealed partial class SubAgentScheduler : ISubAgentControl
 
             if (run is not null)
             {
-                var (status, error) = FinishState(completed, run, failure, ct);
-                // Only a position this run actually wrote may name its row: an unchanged tail is the previous run's last
-                // message, and naming it would pair this failed card with the wrong one on replay.
-                run.Finish(
-                    status,
-                    UsageOf(instance, usageBefore),
-                    watch.Elapsed,
-                    error,
-                    instance.LastPersistedSeq > seqBefore ? instance.LastPersistedSeq : 0);
+                var closing = IsClosing;
+                if (!closing)
+                {
+                    var (status, error) = FinishState(completed, run, failure, ct);
+                    // Only a position this run actually wrote may name its row: an unchanged tail is the previous run's last
+                    // message, and naming it would pair this failed card with the wrong one on replay.
+                    run.Finish(
+                        status,
+                        UsageOf(instance, usageBefore),
+                        watch.Elapsed,
+                        error,
+                        instance.LastPersistedSeq > seqBefore ? instance.LastPersistedSeq : 0);
+                }
+
                 instance.Control = null;
                 Detach(instance, run);
                 run.Dispose();
-                var finishedAt = options.SubAgentReuseClock.GetUtcNow();
-                bool reusable;
-                lock (gate)
+
+                // The runtime is being torn down under this run: its stored row and claim stay as the unfinished work the
+                // next startup resumes, so neither an end nor a stop is written.
+                if (!closing)
                 {
-                    var registered = instances.TryGetValue(instance.Id, out var current) && ReferenceEquals(current, instance);
-                    if (registered)
-                    {
-                        lastFinishedAt[instance.Id] = finishedAt;
-                        lastTask[instance.Id] = task;
-                    }
-
-                    reusable = registered && !notReusable.Contains(instance.Id);
-                    PruneExpiredModelSubAgentsLocked(finishedAt);
-                }
-
-                // Written as the run ends, not at shutdown: a graceful close that follows already has the row, and it is the
-                // only thing the next process needs to continue this child.
-                await SaveStateAsync(instance, reusable, finishedAt, task, CancellationToken.None).ConfigureAwait(false);
-
-                // The idle pool keeps only the most recently finished children per owning session; older idle histories are
-                // released here and stay continuable from the state just stored. This run's own instance still holds its
-                // gate until its caller releases it, so it counts against the limit itself: the others may fill only what
-                // the limit leaves after it. A host without a store has nowhere to rebuild an evicted history from, so it
-                // keeps them until the reuse window closes.
-                if (stateStore is not null)
-                {
-                    var keepOthers = Math.Max(0, options.SubAgentIdleLimit - (reusable ? 1 : 0));
+                    var finishedAt = options.SubAgentReuseClock.GetUtcNow();
+                    bool reusable;
                     lock (gate)
                     {
-                        EvictIdleOverLimitLocked(keepOthers, finishedAt, includeNotReusable: false);
+                        var registered = instances.TryGetValue(instance.Id, out var current) && ReferenceEquals(current, instance);
+                        if (registered)
+                        {
+                            lastFinishedAt[instance.Id] = finishedAt;
+                            lastTask[instance.Id] = task;
+                        }
+
+                        reusable = registered && !notReusable.Contains(instance.Id);
+                        PruneExpiredModelSubAgentsLocked(finishedAt);
+                    }
+
+                    // Written as the run ends, not at shutdown: a graceful close that follows already has the row, and it is the
+                    // only thing the next process needs to continue this child.
+                    await SaveStateAsync(instance, reusable, finishedAt, task, CancellationToken.None).ConfigureAwait(false);
+
+                    // The idle pool keeps only the most recently finished children per owning session; older idle histories are
+                    // released here and stay continuable from the state just stored. This run's own instance still holds its
+                    // gate until its caller releases it, so it counts against the limit itself: the others may fill only what
+                    // the limit leaves after it. A host without a store has nowhere to rebuild an evicted history from, so it
+                    // keeps them until the reuse window closes.
+                    if (stateStore is not null)
+                    {
+                        var keepOthers = Math.Max(0, options.SubAgentIdleLimit - (reusable ? 1 : 0));
+                        lock (gate)
+                        {
+                            EvictIdleOverLimitLocked(keepOthers, finishedAt, includeNotReusable: false);
+                        }
                     }
                 }
             }

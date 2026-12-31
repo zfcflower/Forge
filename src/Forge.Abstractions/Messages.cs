@@ -12,6 +12,12 @@ public enum MessageKind { Standard, Synthetic, Skill, Shell, LocationSwitched }
 /// </summary>
 public static class SyntheticSources
 {
+    /// <summary>
+    /// The continuation instruction the startup sweep hands a session whose turn the previous process was cut off in, and
+    /// the notice that says the automatic continuation was given up.
+    /// </summary>
+    public const string Resume = "resume";
+
     public const string Shell = "shell";
 
     public const string CodeMode = "codemode";
@@ -25,18 +31,6 @@ public static class SyntheticSources
     public const string Fork = "fork";
 
     public const string Background = "background";
-}
-
-/// <summary>
-/// The <c>metadata.source</c> values of chronological harness system updates
-/// (<see cref="ChatMessage.SystemUpdate(string, string?, string?)"/>): the active dynamic context, and the update that
-/// withdraws a previously persisted one.
-/// </summary>
-public static class SystemUpdateSources
-{
-    public const string DynamicContext = "dynamic-context";
-
-    public const string DynamicContextWithdrawn = "dynamic-context-withdrawn";
 }
 
 /// <summary>Provider-independent content block.</summary>
@@ -152,43 +146,6 @@ public sealed record ChatMessage(MessageRole Role, IReadOnlyList<ContentBlock> C
             Source = source,
             Description = description,
         };
-
-    /// <summary>
-    /// The flattened text of <paramref name="message"/>'s text blocks in order, one per line; empty text blocks carry
-    /// nothing and are skipped, and a single text block is that text itself. Core (the active dynamic-context state) and
-    /// the app (seeding it from stored history) both read a stored update through this one flattener, so the strings they
-    /// compare stay byte-identical.
-    /// </summary>
-    public static string FlattenText(ChatMessage message)
-    {
-        ArgumentNullException.ThrowIfNull(message);
-        if (message.Content is [TextBlock single])
-        {
-            return single.Text;
-        }
-
-        System.Text.StringBuilder? builder = null;
-        foreach (var block in message.Content)
-        {
-            if (block is not TextBlock text || text.Text.Length == 0)
-            {
-                continue;
-            }
-
-            if (builder is null)
-            {
-                builder = new System.Text.StringBuilder(text.Text.Length * message.Content.Count);
-            }
-            else
-            {
-                builder.Append('\n');
-            }
-
-            builder.Append(text.Text);
-        }
-
-        return builder?.ToString() ?? string.Empty;
-    }
 
     /// <summary>The message kind; <see cref="MessageKind.Standard"/> for ordinary messages and every stored legacy row.</summary>
     public MessageKind Kind { get; init; } = MessageKind.Standard;

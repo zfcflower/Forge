@@ -248,17 +248,6 @@ public record ForgePalette
     public (ColorF Fill, ColorF Edge, ColorF Ink) GetSegmentColorsForTheme(ForgeStepFamily family) =>
         GetSegmentColors(family, IsDark);
 
-    /// <summary>
-    /// A background job's segment in the turn bar: a call that started a job outliving it keeps a fixed-width segment, and a
-    /// hue no step family uses says at a glance that this one is still out there rather than a step that already returned.
-    /// </summary>
-    public (ColorF Fill, ColorF Edge, ColorF Ink) GetBackgroundJobColorsForTheme() => GetBackgroundJobColors(IsDark);
-
-    public static (ColorF Fill, ColorF Edge, ColorF Ink) GetBackgroundJobColors(bool isDark = false) =>
-        isDark
-            ? (ColorF.FromRgb(0x9A8600), ColorF.FromRgb(0xE0CD5A), ColorF.FromRgb(0xFFFFFF))
-            : (ColorF.FromRgb(0xA08C00), ColorF.FromRgb(0x6F6000), ColorF.FromRgb(0xFFFFFF));
-
     public static (ColorF Fill, ColorF Edge, ColorF Ink) GetSegmentColors(ForgeStepFamily family, bool isDark = false)
     {
         if (isDark)

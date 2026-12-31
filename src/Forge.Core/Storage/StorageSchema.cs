@@ -235,6 +235,7 @@ internal static partial class StorageSchema
         ("todos", ["id"], ["updated_at"]),
         ("sub_agent_state", ["session_id"], ["finished_at"]),
         ("background_jobs", ["owner_session_id", "id"], ["started_at"]),
+        ("run_claims", ["kind", "scope", "target"], ["started_at"]),
         ("ui_state", ["key"], ["updated_at"]),
         ("turn_checkpoints", ["session_id", "turn"], ["started_at", "ended_at"]),
         ("turn_metrics", ["session_id", "turn"], ["started_at", "ended_at"]),
@@ -396,19 +397,53 @@ internal static partial class StorageSchema
         await using var command = connection.CreateCommand();
         command.CommandText = """
             CREATE TABLE IF NOT EXISTS background_jobs (
-                id               TEXT NOT NULL,
-                session_id       TEXT NOT NULL,
-                owner_session_id TEXT NOT NULL,
-                agent_id         TEXT NULL,
-                kind             TEXT NOT NULL,
-                description      TEXT NOT NULL,
-                started_at       TEXT NOT NULL,
+                id                TEXT NOT NULL,
+                session_id        TEXT NOT NULL,
+                owner_session_id  TEXT NOT NULL,
+                agent_id          TEXT NULL,
+                kind              TEXT NOT NULL,
+                description       TEXT NOT NULL,
+                started_at        TEXT NOT NULL,
+                call_id           TEXT NULL,
+                working_directory TEXT NOT NULL DEFAULT '',
+                arguments_json    TEXT NULL,
                 PRIMARY KEY (owner_session_id, id)
             );
             CREATE INDEX IF NOT EXISTS ix_background_jobs_owner ON background_jobs (owner_session_id, started_at);
             """;
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        // The relaunch inputs arrived after the table itself: a file built by an earlier build of this unreleased feature is
+        // missing the columns, and reading one of them fails the whole row the way a missing column always does.
+        await EnsureColumnAsync(connection, "background_jobs", "call_id", "TEXT NULL", ct).ConfigureAwait(false);
+        await EnsureColumnAsync(connection, "background_jobs", "working_directory", "TEXT NOT NULL DEFAULT ''", ct).ConfigureAwait(false);
+        await EnsureColumnAsync(connection, "background_jobs", "arguments_json", "TEXT NULL", ct).ConfigureAwait(false);
         await EnsureOwnedTimestampsAsync(connection, "background_jobs", ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Creates the durable run-claim table when the file does not have it yet (a new side table, not a ladder step): one
+    /// row per in-flight turn, sub-agent run or background job, carrying the process that owns it and how many restarts
+    /// already resumed it.
+    /// </summary>
+    public static async Task EnsureRunClaimsAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS run_claims (
+                kind            TEXT NOT NULL,
+                scope           TEXT NOT NULL,
+                target          TEXT NOT NULL DEFAULT '',
+                owner_pid       INTEGER NOT NULL,
+                owner_started   INTEGER NOT NULL,
+                started_at      TEXT NOT NULL,
+                resume_attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (kind, scope, target)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS ix_run_claims_owner ON run_claims (owner_pid, owner_started);
+            """;
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await EnsureOwnedTimestampsAsync(connection, "run_claims", ct).ConfigureAwait(false);
     }
 
     /// <summary>

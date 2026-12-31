@@ -68,7 +68,8 @@ public enum ForgeApprovalState
 }
 
 /// <summary>
-/// One segment in the 24px 13-family turn duration bar (mirrors <c>TurnDurationBar.cs</c>).
+/// One segment in the 24px 13-family turn duration bar (mirrors <c>TurnDurationBar.cs</c>). <see cref="StepIndex"/> names
+/// the step it draws: the bar carries the steps that have a segment, so a segment's position is not a step's index.
 /// </summary>
 public readonly record struct ForgeDurationSegment(
     ForgeStepFamily Family,
@@ -78,7 +79,7 @@ public readonly record struct ForgeDurationSegment(
     bool HasError = false,
     double DurationMs = 0,
     bool IsActive = false,
-    bool IsFixed = false,
+    int StepIndex = 0,
     string? HoverPreview = null);
 
 internal enum ForgeStepTextState : byte
@@ -153,8 +154,8 @@ public sealed class ForgeStepItem
     public ForgeBackgroundJobItem? BackgroundJob { get; set; }
 
     /// <summary>
-    /// The recorded step started a background job: a replayed turn has no job object to attach, but its segment is drawn
-    /// fixed-width in the background job's colour the same way the live one is.
+    /// The recorded step started a background job: a replayed turn has no job object to attach, so this marker is what
+    /// says the call outlived its step. Such a step keeps its row here and in the drawer, and has no bar segment.
     /// </summary>
     public bool IsBackgroundJob { get; set; }
 
@@ -564,7 +565,8 @@ public readonly record struct ForgeTranscriptCallbacks<TMessage>(
     Func<int, TMessage>? OnDrawerGripDrag = null,
     Func<long, TMessage>? OnFixMermaid = null,
     Func<long, TMessage>? OnOpenMermaidViewer = null,
-    Action<ForgeMessageAttachment>? OnRequestAttachmentImage = null) where TMessage : struct;
+    Action<ForgeMessageAttachment>? OnRequestAttachmentImage = null,
+    Func<string, TMessage>? OnOpenImageLink = null) where TMessage : struct;
 
 /// <summary>
 /// Reusable, NativeAOT-safe, variable-height virtualized transcript control built directly on CushtyUI
@@ -1358,7 +1360,15 @@ public static class ForgeTranscript
                             : 600.0;
                         var trackWidthF = (float)trackWidth;
                         var slots = GetOrComputeBarSlots(item, trackWidth, trackWidthF, out var slotCount);
-                        var activeSegIndex = Math.Clamp(item.ActiveSegmentIndex, 0, segCount - 1);
+                        var activeSegIndex = -1;
+                        for (var k = 0; k < segCount; k++)
+                        {
+                            if (item.Segments[k].StepIndex == item.ActiveSegmentIndex)
+                            {
+                                activeSegIndex = k;
+                                break;
+                            }
+                        }
                         var hatchColor = new ColorF(p.BrandAction.R, p.BrandAction.G, p.BrandAction.B, p.IsDark ? 0.30f : 0.22f);
                         var clusterHoverFill = BlendColor(p.BrandTint, p.BrandAction, p.IsDark ? 0.14f : 0.11f);
                         var clusterSelectedFill = BlendColor(p.BrandTint, p.BrandAction, p.IsDark ? 0.24f : 0.19f);
@@ -1378,9 +1388,15 @@ public static class ForgeTranscript
                                 }
 
                                 var seg = item.Segments[slot.First];
+                                // The bar carries the steps that own a segment: a slot names the steps it covers, so the
+                                // drawer and cluster navigation open the steps the user sees instead of segment
+                                // positions. A single block names its step; a cluster hands over its segment range (that
+                                // is what its packed command has room for) and the handler converts it to steps.
+                                var firstStepIndex = seg.StepIndex;
+                                var stepCount = item.Segments[slot.First + slot.Count - 1].StepIndex - firstStepIndex + 1;
                                 var slotCoversActive = activeSegIndex >= slot.First && activeSegIndex < slot.First + slot.Count;
                                 var isClusterSelected = item.IsStepsExpanded &&
-                                    ((item.ActiveClusterFirst == slot.First && item.ActiveClusterCount == slot.Count) ||
+                                    ((item.ActiveClusterFirst == firstStepIndex && item.ActiveClusterCount == stepCount) ||
                                      (item.ActiveClusterFirst < 0 && slotCoversActive));
 
                                 if (slot.IsCluster)
@@ -1410,13 +1426,13 @@ public static class ForgeTranscript
                                             .ItemsCenter()
                                             .Justify(Justify.Center)
                                             .OnClick(clusterClick)
-                                            .Tooltip(GetClusterTooltip(slot.Count));
+                                            .Tooltip(GetClusterTooltip(stepCount));
 
                                         using (clusterRow)
                                         {
                                             if (slot.Width >= 20f)
                                             {
-                                                ui.Text(GetPlainNumber(slot.Count))
+                                                ui.Text(GetPlainNumber(stepCount))
                                                     .Font(ForgeFonts.CodeBold)
                                                     .FontSize(ForgeMetrics.FontSize2xs - 1f)
                                                     .TextColor(p.BrandAction);
@@ -1456,7 +1472,7 @@ public static class ForgeTranscript
                                             .FocusRing(true)
                                             .ItemsCenter()
                                             .Justify(Justify.Center)
-                                            .OnClick(callbacks.OnToggleTurnSteps(rowIndex, slot.First))
+                                            .OnClick(callbacks.OnToggleTurnSteps(rowIndex, firstStepIndex))
                                             .Tooltip(seg.HoverPreview ?? seg.Label);
                                         if (!isEmphasized)
                                         {
@@ -2456,7 +2472,8 @@ public static class ForgeTranscript
                         callbacks.OnToggleDiagramSource,
                         item.ExpandedDiagramBlocks,
                         callbacks.OnFixMermaid,
-                        callbacks.OnOpenMermaidViewer);
+                        callbacks.OnOpenMermaidViewer,
+                        onOpenImageLink: callbacks.OnOpenImageLink);
                 }
                 else if (!string.IsNullOrEmpty(item.Text))
                 {
@@ -2507,7 +2524,8 @@ public static class ForgeTranscript
         HashSet<long>? expandedDiagramBlocks = null,
         Func<long, TMessage>? onFixMermaid = null,
         Func<long, TMessage>? onOpenMermaidViewer = null,
-        bool enableCodeBlocks = true)
+        bool enableCodeBlocks = true,
+        Func<string, TMessage>? onOpenImageLink = null)
         where TMessage : struct
     {
         if (doc.LoadImage is null && loadImage is not null)
@@ -2518,7 +2536,16 @@ public static class ForgeTranscript
         var rowScope = (long)(rowIndex + 1) << 32;
         if (enableCodeBlocks)
         {
-            MarkdownBlockContext<TMessage>.Prepare(ui, p, rowScope, onToggleDiagramSource, expandedDiagramBlocks, onFixMermaid, onOpenMermaidViewer);
+            MarkdownBlockContext<TMessage>.Prepare(
+                ui,
+                p,
+                rowScope,
+                doc.LoadImage,
+                onToggleDiagramSource,
+                expandedDiagramBlocks,
+                onFixMermaid,
+                onOpenMermaidViewer,
+                onOpenImageLink);
         }
 
         try
@@ -2725,27 +2752,33 @@ public static class ForgeTranscript
         [ThreadStatic] private static Ui<TMessage>? _ui;
         [ThreadStatic] private static ForgePalette? _palette;
         [ThreadStatic] private static long _baseId;
+        [ThreadStatic] private static Func<string, ImageSource?>? _loadImage;
         [ThreadStatic] private static Func<long, TMessage>? _toggleDiagramSource;
         [ThreadStatic] private static HashSet<long>? _expandedDiagramBlocks;
         [ThreadStatic] private static Func<long, TMessage>? _fixMermaid;
         [ThreadStatic] private static Func<long, TMessage>? _openMermaidViewer;
+        [ThreadStatic] private static Func<string, TMessage>? _openImageLink;
 
         internal static void Prepare(
             Ui<TMessage> ui,
             ForgePalette palette,
             long baseId,
+            Func<string, ImageSource?>? loadImage,
             Func<long, TMessage>? toggleDiagramSource,
             HashSet<long>? expandedDiagramBlocks,
             Func<long, TMessage>? fixMermaid,
-            Func<long, TMessage>? openMermaidViewer)
+            Func<long, TMessage>? openMermaidViewer,
+            Func<string, TMessage>? openImageLink)
         {
             _ui = ui;
             _palette = palette;
             _baseId = baseId;
+            _loadImage = loadImage;
             _toggleDiagramSource = toggleDiagramSource;
             _expandedDiagramBlocks = expandedDiagramBlocks;
             _fixMermaid = fixMermaid;
             _openMermaidViewer = openMermaidViewer;
+            _openImageLink = openImageLink;
         }
 
         internal static void Reset()
@@ -2753,10 +2786,12 @@ public static class ForgeTranscript
             _ui = null;
             _palette = null;
             _baseId = 0;
+            _loadImage = null;
             _toggleDiagramSource = null;
             _expandedDiagramBlocks = null;
             _fixMermaid = null;
             _openMermaidViewer = null;
+            _openImageLink = null;
         }
 
         private static bool Draw(MarkdownPart part)
@@ -2768,6 +2803,12 @@ public static class ForgeTranscript
             }
 
             var blockId = _baseId | (uint)part.GetHashCode();
+            if (string.Equals(part.Language, ForgeMarkdownImages.FenceLanguage, StringComparison.OrdinalIgnoreCase) &&
+                ForgeMarkdownImages.Render(ui, part, blockId, _loadImage, _openImageLink))
+            {
+                return true;
+            }
+
             if (string.Equals(part.Language, "mermaid", StringComparison.OrdinalIgnoreCase))
             {
                 var showSource = _expandedDiagramBlocks?.Contains(blockId) == true;
@@ -2852,12 +2893,25 @@ public static class ForgeTranscript
             : Loc.Instance.Format("turn.clusterTooltip", count.ToString(CultureInfo.InvariantCulture));
     }
 
-    /// <summary>
-    /// The colours of one duration-bar segment: the fixed segment of a background job wears the job colour, every other
-    /// segment its step family's.
-    /// </summary>
+    /// <summary>The colours of one duration-bar segment: its step family's.</summary>
     internal static (ColorF Fill, ColorF Edge, ColorF Ink) SegmentColors(ForgePalette p, in ForgeDurationSegment segment) =>
-        segment.IsFixed ? p.GetBackgroundJobColorsForTheme() : p.GetSegmentColorsForTheme(segment.Family);
+        p.GetSegmentColorsForTheme(segment.Family);
+
+    /// <summary>
+    /// The steps a bar cluster covers, from the segment range the bar reports: the first covered step, and how many steps
+    /// it spans. The bar carries only the steps that own a segment, so a segment's position is not a step index.
+    /// </summary>
+    internal static (int First, int Count) StepsOfCluster(ForgeTranscriptItem item, int firstSegment, int segmentCount)
+    {
+        if (item.Segments is not { Count: > 0 } segments || (uint)firstSegment >= (uint)segments.Count)
+        {
+            return (firstSegment, segmentCount);
+        }
+
+        var lastSegment = Math.Min(segments.Count - 1, firstSegment + Math.Max(0, segmentCount - 1));
+        var firstStep = segments[firstSegment].StepIndex;
+        return (firstStep, segments[lastSegment].StepIndex - firstStep + 1);
+    }
 
     private static ReadOnlySpan<ForgeTurnBarSlot> GetOrComputeBarSlots(
         ForgeTranscriptItem item,
@@ -2897,8 +2951,7 @@ public static class ForgeTranscript
                 var sg = segments[k];
                 durs[k] = sg.DurationMs > 0 ? sg.DurationMs : Math.Max(15.0, sg.Weight * 1000.0);
                 flags[k] = (byte)((sg.HasError ? ForgeTurnBarLayout.FlagError : 0)
-                    | (sg.IsActive ? ForgeTurnBarLayout.FlagActive : 0)
-                    | (sg.IsFixed ? ForgeTurnBarLayout.FlagFixed : 0));
+                    | (sg.IsActive ? ForgeTurnBarLayout.FlagActive : 0));
             }
 
             slotCount = ForgeTurnBarLayout.Compute(durs, flags, trackWidth, item.CachedBarSlots.AsSpan(0, segCount));
@@ -3436,7 +3489,8 @@ public static class ForgeTranscript
                                 callbacks.OnToggleDiagramSource,
                                 item.ExpandedDiagramBlocks,
                                 callbacks.OnFixMermaid,
-                                callbacks.OnOpenMermaidViewer);
+                                callbacks.OnOpenMermaidViewer,
+                                onOpenImageLink: callbacks.OnOpenImageLink);
                         }
                         else
                         {

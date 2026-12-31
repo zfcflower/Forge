@@ -125,15 +125,13 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
     private static AgentHost CreateHost(
         ISessionStore? store,
         IChatProvider provider,
-        Func<ModelSettings, int?>? window = null,
-        Func<string, string?>? dynamicContext = null) =>
+        Func<ModelSettings, int?>? window = null) =>
         new(new AgentHostOptions
         {
             Providers = _ => provider,
             Tools = [],
             Layers = new PromptLayers("sys", null, null),
             Store = store,
-            DynamicContext = dynamicContext,
             Options = new AgentOptions
             {
                 DefaultModel = new ModelSettings("m1", ProviderId: "p"),
@@ -194,21 +192,6 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
         }
 
         Assert.Contains(events, static value => value is AgentCompactionStarted);
-    }
-
-    [Fact]
-    public async Task The_context_estimate_counts_the_persisted_dynamic_context_update()
-    {
-        var dynamicText = new string('x', 4_000);
-        var events = await RunTurn(dynamicContext: _ => dynamicText);
-        var baseline = await RunTurn(dynamicContext: null);
-
-        var withContext = events.OfType<AgentContextMeasured>().Last().ContextTokens;
-        var withoutContext = baseline.OfType<AgentContextMeasured>().Last().ContextTokens;
-
-        var expected = CompactionTokens.EstimateMessage(
-            new ChatMessage(MessageRole.System, [new TextBlock(dynamicText)]));
-        Assert.Equal(expected, withContext - withoutContext);
     }
 
     [Fact]
@@ -365,19 +348,6 @@ public sealed class ContextEstimateAccuracyTests : IDisposable
 
         public ValueTask<ToolResult> InvokeAsync(ToolCall call, ToolContext context, CancellationToken ct) =>
             ValueTask.FromResult(new ToolResult("ok"));
-    }
-
-    private async Task<List<AgentEvent>> RunTurn(Func<string, string?>? dynamicContext)
-    {
-        using var host = CreateHost(store: null, new ScriptedProvider(new TokenUsage(10, 5)), dynamicContext: dynamicContext);
-        var root = host.CreateRoot("estimate-" + Guid.NewGuid().ToString("N"), directory);
-        var events = new List<AgentEvent>();
-        await foreach (var value in host.RunAsync(root, "go", TestContext.Current.CancellationToken))
-        {
-            events.Add(value);
-        }
-
-        return events;
     }
 
     private static async Task Drain(IAsyncEnumerable<AgentEvent> events)

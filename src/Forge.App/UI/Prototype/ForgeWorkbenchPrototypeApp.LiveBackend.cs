@@ -84,6 +84,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         _backend.ReviewCompleted += OnBackendReviewCompleted;
         _backend.SessionTitled += OnBackendSessionTitled;
         _backend.SessionLiveWorkSettled += OnBackendSessionLiveWorkSettled;
+        _backend.SessionLiveWorkChanged += OnBackendSessionLiveWorkChanged;
         _backend.SessionsArchived += OnBackendSessionsArchived;
         _backend.ResourceStateChanged += OnBackendResourceStateChanged;
         LoadPersistedThemePreference();
@@ -638,21 +639,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
             return;
         }
 
-        // The reload is really happening now: a session whose parked buffer overflowed has no cached transcript left, so
-        // this load (and every later visit) has to come from the store instead of the truncated copy.
-        if (_overflowReloadPending.Remove(session.Id))
-        {
-            if (_sessionUiStates.Remove(session.Id, out var dropped))
-            {
-                TrimTranscriptItemsForCache(dropped.Items);
-                TrimSubAgentsForCache(dropped.SubAgents);
-                ReleaseSessionSnapshotReferences(dropped);
-            }
-
-            _sessionUiStateOrder.Remove(session.Id);
-            _sessionEventBuffers.Remove(session.Id);
-        }
-
         AdoptBottomGroupWishForSession(session.Id);
         AdoptLiveBackgroundJobsForSession(session.Id);
         ActivateSessionUi(session);
@@ -714,6 +700,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
         }
 
         _liveSessionLoading = true;
+        // A transcript read back from the store has no round of its own: it continues the round this window last gave the
+        // session, and zero when the window never launched one (the first event of a running turn then names it).
+        Interlocked.Exchange(ref _turnGeneration, KnownTurnGeneration(session.Id));
         ApplyTranscriptRows([], session, resetUsageStats: true, loadSubAgents: false);
         _usageSeedLoadInProgress = true;
 
@@ -752,6 +741,10 @@ public sealed partial class ForgeWorkbenchPrototypeApp : IDisposable
                     ApplyTranscriptRows(mapped, session, resetUsageStats: false);
                     ApplyPendingAutomationOriginNotice(session.Id);
                     ApplyLiveBackgroundJobSnapshots(session.Id, backgroundJobs);
+                    // The store has no row for the round still in flight: its header, the answer streaming now and the
+                    // tool calls still running come from the backend, and so do the prompts still waiting for the user.
+                    AttachBackendLiveState(session);
+                    RestoreBackendPendingPrompts(session);
                     _liveOldestSeq = pageLoad.Page.Messages.Count > 0 ? pageLoad.Page.Messages[0].Seq : 0;
                     _liveHistoryPagesLoaded = 1;
                     _liveTurnsBefore = pageLoad.Page.TurnsBefore;

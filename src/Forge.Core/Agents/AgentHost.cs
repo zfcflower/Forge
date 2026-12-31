@@ -169,14 +169,6 @@ public sealed record AgentHostOptions
     public AgentOptions Options { get; init; } = new();
 
     /// <summary>
-    /// Per-turn text persisted as a chronological system update in history, such as the current time or workspace
-    /// state. It is appended once when the value changes (and a crossed-out update when it becomes empty), so every
-    /// request after it reads the same prefix. The argument is the agent id, because the text is per instance: a
-    /// sub-agent has its own model, window and budget, and must not be handed the root's numbers.
-    /// </summary>
-    public Func<string, string?>? DynamicContext { get; init; }
-
-    /// <summary>
     /// Text that belongs in the stable cached prompt prefix but can change between requests (the MCP server instructions,
     /// when a server supplies any). The loop checks it before each request and recomposes the instance prefix only when the
     /// text changes, so an ordinary tool loop keeps one byte-identical prefix with no per-request tail message.
@@ -438,7 +430,6 @@ public sealed class AgentHost : IDisposable
             SessionCatalogs.From(options.Store),
             options.ToolOutputs,
             this.options,
-            options.DynamicContext,
             options.CacheDiagnostics,
             options.WorkingTree,
             options.SessionWrites,

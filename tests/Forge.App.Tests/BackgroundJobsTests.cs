@@ -590,7 +590,7 @@ public sealed class BackgroundJobsTests : IDisposable
             var handle = await sink.StartAsync(
                 BackgroundJobKinds.Shell,
                 "large result",
-                "call-spill",
+                new BackgroundJobLaunch(string.Empty, string.Empty, "call-spill"),
                 static (_, _) => Task.FromResult(new BackgroundJobResult(false, new string('x', 200))));
             await saveStore.SaveEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
@@ -651,7 +651,7 @@ public sealed class BackgroundJobsTests : IDisposable
         await sink.StartAsync(
             BackgroundJobKinds.Shell,
             "done",
-            "call-settled",
+            new BackgroundJobLaunch(string.Empty, string.Empty, "call-settled"),
             static (_, _) => Task.FromResult(new BackgroundJobResult(false, "finished body")));
         await deliveryEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
@@ -870,7 +870,7 @@ public sealed class BackgroundJobsTests : IDisposable
         var handle = await sink.StartAsync(
             BackgroundJobKinds.Shell,
             "echo bg",
-            "call-42",
+            new BackgroundJobLaunch(string.Empty, string.Empty, "call-42"),
             async (report, token) =>
             {
                 report("line one\nline two");

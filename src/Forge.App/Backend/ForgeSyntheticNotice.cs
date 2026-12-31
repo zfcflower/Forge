@@ -103,6 +103,11 @@ internal static class ForgeSyntheticNotice
             SyntheticSources.Subagent => BackgroundResult(text, source, description, [], 0),
             SyntheticSources.Background => BackgroundResult(text, source, description, [], 0),
             SyntheticSources.Session => SessionReply(text, description),
+            SyntheticSources.Resume => new ForgeSyntheticNoticeContent(
+                Loc.Instance["session.message.resumeNotice"],
+                string.Empty,
+                text,
+                ForgeSyntheticTone.Info),
             SyntheticSources.Fork => new ForgeSyntheticNoticeContent(
                 Loc.Instance["session.message.forkNotice"],
                 string.Empty,
