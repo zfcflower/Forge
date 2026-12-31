@@ -3111,9 +3111,6 @@ Try again once it is idle.</value>
   <data name="review.unresolved" feature="inspector" xml:space="preserve">
     <value>Unresolved</value>
   </data>
-  <data name="review.sent" feature="inspector" xml:space="preserve">
-    <value>Sent</value>
-  </data>
   <data name="review.draft" feature="inspector" xml:space="preserve">
     <value>Draft</value>
   </data>
@@ -10405,12 +10402,6 @@ Workspace: {1}</value>
   </data>
   <data name="review.editor.accessibilityLabel" feature="review" xml:space="preserve">
     <value>Review comment input</value>
-  </data>
-  <data name="review.markers.label" feature="review" xml:space="preserve">
-    <value>Review comment markers</value>
-  </data>
-  <data name="review.marker.expired" feature="review" xml:space="preserve">
-    <value>Outdated</value>
   </data>
   <data name="review.marker.busy" feature="review" xml:space="preserve">
     <value>Working…</value>

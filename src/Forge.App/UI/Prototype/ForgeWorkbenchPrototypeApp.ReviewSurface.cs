@@ -256,6 +256,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         composer.StartLine = comment.NewLineStart;
         composer.EndLine = comment.NewLineEnd;
         composer.IsExistingDraft = true;
+        composer.ActiveCommentId = comment.Id;
         composer.StatusText = string.Empty;
         composer.StatusIsError = false;
         composer.RangeLabelOverride = comment.Region is { } region ? "区域 · " + region.Describe() : string.Empty;
@@ -265,11 +266,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
     }
 
     /// <summary>
-    /// Whether a comment revealed in a surface may open its composer: only a draft has one. A stored comment is read in
-    /// the inline card under its line, so revealing it never pops a card over the code.
+    /// Reveals a comment in a surface: its inline card becomes the active one, and only a draft opens its composer — a
+    /// stored comment is read in the card under its line, so revealing it never pops a card over the code.
     /// </summary>
-    private void RevealDraftComposer(ForgeReviewComposerState composer, ReviewComment comment)
+    private void RevealReviewComment(ForgeReviewComposerState composer, ReviewComment comment)
     {
+        composer.ActiveCommentId = comment.Id;
         if (comment.IsDraft)
         {
             OpenExistingDraftComposer(composer, comment);
@@ -523,19 +525,15 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         }
     }
 
-    private void RevealReviewCommentInChangesDoc(ChangesDocumentState state, ReviewComment comment)
-    {
-        state.RevealedReviewCommentId = comment.Id;
-        RevealDraftComposer(state.ReviewComposer, comment);
-    }
+    private void RevealReviewCommentInChangesDoc(ChangesDocumentState state, ReviewComment comment) =>
+        RevealReviewComment(state.ReviewComposer, comment);
 
     private void RevealReviewCommentInCodeEditor(CodeTabState state, ReviewComment comment)
     {
         var startLine = Math.Max(1, comment.NewLineStart);
         var endLine = Math.Max(startLine, comment.NewLineEnd);
         RevealCodeLines(state, startLine, endLine);
-        state.RevealedReviewCommentId = comment.Id;
-        RevealDraftComposer(state.ReviewComposer, comment);
+        RevealReviewComment(state.ReviewComposer, comment);
     }
 
     private void RenderCodeReviewOverlays(Ui<Command> ui, ForgePalette p, CodeTabState state, IForgeFloatingWindowMetrics? windowMetrics)

@@ -3135,9 +3135,6 @@
   <data name="review.unresolved" feature="inspector" xml:space="preserve">
     <value>未解决</value>
   </data>
-  <data name="review.sent" feature="inspector" xml:space="preserve">
-    <value>已发送</value>
-  </data>
   <data name="review.draft" feature="inspector" xml:space="preserve">
     <value>草稿</value>
   </data>
@@ -10374,12 +10371,6 @@
   </data>
   <data name="review.editor.accessibilityLabel" feature="review" xml:space="preserve">
     <value>输入审查批注</value>
-  </data>
-  <data name="review.markers.label" feature="review" xml:space="preserve">
-    <value>评审批注标记</value>
-  </data>
-  <data name="review.marker.expired" feature="review" xml:space="preserve">
-    <value>已失效</value>
   </data>
   <data name="review.marker.busy" feature="review" xml:space="preserve">
     <value>处理中…</value>

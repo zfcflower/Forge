@@ -356,7 +356,6 @@ public static partial class ForgeCodeDiffView
         IReadOnlyList<ReviewComment>? reviewComments,
         IReadOnlySet<long>? lostReviewComments,
         ForgeReviewComposerState reviewComposer,
-        long revealedReviewCommentId,
         bool lspCompletionOpen,
         bool hasCodeActions,
         PointerState? linePointerState,
@@ -889,7 +888,7 @@ public static partial class ForgeCodeDiffView
                     {
                         if (reviewCommentList is not null)
                         {
-                            var activeId = reviewComposer.IsOpen ? reviewComposer.CommentId : revealedReviewCommentId;
+                            var activeId = reviewComposer.ActiveCommentId;
                             for (var i = reviewFirst; i < reviewLast; i++)
                             {
                                 var comment = reviewCommentList[i];
@@ -942,7 +941,6 @@ public static partial class ForgeCodeDiffView
         IReadOnlyList<ReviewComment>? reviewComments,
         IReadOnlySet<long>? lostReviewComments,
         ForgeReviewComposerState reviewComposer,
-        long revealedReviewCommentId,
         PointerState? linePointerState,
         PointerState? inlayPointerState,
         ForgeCodeEditorMenuMode contextMenuMode,
@@ -1148,7 +1146,6 @@ public static partial class ForgeCodeDiffView
                         reviewComments,
                         lostReviewComments,
                         reviewComposer,
-                        revealedReviewCommentId,
                         lspCompletionOpen,
                         hasCodeActions,
                         linePointerState,

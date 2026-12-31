@@ -21,6 +21,13 @@ public sealed class ForgeReviewComposerState
     public bool IsExistingDraft { get; set; }
     public bool IsBusy { get; set; }
     public long CommentId { get; set; }
+
+    /// <summary>
+    /// The comment this surface shows as active: the inline card under its line carries the active tint. A composer that
+    /// edits a draft names that draft; a comment revealed from the review panel names itself even while a composer for
+    /// another comment stays open. Closing the composer clears it.
+    /// </summary>
+    public long ActiveCommentId { get; set; }
     public string FilePath { get; set; } = string.Empty;
     public ReviewCommentSide Side { get; set; }
     public int StartLine { get; set; }
@@ -40,6 +47,7 @@ public sealed class ForgeReviewComposerState
         IsExistingDraft = false;
         IsBusy = false;
         CommentId = 0;
+        ActiveCommentId = 0;
         FilePath = string.Empty;
         Side = ReviewCommentSide.Worktree;
         StartLine = 0;
@@ -86,21 +94,6 @@ public readonly record struct ForgeReviewActionCallbacks<TMessage>(
     TMessage OnCancel,
     TMessage OnSendFile,
     TMessage OnFocusChanged) where TMessage : struct;
-
-/// <summary>
-/// What one inline review card can ask its surface to do, each action naming the comment it applies to. The card shows
-/// only the icons that fit the comment's state: a draft edits/sends/deletes, a sent open comment resolves or dismisses,
-/// a disputed one accepts the push back or upholds, an awaiting one hands back, and a closed one offers nothing.
-/// </summary>
-public readonly record struct ForgeReviewCardActions<TMessage>(
-    Func<long, TMessage> OnOpen,
-    Func<long, TMessage> OnSend,
-    Func<long, TMessage> OnDelete,
-    Func<long, TMessage> OnResolve,
-    Func<long, TMessage> OnDismiss,
-    Func<long, TMessage> OnAcceptPushBack,
-    Func<long, TMessage> OnUphold,
-    Func<long, TMessage> OnAnswer) where TMessage : struct;
 
 public sealed class ForgeReviewCommentLabels
 {
@@ -485,8 +478,9 @@ public static class ForgeReviewUi
     }
 
     /// <summary>
-    /// One inline comment card on a diff line or in the changes document. The edit button opens the comment popup;
-    /// drafts additionally offer send and delete icon actions.
+    /// One inline comment card on a diff line or in the changes document: marker, status, body and reply. A draft
+    /// carries its edit (opens the draft composer), send and delete icons; a stored comment offers no actions here,
+    /// since its body is already on the card.
     /// </summary>
     public static void RenderForgeReviewCard<TMessage>(
         this Ui<TMessage> ui,
@@ -548,21 +542,16 @@ public static class ForgeReviewUi
                 ui.Spacer();
                 using (ui.Row().Gap(ForgeMetrics.IconButtonGapSmall).ItemsCenter())
                 {
-                    var edit = ui.ForgeIconButton(
-                        ForgeIcons.Edit,
-                        Loc.Instance["review.panel.edit"],
-                        onOpen(comment.Id),
-                        size: ForgeIconButtonSize.Small,
-                        tooltip: Loc.Instance["review.panel.edit"],
-                        id: (comment.Id * 16) + 6,
-                        keepsFocus: true);
-                    if (inlineControl is not null)
-                    {
-                        edit.ClickPart(ForgeReviewParts.Open);
-                    }
-
                     if (isDraft)
                     {
+                        var edit = ui.ForgeIconButton(
+                            ForgeIcons.Edit,
+                            Loc.Instance["review.panel.edit"],
+                            onOpen(comment.Id),
+                            size: ForgeIconButtonSize.Small,
+                            tooltip: Loc.Instance["review.panel.edit"],
+                            id: (comment.Id * 16) + 6,
+                            keepsFocus: true);
                         var send = ui.ForgeIconButton(
                             ForgeIcons.Send,
                             Loc.Instance["review.panel.send"],
@@ -582,6 +571,7 @@ public static class ForgeReviewUi
                             keepsFocus: true);
                         if (inlineControl is not null)
                         {
+                            edit.ClickPart(ForgeReviewParts.Open);
                             send.ClickPart(ForgeReviewParts.Send);
                             delete.ClickPart(ForgeReviewParts.Delete);
                             if (isLost)

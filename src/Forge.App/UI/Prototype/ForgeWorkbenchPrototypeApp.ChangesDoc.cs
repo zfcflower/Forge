@@ -143,8 +143,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         public string Message { get; set; } = string.Empty;
         public bool MessageIsError { get; set; }
         public ForgeReviewComposerState ReviewComposer { get; } = new();
-        public long RevealedReviewCommentId { get; set; }
-        public long ActiveReviewCommentId => ReviewComposer.IsOpen ? ReviewComposer.CommentId : RevealedReviewCommentId;
         public int ReviewSelectionStart { get; set; }
         public int ReviewSelectionEnd { get; set; }
         public ReviewCommentSide ReviewSelectionSide { get; set; } = ReviewCommentSide.Worktree;
@@ -192,7 +190,6 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             GuideSummary = string.Empty;
             GuideSteps.Clear();
             ReviewComposer.Close();
-            RevealedReviewCommentId = 0;
             TextSelectionActive = false;
             ComposerAnchorValid = false;
             ComposerAnchorRow = -1;
@@ -1834,7 +1831,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             return;
         }
 
-        var activeId = state.ActiveReviewCommentId;
+        var activeId = state.ReviewComposer.ActiveCommentId;
         for (var i = 0; i < file.Comments.Count; i++)
         {
             var comment = file.Comments[i];
@@ -2159,7 +2156,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (!expanded && row.FoldCount > 0 && file.Comments.Count > 0)
             {
-                var activeId = state.ActiveReviewCommentId;
+                var activeId = state.ReviewComposer.ActiveCommentId;
                 for (var i = 0; i < file.Comments.Count; i++)
                 {
                     var comment = file.Comments[i];
@@ -2424,8 +2421,8 @@ public sealed partial class ForgeWorkbenchPrototypeApp
                 }
             }
 
-            RenderChangesDocCommentCards(ui, file, line.NewLineNo, ReviewCommentSide.Worktree, state.ActiveReviewCommentId);
-            RenderChangesDocCommentCards(ui, file, line.OldLineNo, ReviewCommentSide.Base, state.ActiveReviewCommentId);
+            RenderChangesDocCommentCards(ui, file, line.NewLineNo, ReviewCommentSide.Worktree, state.ReviewComposer.ActiveCommentId);
+            RenderChangesDocCommentCards(ui, file, line.OldLineNo, ReviewCommentSide.Base, state.ReviewComposer.ActiveCommentId);
         }
     }
 
@@ -2462,12 +2459,12 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
             if (left is not null && left.OldLineNo > 0)
             {
-                RenderChangesDocCommentCards(ui, file, left.OldLineNo, ReviewCommentSide.Base, state.ActiveReviewCommentId);
+                RenderChangesDocCommentCards(ui, file, left.OldLineNo, ReviewCommentSide.Base, state.ReviewComposer.ActiveCommentId);
             }
 
             if (right is not null && right.NewLineNo > 0)
             {
-                RenderChangesDocCommentCards(ui, file, right.NewLineNo, ReviewCommentSide.Worktree, state.ActiveReviewCommentId);
+                RenderChangesDocCommentCards(ui, file, right.NewLineNo, ReviewCommentSide.Worktree, state.ReviewComposer.ActiveCommentId);
             }
         }
     }

@@ -1705,6 +1705,46 @@ internal static partial class Program
                     exitCode = 1;
                 }
 
+                // A stored comment reveals in place: clicking its review-panel row opens the file at the comment's lines,
+                // marks that inline card active and never pops a composer over the code - only a draft has one.
+                mdApp.CloseReviewComposerForTest();
+                var storedId = await mdApp
+                    .SeedReviewSentCommentForActiveContextAsync("note.md", 5, 5, "stored reveal note", clampToWorktree: true)
+                    .ConfigureAwait(false);
+                mdHost.Settle();
+                mdApp.OpenReviewRowForTest(storedId);
+                var storedDeadline = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < storedDeadline
+                    && (!mdApp.HasActiveCodeTabForTest("note.md")
+                        || mdApp.ActiveCodeEditorSelectionStartLineForTest() != 5
+                        || mdApp.ActiveReviewCommentIdForTest != storedId))
+                {
+                    mdHost.Advance(0.016);
+                    mdHost.Pump();
+                    await Task.Delay(10).ConfigureAwait(false);
+                }
+
+                mdHost.Settle();
+                var storedComposer = mdApp.ActiveReviewComposerOpenForTest;
+                var storedLine = mdApp.ActiveCodeEditorSelectionStartLineForTest();
+                var storedActive = mdApp.ActiveReviewCommentIdForTest;
+                var storedProblems = mdHost.Check();
+                sb.AppendLine($"[LiveReviewStoredReveal] Id={storedId}, Composer={storedComposer}, Line={storedLine}, Active={storedActive == storedId}, Problems={storedProblems.Count}");
+                if (storedId <= 0
+                    || storedComposer
+                    || storedLine != 5
+                    || storedActive != storedId
+                    || storedProblems.Count > 0)
+                {
+                    sb.AppendLine("  - Expected a stored comment opened from the review panel to reveal at its line, mark its inline card active and never open a composer");
+                    foreach (var prob in storedProblems)
+                    {
+                        sb.AppendLine("    * " + prob);
+                    }
+
+                    exitCode = 1;
+                }
+
                 mdApp.CloseReviewComposerForTest();
                 mdApp.OpenChangesDocumentForTest();
                 mdHost.Settle();

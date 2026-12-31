@@ -1726,6 +1726,36 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return comment.Id;
     }
 
+    internal long ActiveReviewCommentIdForTest => ActiveCodeState?.ReviewComposer.ActiveCommentId ?? 0;
+
+    internal void OpenReviewRowForTest(long id) => OpenReviewRow(id);
+
+    internal async Task<long> SeedReviewSentCommentForActiveContextAsync(
+        string relativePath,
+        int startLine,
+        int endLine,
+        string body,
+        bool clampToWorktree)
+    {
+        var draftId = await SeedReviewDraftForActiveContextAsync(relativePath, startLine, endLine, body, clampToWorktree).ConfigureAwait(false);
+        if (draftId <= 0 || _backend is not { } backend)
+        {
+            return 0;
+        }
+
+        var sent = await backend.MarkReviewsSentAsync([draftId]).ConfigureAwait(false);
+        for (var i = 0; i < sent.Count; i++)
+        {
+            if (sent[i].Id == draftId)
+            {
+                UpsertReviewCommentSnapshot(sent[i]);
+                return sent[i].Id;
+            }
+        }
+
+        return 0;
+    }
+
     internal void OpenCodeFileForReviewTest(string relativePath)
     {
         var root = _activeLiveSession?.WorkspacePath ?? _backend?.Paths.WorkspaceDirectory ?? string.Empty;
