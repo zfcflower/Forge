@@ -1404,7 +1404,7 @@ public static partial class ForgeCodeDiffView
         {
             ui.Box().Size(7f).Radius(3.5f).Fill(dotColor);
             ui.Text(CultureInfo.InvariantCulture, $"{count}", id: id)
-                .FontSize(ForgeMetrics.FontSizeXs)
+                .FontSize(10f)
                 .TextColor(p.TextSecondary);
         }
     }

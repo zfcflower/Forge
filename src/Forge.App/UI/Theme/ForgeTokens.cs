@@ -28,7 +28,8 @@ public enum ForgeStepFamily
 /// </summary>
 public static class ForgeMetrics
 {
-    // Typography scale — unified 4-step ladder: 15px / 14px / 13px / 12px
+    // Typography scale — unified 4-step ladder: 15px / 14px / 13px / 12px.
+    // Badges, chips and other small annotations render at 10px as literals (below this ladder).
     public const float FontSize2xs = 12f;
     public const float FontSizeXs = 12f;
     public const float FontSizeSm = 12f;

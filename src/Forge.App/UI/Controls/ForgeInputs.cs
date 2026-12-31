@@ -941,7 +941,7 @@ public static class ForgeInputs
         using (chip)
         {
             ui.Text(label)
-                .FontSize(ForgeMetrics.FontSizeXs)
+                .FontSize(10f)
                 .TextColor(isActive ? p.BrandAction : p.TextPrimary);
         }
     }

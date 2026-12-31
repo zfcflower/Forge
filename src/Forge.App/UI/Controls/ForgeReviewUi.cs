@@ -337,7 +337,7 @@ public static class ForgeReviewUi
                     ui.Box().Size(6f).Radius(3f).Fill(dotColor);
                     ui.Text(label)
                         .Font(ForgeFonts.Code)
-                        .FontSize(ForgeMetrics.FontSizeXs)
+                        .FontSize(10f)
                         .TextColor(isLost ? p.StatusError : isClosed ? p.TextMuted : isActive ? p.BrandAction : p.TextPrimary);
                     if (isDraft)
                     {
