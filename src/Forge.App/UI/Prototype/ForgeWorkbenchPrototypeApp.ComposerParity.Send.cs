@@ -1650,7 +1650,7 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         var effort = _selectedThinkingEffort;
         var rootDefinition = BuildLiveRootDefinition(selectedModel, effort);
         var turnGen = NextTurnGeneration();
-        Interlocked.Exchange(ref _turnGeneration, turnGen);
+        SetLiveTurnGeneration(session.Id, turnGen);
         backend.Runtime.EnsureAutomationRuntime().OnUserTurnStarted(session.Id);
         _isRunning = true;
         _runningLiveSessionId = session.Id;

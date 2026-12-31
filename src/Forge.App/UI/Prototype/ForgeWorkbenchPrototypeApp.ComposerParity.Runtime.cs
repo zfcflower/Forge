@@ -1223,6 +1223,34 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         RemoveComposerInterjectionChip(interjected);
     }
 
+    /// <summary>
+    /// Takes one echoed interjection out of a parked session's own queue: that queue lives in its cached composer state,
+    /// not in the composer on screen, so the chip of the session being looked at must not be touched for it.
+    /// </summary>
+    private void RemoveParkedComposerInterjectionChip(string sessionId, AgentInterjected interjected)
+    {
+        if (!_composerSessionStates.TryGetValue(sessionId, out var composer) || composer.Queue is not { } queue)
+        {
+            return;
+        }
+
+        var attachments = interjected.Attachments ?? [];
+        for (var i = 0; i < queue.Entries.Count; i++)
+        {
+            var entry = queue.Entries[i];
+            if (!entry.IsInterjection ||
+                !SameComposerTypedText(entry.Text, interjected.Text) ||
+                entry.Attachments.Count != attachments.Count)
+            {
+                continue;
+            }
+
+            entry.InterjectionHandle = null;
+            queue.Entries.RemoveAt(i);
+            return;
+        }
+    }
+
     private void RemoveComposerInterjectionChip(AgentInterjected interjected)
     {
         var attachments = interjected.Attachments ?? [];
