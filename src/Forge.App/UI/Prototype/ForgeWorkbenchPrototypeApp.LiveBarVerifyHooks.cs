@@ -2,6 +2,7 @@ using Forge.Abstractions;
 using Forge.App.Backend;
 using Forge.App.Models;
 using Forge.App.UI.Controls;
+using Forge.App.UI.Theme;
 using Forge.Core.Agents;
 
 namespace Forge.App.UI.Prototype;
@@ -159,6 +160,50 @@ public sealed partial class ForgeWorkbenchPrototypeApp
             _liveJobsOwnerSessionId = savedJobsOwner;
             _liveBackgroundJobs = savedJobs;
             SyncBottomJobsTab();
+        }
+
+        // Regression: a transcript rebuilt from the store while its turn still runs has no live state, and without one
+        // every later event of that turn was dropped - the rest of the turn's steps and timing blocks never appeared.
+        {
+            var savedActiveSession = _activeLiveSession;
+            var savedTurn = _liveTurn;
+            var savedRunning = _isRunning;
+            var savedRunningId = _runningLiveSessionId;
+            var savedTurnNumber = _liveTurnNumber;
+            var session = new SessionInfo("verify-bar-attach", TranscriptWorkspaceRoot, "Attach", DateTimeOffset.UtcNow);
+
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            _liveTurn = null;
+            _liveTurnNumber = 3;
+            _activeLiveSession = session;
+            _isRunning = true;
+            _runningLiveSessionId = session.Id;
+
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "after reload"), null);
+            var attachedStage = _transcriptItems.LastOrDefault(static row => row.Kind == ForgeTranscriptRowKind.TurnProcess);
+            var attachedThinking = attachedStage?.Steps?.LastOrDefault(static step => step.Family == ForgeStepFamily.Thinking);
+            Check(_liveTurn is { TurnNumber: 3 } && attachedStage is not null &&
+                  attachedThinking is { IsCompleted: false, TextState: ForgeStepTextState.Thinking },
+                $"Expected a running turn to be attached after a store reload so its reasoning lands as a row [turn={_liveTurn is not null}; steps={attachedStage?.Steps?.Count}]");
+            Check(attachedStage?.Segments is [{ Family: ForgeStepFamily.Thinking }],
+                $"Expected the attached turn to draw its reasoning timing block [segments={attachedStage?.Segments?.Count}]");
+
+            // Nothing running: a stray root event must not invent a turn.
+            _liveTurn = null;
+            _isRunning = false;
+            _runningLiveSessionId = null;
+            _transcriptItems.Clear();
+            _transcriptRows.Reset(0);
+            HandleLiveAgentEvent(new AgentThinkingDelta("root", "stray"), null);
+            Check(_liveTurn is null && _transcriptItems.Count == 0,
+                $"Expected no live turn to be attached when the session has no running turn [rows={_transcriptItems.Count}]");
+
+            _activeLiveSession = savedActiveSession;
+            _liveTurn = savedTurn;
+            _isRunning = savedRunning;
+            _runningLiveSessionId = savedRunningId;
+            _liveTurnNumber = savedTurnNumber;
         }
 
         return string.Join(" | ", errors);
