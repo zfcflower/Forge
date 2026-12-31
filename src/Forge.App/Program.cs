@@ -1344,11 +1344,11 @@ internal static partial class Program
             {
                 // A pending revert commits before an ordinary prompt is sent; only local and prototype commands stay blocked.
                 app.SetComposerDraftForTest("edited prompt after revert");
-                normalSendBlocked = app.ComposerLocalCommandClaimsCurrentDraftForTest();
+                normalSendBlocked = app.ComposerLocalCommandBlockedForTest("edited prompt after revert");
                 app.SetComposerDraftForTest("/shell echo revert");
-                localCommandBlocked = app.ComposerLocalCommandClaimsCurrentDraftForTest();
+                localCommandBlocked = app.ComposerLocalCommandBlockedForTest("/shell echo revert");
                 app.SetComposerDraftForTest("/clear");
-                prototypeCommandBlocked = app.ComposerPrototypeCommandClaimsCurrentDraftForTest();
+                prototypeCommandBlocked = app.ComposerPrototypeCommandBlockedForTest("/clear");
                 transcriptKeptOnPrototypeCommand = app.TranscriptCount == revertedRows;
                 host.Click("撤销", Role.Button);
                 undoClicked = true;

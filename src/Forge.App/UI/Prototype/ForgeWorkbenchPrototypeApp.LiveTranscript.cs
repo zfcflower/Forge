@@ -3345,6 +3345,9 @@ public sealed partial class ForgeWorkbenchPrototypeApp
 
         var model = GetComposerCurrentConfiguredModel();
         var roundNumber = _liveTurnNumber;
+        // The running round is the page's trailing round: its prompt row is persisted as the turn starts, so the highest round
+        // the reloaded page carries is that round's. A page read before that row landed would still name the previous,
+        // finished round - taking its header over would then own a finished round's header.
         var metaRow = FindReplayedRoundMetaRow(roundNumber);
         var replayed = metaRow?.RefreshState as ForgeTurnMetaRefresh;
         var now = DateTimeOffset.UtcNow;

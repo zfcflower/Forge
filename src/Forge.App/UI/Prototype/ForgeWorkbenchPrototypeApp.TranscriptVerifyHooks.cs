@@ -898,12 +898,23 @@ public sealed partial class ForgeWorkbenchPrototypeApp
         return false;
     }
 
-    /// <summary>Whether the send path would stop on the composer draft as a local command instead of sending it.</summary>
-    internal bool ComposerLocalCommandClaimsCurrentDraftForTest() => TryHandleComposerLocalCommand();
+    /// <summary>
+    /// Whether the send path would refuse <paramref name="text"/> as a local command while a revert is staged. False
+    /// without a staged revert, so a probe can never start a shell command outside the state under test.
+    /// </summary>
+    internal bool ComposerLocalCommandBlockedForTest(string text) =>
+        _pendingRevert is not null &&
+        string.Equals(_composerEditor.Value.Trim(), text, StringComparison.Ordinal) &&
+        TryHandleComposerLocalCommand();
 
-    /// <summary>Whether the send path would stop on the composer draft as a prototype command instead of sending it.</summary>
-    internal bool ComposerPrototypeCommandClaimsCurrentDraftForTest() =>
-        TryHandlePrototypeComposerCommand(_composerEditor.Value.Trim());
+    /// <summary>
+    /// Whether the send path would refuse <paramref name="text"/> as a prototype command while a revert is staged. False
+    /// without a staged revert, so a probe can never run a destructive command such as <c>/clear</c>.
+    /// </summary>
+    internal bool ComposerPrototypeCommandBlockedForTest(string text) =>
+        _pendingRevert is not null &&
+        string.Equals(_composerEditor.Value.Trim(), text, StringComparison.Ordinal) &&
+        TryHandlePrototypeComposerCommand(text);
 
     internal void ShowTranscriptRowAtTopForTest(int rowIndex)
     {
